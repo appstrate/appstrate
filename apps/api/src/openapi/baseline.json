@@ -3,7 +3,7 @@
   "info": {
     "title": "Appstrate API",
     "version": "1.0.0",
-    "description": "API for Appstrate — an open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429). A mutating request (`POST`, `PUT`, `PATCH`, `DELETE`) made with a dashboard session and answered below 400 carries `Appstrate-Echo: request_done` when the platform announced it on the change feed of the caller (`GET /api/realtime/changes`) as a `request_done` frame naming its `Request-Id`, delivered after every change frame its writes caused; a response without the header announces nothing, so a client waits for that frame only when the header is present. The header is produced by a request-level middleware, so it is documented here rather than on each operation.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Extensible code lists\n\nA warning, diagnostic or verdict code that the platform may add to (a `warnings[].code`, a run's `integrations_unbound[].code`, an integration's `proxy_connection.status`, …) lists the values it knows today under `x-extensible-enum` instead of `enum`. A new value may appear in any release: accept any string, and handle one you do not know without failing (show the item's `message` when it carries one). Removing a listed value is a breaking change.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
+    "description": "The HTTP API of Appstrate, an open-source platform for running autonomous AI agents, with a sandboxed workspace for the ones that execute code. The guides are at https://docs.appstrate.com/api.\n\n## Organization and space\n\nA dashboard session names its organization with `X-Org-Id` and, on an operation that takes it, its space with `X-Space-Id`. An API key is bound to one space, so it sends neither. A missing header is `400` `invalid_request`; an organization the caller does not belong to is `403`; a space is `403` `not_a_space_member` when the caller has no role in it, and `404` when it is private or does not exist.\n\n## Response headers\n\n- `Request-Id` (`req_` prefix), on every response: quote it when you report a problem.\n- `Appstrate-Version`, on every authenticated response: the API version that answered (`YYYY-MM-DD`).\n- `RateLimit` and `RateLimit-Policy`, on every response of a rate-limited operation, not only its `429`.\n- `X-View-As-Active: 1`, on a response produced under a role preview.\n- `Appstrate-Echo: request_done`, on a mutating request made with a dashboard session and answered below 400, when the platform announced it on the caller's change feed (`GET /api/realtime/changes`). A `request_done` frame naming the `Request-Id` then follows every change frame the request caused. Without the header, nothing is announced: wait for no frame.\n\n## Errors any operation can answer\n\nErrors are `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)); an operation whose errors have another shape declares it. The errors below are raised before the operation is reached, or by a failure of the platform. They are listed here once, not on each operation.\n\n| Status | `code` | When |\n| --- | --- | --- |\n| `400` | `idempotency_not_supported` | an unsafe method carries `Idempotency-Key` and the operation does not declare it (see Idempotency) |\n| `400` | `header_not_allowed` | `Appstrate-User` comes with a credential other than an API key |\n| `400` | `invalid_end_user_id` | `Appstrate-User` is not an `eu_` id |\n| `400` | `invalid_api_version` | `Appstrate-Version` is not a `YYYY-MM-DD` date |\n| `400` | `unsupported_api_version` | `Appstrate-Version`, or the version the organization pinned, is not one this instance serves |\n| `400` | `invalid_view_as` | `X-View-As` does not follow its grammar |\n| `400` | `view_as_unsupported` | `X-View-As` comes with a credential that cannot carry a preview |\n| `403` | `invalid_end_user` | the end-user of `Appstrate-User` does not exist in the space of the API key |\n| `403` | `view_as_forbidden` | the caller may not preview a role in this organization |\n| `404` | `view_as_not_found` | `X-View-As` names a space or a custom role that does not exist |\n| `413` | `payload_too_large` | the body exceeds the instance's limit (`API_BODY_LIMIT_BYTES`) |\n| `500` | `internal_error` | the platform failed; quote the `Request-Id` when you report it |\n| `503` | `starting` | the instance is booting |\n| `503` | `shutting_down` | an unsafe method reaches an instance that is stopping; retry after `Retry-After` |\n\n## Extensible code lists\n\nA warning, diagnostic or verdict code that the platform may add to (a `warnings[].code`, a run's `integrations_unbound[].code`, an integration's `proxy_connection.status`) lists the values it knows today under `x-extensible-enum` instead of `enum`. A new value may appear in any release: accept any string, and handle one you do not know without failing (show the item's `message` when it carries one). Removing a listed value is a breaking change.\n\n## Idempotency\n\nAn operation honours `Idempotency-Key` only when it declares it as a parameter. Any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) that carries the header is refused with `400` `idempotency_not_supported` before it reaches the operation, so do not add the header to every request. Safe methods ignore it. So does `/api/auth/*`, which never refuses it either.\n\nOn an operation that honours it, a 2xx answer is stored for 24 hours, for this organization, space and caller (the member or end-user, the API key or OAuth client, the authentication method). The same caller repeating the key with the same method, URL and body gets the stored answer again, with `Idempotent-Replayed: true`: current permissions apply, and the bearer connect links that the `warnings` of a launch carried are left out. Another caller sending the same key gets a new request.\n\n- Same key with a different method, URL or body: `422` `idempotency_conflict`.\n- Same key while the first request is still running: `409` `idempotency_in_progress`.\n- A 4xx or 5xx answer is never stored: the key is released, and a retry is judged again.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role with the `X-View-As` header (grammar and examples: the `X-View-As` parameter). Every authenticated operation that resolves an organization honours it, not only the few that declare it: every guard, listing and write then answers as the previewed role would.\n\nThe preview only removes rights. It is intersected with what the caller holds, carries no grant of its own, and is refused rather than ignored when it cannot apply. The caller's identity is unchanged: audit rows name the real actor, with the persona under `after.viewAs`.\n\nTwo exceptions. Operations about the person rather than an organization (`/api/profile*`, `/api/me/connections*`, `/api/welcome/*`) ignore the header. The Server-Sent Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the same value in the `view_as` query parameter, because `EventSource` cannot send headers.",
     "contact": {
       "name": "Appstrate",
       "url": "https://appstrate.dev",
@@ -580,6 +580,17 @@
         "tags": ["Auth"],
         "summary": "Log out",
         "description": "Clears session cookie.",
+        "requestBody": {
+          "required": false,
+          "description": "Nothing is read of it: the official client sends `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Logged out",
@@ -948,11 +959,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -1295,6 +1312,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -1520,6 +1540,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2056,6 +2079,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -2107,6 +2133,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2225,6 +2254,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3027,6 +3059,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3100,7 +3135,7 @@
                   "manifest": {
                     "allOf": [
                       {
-                        "$ref": "#/components/schemas/AgentManifest"
+                        "$ref": "#/components/schemas/InlineAgentManifest"
                       }
                     ],
                     "description": "Full AFPS manifest (agent type). Give each inline run a concise, task-specific `display_name` in the user's language and a matching descriptive `@inline/<kebab-case-slug>` name — never an id or a generic label such as `one-shot`. All referenced skills/integrations must already exist in the org or system catalog — registry-only dependencies."
@@ -3414,7 +3449,7 @@
                   "manifest": {
                     "allOf": [
                       {
-                        "$ref": "#/components/schemas/AgentManifest"
+                        "$ref": "#/components/schemas/InlineAgentManifest"
                       }
                     ],
                     "description": "Full AFPS manifest, with the same task-specific `display_name` and descriptive `@inline/<kebab-case-slug>` naming guidance as `POST /api/runs/inline`."
@@ -3796,6 +3831,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -5200,6 +5238,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -5284,7 +5325,7 @@
                           "manifest": {
                             "allOf": [
                               {
-                                "$ref": "#/components/schemas/AgentManifest"
+                                "$ref": "#/components/schemas/InlineAgentManifest"
                               }
                             ],
                             "description": "Full AFPS manifest (agent type). All referenced skills/integrations must already exist in the org or system catalog."
@@ -7059,6 +7100,26 @@
               "type": "string"
             },
             "description": "The id of the response, which is the id of its run."
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["false"]
+            },
+            "description": "Accepted at this value alone, which changes nothing."
+          },
+          {
+            "name": "include_obfuscation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["false"]
+            },
+            "description": "Accepted at this value alone, which changes nothing."
           }
         ],
         "responses": {
@@ -8148,6 +8209,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -8369,11 +8433,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -8690,6 +8760,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -8944,6 +9017,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -9056,6 +9132,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -9213,6 +9292,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -9273,6 +9355,13 @@
               },
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -9349,6 +9438,13 @@
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
               }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "401": {
@@ -9423,6 +9519,13 @@
               },
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -9617,6 +9720,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "422": {
             "description": "`not_an_mcp_server` — the URL answered, but not as a Streamable HTTP MCP server of either protocol era (a 401/403 without a Bearer challenge included, and a server speaking only the SSE transport, which the platform does not support).",
@@ -10391,6 +10497,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -10399,6 +10508,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotAnIntegration"
           }
         }
       }
@@ -11175,6 +11287,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -11689,6 +11804,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -11900,6 +12018,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -13181,6 +13302,16 @@
               }
             }
           },
+          "404": {
+            "description": "The connection this link was to renew no longer exists, or the caller can no longer reach it (HTML error page).",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
             "content": {
@@ -14010,11 +14141,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -14442,6 +14579,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -15264,6 +15404,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotAnIntegration"
           }
         }
       }
@@ -15365,11 +15508,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -15442,11 +15591,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -15628,11 +15783,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
             "description": "`connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration and runs the agent.",
@@ -15749,11 +15910,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -15958,11 +16125,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
             "description": "`connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections.",
@@ -17114,6 +17287,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -17396,6 +17572,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -17662,6 +17841,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -18365,6 +18547,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -18653,6 +18838,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -19003,6 +19191,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -19332,6 +19523,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -19666,6 +19860,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -20084,6 +20281,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -20720,6 +20920,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -20876,6 +21079,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -20950,6 +21156,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -20989,6 +21198,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -21037,6 +21249,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -21139,6 +21354,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -21458,7 +21676,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+            "description": "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. `idempotency_in_progress` — a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22097,6 +22315,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -22226,6 +22447,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -22439,6 +22663,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -22735,6 +22962,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -23300,6 +23530,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -23359,6 +23592,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -23792,11 +24028,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -23868,11 +24110,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -23976,6 +24224,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "409": {
             "description": "The current space is a personal space (`personal_space_takes_no_keys`). API keys are team-space only.",
             "content": {
@@ -24022,6 +24273,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -26544,6 +26798,16 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "The credential's scopes leave out `integrations:read` (`forbidden`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           }
         }
       }
@@ -27110,6 +27374,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -27649,6 +27916,16 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "The credential's scopes leave out `integrations:disconnect` (`forbidden`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           }
         }
       }
@@ -28224,11 +28501,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -30095,6 +30378,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       }
@@ -32840,6 +33126,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "409": {
             "description": "One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning).",
             "content": {
@@ -32974,6 +33263,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
             "description": "Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what `force=true` would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs — one forced import overwrites both).",
@@ -33116,6 +33408,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
             "description": "Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what the import would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs). This operation has no force option: publish or discard the draft changes, or bump the version in the source manifest, then import again.",
@@ -33561,6 +33856,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -33666,11 +33964,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -33902,6 +34206,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "422": {
             "$ref": "#/components/responses/PackageArchiveUnreadable"
           },
@@ -34024,6 +34331,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "413": {
             "description": "The skills hold more than 16 MiB together (`payload_too_large`).",
@@ -34163,6 +34473,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -34245,6 +34558,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
             "description": "No changes to snapshot, or version already published (immutable — bump the version). RFC 9457 problem+json with `code` one of `no_changes`, `version_exists`.",
@@ -34387,6 +34703,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -34438,6 +34757,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -34501,6 +34823,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -34654,6 +34979,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -34725,11 +35053,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -34892,6 +35226,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -35043,6 +35380,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -35112,6 +35452,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -35180,6 +35523,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -35263,6 +35609,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "409": {
             "description": "The draft is unchanged, or the version already exists (`no_changes`, `version_exists`).",
             "content": {
@@ -35332,6 +35681,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -35408,6 +35760,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -35459,6 +35814,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -35520,6 +35878,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -35686,6 +36047,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -35817,6 +36181,9 @@
         "responses": {
           "204": {
             "description": "Placement removed, with its settings; the package's schedules in that space are disabled (`package_removed`)."
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -36088,11 +36455,17 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           }
         }
       },
@@ -36333,6 +36706,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -36415,6 +36791,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "409": {
             "description": "No changes to snapshot, or version already published (immutable — bump the version). RFC 9457 problem+json with `code` one of `no_changes`, `version_exists`.",
             "content": {
@@ -36486,6 +36865,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -36552,6 +36934,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -36603,6 +36988,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -36666,6 +37054,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -36817,6 +37208,9 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -37285,6 +37679,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -37433,6 +37830,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -37681,6 +38081,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -37907,6 +38310,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -38325,6 +38731,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -38414,6 +38823,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -38472,6 +38884,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -38625,6 +39040,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -39127,6 +39545,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -39187,6 +39608,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -39358,6 +39782,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -39521,6 +39948,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "429": {
             "description": "Rate limited (`code: \"rate_limited\"`, 20/min), OR — with `code: \"upload_staging_limit_exceeded\"` — the acting principal already holds `UPLOAD_MAX_ACTIVE_PER_ACTOR` active staged uploads. Back-pressure, not an authz denial: retry after consuming an upload or letting one expire.",
@@ -41132,6 +41562,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -41144,6 +41577,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -44537,6 +44973,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/SpaceNotFound"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -45369,6 +45808,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/NotAnIntegration"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -45981,6 +46423,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/NotAnIntegration"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -46325,6 +46770,25 @@
               }
             }
           },
+          "404": {
+            "description": "`X-Run-Id` names no run the caller's credential reaches (`not_found`).",
+            "headers": {
+              "Proxy-Status": {
+                "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
+                "schema": {
+                  "type": "string",
+                  "example": "appstrate; received-status=401"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json.",
             "headers": {
@@ -46604,6 +47068,25 @@
           },
           "403": {
             "description": "Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`).",
+            "headers": {
+              "Proxy-Status": {
+                "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
+                "schema": {
+                  "type": "string",
+                  "example": "appstrate; received-status=401"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`X-Run-Id` names no run the caller's credential reaches (`not_found`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -46941,6 +47424,25 @@
               }
             }
           },
+          "404": {
+            "description": "`X-Run-Id` names no run the caller's credential reaches (`not_found`).",
+            "headers": {
+              "Proxy-Status": {
+                "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
+                "schema": {
+                  "type": "string",
+                  "example": "appstrate; received-status=401"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json.",
             "headers": {
@@ -47213,6 +47715,25 @@
           },
           "403": {
             "description": "Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`).",
+            "headers": {
+              "Proxy-Status": {
+                "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
+                "schema": {
+                  "type": "string",
+                  "example": "appstrate; received-status=401"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`X-Run-Id` names no run the caller's credential reaches (`not_found`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -48440,6 +48961,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -48644,6 +49168,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ContextRequired"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -54209,6 +54736,436 @@
         "required": ["name", "version", "type", "display_name", "schema_version"],
         "additionalProperties": {}
       },
+      "InlineAgentManifest": {
+        "description": "The manifest of an inline run: an `AgentManifest` that may leave out `display_name`, the run then being named after `name`.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "const": "agent"
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "long_description": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "license": {
+            "type": "string"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": {}
+              }
+            ]
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "url": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "directory": {
+                    "type": "string"
+                  }
+                },
+                "required": ["type", "url"],
+                "additionalProperties": {}
+              }
+            ]
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "documentation": {
+            "type": "string"
+          },
+          "support": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "icons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "src": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "size": {
+                  "type": "string",
+                  "pattern": "^\\d+x\\d+$"
+                },
+                "theme": {
+                  "type": "string",
+                  "enum": ["light", "dark", "high-contrast"]
+                }
+              },
+              "required": ["src"],
+              "additionalProperties": {}
+            }
+          },
+          "screenshots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "privacy_policies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compatibility": {
+            "type": "object",
+            "properties": {
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["darwin", "win32", "linux"]
+                }
+              },
+              "runtimes": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "clients": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": {}
+          },
+          "schema_version": {
+            "type": "string",
+            "pattern": "^0\\.(0|[1-9]\\d*)$",
+            "description": "AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. \"0.0\"). Distinct from the package \"version\" field, which uses full MAJOR.MINOR.PATCH semver."
+          },
+          "dependencies": {
+            "type": "object",
+            "properties": {
+              "skills": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "integrations": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": {}
+          },
+          "_meta": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^(?!(?:mcp|modelcontextprotocol)(?:[./]|$))(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\/)?[A-Za-z0-9._-]+$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "integrations_configuration": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "tools": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "string",
+                      "const": "*"
+                    }
+                  ]
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "auth_key": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "required": {
+                  "type": "boolean",
+                  "description": "Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4."
+                }
+              },
+              "additionalProperties": {}
+            }
+          },
+          "skills_configuration": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "on_demand": {
+                  "type": "boolean",
+                  "description": "Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5."
+                }
+              },
+              "additionalProperties": {}
+            }
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "schema": {
+                "allOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "A JSON Schema 2020-12 document."
+                  },
+                  {
+                    "type": "object",
+                    "required": ["type", "properties"],
+                    "properties": {
+                      "type": {
+                        "const": "object"
+                      }
+                    }
+                  }
+                ]
+              },
+              "file_constraints": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "accept": {
+                      "type": "string"
+                    },
+                    "max_size": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "ui_hints": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "placeholder": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "property_order": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "_meta": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^(?!(?:mcp|modelcontextprotocol)(?:[./]|$))(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\/)?[A-Za-z0-9._-]+$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": ["schema"],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "schema": {
+                "allOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "A JSON Schema 2020-12 document."
+                  },
+                  {
+                    "type": "object",
+                    "required": ["type", "properties"],
+                    "properties": {
+                      "type": {
+                        "const": "object"
+                      }
+                    }
+                  }
+                ]
+              },
+              "file_constraints": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "accept": {
+                      "type": "string"
+                    },
+                    "max_size": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "ui_hints": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "placeholder": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "property_order": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "_meta": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^(?!(?:mcp|modelcontextprotocol)(?:[./]|$))(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\/)?[A-Za-z0-9._-]+$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": ["schema"],
+            "additionalProperties": false
+          },
+          "timeout": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": ["name", "version", "type", "schema_version"],
+        "additionalProperties": {}
+      },
       "SkillManifest": {
         "description": "Skill manifest (AFPS skill, `type: \"skill\"`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`.",
         "type": "object",
@@ -59102,8 +60059,27 @@
           }
         }
       },
+      "ContextRequired": {
+        "description": "The request names no organization or no space: `X-Org-Id`, or `X-Space-Id` on an operation that takes it, is missing and the credential is not bound to one (`invalid_request`, with the header in `param`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetail"
+            },
+            "example": {
+              "type": "https://docs.appstrate.dev/errors/invalid-request",
+              "title": "Invalid Request",
+              "status": 400,
+              "detail": "X-Org-Id header is required",
+              "code": "invalid_request",
+              "param": "X-Org-Id",
+              "request_id": "req_abc123"
+            }
+          }
+        }
+      },
       "Forbidden": {
-        "description": "Insufficient permissions",
+        "description": "The caller lacks the permission this operation requires (`forbidden`), is not a member of the organization (`forbidden`), or has no role in the space of `X-Space-Id` (`not_a_space_member`).",
         "content": {
           "application/problem+json": {
             "schema": {
@@ -59132,6 +60108,39 @@
               "title": "Not Found",
               "status": 404,
               "detail": "Resource not found",
+              "code": "not_found",
+              "request_id": "req_abc123"
+            }
+          }
+        }
+      },
+      "NotAnIntegration": {
+        "description": "The package is not an integration (`wrong_package_type`).",
+        "headers": {
+          "Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetail"
+            }
+          }
+        }
+      },
+      "SpaceNotFound": {
+        "description": "The space of `X-Space-Id` does not exist in the organization, or is private and the caller has no role in it (`not_found`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetail"
+            },
+            "example": {
+              "type": "https://docs.appstrate.dev/errors/not-found",
+              "title": "Not Found",
+              "status": 404,
+              "detail": "Space 'spc_abc123' not found in this organization",
               "code": "not_found",
               "request_id": "req_abc123"
             }

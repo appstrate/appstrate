@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MAX_STREAMS_PER_PRINCIPAL } from "../../lib/realtime-limits.ts";
-import { IGNORED_PARAMETERS } from "../../services/responses/request.ts";
+import { IGNORED_PARAMETERS, RETRIEVE_PARAMETERS } from "../../services/responses/request.ts";
 import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { responseStreamSchema } from "../sse-events.ts";
 
@@ -104,6 +104,21 @@ const EXAMPLE = {
   top_p: null,
   truncation: "auto",
 };
+
+/** What the official clients may send on a retrieve, each at the one value it is accepted at. */
+const RETRIEVE_QUERY = Object.entries(RETRIEVE_PARAMETERS).flatMap(([name, rule]) =>
+  "only" in rule
+    ? [
+        {
+          name,
+          in: "query" as const,
+          required: false,
+          schema: { type: "string", enum: [rule.only] },
+          description: "Accepted at this value alone, which changes nothing.",
+        },
+      ]
+    : [],
+);
 
 export const responsesPaths = {
   "/api/responses": {
@@ -217,6 +232,7 @@ export const responsesPaths = {
         { $ref: "#/components/parameters/AppstrateUser" },
         { $ref: "#/components/parameters/AppstrateVersion" },
         responseId,
+        ...RETRIEVE_QUERY,
       ],
       responses: {
         "200": {

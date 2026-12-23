@@ -52,6 +52,12 @@ function manifestComponent(
   return { description, ...(withoutDialectRefs(body) as Record<string, unknown>) };
 }
 
+/** `defaultInlineDisplayName` (`services/inline-run-preflight.ts`) names an inline agent itself. */
+const inlineAgentSchema = {
+  ...agentSchema,
+  required: (agentSchema.required as string[]).filter((field) => field !== "display_name"),
+};
+
 export const manifestSchemas = {
   AgentManifest: manifestComponent(
     agentSchema,
@@ -64,6 +70,11 @@ export const manifestSchemas = {
       "the agent's system prompt from the start of the run; with `on_demand: true` in " +
       "`skills_configuration`, whose every key must also be a key of `dependencies.skills`, the " +
       "agent is given its name and description, and reads it when it needs it.",
+  ),
+  InlineAgentManifest: manifestComponent(
+    inlineAgentSchema,
+    "The manifest of an inline run: an `AgentManifest` that may leave out `display_name`, the run " +
+      "then being named after `name`.",
   ),
   SkillManifest: manifestComponent(
     skillSchema,

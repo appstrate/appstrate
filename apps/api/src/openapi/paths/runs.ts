@@ -724,7 +724,7 @@ const canonicalRunsPaths = {
               required: ["manifest", "prompt"],
               properties: {
                 manifest: {
-                  allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
+                  allOf: [{ $ref: "#/components/schemas/InlineAgentManifest" }],
                   description:
                     "Full AFPS manifest (agent type). Give each inline run a concise, " +
                     "task-specific `display_name` in the user's language and a matching " +
@@ -980,7 +980,7 @@ const canonicalRunsPaths = {
               required: ["manifest", "prompt"],
               properties: {
                 manifest: {
-                  allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
+                  allOf: [{ $ref: "#/components/schemas/InlineAgentManifest" }],
                   description:
                     "Full AFPS manifest, with the same task-specific `display_name` and " +
                     "descriptive `@inline/<kebab-case-slug>` naming guidance as " +
@@ -1634,7 +1634,7 @@ const canonicalRunsPaths = {
                       properties: {
                         kind: { const: "inline" },
                         manifest: {
-                          allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
+                          allOf: [{ $ref: "#/components/schemas/InlineAgentManifest" }],
                           description:
                             "Full AFPS manifest (agent type). All referenced skills/integrations must already exist in the org or system catalog.",
                         },

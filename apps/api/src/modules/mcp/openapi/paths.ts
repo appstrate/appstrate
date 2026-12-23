@@ -15,6 +15,7 @@ import {
   jsonRpcRequestBody,
   mcpTransport400Content,
   mcpTransportResponses,
+  mcpUnknownMethod,
   mcpUntrustedOriginContent,
   problemContent,
 } from "../../../openapi/responses.ts";
@@ -33,6 +34,16 @@ const spacePathParameter = {
   required: true,
   description: "Space id (`spc_…`) of the organization, where the caller holds a role.",
   schema: { type: "string", pattern: SPACE_ID_RE.source },
+} as const;
+
+const rendersCardsParameter = {
+  name: "renders_cards",
+  in: "query",
+  required: false,
+  description:
+    "`true` for a client that shows connection offers and run cards itself, as the web chat does: " +
+    "the server's `instructions` are then worded for it. It changes no tool.",
+  schema: { type: "boolean" },
 } as const;
 
 /** The tool surface, shared by the organization and space endpoints. */
@@ -127,7 +138,7 @@ const orgEndpoint = {
       MCP_TASKS_DESCRIPTION +
       MCP_REFUSALS_DESCRIPTION,
     security: [{ bearerJwt: [] }, { bearerApiKey: [] }, { cookieAuth: [] }],
-    parameters: [orgPathParameter],
+    parameters: [orgPathParameter, rendersCardsParameter],
     requestBody: jsonRpcRequestBody,
     responses: {
       "200": {
@@ -159,6 +170,7 @@ const orgEndpoint = {
           "text/event-stream": { schema: { type: "string" } },
         },
       },
+      "202": { description: "The body held only notifications or responses: nothing to answer." },
       "400": {
         description:
           `\`application/json\`: ${MCP_TRANSPORT_400_DESCRIPTION}. \`application/problem+json\`: ` +
@@ -169,6 +181,12 @@ const orgEndpoint = {
       "401": { $ref: "#/components/responses/Unauthorized" },
       "403": mcpForbidden,
       ...mcpTransportResponses,
+      "404": {
+        description:
+          `\`application/json\`: ${mcpUnknownMethod.description} \`application/problem+json\`: ` +
+          "`not_found` — the URL names no organization or no space the caller can reach.",
+        content: { ...mcpUnknownMethod.content, ...problemContent },
+      },
     },
   },
   get: {

@@ -113,6 +113,11 @@ const baseResponses = {
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
+  "404": {
+    description: "`X-Run-Id` names no run the caller's credential reaches (`not_found`).",
+    headers: PROXY_STATUS_HEADER,
+    content: problemContent,
+  },
   "409": {
     description:
       "`org_deleting` — the organization's deletion is reserved, so no new " +

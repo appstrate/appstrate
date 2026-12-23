@@ -285,7 +285,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+            "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. `idempotency_in_progress` — a request with the same `Idempotency-Key` is still running.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

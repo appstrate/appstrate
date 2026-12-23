@@ -1,24 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { SPACE_ID_RE } from "@appstrate/db/ids";
-import { webhookEventSchema } from "../service.ts";
-
-const eventItems = { type: "string", enum: webhookEventSchema.options } as const;
-
-/** Shared webhook creation properties (DRY across oneOf variants). */
-const sharedCreateProps = {
-  url: { type: "string", format: "uri" },
-  events: {
-    type: "array",
-    minItems: 1,
-    description:
-      "`credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx.",
-    items: eventItems,
-  },
-  packageId: { type: ["string", "null"] },
-  payloadMode: { type: "string", enum: ["full", "summary"], default: "full" },
-  enabled: { type: "boolean", default: true },
-} as const;
+import { eventItems } from "./schemas.ts";
 
 export const webhooksPaths = {
   "/api/webhooks": {
@@ -47,31 +29,16 @@ export const webhooksPaths = {
           "application/json": {
             schema: {
               oneOf: [
-                {
-                  type: "object",
-                  required: ["level", "url", "events"],
-                  properties: {
-                    level: { type: "string", enum: ["org"] },
-                    ...sharedCreateProps,
-                  },
-                  additionalProperties: false,
-                },
-                {
-                  type: "object",
-                  required: ["level", "spaceId", "url", "events"],
-                  properties: {
-                    level: { type: "string", enum: ["space"] },
-                    spaceId: {
-                      type: "string",
-                      pattern: SPACE_ID_RE.source,
-                      description: "Space ID (spc_ prefix)",
-                    },
-                    ...sharedCreateProps,
-                  },
-                  additionalProperties: false,
-                },
+                { $ref: "#/components/schemas/OrgWebhookInput" },
+                { $ref: "#/components/schemas/SpaceWebhookInput" },
               ],
-              discriminator: { propertyName: "level" },
+              discriminator: {
+                propertyName: "level",
+                mapping: {
+                  org: "#/components/schemas/OrgWebhookInput",
+                  space: "#/components/schemas/SpaceWebhookInput",
+                },
+              },
             },
             examples: {
               orgLevel: {

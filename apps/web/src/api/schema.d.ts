@@ -7529,6 +7529,154 @@ export interface components {
             value: string;
             note?: string;
         };
+        /** @description The manifest of an inline run: an `AgentManifest` that may leave out `display_name`, the run then being named after `name`. */
+        InlineAgentManifest: {
+            name: string;
+            version: string;
+            /** @constant */
+            type: "agent";
+            display_name?: string;
+            description?: string;
+            long_description?: string;
+            keywords?: string[];
+            license?: string;
+            author?: string | ({
+                name: string;
+                email?: string;
+                url?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            repository?: string | ({
+                type: string;
+                url: string;
+                directory?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            homepage?: string;
+            documentation?: string;
+            support?: string;
+            icon?: string;
+            icons?: ({
+                src: string;
+                size?: string;
+                /** @enum {string} */
+                theme?: "light" | "dark" | "high-contrast";
+            } & {
+                [key: string]: unknown;
+            })[];
+            screenshots?: string[];
+            privacy_policies?: string[];
+            compatibility?: {
+                platforms?: ("darwin" | "win32" | "linux")[];
+                runtimes?: {
+                    [key: string]: string;
+                };
+                clients?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. "0.0"). Distinct from the package "version" field, which uses full MAJOR.MINOR.PATCH semver. */
+            schema_version: string;
+            dependencies?: {
+                skills?: {
+                    [key: string]: string;
+                };
+                integrations?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            _meta?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            integrations_configuration?: {
+                [key: string]: {
+                    tools?: string[] | "*";
+                    scopes?: string[];
+                    auth_key?: string;
+                    /** @description Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4. */
+                    required?: boolean;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+            skills_configuration?: {
+                [key: string]: {
+                    /** @description Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5. */
+                    on_demand?: boolean;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+            input?: {
+                schema: {
+                    [key: string]: unknown;
+                } & {
+                    /** @constant */
+                    type: "object";
+                };
+                file_constraints?: {
+                    [key: string]: {
+                        accept?: string;
+                        max_size?: number;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                ui_hints?: {
+                    [key: string]: {
+                        placeholder?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                property_order?: string[];
+                _meta?: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            output?: {
+                schema: {
+                    [key: string]: unknown;
+                } & {
+                    /** @constant */
+                    type: "object";
+                };
+                file_constraints?: {
+                    [key: string]: {
+                        accept?: string;
+                        max_size?: number;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                ui_hints?: {
+                    [key: string]: {
+                        placeholder?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                property_order?: string[];
+                _meta?: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            timeout?: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (it needs `agents:write` and `agents:run` here). `active_in_spaces` lists the caller's other spaces, within the credential's reach, where they hold both. This permission check does not evaluate integration activation or connections. */
         InlineRunNotAllowedProblem: components["schemas"]["ProblemDetail"] & {
             /** @enum {string} */
@@ -8569,6 +8717,26 @@ export interface components {
             } | {
                 custom_role_id: string;
             };
+        };
+        /** @description A webhook to create for every space of the organization. */
+        OrgWebhookInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            level: "org";
+            /** Format: uri */
+            url: string;
+            /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx. */
+            events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
+            packageId?: string | null;
+            /**
+             * @default full
+             * @enum {string}
+             */
+            payloadMode: "full" | "summary";
+            /** @default true */
+            enabled: boolean;
         };
         Organization: {
             id: string;
@@ -10003,6 +10171,28 @@ export interface components {
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
         };
+        /** @description A webhook to create for one space. */
+        SpaceWebhookInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            level: "space";
+            /** @description Space ID (spc_ prefix) */
+            spaceId: string;
+            /** Format: uri */
+            url: string;
+            /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx. */
+            events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
+            packageId?: string | null;
+            /**
+             * @default full
+             * @enum {string}
+             */
+            payloadMode: "full" | "summary";
+            /** @default true */
+            enabled: boolean;
+        };
         StartRunPending: {
             /** @description The run id. */
             id: string | null;
@@ -10513,7 +10703,27 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Insufficient permissions */
+        /** @description The request names no organization or no space: `X-Org-Id`, or `X-Space-Id` on an operation that takes it, is missing and the credential is not bound to one (`invalid_request`, with the header in `param`). */
+        ContextRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.appstrate.dev/errors/invalid-request",
+                 *       "title": "Invalid Request",
+                 *       "status": 400,
+                 *       "detail": "X-Org-Id header is required",
+                 *       "code": "invalid_request",
+                 *       "param": "X-Org-Id",
+                 *       "request_id": "req_abc123"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The caller lacks the permission this operation requires (`forbidden`), is not a member of the organization (`forbidden`), or has no role in the space of `X-Space-Id` (`not_a_space_member`). */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -10544,6 +10754,35 @@ export interface components {
                  *       "title": "Not Found",
                  *       "status": 404,
                  *       "detail": "Resource not found",
+                 *       "code": "not_found",
+                 *       "request_id": "req_abc123"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The package is not an integration (`wrong_package_type`). */
+        NotAnIntegration: {
+            headers: {
+                "Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The space of `X-Space-Id` does not exist in the organization, or is private and the caller has no role in it (`not_found`). */
+        SpaceNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.appstrate.dev/errors/not-found",
+                 *       "title": "Not Found",
+                 *       "status": 404,
+                 *       "detail": "Space 'spc_abc123' not found in this organization",
                  *       "code": "not_found",
                  *       "request_id": "req_abc123"
                  *     }
@@ -10888,7 +11127,45 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description `${APP_URL}/api/auth`, the `iss` of every token.
+                         */
+                        issuer: string;
+                        /** Format: uri */
+                        authorization_endpoint: string;
+                        /** Format: uri */
+                        token_endpoint: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        /**
+                         * Format: uri
+                         * @description Dynamic registration (RFC 7591).
+                         */
+                        registration_endpoint?: string;
+                        /** Format: uri */
+                        introspection_endpoint?: string;
+                        /** Format: uri */
+                        revocation_endpoint?: string;
+                        /** Format: uri */
+                        userinfo_endpoint?: string;
+                        /** Format: uri */
+                        end_session_endpoint?: string;
+                        scopes_supported: string[];
+                        response_types_supported: string[];
+                        grant_types_supported: string[];
+                        code_challenge_methods_supported: string[];
+                        token_endpoint_auth_methods_supported?: string[];
+                        /** @description A `client_id` may be the URL of a client metadata document. */
+                        client_id_metadata_document_supported?: boolean;
+                        /** @description The authorization response names its issuer (RFC 9207). */
+                        authorization_response_iss_parameter_supported?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
             };
         };
     };
@@ -10906,7 +11183,45 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description `${APP_URL}/api/auth`, the `iss` of every token.
+                         */
+                        issuer: string;
+                        /** Format: uri */
+                        authorization_endpoint: string;
+                        /** Format: uri */
+                        token_endpoint: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        /**
+                         * Format: uri
+                         * @description Dynamic registration (RFC 7591).
+                         */
+                        registration_endpoint?: string;
+                        /** Format: uri */
+                        introspection_endpoint?: string;
+                        /** Format: uri */
+                        revocation_endpoint?: string;
+                        /** Format: uri */
+                        userinfo_endpoint?: string;
+                        /** Format: uri */
+                        end_session_endpoint?: string;
+                        scopes_supported: string[];
+                        response_types_supported: string[];
+                        grant_types_supported: string[];
+                        code_challenge_methods_supported: string[];
+                        token_endpoint_auth_methods_supported?: string[];
+                        /** @description A `client_id` may be the URL of a client metadata document. */
+                        client_id_metadata_document_supported?: boolean;
+                        /** @description The authorization response names its issuer (RFC 9207). */
+                        authorization_response_iss_parameter_supported?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
             };
         };
     };
@@ -10989,7 +11304,45 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description `${APP_URL}/api/auth`, the `iss` of every token.
+                         */
+                        issuer: string;
+                        /** Format: uri */
+                        authorization_endpoint: string;
+                        /** Format: uri */
+                        token_endpoint: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        /**
+                         * Format: uri
+                         * @description Dynamic registration (RFC 7591).
+                         */
+                        registration_endpoint?: string;
+                        /** Format: uri */
+                        introspection_endpoint?: string;
+                        /** Format: uri */
+                        revocation_endpoint?: string;
+                        /** Format: uri */
+                        userinfo_endpoint?: string;
+                        /** Format: uri */
+                        end_session_endpoint?: string;
+                        scopes_supported: string[];
+                        response_types_supported: string[];
+                        grant_types_supported: string[];
+                        code_challenge_methods_supported: string[];
+                        token_endpoint_auth_methods_supported?: string[];
+                        /** @description A `client_id` may be the URL of a client metadata document. */
+                        client_id_metadata_document_supported?: boolean;
+                        /** @description The authorization response names its issuer (RFC 9207). */
+                        authorization_response_iss_parameter_supported?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
             };
         };
     };
@@ -11007,7 +11360,45 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description `${APP_URL}/api/auth`, the `iss` of every token.
+                         */
+                        issuer: string;
+                        /** Format: uri */
+                        authorization_endpoint: string;
+                        /** Format: uri */
+                        token_endpoint: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        /**
+                         * Format: uri
+                         * @description Dynamic registration (RFC 7591).
+                         */
+                        registration_endpoint?: string;
+                        /** Format: uri */
+                        introspection_endpoint?: string;
+                        /** Format: uri */
+                        revocation_endpoint?: string;
+                        /** Format: uri */
+                        userinfo_endpoint?: string;
+                        /** Format: uri */
+                        end_session_endpoint?: string;
+                        scopes_supported: string[];
+                        response_types_supported: string[];
+                        grant_types_supported: string[];
+                        code_challenge_methods_supported: string[];
+                        token_endpoint_auth_methods_supported?: string[];
+                        /** @description A `client_id` may be the URL of a client metadata document. */
+                        client_id_metadata_document_supported?: boolean;
+                        /** @description The authorization response names its issuer (RFC 9207). */
+                        authorization_response_iss_parameter_supported?: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
             };
         };
     };
@@ -11027,7 +11418,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             /** @description Redirect to `/auth/login` when unauthenticated. */
             302: {
@@ -11064,7 +11457,16 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @description The code typed on the page, with or without its dash. */
+                    user_code: string;
+                    /** @description The token of the page's form. */
+                    _csrf: string;
+                };
+            };
+        };
         responses: {
             /** @description Redirect to `GET /activate?user_code=...`. */
             303: {
@@ -11101,14 +11503,25 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @description The code the page was confirming. */
+                    user_code: string;
+                    /** @description The token of the page's form. */
+                    _csrf: string;
+                };
+            };
+        };
         responses: {
-            /** @description Approved — renders the success page. */
+            /** @description Approved: the success page. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             /** @description Redirect to `/activate` when no `user_code` was sent. */
             303: {
@@ -11145,14 +11558,25 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @description The code the page was confirming. */
+                    user_code: string;
+                    /** @description The token of the page's form. */
+                    _csrf: string;
+                };
+            };
+        };
         responses: {
-            /** @description Denied — renders the refusal page. */
+            /** @description Denied: the refusal page. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             /** @description Redirect to `/activate` when no `user_code` was sent. */
             303: {
@@ -11371,8 +11795,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     exportAgentBundle: {
@@ -11487,6 +11913,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentConnectionReadiness"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Insufficient permissions — including `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package. */
             403: components["responses"]["Forbidden"];
@@ -11590,6 +12017,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -11809,6 +12237,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -11843,6 +12272,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -12160,6 +12590,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -12346,6 +12777,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -12405,8 +12837,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createSchedule: {
@@ -12593,8 +13027,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createApiKey: {
@@ -12658,6 +13094,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description The current space is a personal space (`personal_space_takes_no_keys`). API keys are team-space only. */
             409: {
                 headers: {
@@ -12714,8 +13151,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     revokeApiKey: {
@@ -12742,6 +13181,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -13299,7 +13739,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Revoked, or the token was invalid: unknown, expired or already revoked (RFC 7009 §2.2). The two answers are identical. */
+            /** @description Revoked, or the token was invalid: unknown, expired or already revoked (RFC 7009 §2.2). The two answers are identical and carry no body. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13549,7 +13989,12 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Nothing is read of it: the official client sends `{}`. */
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Logged out */
             200: {
@@ -13702,6 +14147,7 @@ export interface operations {
                     "application/json": components["schemas"]["BillingAccount"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Caller lacks `billing:read` */
             403: {
@@ -13833,6 +14279,7 @@ export interface operations {
                     "application/json": components["schemas"]["BillingContact"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Caller lacks `billing:manage` */
             403: {
@@ -13934,6 +14381,7 @@ export interface operations {
                     "application/json": components["schemas"]["BillingManagerList"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Caller lacks `billing:manage` */
             403: {
@@ -14103,6 +14551,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Caller lacks `billing:manage` */
             403: {
@@ -14221,6 +14670,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createConnectionRequest: {
@@ -14305,6 +14755,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     listConnectionRequestRecipients: {
@@ -14340,6 +14791,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     cancelConnectionRequest: {
@@ -14368,6 +14820,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -14399,6 +14852,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -14456,6 +14910,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`; `credential_proxy_closed` — the space's `credential_proxy_open` is `false`. */
             403: {
@@ -14466,6 +14921,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            404: components["responses"]["SpaceNotFound"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -15881,6 +16337,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -16019,6 +16476,7 @@ export interface operations {
                     "application/json": components["schemas"]["EndUserObject"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -16049,6 +16507,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -16590,6 +17049,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     integrationsOAuthCallback: {
@@ -16617,7 +17077,9 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             401: components["responses"]["Unauthorized"];
         };
@@ -16650,7 +17112,9 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             401: components["responses"]["Unauthorized"];
         };
@@ -16683,7 +17147,9 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/html": string;
+                };
             };
             401: components["responses"]["Unauthorized"];
         };
@@ -16828,6 +17294,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -16914,6 +17381,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. One refusal is named on the page. The authorization server of a remote MCP integration does not list PKCE S256 in its metadata: `authorization_server_pkce_unsupported`. If it supports S256 without listing it, an integration whose OAuth client an administrator registers connects once its auth declares `code_challenge_methods_supported` with `S256`. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description The connection this link was to renew no longer exists, or the caller can no longer reach it (HTML error page). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17281,6 +17757,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description `not_an_mcp_server` — the URL answered, but not as a Streamable HTTP MCP server of either protocol era (a 401/403 without a Bearer challenge included, and a server speaking only the SSE transport, which the platform does not support). */
             422: {
                 headers: {
@@ -17542,6 +18019,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -18316,6 +18794,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -18446,8 +18925,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     updateIntegrationConnectionMetadata: {
@@ -18673,6 +19154,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectionAudience"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The caller reaches the connection without owning it. */
             403: components["responses"]["Forbidden"];
@@ -18815,8 +19297,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     getSpaceIntegrationDefault: {
@@ -18870,8 +19354,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     upsertSpaceIntegrationDefault: {
@@ -18977,8 +19463,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description `connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections. */
             409: {
                 headers: {
@@ -19150,6 +19638,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -19359,8 +19848,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     upsertSpaceIntegrationPin: {
@@ -19457,8 +19948,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description `connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration and runs the agent. */
             409: {
                 headers: {
@@ -19719,6 +20212,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["NotAnIntegration"];
         };
     };
     getIntegrationToolPolicy: {
@@ -19842,9 +20336,11 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["NotAnIntegration"];
         };
     };
     blockIntegrationTools: {
@@ -20204,6 +20700,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["NotAnIntegration"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -20395,6 +20892,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["NotAnIntegration"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -20557,6 +21055,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -20642,6 +21141,17 @@ export interface operations {
             };
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `X-Run-Id` names no run the caller's credential reaches (`not_found`). */
+            404: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
@@ -20805,6 +21315,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description `X-Run-Id` names no run the caller's credential reaches (`not_found`). */
+            404: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
@@ -20950,6 +21471,17 @@ export interface operations {
             };
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `X-Run-Id` names no run the caller's credential reaches (`not_found`). */
+            404: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
@@ -21113,6 +21645,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description `X-Run-Id` names no run the caller's credential reaches (`not_found`). */
+            404: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
@@ -21239,7 +21782,10 @@ export interface operations {
     };
     mcpStreamableHttpPost: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `true` for a client that shows connection offers and run cards itself, as the web chat does: the server's `instructions` are then worded for it. It changes no tool. */
+                renders_cards?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Organization id (uuid). Identifies the organization this MCP endpoint is bound to. */
@@ -21279,6 +21825,13 @@ export interface operations {
                     };
                     "text/event-stream": string;
                 };
+            };
+            /** @description The body held only notifications or responses: nothing to answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description `application/json`: the MCP transport's JSON-RPC error, with the request's `id` when it could be read and `null` otherwise — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` envelope (`-32602`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
             400: {
@@ -21320,7 +21873,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. */
+            /** @description `application/json`: 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. `application/problem+json`: `not_found` — the URL names no organization or no space the caller can reach. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -21336,6 +21889,7 @@ export interface operations {
                             data?: unknown;
                         };
                     };
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
             /** @description 2025-era requests only: `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`. */
@@ -21443,7 +21997,10 @@ export interface operations {
     };
     mcpStreamableHttpPostInSpace: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `true` for a client that shows connection offers and run cards itself, as the web chat does: the server's `instructions` are then worded for it. It changes no tool. */
+                renders_cards?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Organization id (uuid). Identifies the organization this MCP endpoint is bound to. */
@@ -21486,6 +22043,13 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
+            /** @description The body held only notifications or responses: nothing to answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description `application/json`: the MCP transport's JSON-RPC error, with the request's `id` when it could be read and `null` otherwise — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` envelope (`-32602`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
             400: {
                 headers: {
@@ -21526,7 +22090,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. */
+            /** @description `application/json`: 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. `application/problem+json`: `not_found` — the URL names no organization or no space the caller can reach. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -21542,6 +22106,7 @@ export interface operations {
                             data?: unknown;
                         };
                     };
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
             /** @description 2025-era requests only: `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`. */
@@ -21717,6 +22282,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The credential's scopes leave out `integrations:read` (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     deleteMyConnection: {
@@ -22203,6 +22777,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The credential's scopes leave out `integrations:disconnect` (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     shareMyConnection: {
@@ -22594,8 +23177,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     listMyIntegrationPins: {
@@ -22725,6 +23310,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). */
             403: components["responses"]["Forbidden"];
@@ -23051,6 +23637,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -23125,6 +23712,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -23244,6 +23832,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Forbidden — caller holds neither `model-provider-credentials:read` nor `model-provider-credentials:connect`. */
             403: {
@@ -23599,6 +24188,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Forbidden — caller lacks `model-provider-credentials:delete` (or `connect` on their own personal credential), or `operation_not_allowed` when `id` refers to a built-in/system credential that cannot be deleted. */
             403: {
@@ -23688,6 +24278,7 @@ export interface operations {
                     "application/json": components["schemas"]["TestResult"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -23978,6 +24569,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -24120,7 +24712,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. */
+            /** @description `model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. `idempotency_in_progress` — a request with the same `Idempotency-Key` is still running. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24423,6 +25015,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -24889,6 +25482,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     markAllNotificationsRead: {
@@ -25367,6 +25961,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
@@ -25440,7 +26035,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description The referenced space does not exist or is inaccessible. */
             404: components["responses"]["NotFound"];
-            /** @description `referencedSpaceId` names a personal space (`personal_space_takes_no_oauth_clients`). */
+            /** @description `referencedSpaceId` names a personal space (`personal_space_takes_no_oauth_clients`), or a request with the same `Idempotency-Key` is still running (`idempotency_in_progress`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25449,6 +26044,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            422: components["responses"]["IdempotencyConflict"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -25479,6 +26075,7 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthClientObject"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Client not found. */
@@ -25507,6 +26104,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Client not found. */
@@ -25597,6 +26195,7 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthClientWithSecret"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Client not found. */
@@ -25663,6 +26262,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
@@ -26227,6 +26827,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -26337,6 +26938,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -26468,6 +27070,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description The integration is not of the organization or not read by the caller in a team space. */
@@ -26595,6 +27198,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -26731,6 +27335,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description The integration is not of the organization or not read by the caller in a team space, or the agent is unknown or not read by the caller. */
@@ -26839,6 +27444,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -27034,6 +27640,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -27426,6 +28033,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -27583,6 +28191,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -27847,6 +28456,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -31449,8 +32059,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createAgent: {
@@ -31549,6 +32161,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes hold neither `agents:read` nor `agents:run`, or `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package. */
             403: components["responses"]["Forbidden"];
@@ -31584,6 +32197,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -31693,6 +32307,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -31742,6 +32357,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description The draft is unchanged, or the version already exists (`no_changes`, `version_exists`). */
             409: {
                 headers: {
@@ -31787,6 +32403,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -31825,6 +32442,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageVersionDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -31861,6 +32479,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -31909,6 +32528,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -31992,6 +32612,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what `force=true` would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs — one forced import overwrites both). */
             409: {
                 headers: {
@@ -32085,6 +32706,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning). */
             409: {
                 headers: {
@@ -32152,6 +32774,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what the import would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs). This operation has no force option: publish or discard the draft changes, or bump the version in the source manifest, then import again. */
             409: {
                 headers: {
@@ -32201,8 +32824,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createIntegrationPackage: {
@@ -32307,6 +32932,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgPackageItemDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`, or `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package. */
             403: components["responses"]["Forbidden"];
@@ -32342,6 +32968,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -32451,6 +33078,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -32500,6 +33128,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description No changes to snapshot, or version already published (immutable — bump the version). RFC 9457 problem+json with `code` one of `no_changes`, `version_exists`. */
             409: {
                 headers: {
@@ -32585,6 +33214,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageVersionDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -32621,6 +33251,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -32661,6 +33292,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgPackageItemDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -32731,8 +33363,10 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     createSkill: {
@@ -32855,6 +33489,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             422: components["responses"]["PackageArchiveUnreadable"];
             429: components["responses"]["RateLimited"];
         };
@@ -32927,6 +33562,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description The skills hold more than 16 MiB together (`payload_too_large`). */
             413: {
                 headers: {
@@ -32974,6 +33610,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgPackageItemDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`, or `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package. */
             403: components["responses"]["Forbidden"];
@@ -33009,6 +33646,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -33119,6 +33757,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -33169,6 +33808,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
             /** @description No changes to snapshot, or version already published (immutable — bump the version). RFC 9457 problem+json with `code` one of `no_changes`, `version_exists`. */
             409: {
                 headers: {
@@ -33254,6 +33894,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageVersionDetail"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes lack the package type's `read`. */
             403: components["responses"]["Forbidden"];
@@ -33290,6 +33931,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -33649,6 +34291,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageHome"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description `package_not_found`: no package with this id that the caller can read. (An unknown route answers `not_found`.) */
@@ -33749,6 +34392,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -33834,6 +34478,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -33905,6 +34550,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description The credential's scopes hold no package type's `read`; `draft_not_writable` when `draft` is asked by a caller who cannot WRITE the package; or `package_copy_restricted` under `restrict_package_copy`, which narrows this route to callers holding the package type's `share` in its HOME space. That is what the setting means — the ZIP is a COPY leaving the platform, so reading the package and taking it away are two different permissions here, exactly as on `fork` and on the agent `bundle` route. Skills and system packages are exempt from that setting, and so is the draft, an author's own working copy. */
             403: components["responses"]["Forbidden"];
@@ -34679,7 +35325,12 @@ export interface operations {
     };
     getResponse: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Accepted at this value alone, which changes nothing. */
+                stream?: "false";
+                /** @description Accepted at this value alone, which changes nothing. */
+                include_obfuscation?: "false";
+            };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
@@ -35034,6 +35685,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -35120,6 +35772,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -35308,6 +35961,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     runInline: {
@@ -35351,7 +36005,7 @@ export interface operations {
                  */
                 "application/json": {
                     /** @description Full AFPS manifest (agent type). Give each inline run a concise, task-specific `display_name` in the user's language and a matching descriptive `@inline/<kebab-case-slug>` name — never an id or a generic label such as `one-shot`. All referenced skills/integrations must already exist in the org or system catalog — registry-only dependencies. */
-                    manifest: components["schemas"]["AgentManifest"];
+                    manifest: components["schemas"]["InlineAgentManifest"];
                     /** @description Contents of prompt.md — the agent's system prompt. */
                     prompt: string;
                     /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. */
@@ -35547,7 +36201,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description Full AFPS manifest, with the same task-specific `display_name` and descriptive `@inline/<kebab-case-slug>` naming guidance as `POST /api/runs/inline`. */
-                    manifest: components["schemas"]["AgentManifest"];
+                    manifest: components["schemas"]["InlineAgentManifest"];
                     prompt: string;
                     input?: Record<string, never>;
                     /** @description Same field as `POST /api/runs/inline` — validated here for shape and for the reserved `_context_files` name collision, never mounted. */
@@ -35678,7 +36332,7 @@ export interface operations {
                         /** @constant */
                         kind: "inline";
                         /** @description Full AFPS manifest (agent type). All referenced skills/integrations must already exist in the org or system catalog. */
-                        manifest: components["schemas"]["AgentManifest"];
+                        manifest: components["schemas"]["InlineAgentManifest"];
                         prompt: string;
                     } | {
                         /** @constant */
@@ -36046,6 +36700,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -36784,6 +37439,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     getSchedule: {
@@ -36849,6 +37505,7 @@ export interface operations {
                     "application/json": components["schemas"]["Schedule"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -36879,6 +37536,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             /** @description Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) deletes a schedule running as another member, or when a caller who is neither an API key nor a holder of `api-keys:create` deletes one running as an end user. */
             403: components["responses"]["Forbidden"];
@@ -37026,6 +37684,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["SpaceNotFound"];
         };
     };
     listSpaces: {
@@ -37295,6 +37954,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -37588,6 +38248,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -37727,6 +38388,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpaceMemberRemoval"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -37915,6 +38577,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpacePackage"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -38055,6 +38718,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -38376,6 +39040,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpaceSweepResult"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -38489,6 +39154,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            404: components["responses"]["SpaceNotFound"];
             /** @description Rate limited (`code: "rate_limited"`, 20/min), OR — with `code: "upload_staging_limit_exceeded"` — the acting principal already holds `UPLOAD_MAX_ACTIVE_PER_ACTOR` active staged uploads. Back-pressure, not an authz denial: retry after consuming an upload or letting one expire. */
             429: {
                 headers: {
@@ -38634,39 +39300,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** @enum {string} */
-                    level: "org";
-                    /** Format: uri */
-                    url: string;
-                    /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx. */
-                    events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
-                    packageId?: string | null;
-                    /**
-                     * @default full
-                     * @enum {string}
-                     */
-                    payloadMode?: "full" | "summary";
-                    /** @default true */
-                    enabled?: boolean;
-                } | {
-                    /** @enum {string} */
-                    level: "space";
-                    /** @description Space ID (spc_ prefix) */
-                    spaceId: string;
-                    /** Format: uri */
-                    url: string;
-                    /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx. */
-                    events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
-                    packageId?: string | null;
-                    /**
-                     * @default full
-                     * @enum {string}
-                     */
-                    payloadMode?: "full" | "summary";
-                    /** @default true */
-                    enabled?: boolean;
-                };
+                "application/json": components["schemas"]["OrgWebhookInput"] | components["schemas"]["SpaceWebhookInput"];
             };
         };
         responses: {
@@ -38761,6 +39395,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookObject"];
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -38791,6 +39426,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -39048,6 +39684,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

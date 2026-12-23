@@ -861,7 +861,7 @@ export const connectionCallsPaths = {
       summary: "What an integration's calls in the current space add up to",
       description: USAGE_DESCRIPTION + CONFIGURE_ONLY,
       parameters: [...spacePackageParameters, ...usageParameters],
-      responses: usageResponses,
+      responses: { ...usageResponses, "409": { $ref: "#/components/responses/NotAnIntegration" } },
     },
   },
   "/api/orgs/{orgId}/integrations/{scope}/{name}/usage": {
@@ -886,7 +886,10 @@ export const connectionCallsPaths = {
       summary: "The access to an integration no recorded call has used",
       description: UNUSED_ACCESS_DESCRIPTION + CONFIGURE_ONLY,
       parameters: spacePackageParameters,
-      responses: unusedAccessResponses,
+      responses: {
+        ...unusedAccessResponses,
+        "409": { $ref: "#/components/responses/NotAnIntegration" },
+      },
     },
   },
   "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access": {

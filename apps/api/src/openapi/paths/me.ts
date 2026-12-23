@@ -7,7 +7,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
-import { connectionPinnedContent } from "../responses.ts";
+import { connectionPinnedContent, problemContent } from "../responses.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
@@ -540,6 +540,10 @@ export const mePaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description: "The credential's scopes leave out `integrations:read` (`forbidden`).",
+          content: problemContent,
+        },
       },
     },
   },
@@ -1110,6 +1114,10 @@ export const mePaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description: "The credential's scopes leave out `integrations:disconnect` (`forbidden`).",
+          content: problemContent,
+        },
       },
     },
   },

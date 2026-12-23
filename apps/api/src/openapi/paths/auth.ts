@@ -168,6 +168,11 @@ export const authPaths = {
       tags: ["Auth"],
       summary: "Log out",
       description: "Clears session cookie.",
+      requestBody: {
+        required: false,
+        description: "Nothing is read of it: the official client sends `{}`.",
+        content: { "application/json": { schema: { type: "object" } } },
+      },
       responses: {
         "200": {
           description: "Logged out",

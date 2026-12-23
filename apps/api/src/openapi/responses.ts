@@ -199,8 +199,31 @@ export const responses = {
       },
     },
   },
+  ContextRequired: {
+    description:
+      "The request names no organization or no space: `X-Org-Id`, or `X-Space-Id` on an operation " +
+      "that takes it, is missing and the credential is not bound to one (`invalid_request`, with " +
+      "the header in `param`).",
+    content: {
+      "application/problem+json": {
+        schema: { $ref: "#/components/schemas/ProblemDetail" },
+        example: {
+          type: "https://docs.appstrate.dev/errors/invalid-request",
+          title: "Invalid Request",
+          status: 400,
+          detail: "X-Org-Id header is required",
+          code: "invalid_request",
+          param: "X-Org-Id",
+          request_id: "req_abc123",
+        },
+      },
+    },
+  },
   Forbidden: {
-    description: "Insufficient permissions",
+    description:
+      "The caller lacks the permission this operation requires (`forbidden`), is not a member of " +
+      "the organization (`forbidden`), or has no role in the space of `X-Space-Id` " +
+      "(`not_a_space_member`).",
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -225,6 +248,29 @@ export const responses = {
           title: "Not Found",
           status: 404,
           detail: "Resource not found",
+          code: "not_found",
+          request_id: "req_abc123",
+        },
+      },
+    },
+  },
+  NotAnIntegration: {
+    description: "The package is not an integration (`wrong_package_type`).",
+    headers: REQUEST_ID_ONLY_HEADERS,
+    content: problemContent,
+  },
+  SpaceNotFound: {
+    description:
+      "The space of `X-Space-Id` does not exist in the organization, or is private and the caller " +
+      "has no role in it (`not_found`).",
+    content: {
+      "application/problem+json": {
+        schema: { $ref: "#/components/schemas/ProblemDetail" },
+        example: {
+          type: "https://docs.appstrate.dev/errors/not-found",
+          title: "Not Found",
+          status: 404,
+          detail: "Space 'spc_abc123' not found in this organization",
           code: "not_found",
           request_id: "req_abc123",
         },

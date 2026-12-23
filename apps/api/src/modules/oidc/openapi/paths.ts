@@ -45,6 +45,75 @@ const oauthError = {
 /** The device-activation pages answer every refusal with a rendered HTML page. */
 const htmlPage = { "text/html": { schema: { type: "string" } } } as const;
 
+/** What each form of the `/activate` pages posts. */
+const deviceForm = (userCode: string) => ({
+  required: true,
+  content: {
+    "application/x-www-form-urlencoded": {
+      schema: {
+        type: "object",
+        required: ["user_code", "_csrf"],
+        properties: {
+          user_code: { type: "string", description: userCode },
+          _csrf: { type: "string", description: "The token of the page's form." },
+        },
+      },
+    },
+  },
+});
+
+const url = { type: "string", format: "uri" } as const;
+const strings = { type: "array", items: { type: "string" } } as const;
+
+/** One document serves OpenID Connect Discovery 1.0 and RFC 8414, whose registries stay open. */
+const discoveryDocument = (description: string) => ({
+  description,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        additionalProperties: true,
+        required: [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "jwks_uri",
+          "response_types_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "scopes_supported",
+        ],
+        properties: {
+          issuer: { ...url, description: "`${APP_URL}/api/auth`, the `iss` of every token." },
+          authorization_endpoint: url,
+          token_endpoint: url,
+          jwks_uri: url,
+          registration_endpoint: { ...url, description: "Dynamic registration (RFC 7591)." },
+          introspection_endpoint: url,
+          revocation_endpoint: url,
+          userinfo_endpoint: url,
+          end_session_endpoint: url,
+          scopes_supported: strings,
+          response_types_supported: strings,
+          grant_types_supported: strings,
+          code_challenge_methods_supported: strings,
+          token_endpoint_auth_methods_supported: strings,
+          client_id_metadata_document_supported: {
+            type: "boolean",
+            description: "A `client_id` may be the URL of a client metadata document.",
+          },
+          authorization_response_iss_parameter_supported: {
+            type: "boolean",
+            description: "The authorization response names its issuer (RFC 9207).",
+          },
+        },
+      },
+    },
+  },
+});
+const openIdConfiguration = discoveryDocument("OpenID Configuration document.");
+const authorizationServerMetadata = discoveryDocument("Authorization server metadata document.");
+
 /** The mount converts a form body to JSON, so these CLI endpoints read either encoding. */
 const formOrJson = (schema: Record<string, unknown>) => ({
   "application/x-www-form-urlencoded": { schema },
@@ -261,13 +330,15 @@ export const oidcPaths = {
         },
         "409": {
           description:
-            "`referencedSpaceId` names a personal space (`personal_space_takes_no_oauth_clients`).",
+            "`referencedSpaceId` names a personal space (`personal_space_takes_no_oauth_clients`), or a " +
+            "request with the same `Idempotency-Key` is still running (`idempotency_in_progress`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
             },
           },
         },
+        "422": { $ref: "#/components/responses/IdempotencyConflict" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
@@ -673,7 +744,7 @@ export const oidcPaths = {
       responses: {
         "200": {
           description:
-            "Revoked, or the token was invalid: unknown, expired or already revoked (RFC 7009 §2.2). The two answers are identical.",
+            "Revoked, or the token was invalid: unknown, expired or already revoked (RFC 7009 §2.2). The two answers are identical and carry no body.",
         },
         "400": {
           description:
@@ -725,7 +796,7 @@ export const oidcPaths = {
       summary: "OpenID Connect discovery document",
       description:
         "RFC-compliant discovery endpoint. Mounted at the HTTP origin root (NOT under `/api`) per OIDC Discovery 1.0 §4.",
-      responses: { "200": { description: "OpenID Configuration document." } },
+      responses: { "200": openIdConfiguration },
     },
   },
   "/.well-known/oauth-authorization-server": {
@@ -736,7 +807,7 @@ export const oidcPaths = {
       security: [],
       tags: ["OAuth Clients"],
       summary: "OAuth 2.0 Authorization Server Metadata (RFC 8414)",
-      responses: { "200": { description: "Authorization server metadata document." } },
+      responses: { "200": authorizationServerMetadata },
     },
   },
   "/.well-known/openid-configuration/api/auth": {
@@ -749,7 +820,7 @@ export const oidcPaths = {
       summary: "OpenID Connect discovery document (RFC 8414 path-inserted)",
       description:
         "Same document as `/.well-known/openid-configuration`. The advertised issuer is `${APP_URL}/api/auth`, so RFC 8414 path-aware clients insert the issuer path after `.well-known` and request the discovery document here.",
-      responses: { "200": { description: "OpenID Configuration document." } },
+      responses: { "200": openIdConfiguration },
     },
   },
   "/.well-known/oauth-authorization-server/api/auth": {
@@ -762,7 +833,7 @@ export const oidcPaths = {
       summary: "OAuth 2.0 Authorization Server Metadata (RFC 8414 path-inserted)",
       description:
         "Same document as `/.well-known/oauth-authorization-server`. The advertised issuer is `${APP_URL}/api/auth`, so RFC 8414 path-aware clients insert the issuer path after `.well-known` and request the metadata document here.",
-      responses: { "200": { description: "Authorization server metadata document." } },
+      responses: { "200": authorizationServerMetadata },
     },
   },
 
@@ -1401,7 +1472,7 @@ export const oidcPaths = {
         },
       ],
       responses: {
-        "200": { description: "HTML page rendered." },
+        "200": { description: "HTML page rendered.", content: htmlPage },
         "302": { description: "Redirect to `/auth/login` when unauthenticated." },
         "400": {
           description: "Invalid code format (HTML error page).",
@@ -1420,6 +1491,7 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       security: [],
       summary: "Normalize a submitted user_code and redirect to the consent panel",
+      requestBody: deviceForm("The code typed on the page, with or without its dash."),
       responses: {
         "303": { description: "Redirect to `GET /activate?user_code=...`." },
         "400": {
@@ -1441,10 +1513,11 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       security: [],
       summary: "Approve a pending device authorization",
+      requestBody: deviceForm("The code the page was confirming."),
       description:
         "Delegates to Better Auth's `/api/auth/device/approve`. The realm/level guard registered by `oidcGuardsPlugin` enforces that the approving user's realm matches the target client's level — a cross-audience approval is rejected with 403.",
       responses: {
-        "200": { description: "Approved — renders the success page." },
+        "200": { description: "Approved: the success page.", content: htmlPage },
         "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
         "400": {
           description:
@@ -1466,8 +1539,9 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       security: [],
       summary: "Deny a pending device authorization",
+      requestBody: deviceForm("The code the page was confirming."),
       responses: {
-        "200": { description: "Denied — renders the refusal page." },
+        "200": { description: "Denied: the refusal page.", content: htmlPage },
         "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": {

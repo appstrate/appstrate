@@ -118,7 +118,7 @@ export const connectionAudienceOperation = {
 } as const;
 
 /** `GET /connect/start` answers every refusal with a rendered HTML page (`popupHtmlError`). */
-const htmlErrorPage = { "text/html": { schema: { type: "string" } } } as const;
+const htmlPage = { "text/html": { schema: { type: "string" } } } as const;
 
 const oauthCallbackQueryParameters = [
   {
@@ -157,6 +157,7 @@ const oauthCallbackResponses = {
     description:
       "HTML page that closes the popup window. Renders either a success page or an error page (missing params, IdP error, response from another authorization server, code exchange failure, identity mismatch, or persistence failure).",
     headers: STD_RESPONSE_HEADERS,
+    content: htmlPage,
   },
 } as const;
 
@@ -2289,6 +2290,7 @@ export const integrationsPaths = {
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": { $ref: "#/components/responses/NotAnIntegration" },
       },
     },
   },
@@ -2965,38 +2967,43 @@ export const integrationsPaths = {
         "400": {
           description:
             "Missing token, or the oauth2 auth declares neither an issuer nor explicit endpoints (HTML error page). The link stays reusable — except on an auth that auto-provisions its client (DCR), where every refusal burns it.",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
         "403": {
           description:
             "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. One refusal is named on the page. " +
             PKCE_UNSUPPORTED_403,
-          content: htmlErrorPage,
+          content: htmlPage,
+        },
+        "404": {
+          description:
+            "The connection this link was to renew no longer exists, or the caller can no longer reach it (HTML error page).",
+          content: htmlPage,
         },
         "409": {
           description:
             "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
         "410": {
           description: "Invalid, expired, or already-used token (HTML error page).",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
         "429": { $ref: "#/components/responses/RateLimited" },
         "500": {
           description:
             "Integration cannot be connected / unexpected failure (HTML error page). Nothing was sent upstream, so the link stays reusable.",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
         "502": {
           description:
             "Upstream provider failed to start the connection (HTML error page). The link is burned: the page says so and asks for a new connection link, never to try again.",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
         "503": {
           description:
             "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. With an auto-provisioned client, the remote MCP server that names it counts too, and the link is used up. With a registered client, only when the integration leaves out an endpoint that the server's metadata would name, and the link can be opened again. The page says which.",
-          content: htmlErrorPage,
+          content: htmlPage,
         },
       },
     },
@@ -3391,6 +3398,7 @@ export const integrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": { $ref: "#/components/responses/NotAnIntegration" },
       },
     },
   },
