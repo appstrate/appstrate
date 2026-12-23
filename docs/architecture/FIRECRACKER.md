@@ -547,7 +547,9 @@ and its start fails.
    `console.log`. The start answers with the sandbox's control URL (the
    platform-side forwarder, see _Control relay_).
 3. Guest boots: kernel `ip=` statics eth0 → init overlays tmpfs on `/`
-   (pivot_root, `/proc` mounted `hidepid=2`) → mounts the config drive →
+   (pivot_root, `/proc` mounted `hidepid=2`, `/dev/fd` and the standard
+   streams linked to `/proc/self/fd`, which devtmpfs does not do and which
+   bash's `<(…)` needs) → mounts the config drive →
    supervisor applies the default-deny uid firewall → **unmounts the config
    drive** (no workload can ever read the launch spec) → `setpriv` spawns
    the sidecar (uid 1000, with exactly the `workspace` group and
@@ -590,7 +592,11 @@ and its start fails.
    installs into itself. The supervisor names that directory to the sidecar
    as `APPSTRATE_RUNNER_VENVS`, and the process adapter puts a `pi` runner's
    own venv first on its `PATH` and in `VIRTUAL_ENV`. The image build tests
-   one as a pool uid.
+   one as a pool uid. The same runner imports the Pi SDK, which a container
+   finds beside its `/bundle` and which the guest links at `/run/node_modules`,
+   above the TMPDIR the sidecar extracts bundles into. Neither image has a
+   `node_modules` at `/`: npm would take `/` for the project of a bare
+   `/workspace`.
 4. The sidecar ends — its own lifetime deadline, a crash, or a stop — and the
    supervisor powers off (`reboot=k` → VMM exit). A stop arrives as the host's
    `SendCtrlAltDel`, which the guest routes to the supervisor as `SIGINT`
@@ -639,7 +645,8 @@ Two artifacts, shared by all sandboxes, validated at `initialize()`:
 
 - **rootfs** (`FIRECRACKER_ROOTFS_PATH`) — `apps/api/src/modules/firecracker/scripts/Dockerfile.rootfs`:
   the pi runner image (`RUNNER_IMAGE_PI`, built from
-  `sandbox/runners/pi/Dockerfile`) + the compiled sidecar binary + guest
+  `sandbox/runners/pi/Dockerfile`; the agent's command-line tools, Node.js and
+  npm included, come from it) + the compiled sidecar binary + guest
   init/supervisor + nftables/setpriv, exported and converted with `mkfs.ext4 -d`.
   Arch-specific.
 - **kernel** (`FIRECRACKER_KERNEL_PATH`) — built by

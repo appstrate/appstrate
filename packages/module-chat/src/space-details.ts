@@ -496,26 +496,16 @@ function renderCounts(details: readonly SpaceDetail[]): string[] {
   ];
 }
 
-/** Whether `detail` puts at least one entry, or a count of some, into the rendering. */
-function showsEntries(detail: SpaceDetail): boolean {
-  return (
-    (detail.integrations?.length ?? 0) > 0 ||
-    detail.connectableTotal > 0 ||
-    detail.unauthenticatedTotal > 0 ||
-    detail.agentsTotal > 0
-  );
-}
-
 /**
  * What `details` hold at the most detailed level whose rendering fits `budget`, every space at that
- * same level, and the spaces it shows an entry of.
+ * same level.
  */
 export function formatSpaceDetails(
   details: readonly SpaceDetail[],
   unread: number,
   budget = CHAT_CONTEXT_DETAILS_BUDGET_CHARS,
-): { text: string; shown: string[] } {
-  if (details.length === 0 && unread === 0) return { text: "", shown: [] };
+): string {
+  if (details.length === 0 && unread === 0) return "";
   const unreadLine =
     unread > 0
       ? [
@@ -525,7 +515,6 @@ export function formatSpaceDetails(
   const spaces = [...details].sort(
     (a, b) => compare(a.space.name, b.space.name) || compare(a.space.id, b.space.id),
   );
-  const shown = spaces.filter(showsEntries).map((detail) => detail.space.id);
   for (const level of LEVELS) {
     const text = [
       SPACE_DETAILS_HEADING,
@@ -536,12 +525,12 @@ export function formatSpaceDetails(
           : renderLists(spaces, level)),
       ...unreadLine,
     ].join("\n");
-    if (text.length <= budget) return { text, shown };
+    if (text.length <= budget) return text;
   }
   const text = [
     SPACE_DETAILS_HEADING,
     "Not detailed here, for room: `get_me` with a space's `space_id` lists what it holds.",
     ...unreadLine,
   ].join("\n");
-  return { text: text.length <= budget ? text : "", shown: [] };
+  return text.length <= budget ? text : "";
 }

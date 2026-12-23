@@ -27,6 +27,7 @@ import type { AppstrateMcpClient, ListedSkillEntry } from "@appstrate/mcp-transp
 import type { PrincipalKind, ReachableSpaceGrant } from "@appstrate/core/module";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { platformToolName } from "@appstrate/core/integration";
+import { CHILD_RUN_CALL } from "@appstrate/core/start-run-client";
 import { flattenName } from "@appstrate/core/mcp-spaces";
 import { logger } from "./logger.ts";
 import { withCallerClient } from "./platform-mcp.ts";
@@ -197,9 +198,9 @@ When the work splits between several sub-agents, what they work on decides the s
 - Independent pieces with small results (several sources, several subjects): one run each, launched together with \`wait: 0\`. Tell each to publish its findings with \`publish_file\` (its \`content\`, a \`name\` like \`<topic>.md\`; every run has this tool, no manifest declares it) AND to return through \`output\` a short summary naming that file: a sub-agent that never calls \`output\` fails its run. A launched run receives nothing more: launch one that needs the others' results only once they have ended. Fan in by reference, never by copy: give it their \`appfile://\` URIs (each result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
 - Common material (a repository, a large folder, many files): ONE lead run that fetches it once, then launches its own children with \`start_run\` in its workspace, which they share by default. Its manifest declares everything they need, and a \`timeout\` that covers them: a run that declares none has 300 seconds, and its children end before it does. Its \`prompt\` tells it:
   - how to split the work, at most 10 runs at a time;
-  - to launch each child with a \`display_name\` and a \`prompt\` alone: a child holds its parent's integrations, tools, skills, model and reasoning level without declaring them. Never write a child's manifest yourself;
+  - to launch each child with this \`start_run\` call, which you copy into the \`prompt\` as it stands: \`${CHILD_RUN_CALL}\`. Nothing else goes in \`manifest\`: a child holds its parent's integrations, tools, skills, model and reasoning level without declaring them;
   - to say in each child's \`prompt\` what it must cover and when it is done, by the sizing rule below;
-  - that children write to paths of their own and hand back paths, never contents;
+  - that each child writes every finding to a file of its own as soon as it is checked, and names that file in its last message;
   - to read each child's report whole, in parts when it is long, and to check at its source every finding it puts forward, before it writes the synthesis;
   - that \`outputs/\` receives only what the user should get.
 
@@ -266,6 +267,7 @@ ${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides
 `,
     ),
   )}${reads(`- The context carries NO run history. When the user asks about a recent or failed run${runs(", or wants to re-run something")}, without naming it, call \`listRuns\` (newest first) before answering, then fetch full details with the run get operation when needed.
+- When the user asks where a run stands, call \`getRunProgress\` once with its id and answer from its lines, run by run: what is done, what is under way, what has recorded nothing for long (\`last_activity_at\`).
 `)}
 The context lists the permissions this turn holds, in the same \`resource:action\` vocabulary as an operation's \`required_permissions\`. An operation that needs one outside that list is refused by the platform: say which permission is missing${invoke(" instead of attempting it")}, and never claim an ability the list does not carry.`;
 }
@@ -463,7 +465,7 @@ type CallerContextOpts = {
   skillContents?: ReadonlyMap<string, SkillContent | null>;
   /** The catalogue of the turn's skills, listed by {@link readCallerContext} with discovery on. */
   skillCatalogue?: readonly CatalogueSkill[];
-  /** What the engaged spaces hold (`formatSpaceDetails`), rendered after the spaces. */
+  /** What the detailed spaces hold (`formatSpaceDetails`), rendered after the spaces. */
   spaceDetails: string;
 };
 
@@ -801,11 +803,7 @@ export async function readCallerContext(
     openCaller: (signal: AbortSignal) => Promise<ChatCallerClient>;
   },
 ): Promise<
-  (contextWindow: number) => Omit<RenderedContext, "injected"> & {
-    injected: InjectedSkills;
-    /** The spaces whose details the block shows at least one entry of. */
-    detailedSpaceIds: string[];
-  }
+  (contextWindow: number) => Omit<RenderedContext, "injected"> & { injected: InjectedSkills }
 > {
   const { user, locale, capabilities, skills } = args;
   // The persona's while previewing: this block tells the model what the caller
@@ -841,7 +839,10 @@ export async function readCallerContext(
     },
     detailSpaces,
   );
-  const details = formatSpaceDetails(turnSkills.details, readable.length - detailSpaces.length);
+  const spaceDetails = formatSpaceDetails(
+    turnSkills.details,
+    readable.length - detailSpaces.length,
+  );
   return (contextWindow) => {
     const { injected, ...rendered } = formatCallerContext(identity, {
       contextWindow,
@@ -863,13 +864,9 @@ export async function readCallerContext(
       citedSkills: args.cited,
       skillContents: turnSkills.contents,
       skillCatalogue: turnSkills.catalogue,
-      spaceDetails: details.text,
+      spaceDetails,
     });
     // What `resources/read` serves without `skills:*`: each skill in the space its URI names.
-    return {
-      ...rendered,
-      injected: { skills: injected },
-      detailedSpaceIds: details.shown,
-    };
+    return { ...rendered, injected: { skills: injected } };
   };
 }

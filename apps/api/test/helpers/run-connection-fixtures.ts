@@ -172,16 +172,19 @@ export async function seedDefaultOrgModel(ctx: TestContext): Promise<void> {
   await setDefaultModel(ctx.orgId, modelDbId);
 }
 
-/** Poll `check` until it holds; fail loudly rather than hang forever. */
+/**
+ * Poll `check` until it holds; fail loudly rather than hang forever. The deadline is on the
+ * monotonic clock: a test that moves `Date.now` does not end its own waits.
+ */
 export async function waitUntil(
   what: string,
   check: () => boolean | Promise<boolean>,
   timeoutMs = 10_000,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   for (;;) {
     if (await check()) return;
-    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
     await Bun.sleep(25);
   }
 }

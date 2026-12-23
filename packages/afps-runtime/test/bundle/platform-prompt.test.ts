@@ -81,11 +81,14 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("Nothing else is installed, and nothing else can be.");
     expect(out).toContain("Keep bulky scratch work under `/tmp`");
+    expect(out).toContain("`zip`, `unzip` and `node` are installed");
     for (const offer of [
       "Outbound HTTP/HTTPS is available",
       "`pip install` before the first import",
       "`curl`",
       "`git`",
+      "`npm`",
+      "`npx`",
       "dependency installs",
       "clones",
     ]) {
@@ -100,7 +103,9 @@ describe("renderPlatformPrompt", () => {
       runsInAgentImage: true,
       hostedWorkspace,
     }).systemPrompt;
-    expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
+    expect(out).toContain(
+      "`file`, `zip`, `unzip`, `git`, `curl`, `node`, `npm` and `npx` are installed",
+    );
   });
 
   it("advertises the baked poppler PDF tools in the pi runner image (#1653)", () => {
@@ -160,6 +165,9 @@ describe("renderPlatformPrompt", () => {
       unzip: { busybox: true },
       git: { apk: "git" },
       curl: { apk: "curl" },
+      node: { apk: "nodejs" },
+      npm: { apk: "npm" },
+      npx: { apk: "npm" },
     };
 
     /** The words of every `<command>` line of `script`, its `\\` continuation lines included. */

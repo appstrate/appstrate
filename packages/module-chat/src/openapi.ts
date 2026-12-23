@@ -777,7 +777,7 @@ export const chatPaths = {
                 context_all_spaces: {
                   type: "boolean",
                   description:
-                    "Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Each space whose details show at least one entry is then recorded on the conversation, which is listed and opened only while its author reaches every space it recorded.",
+                    "Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does.",
                 },
                 pins: {
                   ...skillIds,
