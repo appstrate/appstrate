@@ -133,17 +133,20 @@ export function toCatalogEntry(record: Model<Api>): CatalogModelEntry {
 /**
  * Unpriced: Pi writes zero for a price it does not know (only a `:free` id is
  * really free) and a negative rate for a variable one (OpenRouter's `auto`).
+ * An unknown cache-read rate alone stays ABSENT, never `0`:
+ * `classifyTokenPricing` reads a stored `0` as a real (free) price.
  */
 function costOf(record: Model<Api>): ModelCost | null {
   const { input, output, cacheRead, cacheWrite, tiers } = record.cost;
   const rates = [input, output, cacheRead, cacheWrite];
   const tierRates = (tiers ?? []).flatMap((t) => [t.input, t.output, t.cacheRead, t.cacheWrite]);
   if ([...rates, ...tierRates].some((rate) => rate < 0)) return null;
-  if (rates.every((rate) => rate === 0) && !record.id.endsWith(":free")) return null;
+  const free = record.id.endsWith(":free");
+  if (rates.every((rate) => rate === 0) && !free) return null;
   return {
     input,
     output,
-    cacheRead,
+    ...(cacheRead > 0 || free ? { cacheRead } : {}),
     cacheWrite,
     ...(tiers?.length ? { tiers: tiers.map((tier) => ({ ...tier })) } : {}),
   };

@@ -132,6 +132,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An `api_call` whose body is a workspace file named `*.json` (`{ fromFile: "record.json" }`) is sent as `application/json` unless the call sets a `Content-Type`, in runs executed by the platform and in `appstrate run`. It went out with no `Content-Type`, and many services then answer 400, 415 or 422 as if the body were empty. The file's name decides, not its content; any other file still goes out with the header the call sets, or none.
 - An agent is told that a child run has the `output` tool only when its manifest declares an `output` schema: it could ask for a call the child had no tool for.
 - `appstrate run @scope/agent --local` resolves its model preset with an API key alone (`APPSTRATE_API_KEY`), where it stopped on `Profile "default" is not logged in`. `APPSTRATE_ORG_ID` is no longer required: the key carries its organization. The presets are read with the run's own credential and from its instance: with a key set beside a logged-in profile, they came from the profile's instance and organization. A key limited by `scopes` needs `models:read` in addition to `llm-proxy:call`.
+- The cost of a run or a conversation is marked as a floor (`cost_pricing_status: partial`) when the model read cached input and the model catalog knows no cache-read rate for it. That input was counted at $0 with the status `priced`. The amounts do not change, and rows already recorded keep their status.
 
 ### Operators
 
