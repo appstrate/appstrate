@@ -146,6 +146,7 @@ describe("Enriched run projection", () => {
     expect(body.origin_tool_call_id).toBeNull();
     expect(body.tool_call_count).toBe(12);
     expect(body.origin_run).toBeNull();
+    expect(body.previous_run).toBeNull();
     expect(body.sub_runs).toBeNull();
     expect(body.started_at).toBeString();
     expect(body.orgId).toBe(ctx.orgId);

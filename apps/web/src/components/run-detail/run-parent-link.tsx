@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { CornerLeftUp } from "lucide-react";
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
-import { cn } from "@appstrate/ui/cn";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useRunOfOrg } from "../../hooks/use-run-of-org";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
 import { isQueryInFlight } from "../../lib/query-state";
 import { runReference } from "../../lib/run-title";
+import { RunLine } from "../run-line";
 import { SkeletonLine } from "../skeleton-line";
 
 /**
@@ -29,7 +28,7 @@ export function RunParentLink({
   spaceId,
   className,
 }: {
-  parent: OriginRun;
+  parent: RelatedRun;
   spaceId: string;
   className?: string;
 }) {
@@ -37,19 +36,13 @@ export function RunParentLink({
   const href = useRunPageHref(parent);
   const agentName = useRunAgentName({ spanning: parent.spaceId !== spaceId });
   if (!href) return null;
-  const label = t("runs.parentRun", { run: runReference(agentName(parent), parent) });
   return (
-    <Link
-      to={href}
-      state={{ runNumber: parent.runNumber }}
-      title={label}
-      className={cn(
-        "text-muted-foreground hover:text-foreground inline-flex max-w-full min-w-0 items-center gap-1 text-xs",
-        className,
-      )}
-    >
-      <CornerLeftUp size={12} className="shrink-0" aria-hidden />
-      <span className="truncate">{label}</span>
-    </Link>
+    <RunLine
+      href={href}
+      runNumber={parent.runNumber}
+      icon={CornerLeftUp}
+      label={t("runs.parentRun", { run: runReference(agentName(parent), parent) })}
+      className={className}
+    />
   );
 }

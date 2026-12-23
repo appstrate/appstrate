@@ -9085,6 +9085,18 @@ export interface components {
                 /** @description True for an inline run. */
                 package_ephemeral: boolean;
             } | null;
+            /** @description The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set). */
+            previous_run: {
+                id: string;
+                runNumber: number | null;
+                spaceId: string;
+                /** @description Its agent. Null when that agent has been deleted. */
+                packageId: string | null;
+                /** @description Its agent's name, copied at launch. */
+                agent_name: string | null;
+                /** @description True for an inline run. */
+                package_ephemeral: boolean;
+            } | null;
             /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted. */
             sub_runs: {
                 /** @description How many runs. */
@@ -9309,6 +9321,18 @@ export interface components {
             tool_call_count?: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
             origin_run?: {
+                id: string;
+                runNumber: number | null;
+                spaceId: string;
+                /** @description Its agent. Null when that agent has been deleted. */
+                packageId: string | null;
+                /** @description Its agent's name, copied at launch. */
+                agent_name: string | null;
+                /** @description True for an inline run. */
+                package_ephemeral: boolean;
+            } | null;
+            /** @description The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set). */
+            previous_run?: {
                 id: string;
                 runNumber: number | null;
                 spaceId: string;
@@ -11658,6 +11682,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null,
                      *       "warnings": []
                      *     }
@@ -30295,6 +30320,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */
@@ -33879,6 +33905,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null,
                      *       "inline_manifest": {
                      *         "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
@@ -34351,6 +34378,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */
@@ -34471,6 +34499,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */

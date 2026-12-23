@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
 import { scopeHeader } from "./scoping-headers";
+import { replayVersion } from "./version-selector";
 import {
   integrationIdOfField,
   missingConnectionErrors,
@@ -16,6 +18,8 @@ export interface RunLaunch {
   input?: Record<string, unknown>;
   /** Replay a prior run's persisted input instead of supplying `input`. */
   rerun_from?: string;
+  /** The finished run this one continues. Never beside `rerun_from`, which continues the same run by itself. */
+  previous_response_id?: string;
   /** Forwarded as `?version=`; omitted = the API's published-when-exists default. `"draft"` needs `home_writable` (`defaultRunVersion`). */
   version?: string;
   /** Per-integration connection sets chosen for THIS run only (the launch override). */
@@ -31,6 +35,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
   const {
     input,
     rerun_from,
+    previous_response_id,
     version,
     connectionOverrides,
     modelId,
@@ -49,6 +54,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       // The spec types free-form input as `Record<string, never>`; the server validates it.
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),
       ...(rerun_from !== undefined ? { rerun_from } : {}),
+      ...(previous_response_id !== undefined ? { previous_response_id } : {}),
       ...(connectionOverrides !== undefined ? { connection_overrides: connectionOverrides } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...(generation !== undefined ? { generation } : {}),
@@ -106,6 +112,21 @@ export function retryLaunch(
   const refused = new Set(errors.map((e) => integrationIdOfField(e.field)));
   const kept = Object.entries(own).filter(([id]) => !refused.has(id));
   return kept.length > 0 ? { ...rest, connectionOverrides: Object.fromEntries(kept) } : rest;
+}
+
+/**
+ * « Relancer »: the definition `run` executed, as far as this caller may replay it, after the run it
+ * continued. `input`: what the reader reviewed; `null` when they may not read it, and the server
+ * replays the run's own.
+ */
+export function replayLaunch(
+  run: Pick<EnrichedRun, "id" | "version_ref" | "previous_response_id">,
+  homeWritable: boolean | undefined,
+  input: Record<string, unknown> | null,
+): RunLaunch {
+  const version = replayVersion(run.version_ref, homeWritable);
+  if (!input) return { rerun_from: run.id, version };
+  return { input, version, previous_response_id: run.previous_response_id ?? undefined };
 }
 
 export interface LaunchRefusal {

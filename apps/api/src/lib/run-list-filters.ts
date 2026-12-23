@@ -85,6 +85,7 @@ const RUN_LIST_FIELD_FLAGS = {
   unread: true,
   file_counts: true,
   origin_run: true,
+  previous_run: true,
   sub_runs: true,
   package_ephemeral: true,
 } satisfies Record<

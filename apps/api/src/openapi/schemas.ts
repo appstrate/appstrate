@@ -313,6 +313,25 @@ export const inForce = (value: object, description: string) =>
     properties: { value, source: IN_FORCE_SOURCE },
   }) as const;
 
+/** A run another run's row names (`RelatedRun`): `origin_run` and `previous_run`. */
+const RELATED_RUN_SHAPE = {
+  required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
+  properties: {
+    id: { type: "string" },
+    runNumber: { type: ["integer", "null"] },
+    spaceId: { type: "string" },
+    packageId: {
+      type: ["string", "null"],
+      description: "Its agent. Null when that agent has been deleted.",
+    },
+    agent_name: {
+      type: ["string", "null"],
+      description: "Its agent's name, copied at launch.",
+    },
+    package_ephemeral: { type: "boolean", description: "True for an inline run." },
+  },
+} as const;
+
 /** What a set of runs adds up to (`SubRunsSummary`): `sub_runs` and `GET /api/orgs/{orgId}/runs/summary`. */
 export const RUN_SUMS_PROPERTIES = {
   total: { type: "integer", minimum: 0, description: "How many runs." },
@@ -1924,6 +1943,7 @@ export const schemas = {
       "unread",
       "file_counts",
       "origin_run",
+      "previous_run",
       "sub_runs",
     ],
     properties: {
@@ -2255,21 +2275,13 @@ export const schemas = {
         type: ["object", "null"],
         description:
           "The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set.",
-        required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
-        properties: {
-          id: { type: "string" },
-          runNumber: { type: ["integer", "null"] },
-          spaceId: { type: "string" },
-          packageId: {
-            type: ["string", "null"],
-            description: "Its agent. Null when that agent has been deleted.",
-          },
-          agent_name: {
-            type: ["string", "null"],
-            description: "Its agent's name, copied at launch.",
-          },
-          package_ephemeral: { type: "boolean", description: "True for an inline run." },
-        },
+        ...RELATED_RUN_SHAPE,
+      },
+      previous_run: {
+        type: ["object", "null"],
+        description:
+          "The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set).",
+        ...RELATED_RUN_SHAPE,
       },
       sub_runs: {
         type: ["object", "null"],

@@ -445,7 +445,10 @@ only the open tab's panel.
    through MCP stand under a heading of their own, out of the count and the total.
    A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
    to that one); a phone's header keeps the last segment alone, so « Lancé par » stands beside the
-   title there.
+   title there. The run it continues (« Poursuit le run #41 », `components/previous-turn-line.tsx`)
+   and the ones that continue it (« Poursuivi par le run #43 », `next-turn-links.tsx`) stand there at
+   every width. « Relancer » is refused before the press, with its reason, when the server is sure to
+   refuse the turn (`turnReplayRefusal`).
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -823,6 +826,10 @@ surface that picks a model uses this component.
   `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
   name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
   and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
+  The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`), is a second line there, a
+  link of its own over the row's; in the tree it stands under the name, on the dashboard before the
+  status, its icon alone under 32rem. Without a run to open it is words alone: « Poursuit un autre
+  run » for one the reader may not read, « Poursuit un run supprimé ».
 - **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a

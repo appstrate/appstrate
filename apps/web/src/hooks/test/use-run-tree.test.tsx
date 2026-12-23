@@ -40,6 +40,9 @@ describe("a run tree's read", () => {
       const fields = String(init.params.query.fields).split(",");
       expect(fields).toContain("sub_runs");
       expect(fields).toContain("origin_run_id");
+      expect(fields).toContain("previous_response_id");
+      expect(fields).toContain("previous_run");
+      expect(fields).toContain("conversation_id");
       expect(fields).not.toContain("result");
       expect(fields).not.toContain("input");
     }

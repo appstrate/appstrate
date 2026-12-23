@@ -3,7 +3,7 @@
 /** The nesting of a run tree's flat rows, and the rows an unfolded list shows of it. */
 
 import { describe, expect, it } from "bun:test";
-import type { OriginRun } from "@appstrate/shared-types";
+import type { RelatedRun } from "@appstrate/shared-types";
 import { buildRunTree, runAncestors, unfoldedRows, type RunTreeNode } from "../run-tree.ts";
 
 const row = (id: string, origin_run_id: string | null, started_at: string | null = "10:00") => ({
@@ -92,7 +92,7 @@ describe("unfoldedRows", () => {
 });
 
 describe("runAncestors", () => {
-  const named = (id: string): OriginRun => ({
+  const named = (id: string): RelatedRun => ({
     id,
     runNumber: 1,
     spaceId: "spc_a",

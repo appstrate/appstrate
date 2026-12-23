@@ -99,6 +99,7 @@ export function installPlainDocument(): () => HTMLElement {
   // What Base UI asks of a browser before it touches an element.
   const browser = {
     document: doc,
+    Element: PlainNode,
     HTMLElement: PlainNode,
     HTMLIFrameElement: class {},
     getComputedStyle: () => ({

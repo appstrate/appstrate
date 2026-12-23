@@ -366,7 +366,7 @@
   "apiError.rerun_inline_input_unavailable": "Un fichier du run d'origine n'a pas été conservé : {{message}}",
   "apiError.previous_run_agent_mismatch": "Ce run appartient à un autre agent : il ne peut pas être poursuivi ici.",
   "apiError.previous_run_not_finished": "Ce run n'est pas terminé : attendez sa fin pour le poursuivre.",
-  "apiError.previous_run_version_mismatch": "Ce run a exécuté une autre version de l'agent : {{message}}",
+  "apiError.previous_run_version_mismatch": "Le run à poursuivre a exécuté une autre version de l'agent. Lancez un nouveau run.",
   "apiError.previous_run_context_unavailable": "Le contexte de ce run n'est plus complet : il ne peut plus être poursuivi. Lancez un nouveau run.",
   "apiError.file_unavailable": "Un fichier d'entrée a été supprimé avant le lancement du run.",
   "apiError.file_in_use": "Ce fichier est référencé par des runs : il ne peut pas être supprimé.",

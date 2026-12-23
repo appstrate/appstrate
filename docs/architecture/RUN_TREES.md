@@ -36,13 +36,14 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   (`origin_run_id` nulled) hangs from its root; below a member, those its parent edges lead to. One
   query per page (`readSubRuns`, `services/state/sub-runs.ts`) reads the trees of its rows through
   `idx_runs_root_run_status`, and none when `?fields=` leaves `sub_runs` out.
-- **`origin_run`.** Every run row names the run that launched it, a child's parent or an
-  MCP-launched run's launcher: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name`,
-  `package_ephemeral`. An MCP launcher may be in another space, so it is read under the caller's
-  own reach (`runReadCondition` over the grants of the route) and is `null` outside it: a
-  one-space route names no launcher of another space, the organization-wide twin does when the
-  caller reads it there. One query per page, by primary key (`readOriginRuns`,
-  `services/state/origin-runs.ts`), and none when `?fields=` leaves it out or no row has an origin.
+- **`origin_run`, `previous_run`.** Every run row names the run that launched it, a child's parent
+  or an MCP-launched run's launcher, and the run it continues (see "Continuing a run"): `id`,
+  `runNumber`, `spaceId`, `packageId`, `agent_name`, `package_ephemeral`. An MCP launcher may be in
+  another space and a continued run another member's, so both are read under the caller's own reach
+  (`runReadCondition` over the grants of the route) and are `null` outside it: a one-space route
+  names no launcher of another space, the organization-wide twin does when the caller reads it
+  there. One query per page for both, by primary key (`readRelatedRuns`,
+  `services/state/related-runs.ts`), and none when `?fields=` leaves both out or no row has either.
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
   sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the

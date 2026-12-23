@@ -110,7 +110,7 @@ import type {
   SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
-import { readOriginRuns } from "./origin-runs.ts";
+import { readRelatedRuns } from "./related-runs.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
@@ -477,10 +477,11 @@ function mapEnrichedRun(
   };
 }
 
-type RunRelatives = Pick<EnrichedRun, "origin_run" | "sub_runs">;
+type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs">;
 
 /**
- * What the rows of a page say of other runs, one read each and only when `fields` selects it.
+ * What the rows of a page say of other runs, only when `fields` selects it: one read for the runs
+ * they name, one for those below them.
  * `readable` = the runs the caller may read, whatever the list is filtered on.
  */
 async function readRunRelatives(
@@ -490,12 +491,17 @@ async function readRunRelatives(
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
   const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
-  const [originRuns, subRuns] = await Promise.all([
-    readOriginRuns(readable, rowsFor("origin_run")),
+  const [relatedRuns, subRuns] = await Promise.all([
+    readRelatedRuns(readable, [
+      ...rowsFor("origin_run").map((row) => row.originRunId),
+      ...rowsFor("previous_run").map((row) => row.previousRunId),
+    ]),
     readSubRuns(orgId, rowsFor("sub_runs")),
   ]);
+  const named = (id: string | null) => (id && relatedRuns.get(id)) || null;
   return (row) => ({
-    origin_run: (row.originRunId && originRuns.get(row.originRunId)) || null,
+    origin_run: named(row.originRunId),
+    previous_run: named(row.previousRunId),
     sub_runs: subRuns.get(row.id) ?? null,
   });
 }

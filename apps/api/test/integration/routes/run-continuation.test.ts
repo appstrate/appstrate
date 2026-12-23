@@ -51,6 +51,7 @@ interface RunBody {
   id: string;
   previous_response_id: string | null;
   conversation_id: string | null;
+  previous_run: { id: string } | null;
 }
 interface Problem {
   code: string;
@@ -178,7 +179,11 @@ describe("previous_response_id", () => {
   describe("a run that can be continued", () => {
     it("links the new run to it, in a conversation named after the run that opened it", async () => {
       const first = await launched(await launch({ input: { message: "Bonjour" } }));
-      expect(first).toMatchObject({ previous_response_id: null, conversation_id: null });
+      expect(first).toMatchObject({
+        previous_response_id: null,
+        previous_run: null,
+        conversation_id: null,
+      });
 
       const opening = await seedTurn(ctx, agentId);
       const second = await launched(
@@ -186,6 +191,7 @@ describe("previous_response_id", () => {
       );
       expect(second).toMatchObject({
         previous_response_id: opening.id,
+        previous_run: { id: opening.id },
         conversation_id: opening.id,
       });
       const read = await app.request(`/api/runs/${second.id}`, { headers: authHeaders(ctx) });
@@ -575,14 +581,21 @@ describe("previous_response_id", () => {
       expect(res.status).toBe(400);
     });
 
-    it("selects the two fields", async () => {
+    it("selects what a run says of the one it continues", async () => {
       const opening = await seedTurn(ctx, agentId);
       const second = await seedTurn(ctx, agentId, { previous: opening });
       expect(
         await listed(
-          `/api/runs?previous_response_id=${opening.id}&fields=previous_response_id,conversation_id`,
+          `/api/runs?previous_response_id=${opening.id}&fields=previous_response_id,previous_run,conversation_id`,
         ),
-      ).toEqual([{ id: second.id, previous_response_id: opening.id, conversation_id: opening.id }]);
+      ).toEqual([
+        {
+          id: second.id,
+          previous_response_id: opening.id,
+          previous_run: expect.objectContaining({ id: opening.id }),
+          conversation_id: opening.id,
+        },
+      ]);
     });
   });
 
