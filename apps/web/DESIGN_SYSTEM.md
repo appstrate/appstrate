@@ -169,10 +169,13 @@ they start with `packages/` or `e2e/`.
   a conversation without opening it. Then the foot, the same in both products: the credit gauge
   when it is due and the profile, whose menu rises as a panel with the organization's section.
 - **Getting-started cards** (`components/sidebar-tips.tsx`, rules in `lib/sidebar-tips.ts`): on a
-  desktop at least 760 px tall, a stack of small cards at the top of the foot, above the credit
-  gauge and the profile, one first step each (title, two lines of text, a small visual, one outline
-  button to its page). The next card peeks above the top one; they turn every 6 s, hold still under the pointer or the focus, and stop once turned by
-  hand. A card leaves when its step is done (existing API only), on its own page, or dismissed.
+  desktop tall enough, a stack of small cards at the top of the foot, above the credit gauge and
+  the profile, one first step each (title, two lines of text, a small visual, one outline button to
+  its page). Tall enough is 880 px in the Studio, where the whole navigation stays in view above
+  the cards, and 760 px in the chat, whose list scrolls (`SHORT_WINDOW_CLASS`): an entry added to
+  the navigation raises the Studio's. The next card peeks above the top one; they turn every 6 s,
+  hold still under the pointer or the focus, and stop once turned by hand. A card leaves when its
+  step is done (existing API only), on its own page, or dismissed.
 - **A phone's menus rise from the bottom**, and no screen decides it: `DropdownMenu` and `Popover`
   (`packages/ui`) draw their content below `md` as a panel from the bottom (`SheetMenuContent`,
   `packages/ui/src/components/sheet-menu.tsx`, on the bottom `Sheet`), with the same open state and
