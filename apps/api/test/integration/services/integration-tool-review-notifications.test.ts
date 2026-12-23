@@ -14,14 +14,18 @@ import type { Tool } from "@appstrate/mcp-transport";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
   integrationConnections,
+  integrationToolSnapshots,
   notifications,
   orgPackageSettings,
+  packageVersions,
   packages,
   spacePackages,
   spaces,
   type NotificationPayloads,
 } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
+import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
   addOrgMember,
   createTestContext,
@@ -45,13 +49,22 @@ import {
   toolFingerprint,
 } from "../../helpers/tool-policy.ts";
 import {
+  seedEndUser,
   seedOAuthClient,
   seedSpace,
   seedSpaceMember,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { emptyAndDeletePersonalSpace } from "../../../src/services/spaces.ts";
+import { deleteEndUser } from "../../../src/services/end-users.ts";
+import { settleToolReviews } from "../../../src/services/integration-tool-review.ts";
+import { mutatePackageDraftFiles } from "../../../src/services/package-files.ts";
+import {
+  createPackageVersion,
+  deletePackageVersion,
+  replaceVersionContent,
+} from "../../../src/services/package-versions.ts";
+import { deleteSpace, emptyAndDeletePersonalSpace } from "../../../src/services/spaces.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
@@ -89,19 +102,16 @@ describe("tool review notifications", () => {
     });
   };
 
-  const seed = (
-    opts: Omit<Parameters<typeof remoteIntegrationManifest>[0], "name"> = {},
-    who: TestContext = ctx,
-  ) =>
-    seedProxyIntegration(
-      who,
-      remoteIntegrationManifest({
-        name: ID,
-        displayName: "Files",
-        tools_policy: { read_file: {} },
-        ...opts,
-      }),
-    );
+  type ManifestOptions = Omit<Parameters<typeof remoteIntegrationManifest>[0], "name">;
+  const manifestOf = (opts: ManifestOptions = {}) =>
+    remoteIntegrationManifest({
+      name: ID,
+      displayName: "Files",
+      tools_policy: { read_file: {} },
+      ...opts,
+    });
+  const seed = (opts: ManifestOptions = {}, who: TestContext = ctx) =>
+    seedProxyIntegration(who, manifestOf(opts));
 
   beforeEach(async () => {
     await truncateAll();
@@ -441,31 +451,185 @@ describe("tool review notifications", () => {
       expect(await waiting()).toEqual([]);
     });
 
-    it("is read when the integration is deleted", async () => {
-      await twoWaitForTwo();
-      const res = await app.request(`/api/packages/integrations/${ID}`, {
-        method: "DELETE",
-        headers: authHeaders(ctx),
+    /** What the integration declares once its author declares `write_file` too. */
+    const declaring = (version: string) => ({
+      ...manifestOf({ tools_policy: { read_file: {}, write_file: {} } }),
+      version,
+    });
+    const publish = (version: string) =>
+      createPackageVersion({
+        packageId: ID,
+        version,
+        integrity: "sha256-test",
+        artifactSize: 1,
+        manifest: declaring(version),
+        createdBy: ctx.user.id,
       });
-      expect(res.status, await res.clone().text()).toBeLessThan(300);
+
+    it("is read by the published version that declares the tool, in every organization", async () => {
+      await seed();
+      await db
+        .update(packages)
+        .set({ orgId: null, homeSpaceId: null, source: "system" })
+        .where(eq(packages.id, ID));
+      const other = await createTestContext({ orgSlug: "other" });
+      await list([tool("write_file")]);
+      await snapshotTools({ orgId: other.orgId, packageId: ID }, [
+        tool("write_file"),
+        tool("delete_file"),
+      ]);
+      await drainAudits(5000);
+      expect(await waiting()).toHaveLength(2);
+      await publish("9.0.0");
+      expect(await waiting()).toEqual([{ tools: ["delete_file", "write_file"], tools_count: 2 }]);
+    });
+
+    it("is read by the replaced content of the published version", async () => {
+      await seed();
+      await list([tool("write_file")]);
+      const { version } = manifestOf();
+      await replaceVersionContent({
+        packageId: ID,
+        version,
+        zipBuffer: Buffer.from("zip"),
+        manifest: declaring(version),
+      });
       expect(await waiting()).toEqual([]);
     });
 
-    it("is read when the integration goes with the personal space that homed it", async () => {
-      await seed();
-      const author = await memberContext(ctx, "member");
-      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.user.id);
-      // Placed nowhere else, so the sweep deletes it instead of moving its home.
-      await db.delete(spacePackages).where(eq(spacePackages.packageId, ID));
-      await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, ID));
+    it("is read by the deletion of the version that no longer declared the tool", async () => {
+      await seed({ tools_policy: { read_file: {}, write_file: {} } });
+      await createPackageVersion({
+        packageId: ID,
+        version: "9.0.0",
+        integrity: "sha256-test",
+        artifactSize: 1,
+        manifest: { ...manifestOf(), version: "9.0.0" },
+        createdBy: ctx.user.id,
+      });
       await list([tool("write_file")]);
-      expect(await waiting()).toHaveLength(2);
-      await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, personal.id));
-      const { counts } = await emptyAndDeletePersonalSpace(ctx.orgId, personal.id);
-      expect(counts.deletedPackages).toBe(1);
-      // The notice filed in the personal space went with it; the default space's is read.
-      expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
+      expect(await waiting()).toHaveLength(1);
+      await deletePackageVersion({ id: ID, orgId: ctx.orgId, type: "integration" }, "9.0.0");
       expect(await waiting()).toEqual([]);
+    });
+
+    it("is read by the saved draft of an integration nobody published", async () => {
+      await seed();
+      await db.delete(packageVersions).where(eq(packageVersions.packageId, ID));
+      await list([tool("write_file")]);
+      expect(await waiting()).toHaveLength(1);
+      await mutatePackageDraftFiles(
+        { id: ID, type: "integration", orgId: ctx.orgId },
+        { precondition: { imported: true }, manifest: declaring("0.0.1"), replace: {} },
+      );
+      expect(await waiting()).toEqual([]);
+    });
+
+    it("is read when the space of the connection that listed them is deleted", async () => {
+      await seed();
+      const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+      const connectionId = await seedProxyConnection(ctx, ID, "default", {});
+      await db
+        .update(integrationConnections)
+        .set({ spaceId: team.id })
+        .where(eq(integrationConnections.id, connectionId));
+      await list([tool("write_file")], connectionId);
+      expect(await waiting()).toHaveLength(1);
+      await deleteSpace(ctx.orgId, team.id);
+      expect(await waiting()).toEqual([]);
+    });
+
+    it("is read when the end-user whose connection listed them is deleted", async () => {
+      await seed();
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const connectionId = await seedProxyConnection(ctx, ID, "default", {});
+      await db
+        .update(integrationConnections)
+        .set({ userId: null, endUserId: endUser.id })
+        .where(eq(integrationConnections.id, connectionId));
+      await list([tool("write_file")], connectionId);
+      expect(await waiting()).toHaveLength(1);
+      await deleteEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, endUser.id);
+      expect(await waiting()).toEqual([]);
+    });
+
+    it("is judged by a listing that changed something, not by one that repeats the last", async () => {
+      await twoWaitForTwo();
+      await insertToolApprovals(
+        orgPolicyTarget(ctx, ID),
+        ["write_file", "delete_file"].map((name) => ({
+          toolName: name,
+          fingerprint: toolFingerprint(name),
+        })),
+      );
+      await list([tool("write_file"), tool("delete_file")]);
+      expect(await waiting()).toHaveLength(2);
+      await list([tool("write_file"), tool("delete_file"), tool("read_file")]);
+      expect(await waiting()).toEqual([]);
+    });
+
+    it("is read by a repeated listing that the rule now admits", async () => {
+      await twoWaitForTwo();
+      await db
+        .insert(orgPackageSettings)
+        .values({ orgId: ctx.orgId, packageId: ID, toolAdmission: "auto" });
+      await list([tool("write_file"), tool("delete_file")]);
+      expect(await waiting()).toEqual([]);
+    });
+
+    describeRequiresPostgres("while a listing or another settlement is writing", () => {
+      it("stays unread when it is refreshed between the judgement and the reading", async () => {
+        await seed();
+        await list([tool("write_file")]);
+        // Nothing waits any more, so the settlement below judges that there is nothing left.
+        await db.delete(integrationToolSnapshots);
+        let settled: Promise<void> | undefined;
+        await db.transaction(async (tx) => {
+          await tx.select().from(notifications).for("update");
+          settled = settleToolReviews({ orgId: ctx.orgId, packageId: ID });
+          await waitsOn(await backendPid(tx));
+          await tx.update(notifications).set({ createdAt: sql`clock_timestamp()` });
+        });
+        await settled;
+        expect(await waiting()).toHaveLength(1);
+
+        await settleToolReviews({ orgId: ctx.orgId, packageId: ID });
+        expect(await waiting()).toEqual([]);
+      });
+
+      it("locks the recipients' notices in the order a listing writes them", async () => {
+        await seed();
+        const ids = ["user-c", "user-B", "user-a"];
+        await db.insert(notifications).values(
+          ids.map((recipientId) => ({
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            recipientType: "user" as const,
+            recipientId,
+            type: "integration_tools_review" as const,
+            payload: { packageId: ID, integration_name: "Files" },
+          })),
+        );
+        let settled: Promise<void> | undefined;
+        await db.transaction(async (tx) => {
+          await tx
+            .select()
+            .from(notifications)
+            .where(eq(notifications.recipientId, "user-a"))
+            .for("update");
+          settled = settleToolReviews({ orgId: ctx.orgId, packageId: ID });
+          await waitsOn(await backendPid(tx));
+          const free = await db
+            .select({ id: notifications.recipientId })
+            .from(notifications)
+            .orderBy(asc(notifications.recipientId))
+            .for("update", { skipLocked: true });
+          // In byte order: B is locked, a is waited for, c comes after.
+          expect(free.map((row) => row.id)).toEqual(["user-c"]);
+        });
+        await settled;
+        expect(await waiting()).toEqual([]);
+      });
     });
 
     it("never fails the decision when the notices cannot be read", async () => {
@@ -507,6 +671,95 @@ describe("tool review notifications", () => {
         { tools: undefined, tools_count: 9 },
         { tools: undefined, tools_count: 9 },
       ]);
+    });
+  });
+
+  describe("once the integration is deleted", () => {
+    const deleteIt = async () => {
+      const res = await app.request(`/api/packages/integrations/${ID}`, {
+        method: "DELETE",
+        headers: authHeaders(ctx),
+      });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+    };
+    const sweepItsPersonalHome = async () => {
+      const author = await memberContext(ctx, "member");
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.user.id);
+      // Placed nowhere else, so the sweep deletes it instead of moving its home.
+      await db.delete(spacePackages).where(eq(spacePackages.packageId, ID));
+      await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, ID));
+      await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, personal.id));
+      const { counts } = await emptyAndDeletePersonalSpace(ctx.orgId, personal.id);
+      expect(counts.deletedPackages).toBe(1);
+    };
+
+    /** One unread notice of each kind that names an integration. */
+    const noticesNaming = (packageId: string, who: TestContext, recipientId: string) => {
+      const named = { packageId, integration_name: "Files" };
+      const connection = { ...named, label: "Files", connection_id: crypto.randomUUID() };
+      const rows: Pick<typeof notifications.$inferInsert, "type" | "payload">[] = [
+        { type: "integration_tools_review", payload: { ...named, tools: ["a"], tools_count: 1 } },
+        {
+          type: "credential_needs_reconnection",
+          payload: { ...connection, cause: "refresh_token_revoked" },
+        },
+        { type: "connection_scopes_requested", payload: connection },
+        {
+          type: "connection_requested",
+          payload: {
+            ...named,
+            request_id: crypto.randomUUID(),
+            auth_key: "primary",
+            scope_set_id: crypto.randomUUID(),
+            scope_set_name: "Read",
+            requested_by_name: "Ada",
+          },
+        },
+      ];
+      return rows.map((row) => ({
+        ...row,
+        orgId: who.orgId,
+        spaceId: who.defaultSpaceId,
+        recipientType: "user" as const,
+        recipientId,
+      }));
+    };
+
+    it.each([
+      { by: "its own deletion", remove: deleteIt },
+      { by: "the sweep of the personal space that homed it", remove: sweepItsPersonalHome },
+    ])("every notice that names it is read by $by, and no other", async ({ remove }) => {
+      await seed();
+      const other = await createTestContext({ orgSlug: "other" });
+      await db
+        .insert(notifications)
+        .values([
+          ...noticesNaming(ID, ctx, ctx.user.id),
+          ...noticesNaming(ID, ctx, other.user.id),
+          ...noticesNaming("@acme/elsewhere", ctx, ctx.user.id),
+          ...noticesNaming(ID, other, other.user.id),
+        ]);
+
+      // A tool of the other integration waits, so no settlement reads its review.
+      await seedProxyIntegration(ctx, { ...manifestOf(), name: "@acme/elsewhere" });
+      await snapshotTools({ orgId: ctx.orgId, packageId: "@acme/elsewhere" }, [tool("write_file")]);
+      await drainAudits(5000);
+
+      await remove();
+
+      const rows = await db.select().from(notifications).where(isNull(notifications.readAt));
+      const kinds = [
+        "connection_requested",
+        "connection_scopes_requested",
+        "credential_needs_reconnection",
+        "integration_tools_review",
+      ];
+      expect(rows.map((r) => `${r.orgId} ${r.payload!.packageId} ${r.type}`).sort()).toEqual(
+        [
+          ...kinds.map((kind) => `${ctx.orgId} @acme/elsewhere ${kind}`),
+          ...kinds.map((kind) => `${other.orgId} ${ID} ${kind}`),
+        ].sort(),
+      );
     });
   });
 });

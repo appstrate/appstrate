@@ -24160,13 +24160,13 @@ export interface operations {
                                  */
                                 first_failed_at?: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24203,13 +24203,13 @@ export interface operations {
                                 /** @description How many tools were waiting, those `tools` leaves out included. */
                                 tools_count?: number;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24244,13 +24244,13 @@ export interface operations {
                                 connection_id: string;
                                 label: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24293,13 +24293,13 @@ export interface operations {
                                 scope_set_name: string;
                                 requested_by_name: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24336,13 +24336,13 @@ export interface operations {
                                 /** @description Body the agent wrote (`notify` tool). */
                                 message: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24384,13 +24384,13 @@ export interface operations {
                                  */
                                 cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -24576,13 +24576,13 @@ export interface operations {
                              */
                             first_failed_at?: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -24619,13 +24619,13 @@ export interface operations {
                             /** @description How many tools were waiting, those `tools` leaves out included. */
                             tools_count?: number;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -24660,13 +24660,13 @@ export interface operations {
                             connection_id: string;
                             label: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -24709,13 +24709,13 @@ export interface operations {
                             scope_set_name: string;
                             requested_by_name: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -24752,13 +24752,13 @@ export interface operations {
                             /** @description Body the agent wrote (`notify` tool). */
                             message: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -24800,13 +24800,13 @@ export interface operations {
                              */
                             cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -29602,13 +29602,13 @@ export interface operations {
                                  */
                                 first_failed_at?: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29645,13 +29645,13 @@ export interface operations {
                                 /** @description How many tools were waiting, those `tools` leaves out included. */
                                 tools_count?: number;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29686,13 +29686,13 @@ export interface operations {
                                 connection_id: string;
                                 label: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29735,13 +29735,13 @@ export interface operations {
                                 scope_set_name: string;
                                 requested_by_name: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29778,13 +29778,13 @@ export interface operations {
                                 /** @description Body the agent wrote (`notify` tool). */
                                 message: string;
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29826,13 +29826,13 @@ export interface operations {
                                  */
                                 cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
                             } | null;
-                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
                                 /** @description The package id (`@scope/name`). */
                                 packageId: string;
                                 /** @enum {string} */
                                 type: "agent" | "integration";
-                                /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                                 display_name: string;
                                 /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                                 icon: string | null;
@@ -29978,13 +29978,13 @@ export interface operations {
                              */
                             first_failed_at?: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -30021,13 +30021,13 @@ export interface operations {
                             /** @description How many tools were waiting, those `tools` leaves out included. */
                             tools_count?: number;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -30062,13 +30062,13 @@ export interface operations {
                             connection_id: string;
                             label: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -30111,13 +30111,13 @@ export interface operations {
                             scope_set_name: string;
                             requested_by_name: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -30154,13 +30154,13 @@ export interface operations {
                             /** @description Body the agent wrote (`notify` tool). */
                             message: string;
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;
@@ -30202,13 +30202,13 @@ export interface operations {
                              */
                             cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
                         } | null;
-                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
                             /** @description The package id (`@scope/name`). */
                             packageId: string;
                             /** @enum {string} */
                             type: "agent" | "integration";
-                            /** @description The package's current display name. When the package no longer exists, the name the payload stamped, else the package id. */
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
                             display_name: string;
                             /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
                             icon: string | null;

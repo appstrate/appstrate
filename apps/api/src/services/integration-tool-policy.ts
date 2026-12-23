@@ -36,7 +36,7 @@ import {
   type ListedDefinition,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
-import { settleToolReview } from "./integration-tool-review.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import { readToolAdmission } from "./org-package-settings.ts";
 
@@ -280,7 +280,7 @@ export async function approveTools(
         fingerprint: integrationToolApprovals.fingerprint,
       });
   });
-  await settleToolReview(target.level.orgId, target.packageId);
+  await settleToolReviews({ orgId: target.level.orgId, packageId: target.packageId });
   return approved;
 }
 
@@ -317,7 +317,7 @@ export async function revokeToolApproval(
       fingerprint: integrationToolApprovals.fingerprint,
     });
   // On an open catalog a tool without an approval runs at any definition: none is left to review.
-  await settleToolReview(target.level.orgId, target.packageId);
+  await settleToolReviews({ orgId: target.level.orgId, packageId: target.packageId });
   return revoked;
 }
 
@@ -393,7 +393,7 @@ export async function blockTools(
       .returning({ toolName: integrationToolBlocks.toolName });
     return inserted.map((r) => r.toolName);
   });
-  if (level.spaceId === null) await settleToolReview(level.orgId, packageId);
+  if (level.spaceId === null) await settleToolReviews({ orgId: level.orgId, packageId });
   return blocked;
 }
 

@@ -12,14 +12,14 @@ const notificationSubject = {
   additionalProperties: false,
   required: ["packageId", "type", "display_name", "icon", "color"],
   description:
-    "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`.",
+    "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`.",
   properties: {
     packageId: { type: "string", description: "The package id (`@scope/name`)." },
     type: { type: "string", enum: ["agent", "integration"] },
     display_name: {
       type: "string",
       description:
-        "The package's current display name. When the package no longer exists, the name the payload stamped, else the package id.",
+        "The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id.",
     },
     ...APPEARANCE_PROPERTIES,
   },

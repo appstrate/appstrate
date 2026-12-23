@@ -13,9 +13,10 @@ import {
 import { loadToolPolicy, resolveEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import {
-  hasUnreadToolReview,
-  settleToolReviewNotices,
+  listUnreadToolReviews,
+  readToolReviews,
   upsertToolReviewNotices,
+  type ToolReviewScope,
 } from "./state/notifications.ts";
 
 /**
@@ -63,24 +64,23 @@ async function pendingTools(orgId: string, packageId: string): Promise<string[] 
 }
 
 /**
- * Read everyone's `integration_tools_review` notice of an integration once no tool of it waits for the
- * organization. Called after every write that can leave none: a decision of the organization, a
- * recorded listing, the deletion of a connection (its listing goes with it) or of the integration.
- * Never throws: the write it follows is done.
+ * Read everyone's `integration_tools_review` notices of `scope` whose integration has no tool left
+ * waiting for its organization. Called after every write that can leave none: a decision of the
+ * organization, a listing that changed, what the integration declares, the deletion of a connection
+ * (its listing goes with it). Without `packageId`, for a deletion whose cascade names no integration;
+ * without `orgId`, for a manifest every organization resolves. Never throws: the write it follows is
+ * done.
  */
-export async function settleToolReview(orgId: string, packageId: string): Promise<void> {
+export async function settleToolReviews(scope: ToolReviewScope): Promise<void> {
   try {
-    // First, and cheap: a listing calls this on every run, and most have no notice to settle.
-    if (!(await hasUnreadToolReview(orgId, packageId))) return;
-    if ((await pendingTools(orgId, packageId))?.length === 0) {
-      await settleToolReviewNotices(orgId, packageId);
+    const unread = await listUnreadToolReviews(scope);
+    const byIntegration = Map.groupBy(unread, (r) => JSON.stringify([r.orgId, r.packageId]));
+    for (const reviews of byIntegration.values()) {
+      const { orgId, packageId } = reviews[0]!;
+      if ((await pendingTools(orgId, packageId))?.length === 0) await readToolReviews(reviews);
     }
   } catch (err) {
-    logger.warn("tool review notices not settled", {
-      orgId,
-      packageId,
-      error: getErrorMessage(err),
-    });
+    logger.warn("tool review notices not settled", { ...scope, error: getErrorMessage(err) });
   }
 }
 

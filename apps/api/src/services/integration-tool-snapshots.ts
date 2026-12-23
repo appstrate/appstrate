@@ -21,7 +21,7 @@ import {
 } from "@appstrate/db/schema";
 import { trackAudit } from "./audit.ts";
 import { admitListedTools } from "./integration-tool-admission.ts";
-import { scheduleToolReviewNotifications, settleToolReview } from "./integration-tool-review.ts";
+import { scheduleToolReviewNotifications, settleToolReviews } from "./integration-tool-review.ts";
 
 /** Past this many serialised bytes of definitions in one snapshot, the rest keep only their identity. */
 const MAX_DEFINITION_BYTES = 512 * 1024;
@@ -50,8 +50,8 @@ const targetMatches = ({ orgId, packageId, connectionId }: SnapshotTarget) =>
  * The previous row is read under a row lock, so two listings of one target merge one after the
  * other, never over each other. Once recorded, the listing's tools are offered to the
  * organization's admission ({@link admitListedTools}), then the organization is asked to review
- * what is new or changed and still waits for a decision, and the notices of a review with nothing
- * left to decide are read.
+ * what is new or changed and still waits for a decision, and, when the snapshot or the approvals
+ * changed, the notices of a review with nothing left to decide are read.
  */
 export async function recordToolSnapshot(
   input: SnapshotTarget & { tools: readonly AppstrateTool[]; truncated: boolean },
@@ -139,24 +139,25 @@ export async function recordToolSnapshot(
     const shown = tools.filter((entry) => listed.has(entry.name));
     if (sameSet) {
       await tx.update(integrationToolSnapshots).set({ listedAt: now }).where(targetMatches(input));
-      return { added, changed, shown };
+      return { added, changed, shown, stored: false };
     }
 
     await tx
       .update(integrationToolSnapshots)
       .set({ listedAt: now, truncated: input.truncated, tools })
       .where(targetMatches(input));
-    return { added, changed, shown };
+    return { added, changed, shown, stored: true };
   });
-  await admitListedTools({ orgId: input.orgId, packageId: input.packageId, tools: result.shown });
   const { orgId, packageId } = input;
+  const admitted = await admitListedTools({ orgId, packageId, tools: result.shown });
   const names = [...result.added, ...result.changed];
   // Off the listing's path: the fan-out reads policies and reach of every space, and logs its own
   // failures. Tracked so shutdown (and a test) can flush it.
   void trackAudit(
     (async () => {
       if (names.length > 0) await scheduleToolReviewNotifications({ orgId, packageId, names });
-      await settleToolReview(orgId, packageId);
+      // Every run lists: one that changed nothing has nothing to settle.
+      if (result.stored || admitted) await settleToolReviews({ orgId, packageId });
     })(),
   );
   return { added: result.added, changed: result.changed };

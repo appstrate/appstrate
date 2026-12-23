@@ -24,7 +24,8 @@ import { createAgentMessageNotifications } from "../../../src/services/state/not
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
-import { db, toRows } from "@appstrate/db/client";
+import { db } from "@appstrate/db/client";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
   chatSessions,
@@ -718,7 +719,8 @@ describe("Run read state (per-recipient)", () => {
 
   describe("PUT /api/runs/read-all", () => {
     describeRequiresPostgres("concurrent finalization", () => {
-      it("leaves both the new run and its failure notice unread", async () => {
+      /** `late` finishes while a read-all, its snapshot taken, waits on the row of `existing`. */
+      async function readAllWhileAnotherRunFails(lateAgentName: string) {
         const opts = { actor: { userId: ctx.user.id }, status: "failed" } as const;
         const existing = await seedFinishedRun({ ...opts, agentName: "existing" });
         let pending: Promise<Response> | undefined;
@@ -727,22 +729,21 @@ describe("Run read state (per-recipient)", () => {
             sql`SELECT 1 FROM ${runReads} WHERE ${runReads.runId} = ${existing.id} FOR UPDATE`,
           );
           pending = readAll(authHeaders(ctx));
-          const deadline = Date.now() + 5000;
-          while (true) {
-            const [row] = toRows<{ waiting: boolean }>(
-              await tx.execute(sql`
-              SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`),
-            );
-            if (row!.waiting) break;
-            if (Date.now() >= deadline) throw new Error("read-all did not reach the locked run");
-            await Bun.sleep(10);
-          }
-          return seedFinishedRun({ ...opts, agentName: "late" });
+          await waitsOn(await backendPid(tx));
+          return seedFinishedRun({ ...opts, agentName: lateAgentName });
         });
         expect((await pending)?.status).toBe(200);
         expect((await rowsOf(existing.id))[0]!.readAt).not.toBeNull();
         expect((await rowsOf(late.id))[0]!.readAt).toBeNull();
         expect((await notificationsOf(late.id))[0]!.readAt).toBeNull();
+      }
+
+      it("leaves both the new run and its failure notice unread", async () => {
+        await readAllWhileAnotherRunFails("late");
+      });
+
+      it("leaves the notice unread when the new failure is the same agent's", async () => {
+        await readAllWhileAnotherRunFails("existing");
       });
     });
 

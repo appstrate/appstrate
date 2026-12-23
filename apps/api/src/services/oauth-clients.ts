@@ -124,7 +124,7 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
-import { settleToolReview } from "./integration-tool-review.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import {
   clientInOrg,
   integrationHomeSql,
@@ -2572,7 +2572,7 @@ export async function deleteIntegrationOAuthClient(
       disabledScheduleIds,
     };
   });
-  await settleToolReview(orgId, packageId);
+  await settleToolReviews({ orgId, packageId });
   return deletion;
 }
 

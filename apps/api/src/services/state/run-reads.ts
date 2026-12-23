@@ -194,7 +194,11 @@ export function unreadRunCondition(actor: Actor | null): SQL<boolean> {
   )`;
 }
 
-/** Both updates see one snapshot, including when a concurrent finalization creates a new run and notice. */
+/**
+ * Read one run, or every run of the space, with the failure notices they hold. Without `runId` the
+ * notices are those of the runs this statement read: a run that fails meanwhile takes over its
+ * agent's unread notice, which then stays unread with it.
+ */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
   const reads = db.$with("read_runs").as(
     db
@@ -226,7 +230,9 @@ async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string):
             }),
             eq(notifications.type, "run_failed"),
             isNull(notifications.readAt),
-            ...(runId ? [eq(notifications.runId, runId)] : []),
+            runId
+              ? eq(notifications.runId, runId)
+              : inArray(notifications.runId, db.select({ runId: reads.runId }).from(reads)),
           ],
         }),
       ),

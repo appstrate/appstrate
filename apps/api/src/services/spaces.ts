@@ -27,7 +27,8 @@ import {
   recordClientsSweptHome,
   type ClientSweptHome,
 } from "./oauth-clients.ts";
-import { settleToolReview } from "./integration-tool-review.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
+import { readDeletedIntegrationNotices } from "./state/notifications.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { countInProgressRuns } from "./state/runs.ts";
 import {
@@ -221,10 +222,12 @@ export async function deleteSpace(
   orgId: string,
   spaceId: string,
 ): Promise<{ removedShares: ConnectionShare[] }> {
-  return db.transaction(async (tx) => {
+  const deletion = await db.transaction(async (tx) => {
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
     return deleteLockedSpace(tx, orgId, space, "request");
   });
+  await settleToolReviews({ orgId });
+  return deletion;
 }
 
 /** The space a deletion locked, with the facts its refusals read. */
@@ -719,15 +722,15 @@ export async function emptyAndDeletePersonalSpace(
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
     const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    return { rehomedPackages, deletedPackageIds, removedShares, clientsSwept };
+    if (deletedPackageIds.length > 0)
+      await readDeletedIntegrationNotices(tx, orgId, deletedPackageIds);
+    return {
+      counts: { rehomedPackages, deletedPackages: deletedPackageIds.length },
+      removedShares,
+      clientsSwept,
+    };
   });
   await recordClientsSweptHome(orgId, swept.clientsSwept);
-  for (const packageId of swept.deletedPackageIds) await settleToolReview(orgId, packageId);
-  return {
-    counts: {
-      rehomedPackages: swept.rehomedPackages,
-      deletedPackages: swept.deletedPackageIds.length,
-    },
-    removedShares: swept.removedShares,
-  };
+  await settleToolReviews({ orgId });
+  return { counts: swept.counts, removedShares: swept.removedShares };
 }

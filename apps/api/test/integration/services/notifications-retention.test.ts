@@ -6,14 +6,15 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
+import { eq } from "drizzle-orm";
 import { notifications } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
+import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { withEnv } from "../../helpers/env.ts";
-import {
-  SWEEP_BATCH_SIZE,
-  sweepExpiredNotifications,
-} from "../../../src/services/notifications-retention.ts";
+import { SWEEP_BATCH_SIZE } from "../../../src/lib/retention-sweep.ts";
+import { sweepExpiredNotifications } from "../../../src/services/notifications-retention.ts";
 
 // Ages either side of the default window, 90 days.
 const EXPIRED = 91;
@@ -85,5 +86,23 @@ describe("sweepExpiredNotifications", () => {
     await seed(backlog);
     expect(await sweepExpiredNotifications()).toBe(SWEEP_BATCH_SIZE + 6);
     expect(await agesLeft()).toEqual([RECENT]);
+  });
+
+  describeRequiresPostgres("while a notice is being written", () => {
+    it("keeps the expired notice a new event moves to now", async () => {
+      await seed([{ age: EXPIRED }, { age: EXPIRED }]);
+      const [bumped] = await db.select({ id: notifications.id }).from(notifications).limit(1);
+      let swept: Promise<number> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .update(notifications)
+          .set({ createdAt: new Date() })
+          .where(eq(notifications.id, bumped!.id));
+        swept = sweepExpiredNotifications();
+        await waitsOn(await backendPid(tx));
+      });
+      expect(await swept).toBe(1);
+      expect(await db.select({ id: notifications.id }).from(notifications)).toEqual([bumped!]);
+    });
   });
 });

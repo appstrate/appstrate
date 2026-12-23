@@ -10,7 +10,15 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedApiKey, seedPackage, seedRun, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedPackage,
+  seedRun,
+  seedSpace,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import Ajv from "ajv";
 import {
@@ -20,7 +28,7 @@ import {
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { notificationsPaths } from "../../../src/openapi/paths/notifications.ts";
 import { db } from "@appstrate/db/client";
-import { notifications, packages } from "@appstrate/db/schema";
+import { notifications, packages, spacePackages } from "@appstrate/db/schema";
 import { eq, sql } from "drizzle-orm";
 
 const app = getTestApp();
@@ -321,6 +329,43 @@ describe("Notifications feed API (per-recipient)", () => {
     it("is null for a run that names no package", async () => {
       await seedMessage(null);
       expect(await onlySubject()).toBeNull();
+    });
+
+    it("keeps an agent's stamped name once no space of the reader holds it, and its live one while one does", async () => {
+      const id = "@notiforg/triage";
+      await seedAgent({ id, orgId: ctx.orgId, draftManifest: agentManifest(id, "Triage") });
+      await seedMessage(id);
+      const author = await createTestUser();
+      await addOrgMember(ctx.orgId, author.id, "member");
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.id);
+      await db.delete(spacePackages).where(eq(spacePackages.packageId, id));
+      await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, id));
+      expect(await onlySubject()).toEqual({
+        packageId: id,
+        type: "agent",
+        display_name: "Stamped",
+        icon: null,
+        color: null,
+      });
+
+      await seedSpacePackage(ctx.defaultSpaceId, id);
+      expect(await onlySubject()).toMatchObject({ display_name: "Triage", icon: "lucide:bot" });
+    });
+
+    it("draws an integration placed in no space of its reader, whose connection or decision it is", async () => {
+      const id = "@notiforg/mail";
+      const author = await createTestUser();
+      await addOrgMember(ctx.orgId, author.id, "member");
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.id);
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        homeSpaceId: personal.id,
+        type: "integration",
+        draftManifest: { name: id, display_name: "Mail", icon: "logos:mail" },
+      });
+      await seedNotice("mail");
+      expect(await onlySubject()).toMatchObject({ display_name: "Mail", icon: "logos:mail" });
     });
 
     it("never resolves another organization's package", async () => {
