@@ -3,7 +3,7 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { DOCS_URL, SUPPORT_URL } from "@/lib/external-links";
-import { BookOpen, Check, FileText, LifeBuoy, LogOut, Palette, Settings } from "lucide-react";
+import { BookOpen, Check, FileText, LifeBuoy, LogOut, Palette, User } from "lucide-react";
 import { accountPath } from "../lib/addresses";
 import { useAuth } from "../hooks/use-auth";
 import { useOrganizationMenu } from "../hooks/use-organization-menu";
@@ -130,7 +130,7 @@ export function NavUser({ variant }: NavUserProps) {
         {row && <OrganizationSection />}
         {!minimal && (
           <DropdownMenuLinkItem render={<Link to={accountPath()} />}>
-            <Settings />
+            <User />
             {t("userMenu.account")}
           </DropdownMenuLinkItem>
         )}
