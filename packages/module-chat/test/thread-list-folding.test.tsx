@@ -53,6 +53,7 @@ function render(activeId: string | null = null): string {
     title,
     unread: false,
     generating: false,
+    active_runs: 0,
     updatedAt: new Date().toISOString(),
     spaceId: "spc_a",
     restricted: false,

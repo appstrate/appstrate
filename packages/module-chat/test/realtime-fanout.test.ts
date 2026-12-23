@@ -19,6 +19,8 @@ import {
   authHeaders,
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
+import { seedRun } from "../../../apps/api/test/helpers/seed.ts";
+import { emitEvent } from "../../../apps/api/src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
 import { notifySessionUpdate } from "../src/realtime.ts";
@@ -100,6 +102,39 @@ describe("chat_session_update SSE fan-out", () => {
     });
     const frame = events.find((e) => e.event === "chat_session_update");
     expect((JSON.parse(frame!.data) as { sessionId: string }).sessionId).toBe(session.id);
+  });
+
+  it("signals the start of a run the conversation launched, and of no other run", async () => {
+    const session = await createSession(ctx);
+    const run = (originChatSessionId: string | null) =>
+      seedRun({
+        packageId: null,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "running",
+        originChatSessionId,
+      });
+    const runs = [await run(null), await run(session.id)];
+    const res = await openStream(ctx);
+    await wait();
+
+    for (const { id } of runs) {
+      await emitEvent("onRunStatusChange", {
+        orgId: ctx.orgId,
+        runId: id,
+        packageId: null,
+        spaceId: ctx.defaultSpaceId,
+        status: "started",
+      });
+    }
+
+    const signals = await collectSSEEvents(res.body!, 1, {
+      timeoutMs: 3000,
+      ignoreEvents: ["ping", "run_update"],
+    });
+    expect(signals.map(({ event }) => event)).toEqual(["chat_session_update"]);
+    expect((JSON.parse(signals[0]!.data) as { sessionId: string }).sessionId).toBe(session.id);
   });
 
   it("signals a claimed turn once, not once per statement", async () => {

@@ -22,6 +22,7 @@ const row = (id: string): SessionSummary => ({
   id,
   title: null,
   generating: false,
+  active_runs: 0,
   unread: false,
   updatedAt: "2026-09-02T10:00:00.000Z",
   spaceId: "spc_a",
@@ -95,6 +96,7 @@ describe("a turn starting, in the open filter's list", () => {
     expect(ids(next)).toEqual([["c", "a", "b"], []]);
     expect(next!.pages[0]!.data[0]).toMatchObject({
       generating: true,
+      active_runs: 0,
       updatedAt: NOW,
       spaceId: "spc_a",
     });
@@ -114,6 +116,7 @@ describe("a turn starting, in the open filter's list", () => {
       restricted: true,
       space_ids: ["spc_b"],
       generating: true,
+      active_runs: 0,
       updatedAt: NOW,
     });
     expect(

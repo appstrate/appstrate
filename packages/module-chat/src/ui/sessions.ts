@@ -28,6 +28,8 @@ export interface SessionSummary {
   title: string | null;
   /** True while a turn is generating — drives the poll cadence + unread badge. */
   generating: boolean;
+  /** Runs the conversation launched itself that are not over: they outlive the turn that did. */
+  active_runs: number;
   /** Server-computed: an assistant reply landed after the caller last read it. */
   unread: boolean;
   /** ISO timestamp of the last activity — surfaced as a relative time in the list. */
@@ -143,6 +145,7 @@ export function startTurnRow(
       id,
       title: null,
       unread: false,
+      active_runs: 0,
       spaceId: created.originSpaceId,
       restricted: created.restricted,
       space_ids: created.originSpaceId ? [created.originSpaceId] : [],

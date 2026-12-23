@@ -7270,6 +7270,8 @@ export interface components {
             title?: string | null;
             /** @description Whether a turn is currently generating in this conversation. */
             generating: boolean;
+            /** @description How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the turn that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`. */
+            active_runs: number;
             /** @description Whether an assistant reply landed after the caller last read the conversation. Computed server-side; cleared via PUT /api/orgs/{orgId}/chat/sessions/{id}/read. */
             unread: boolean;
             /** @description Whether the assistant may find skills beyond the pinned ones. On: the skills of the spaces the conversation can act in (its origin space alone when it is limited), minus the pinned ones, are listed in the context and the assistant loads what fits. Off: the turn holds no `skills:*` permission, so it lists, loads, declares and writes no other skill. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the turn that creates the conversation. */

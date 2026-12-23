@@ -207,7 +207,7 @@ export function AgentTile({
  * One agent: the line opens its page, the chevron before it unfolds its sub-agents. Two controls
  * side by side, the first covering the line behind what it says.
  */
-function AgentLine({
+export function AgentLine({
   run,
   level = 0,
   gutter = false,

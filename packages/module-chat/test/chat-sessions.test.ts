@@ -23,7 +23,12 @@ import {
   memberHolding,
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
-import { seedApiKey, seedSpace, seedSpaceMember } from "../../../apps/api/test/helpers/seed.ts";
+import {
+  seedApiKey,
+  seedRun,
+  seedSpace,
+  seedSpaceMember,
+} from "../../../apps/api/test/helpers/seed.ts";
 import { deleteOrganization } from "../../../apps/api/src/services/organizations.ts";
 import { ensureSession, touchSessionSpaces, writingOriginSpace } from "../src/persistence.ts";
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
@@ -49,6 +54,7 @@ interface SessionDto {
   spaceId: string | null;
   restricted: boolean;
   space_ids: string[];
+  active_runs: number;
   title: string | null;
 }
 
@@ -135,6 +141,37 @@ describe("chat sessions", () => {
 
     expect((await orgCall(ctx, `/sessions/${created.id}`, { method: "DELETE" })).status).toBe(204);
     expect((await orgCall(ctx, `/sessions/${created.id}`)).status).toBe(404);
+  });
+
+  it("counts the runs each conversation launched itself that are not over, listed or read", async () => {
+    const busy = await createSession(ctx);
+    const idle = await createSession(ctx);
+    expect(busy.active_runs).toBe(0);
+    const run = (over: Partial<Parameters<typeof seedRun>[0]>) =>
+      seedRun({
+        packageId: null,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        ...over,
+      });
+    const lead = await run({ status: "running", originChatSessionId: busy.id });
+    await run({ status: "pending", originChatSessionId: busy.id });
+    await run({ status: "success", originChatSessionId: busy.id });
+    await run({ status: "failed", originChatSessionId: idle.id });
+    // Launched by a run of the conversation, or by nobody's conversation.
+    await run({ status: "running", originRunId: lead.id, rootRunId: lead.id });
+    await run({ status: "running" });
+
+    const listed = (await (await orgCall(ctx, "/sessions")).json()) as { data: SessionDto[] };
+    expect(new Map(listed.data.map((s) => [s.id, s.active_runs]))).toEqual(
+      new Map([
+        [busy.id, 2],
+        [idle.id, 0],
+      ]),
+    );
+    const read = (await (await orgCall(ctx, `/sessions/${busy.id}`)).json()) as SessionDto;
+    expect(read.active_runs).toBe(2);
   });
 
   describe("GET …/sessions/:id/transcript", () => {

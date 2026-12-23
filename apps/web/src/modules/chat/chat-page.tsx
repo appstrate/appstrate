@@ -53,6 +53,7 @@ import { useConversationContextViews } from "./use-conversation-tabs";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
+import { RunningAgentsBand } from "./running-agents-band";
 import { renderSpaces } from "./render-spaces";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
@@ -133,6 +134,21 @@ export function ChatModulePage() {
     transport,
     conversationId ?? "",
     !!conversationId,
+  );
+  // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
+  // as the thread is (`ChatPageProps.composerBand`).
+  const activeRuns = conversation?.active_runs ?? 0;
+  const runningAgents = useMemo(
+    () =>
+      conversationId && activeRuns > 0 ? (
+        <RunningAgentsBand
+          key={conversationId}
+          conversationId={conversationId}
+          count={activeRuns}
+          dispatch={dispatchSidebar}
+        />
+      ) : null,
+    [conversationId, activeRuns],
   );
   // Until its spaces are read, a conversation opened cold in a space waits above the thread.
   const { outcome: scopeOutcome, markStarted } = useConversationScope(
@@ -268,7 +284,11 @@ export function ChatModulePage() {
             renderSpaces={renderSpaces}
             contextViews={contextViews}
           />
-          <ConversationContextToggle expanded={sidebarState.expanded} dispatch={dispatchSidebar} />
+          <ConversationContextToggle
+            expanded={sidebarState.expanded}
+            activeRuns={activeRuns}
+            dispatch={dispatchSidebar}
+          />
         </ShellHeaderActions>
         <ConversationSidebar
           conversationId={conversationId ?? null}
@@ -281,6 +301,7 @@ export function ChatModulePage() {
             newChatKey={location.key}
             initialComposerDraft={initialComposerDraft}
             onConversationChange={onConversationChange}
+            composerBand={runningAgents}
             onOpenFile={presentFile}
             onOpenThreadItem={presentThreadItem}
             useFileImageSrc={useFileImageSrc}

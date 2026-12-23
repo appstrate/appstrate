@@ -57,6 +57,7 @@ import type { ChatEnv } from "./prompt.ts";
 import { liveTurn, markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
+import { livingRunCounts } from "./run-reconcile.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
 import {
   createSession,
@@ -147,7 +148,7 @@ export const updateSessionSkillsSchema = z
 
 type SessionRow = typeof chatSessions.$inferSelect;
 
-function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
+function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[], activeRuns: number) {
   return {
     object: "chat_session" as const,
     id: row.id,
@@ -156,6 +157,7 @@ function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
     // conversation the user has left, and detect when it finishes. A marker past
     // the turn deadline belongs to a turn whose process died (`turn-claim.ts`).
     generating: liveTurn(row),
+    active_runs: activeRuns,
     // Computed server-side from the two transcript-position watermarks so only a
     // boolean crosses the wire — no clock anywhere. Unread = an answer landed
     // past the owner's read marker.
@@ -172,10 +174,11 @@ function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[]) {
   };
 }
 
-/** The DTOs of `rows`, the touched set of all of them read in ONE query. */
-async function toSessionDtos(rows: SessionRow[]) {
-  const touched = await touchedSpaceIds(rows.map((row) => row.id));
-  return rows.map((row) => toSessionDto(row, touched.get(row.id) ?? []));
+/** The DTOs of `rows`, sessions of `orgId`: one query for all touched sets, one for all run counts. */
+async function toSessionDtos(orgId: string, rows: SessionRow[]) {
+  const ids = rows.map((row) => row.id);
+  const [touched, living] = await Promise.all([touchedSpaceIds(ids), livingRunCounts(orgId, ids)]);
+  return rows.map((row) => toSessionDto(row, touched.get(row.id) ?? [], living.get(row.id) ?? 0));
 }
 
 /**
@@ -471,7 +474,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
         hasMore,
         lastId: page.at(-1)?.id,
       });
-      return c.json(listResponse(await toSessionDtos(page), { hasMore }));
+      return c.json(listResponse(await toSessionDtos(c.get("orgId"), page), { hasMore }));
     },
 
     // POST …/sessions — start a new conversation, with its origin space and limit
@@ -487,7 +490,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
         restricted: origin?.restricted ?? false,
       });
       notifySessionUpdate(row.id, row.orgId, row.userId);
-      const [dto] = await toSessionDtos([row]);
+      const [dto] = await toSessionDtos(row.orgId, [row]);
       return c.json(dto, 201);
     },
 
@@ -495,7 +498,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     get: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
       const [[dto], spend] = await Promise.all([
-        toSessionDtos([session]),
+        toSessionDtos(session.orgId, [session]),
         loadSessionSpend(session.id, session.orgId),
       ]);
       return c.json({ ...dto, ...spend });
@@ -605,7 +608,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       );
       if (!row) throw notFound("Chat session not found");
       notifySessionUpdate(row.id, row.orgId, row.userId);
-      const [dto] = await toSessionDtos([row]);
+      const [dto] = await toSessionDtos(row.orgId, [row]);
       return c.json(dto);
     },
 

@@ -9,12 +9,17 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
+import type * as React from "react";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 
-import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
+import {
+  ChatHostProvider,
+  ChatTransportProvider,
+  type ChatHost,
+} from "../src/ui/runtime-context.ts";
 import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
@@ -40,15 +45,25 @@ const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_1
 
 function render(
   entries: readonly PublicTranscriptEntry[],
-  { running = false, live = [] }: { running?: boolean; live?: LiveTranscriptMessage[] } = {},
+  {
+    running = false,
+    live = [],
+    chatHost = host,
+    thread,
+  }: {
+    running?: boolean;
+    live?: LiveTranscriptMessage[];
+    chatHost?: ChatHost;
+    thread?: Partial<React.ComponentProps<typeof Thread>>;
+  } = {},
 ) {
   const messages = threadOf([userEntry("e_user", "Bonjour"), ...entries], { running, live });
   return renderToString(
     <QueryClientProvider client={new QueryClient()}>
-      <ChatHostProvider value={host}>
+      <ChatHostProvider value={chatHost}>
         <ChatTransportProvider value={transport}>
           <ThreadRuntime messages={messages} isRunning={running}>
-            <Thread messageQueue={createMessageQueue()} />
+            <Thread messageQueue={createMessageQueue()} {...thread} />
           </ThreadRuntime>
         </ChatTransportProvider>
       </ChatHostProvider>
@@ -407,5 +422,26 @@ describe("a run's notice", () => {
     expect(html).toContain("turn.notice.run");
     expect(html).not.toContain("turn.notice.run.resume");
     expect(html).not.toContain("<ul");
+  });
+});
+
+describe("a conversation whose agents go", () => {
+  const LINE = "thread.awaitingAgents:2";
+  const reply = [assistantEntry("e_1", "C'est lancé."), turnEndEntry("e_2")];
+  const thread = { activeRuns: 2, composerBand: <i data-band="" /> };
+
+  it("says what it waits for once no turn runs, the host's band on the composer all along", () => {
+    const idle = render(reply, { thread });
+    expect(idle).toContain(LINE);
+    expect(idle).toContain("data-band");
+    const answering = render(reply, { thread, running: true });
+    expect(answering).not.toContain(LINE);
+    expect(answering).toContain("data-band");
+    expect(render(reply)).not.toContain("thread.awaitingAgents");
+  });
+
+  it("promises a reader no answer: the wake gives them none", () => {
+    const chatHost = { ...host, can: (permission: string) => permission !== "chat:write" };
+    expect(render(reply, { thread, chatHost })).not.toContain(LINE);
   });
 });
