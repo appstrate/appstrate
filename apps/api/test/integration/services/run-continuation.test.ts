@@ -37,7 +37,15 @@ describe("resolveRunContinuation", () => {
     });
 
   it("gives the turns oldest first, as each run recorded them, and none of a fork", async () => {
-    const opening = await seedTurn(ctx, agentId, { modelId: "model-a", input: { page: 1 } });
+    const opening = await seedTurn(ctx, agentId, {
+      modelId: "model-a",
+      input: {
+        page: 1,
+        message: "See appfile://file_quoted",
+        report: "appfile://file_one",
+        attachments: ["appfile://file_two", "data:text/csv;name=june.csv;base64,"],
+      },
+    });
     const failed = await seedTurn(ctx, agentId, {
       previous: opening,
       status: "failed",
@@ -49,8 +57,13 @@ describe("resolveRunContinuation", () => {
     const { conversationId, turns } = await resolve(last.id);
     expect(conversationId).toBe(opening.id);
     expect(turns.map((turn) => turn.runId)).toEqual([opening.id, failed.id, last.id]);
-    expect(turns[0]).toMatchObject({ status: "success", modelId: "model-a", input: { page: 1 } });
-    expect(turns[1]).toMatchObject({ status: "failed", modelId: "model-b" });
+    expect(turns[0]).toMatchObject({ status: "success", modelId: "model-a" });
+    expect(turns[0].fileValues.toSorted()).toEqual([
+      "appfile://file_one",
+      "appfile://file_two",
+      "data:text/csv;name=june.csv;base64,",
+    ]);
+    expect(turns[1]).toMatchObject({ status: "failed", modelId: "model-b", fileValues: [] });
   });
 
   it("creates no run once a turn it was judged on is gone", async () => {
