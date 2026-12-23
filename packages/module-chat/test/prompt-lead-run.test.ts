@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The lead-run manifest the chat's prompt shows, launched as the model would write it: through the
- * shared `start_run` client and the platform's inline launch. An example the platform refuses, or
- * one that gives the lead no tool to launch its children, teaches a dead end.
+ * What the chat's prompt shows of a lead run, used as the model would: its manifest, launched
+ * through the shared `start_run` client and the platform's inline launch, and the call it has the
+ * lead launch its children with. An example the platform refuses, or one that gives the lead no
+ * tool to launch its children, teaches a dead end.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { launchStartRun } from "@appstrate/core/start-run-client";
+import { launchStartRun, shapeStartRun } from "@appstrate/core/start-run-client";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import {
@@ -26,18 +27,36 @@ import {
   useFakeSandboxBackend,
   type FakeSandbox,
 } from "../../../apps/api/test/helpers/fake-sandbox.ts";
+import { buildRunTools } from "../../../apps/api/src/services/run-tools-mcp.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { buildSystemPrompt } from "../src/prompt.ts";
 
 const app = getTestApp();
 
+const PROMPT = buildSystemPrompt(turnCapabilities(() => true, []));
+
 /** The manifest of the prompt's lead-run example. */
 function leadManifest(): Record<string, unknown> {
-  const prompt = buildSystemPrompt(turnCapabilities(() => true, []));
-  const blocks = [...prompt.matchAll(/```json\n([\s\S]*?)```/g)];
+  const blocks = [...PROMPT.matchAll(/```json\n([\s\S]*?)```/g)];
   const manifests = blocks.map((block) => JSON.parse(block[1]!) as Record<string, unknown>);
   return manifests.find((manifest) => JSON.stringify(manifest).includes("start_run"))!;
 }
+
+describe("the call the prompt has a lead run launch its children with", () => {
+  const call = /to launch each child with [^\n]*?`(\{.*?\})`/.exec(PROMPT)?.[1] ?? "";
+
+  it("is one the run's `start_run` accepts, its blanks filled", () => {
+    const shaped = shapeStartRun(JSON.parse(call.replaceAll("…", "Child")), { childRun: true });
+    expect(shaped.ok, JSON.stringify(shaped)).toBe(true);
+  });
+
+  it("is the one the run's `start_run` describes", () => {
+    const run = { id: "run_1", orgId: "org_1", spaceId: "spc_1", packageId: "@inline/lead" };
+    const tools = buildRunTools({ ...run, userId: "user_1", endUserId: null }, { hosted: true });
+    const startRun = tools.find((tool) => tool.descriptor.name === "start_run")!;
+    expect(startRun.descriptor.description).toContain(`\`${call}\``);
+  });
+});
 
 describe("the prompt's lead-run example", () => {
   let ctx: TestContext;

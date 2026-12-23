@@ -19,7 +19,14 @@ import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { connectionIdSetJsonSchema } from "./integrations.ts";
 import { MAX_WAIT_SECONDS } from "../../lib/run-wait-limits.ts";
-import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { runStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
+import { TRANSCRIPT_STEP_LEVELS } from "@appstrate/core/transcript";
+import { extensibleEnum } from "../extensible-enum.ts";
+import {
+  RUN_PROGRESS_MAX_LINE_CHARS,
+  RUN_PROGRESS_MAX_LINES,
+  RUN_PROGRESS_MAX_RUNS,
+} from "../../services/run-progress.ts";
 import {
   FILE_BY_ID_READ,
   ORG_READ_REACH,
@@ -1196,6 +1203,163 @@ const canonicalRunsPaths = {
           $ref: "#/components/responses/ValidationError",
           description:
             "`after` or `limit` malformed or out of range, or an unknown parameter (`param` names it).",
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/runs/{id}/progress": {
+    get: {
+      operationId: "getRunProgress",
+      tags: ["Runs"],
+      summary: "Get where a run and the runs it launched stand",
+      description:
+        "Where a run stands now, and where every run launched below it stands (its child runs, and theirs), in one small answer: status, elapsed time, the last lines each run logged, when its transcript last grew, and the tool it is calling. Use it to say what a run in progress is doing, or which of its child runs is late or silent. It returns at once and is not a way to wait for a run to end: calling it in a loop does not bring the end sooner. A run's result is on `GET /api/runs/{id}`, and all it did on `GET /api/runs/{id}/transcript`. Only the runs the caller may read are listed. Rate-limited to 120/min per identity.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: {
+        "200": {
+          description: "Where the run and the runs launched below it stand",
+          headers: {
+            ...STD_RESPONSE_HEADERS,
+            RateLimit: { $ref: "#/components/headers/RateLimit" },
+            "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
+          },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["id", "runs", "omitted_runs"],
+                properties: {
+                  id: { type: "string", description: "The run asked for" },
+                  runs: {
+                    type: "array",
+                    description: `The run asked for, then the runs launched below it, in launch order. Up to ${RUN_PROGRESS_MAX_RUNS} in all: every living one, then the last to have ended.`,
+                    items: {
+                      type: "object",
+                      required: [
+                        "id",
+                        "origin_run_id",
+                        "packageId",
+                        "agent_name",
+                        "status",
+                        "started_at",
+                        "completed_at",
+                        "elapsed_seconds",
+                        "last_activity_at",
+                        "calling_tool",
+                        "log",
+                      ],
+                      properties: {
+                        id: { type: "string" },
+                        origin_run_id: {
+                          type: ["string", "null"],
+                          description: "The run that launched this one",
+                        },
+                        packageId: { type: ["string", "null"] },
+                        agent_name: {
+                          type: ["string", "null"],
+                          description: "The agent's display name when the run was launched",
+                        },
+                        status: {
+                          type: "string",
+                          enum: [...runStatusValues],
+                        },
+                        started_at: {
+                          type: "string",
+                          format: "date-time",
+                          description: "When the run was launched, before any wait in the queue",
+                        },
+                        completed_at: { type: ["string", "null"], format: "date-time" },
+                        elapsed_seconds: {
+                          type: "integer",
+                          description: "From `started_at` to its end, or to now while it lives",
+                        },
+                        last_activity_at: {
+                          type: ["string", "null"],
+                          format: "date-time",
+                          description:
+                            "When the run's transcript last grew; null before its first entry. A run inside a long tool call or a long answer records nothing meanwhile.",
+                        },
+                        calling_tool: {
+                          type: ["string", "null"],
+                          description:
+                            "The tool a living run is calling, whose response has not come; null when it is calling none",
+                        },
+                        log: {
+                          type: "array",
+                          maxItems: RUN_PROGRESS_MAX_LINES,
+                          description: `The last lines the agent wrote with its \`log\` tool, oldest first, each cut to ${RUN_PROGRESS_MAX_LINE_CHARS} characters`,
+                          items: {
+                            type: "object",
+                            required: ["at", "level", "message"],
+                            properties: {
+                              at: { type: "string", format: "date-time" },
+                              level: extensibleEnum(TRANSCRIPT_STEP_LEVELS),
+                              message: { type: "string" },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  omitted_runs: {
+                    type: "integer",
+                    description:
+                      "How many runs launched below it are left out, those that ended first",
+                  },
+                },
+              },
+              example: {
+                id: "run_cm1abc123def456",
+                runs: [
+                  {
+                    id: "run_cm1abc123def456",
+                    origin_run_id: null,
+                    packageId: "@acme/audit-lead",
+                    agent_name: "Audit lead",
+                    status: "running",
+                    started_at: "2026-12-22T19:00:00.000Z",
+                    completed_at: null,
+                    elapsed_seconds: 312,
+                    last_activity_at: "2026-12-22T19:01:10.000Z",
+                    calling_tool: null,
+                    log: [
+                      {
+                        at: "2026-12-22T19:01:08.000Z",
+                        level: "info",
+                        message: "One child run launched per service.",
+                      },
+                    ],
+                  },
+                  {
+                    id: "run_cm1def456abc789",
+                    origin_run_id: "run_cm1abc123def456",
+                    packageId: "@acme/audit-service",
+                    agent_name: "Audit of the billing service",
+                    status: "running",
+                    started_at: "2026-12-22T19:01:00.000Z",
+                    completed_at: null,
+                    elapsed_seconds: 252,
+                    last_activity_at: "2026-12-22T19:05:02.000Z",
+                    calling_tool: "bash",
+                    log: [],
+                  },
+                ],
+                omitted_runs: 0,
+              },
+            },
+          },
+        },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: "An unknown query parameter (`param` names it).",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },

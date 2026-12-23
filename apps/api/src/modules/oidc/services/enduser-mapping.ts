@@ -122,7 +122,8 @@ export class SpaceSignupClosedError extends Error {
  *  1. `findLinkedEndUser` — single SELECT. Idempotent.
  *  2. `adoptEndUserByEmail` — SELECT then `linkProfileAtomic` which is an
  *     upsert with `WHERE auth_user_id IS NULL`. Only one caller wins; the
- *     loser re-fetches via step 1.
+ *     loser re-fetches via step 1. An unverified email adopts nothing: a row
+ *     with that email is refused, unless step 1, asked again, finds it linked.
  *  3. `createEndUser` — INSERT `end_users` + INSERT `oidc_end_user_profiles`
  *     wrapped in `db.transaction()`. If the email index collides (another
  *     concurrent insert won), the whole transaction rolls back and we
@@ -161,6 +162,9 @@ export async function resolveOrCreateEndUser(
       .where(and(eq(endUsers.spaceId, spaceId), eq(endUsers.email, email)))
       .limit(1);
     if (clash.length > 0) {
+      // A concurrent sign-in of this identity may have created that row since step 1.
+      const linkedSince = await findLinkedEndUser(authUser.id, spaceId);
+      if (linkedSince) return linkedSince;
       throw new UnverifiedEmailConflictError(spaceId, email);
     }
   }

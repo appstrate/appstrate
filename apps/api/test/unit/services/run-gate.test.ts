@@ -512,6 +512,13 @@ describe("run gate — a run waiting on the runs it launched", () => {
     expect(gate.stats()).toMatchObject({ active: 0 });
   });
 
+  it("holds a slot since no time once released", async () => {
+    const { seat } = await seated();
+    expect(seat.heldSince()).toBeNumber();
+    seat.release();
+    expect(seat.heldSince()).toBeUndefined();
+  });
+
   it("a wait starting while the slot is being taken back keeps it given back", async () => {
     const { gate, seat } = await seated();
     const otherGrant = gate.acquire("run_other", signal());

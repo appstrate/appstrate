@@ -16,11 +16,11 @@
  *   file-capable `api_call` and `api_upload` when the run has a workspace, the
  *   inline `api_call` alone when it has none.
  *
- * Of the `_meta`, the model gets the status and the `Location` of a 3xx, which
- * the credential side returned unfollowed for the caller to fetch itself: a
- * signed URL (#2154). A call that substitutes a credential is refused such a
- * redirect, as its `Location` could carry the value back. Every other header is
- * read and dropped.
+ * Of the `_meta`, the model gets the status, the wait `Retry-After` asks for, in
+ * seconds, and the `Location` of a 3xx, which the credential side returned
+ * unfollowed for the caller to fetch itself: a signed URL (#2154). A call that
+ * substitutes a credential is refused such a redirect, as its `Location` could
+ * carry the value back. Every other header is read and dropped.
  *
  * With `toFile`, the descriptor rides twice, per the MCP spec's
  * backwards-compat recommendation: as `structuredContent` and as a JSON text
@@ -29,6 +29,7 @@
  * model sees the status, and that a body was cut at the size limit.
  */
 
+import { retryAfterSeconds } from "@appstrate/core/retry-after";
 import { sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import {
   UPSTREAM_HEADER_ALLOWLIST,
@@ -38,10 +39,11 @@ import {
   type UpstreamMeta,
 } from "@appstrate/mcp-transport";
 import {
+  errorExcerpt,
   inlineApiCallRequestJsonSchema,
   inlineApiCallRequestSchema,
   invalidApiCallArguments,
-  withJsonBodyAsText,
+  normalizeJsonBody,
   workspaceApiCallRequestJsonSchema,
   workspaceApiCallRequestSchema,
 } from "@appstrate/afps-runtime/resolvers";
@@ -123,14 +125,18 @@ export function withApiCallStatusLine(result: CallToolResult): CallToolResult {
   if (!upstream) return result;
   const { status, required_scopes, truncated } = upstream;
   const body = result.content.filter((block) => block.type !== "text" || block.text !== "");
-  const line = apiCallStatusLine(status, undefined, required_scopes, redirectLocation(upstream));
+  const line = apiCallStatusLine(status, {
+    requiredScopes: required_scopes,
+    location: redirectLocation(upstream),
+    retryAfter: retryAfterSeconds(upstream.headers["retry-after"]),
+  });
   const notice = truncated ? "\n[response truncated by the proxy's size limit]" : "";
   return { ...result, content: [{ type: "text", text: line + notice }, ...body] };
 }
 
 /**
  * Write an upstream body to the workspace file `toFile` names, byte for byte, and describe the
- * file to the model.
+ * file to the model, with the start of an error it would otherwise have to open the file to read.
  */
 export async function saveApiCallResponse(
   bytes: Uint8Array,
@@ -139,13 +145,17 @@ export async function saveApiCallResponse(
 ): Promise<CallToolResult> {
   await opts.workspace.write(opts.toFile, bytes, opts.signal ? { signal: opts.signal } : {});
   const location = redirectLocation(upstream);
+  const retryAfter = retryAfterSeconds(upstream.headers["retry-after"]);
+  const excerpt = errorExcerpt(upstream.status, upstream.headers["content-type"], bytes);
   const descriptor = {
     kind: "file" as const,
     path: opts.toFile,
     size: bytes.byteLength,
     status: upstream.status,
     ...(location ? { location } : {}),
+    ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
     ...(upstream.truncated ? { truncated: true } : {}),
+    ...(excerpt !== undefined ? { excerpt } : {}),
   };
   return {
     content: [{ type: "text", text: JSON.stringify(descriptor) }],
@@ -218,7 +228,7 @@ export function apiCallSurface(workspace: WorkspacePort | null): ApiCallSurface 
       upload: true,
       plan: (args, signal) => {
         // The announced schema, strictly: a form it does not offer is refused, never dropped.
-        const parsed = workspaceApiCallRequestSchema.safeParse(withJsonBodyAsText(args));
+        const parsed = workspaceApiCallRequestSchema.safeParse(normalizeJsonBody(args));
         if (!parsed.success)
           return Promise.resolve({ error: invalidApiCallArguments(parsed.error) });
         return resolveApiCallFileArgs(parsed.data as Record<string, unknown>, files, signal);
@@ -229,7 +239,7 @@ export function apiCallSurface(workspace: WorkspacePort | null): ApiCallSurface 
     inputSchema: inlineApiCallRequestJsonSchema as Record<string, unknown>,
     upload: false,
     plan: async (args) => {
-      const parsed = inlineApiCallRequestSchema.safeParse(withJsonBodyAsText(args));
+      const parsed = inlineApiCallRequestSchema.safeParse(normalizeJsonBody(args));
       return parsed.success
         ? { args: parsed.data as Record<string, unknown> }
         : { error: invalidApiCallArguments(parsed.error) };

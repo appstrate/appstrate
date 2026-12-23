@@ -5791,6 +5791,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get where a run and the runs it launched stand
+         * @description Where a run stands now, and where every run launched below it stands (its child runs, and theirs), in one small answer: status, elapsed time, the last lines each run logged, when its transcript last grew, and the tool it is calling. Use it to say what a run in progress is doing, or which of its child runs is late or silent. It returns at once and is not a way to wait for a run to end: calling it in a loop does not bring the end sooner. A run's result is on `GET /api/runs/{id}`, and all it did on `GET /api/runs/{id}/transcript`. Only the runs the caller may read are listed. Rate-limited to 120/min per identity.
+         */
+        get: operations["getRunProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/read": {
         parameters: {
             query?: never;
@@ -9933,7 +9953,7 @@ export interface components {
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "child_run_ended";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "child_run_ended" | "child_run_alert";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {
@@ -27624,7 +27644,7 @@ export interface operations {
                     generation?: components["schemas"]["ModelGenerationSettings"];
                     /** @description Launches the inline runs of this turn on the turn's model and generation settings (`modelId` and `generation` of `POST /api/runs/inline`, judged like any explicit model); absent = off, they run on the default model. A saved agent's run keeps its own model. */
                     inline_runs_use_chat_model?: boolean;
-                    /** @description Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Each space whose details show at least one entry is then recorded on the conversation, which is listed and opened only while its author reaches every space it recorded. */
+                    /** @description Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does. */
                     context_all_spaces?: boolean;
                     /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
                     pins?: string[];
@@ -34637,6 +34657,122 @@ export interface operations {
             };
             429: components["responses"]["RateLimited"];
             503: components["responses"]["EncryptionKeyUnavailable"];
+        };
+    };
+    getRunProgress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the run and the runs launched below it stand */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "run_cm1abc123def456",
+                     *       "runs": [
+                     *         {
+                     *           "id": "run_cm1abc123def456",
+                     *           "origin_run_id": null,
+                     *           "packageId": "@acme/audit-lead",
+                     *           "agent_name": "Audit lead",
+                     *           "status": "running",
+                     *           "started_at": "2026-12-22T19:00:00.000Z",
+                     *           "completed_at": null,
+                     *           "elapsed_seconds": 312,
+                     *           "last_activity_at": "2026-12-22T19:01:10.000Z",
+                     *           "calling_tool": null,
+                     *           "log": [
+                     *             {
+                     *               "at": "2026-12-22T19:01:08.000Z",
+                     *               "level": "info",
+                     *               "message": "One child run launched per service."
+                     *             }
+                     *           ]
+                     *         },
+                     *         {
+                     *           "id": "run_cm1def456abc789",
+                     *           "origin_run_id": "run_cm1abc123def456",
+                     *           "packageId": "@acme/audit-service",
+                     *           "agent_name": "Audit of the billing service",
+                     *           "status": "running",
+                     *           "started_at": "2026-12-22T19:01:00.000Z",
+                     *           "completed_at": null,
+                     *           "elapsed_seconds": 252,
+                     *           "last_activity_at": "2026-12-22T19:05:02.000Z",
+                     *           "calling_tool": "bash",
+                     *           "log": []
+                     *         }
+                     *       ],
+                     *       "omitted_runs": 0
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description The run asked for */
+                        id: string;
+                        /** @description The run asked for, then the runs launched below it, in launch order. Up to 25 in all: every living one, then the last to have ended. */
+                        runs: {
+                            id: string;
+                            /** @description The run that launched this one */
+                            origin_run_id: string | null;
+                            packageId: string | null;
+                            /** @description The agent's display name when the run was launched */
+                            agent_name: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+                            /**
+                             * Format: date-time
+                             * @description When the run was launched, before any wait in the queue
+                             */
+                            started_at: string;
+                            /** Format: date-time */
+                            completed_at: string | null;
+                            /** @description From `started_at` to its end, or to now while it lives */
+                            elapsed_seconds: number;
+                            /**
+                             * Format: date-time
+                             * @description When the run's transcript last grew; null before its first entry. A run inside a long tool call or a long answer records nothing meanwhile.
+                             */
+                            last_activity_at: string | null;
+                            /** @description The tool a living run is calling, whose response has not come; null when it is calling none */
+                            calling_tool: string | null;
+                            /** @description The last lines the agent wrote with its `log` tool, oldest first, each cut to 300 characters */
+                            log: {
+                                /** Format: date-time */
+                                at: string;
+                                level: "debug" | "info" | "warn" | "error";
+                                message: string;
+                            }[];
+                        }[];
+                        /** @description How many runs launched below it are left out, those that ended first */
+                        omitted_runs: number;
+                    };
+                };
+            };
+            /** @description An unknown query parameter (`param` names it). */
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     markRunRead: {

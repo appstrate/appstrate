@@ -71,7 +71,7 @@ These are the fixed per-minute limits set in code. The list is not complete: the
 | --------------------------------------------------------------- | -------------------------------- |
 | `POST /api/agents/{scope}/{name}/run`                           | 20                               |
 | `POST /api/runs/remote`                                         | `per_org_global_rate_per_min`    |
-| `GET /api/runs/{id}/transcript`                                 | 120                              |
+| `GET /api/runs/{id}/transcript`, `GET /api/runs/{id}/progress`  | 120                              |
 | `POST /api/runs/inline`, `/api/runs/inline/validate`            | `INLINE_RUN_LIMITS.rate_per_min` |
 | `POST /api/agents/{scope}/{name}/schedules`                     | 10                               |
 | `POST /api/packages/import`, `/import-bundle`, `/import-github` | 10                               |

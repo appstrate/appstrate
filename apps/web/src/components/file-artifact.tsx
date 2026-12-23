@@ -37,6 +37,7 @@ import {
   ArtifactHeader,
   ArtifactTitle,
 } from "@appstrate/ui/components/artifact";
+import { cn } from "@appstrate/ui/cn";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useFileDownload, useFileTextCopy } from "../hooks/use-files";
 import { useOrgSlug } from "../hooks/use-scope";
@@ -107,8 +108,9 @@ export function FileArtifact({
 
   return (
     <Artifact ref={frameRef} className={className}>
-      <ArtifactHeader>
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Where the name would fall under 7rem, the actions take a line of their own. */}
+      <ArtifactHeader className="flex-wrap gap-y-1">
+        <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", showName && "basis-28")}>
           {file && (
             <MimeIcon
               mime={file.mime}
@@ -127,7 +129,7 @@ export function FileArtifact({
             )}
           </div>
         </div>
-        <ArtifactActions>
+        <ArtifactActions className="ml-auto max-w-full flex-wrap justify-end max-sm:gap-0">
           {canCopy && (
             <ArtifactAction
               icon={copyText.copied ? CheckIcon : CopyIcon}

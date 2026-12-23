@@ -10,11 +10,12 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { eq, sql } from "drizzle-orm";
+import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { endUsers, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
+import { backendPid, waitsOn } from "../../../../../../test/helpers/pg-locks.ts";
 import {
   resolveOrCreateEndUser,
   lookupEndUser,
@@ -211,6 +212,46 @@ describe("resolveOrCreateEndUser", () => {
         .from(endUsers)
         .where(eq(endUsers.spaceId, spaceId));
       expect(rows).toEqual([{ id: first!.endUserId }]);
+    },
+  );
+
+  // The lock queue on `end_users` is first come, first served: the sign-in's "already linked?"
+  // read waits first, the other sign-in's creation second, and the email read comes after it.
+  it.skipIf(isEmbeddedDb)(
+    "answers an unverified sign-in with the end-user the same identity created between its two reads",
+    async () => {
+      const lock = sql`LOCK TABLE ${endUsers} IN ACCESS EXCLUSIVE MODE`;
+      const locked = Promise.withResolvers<number>();
+      const released = Promise.withResolvers<void>();
+      const holder = db.transaction(async (tx) => {
+        await tx.execute(lock);
+        locked.resolve(await backendPid(tx));
+        await released.promise;
+      });
+      const holderPid = await locked.promise;
+
+      const signIn = resolveOrCreateEndUser(
+        { id: authUserId, email: "enduser1@example.com", emailVerified: false },
+        spaceId,
+        { allowSignup: true },
+      );
+      await waitsOn(holderPid);
+
+      const endUserId = prefixedId("eu");
+      const winner = db.transaction(async (tx) => {
+        await tx.execute(lock);
+        await tx
+          .insert(endUsers)
+          .values({ id: endUserId, spaceId, orgId, email: "enduser1@example.com" });
+        await tx
+          .insert(oidcEndUserProfiles)
+          .values({ endUserId, authUserId, emailVerified: false, status: "active" });
+      });
+      await waitsOn(holderPid, 2);
+      released.resolve();
+      await Promise.all([holder, winner]);
+
+      expect((await signIn).endUserId).toBe(endUserId);
     },
   );
 

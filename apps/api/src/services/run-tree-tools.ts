@@ -28,6 +28,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readFinalMessage } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
+import { readChildProgress } from "./run-progress.ts";
 import { descendantIds, hostedRunTreeScope } from "./run-tree.ts";
 import {
   isReadable,
@@ -59,9 +60,15 @@ function isDescendant(orgId: string, runId: string, ancestorId: string) {
   return and(eq(runs.id, runId), inArray(runs.id, descendantIds(orgId, ancestorId)));
 }
 
+const CHILD_RUNNING_MESSAGE =
+  "This child run has no result yet: a message brings it to you when it ends. Reading this again " +
+  "does not make it come sooner: with nothing else to do, end your turn with one short sentence " +
+  "and no tool call.";
+
 /**
- * The JSON text of an ended child's whole result, or null when `runId` does not descend from
- * `parentRunId`. Throws, in the words its model reads, for a descendant with none to give it.
+ * The JSON text of an ended child's whole result, or, marked `done: false`, of where a living one
+ * stands; null when `runId` does not descend from `parentRunId`. Throws, in the words its model
+ * reads, for a descendant with neither to give it.
  */
 export async function readChildResultText(
   orgId: string,
@@ -86,11 +93,14 @@ export async function readChildResultText(
     );
   }
   if (ACTIVE_RUN_STATUSES.has(run.status)) {
-    throw new Error(
-      `Run '${runId}' is still running: it has no result yet. End your turn with one short ` +
-        "sentence and no tool call: a message brings you its result when it ends. Do not read " +
-        "this again.",
-    );
+    const progress = await readChildProgress({ orgId }, runId);
+    const status = progress?.runs[0]?.status;
+    // It ended during this read: its result is there.
+    if (!progress || !status || !ACTIVE_RUN_STATUSES.has(status)) {
+      return readChildResultText(orgId, parentRunId, runId);
+    }
+    const { id, ...where } = progress;
+    return JSON.stringify({ id, status, done: false, message: CHILD_RUNNING_MESSAGE, ...where });
   }
   const result = await childRunResult(orgId, run);
   if (result === undefined) {
@@ -222,10 +232,10 @@ export async function readChildRun(
   };
 }
 
-const CHILD_LAUNCHED_MESSAGE =
+const childLaunchedMessage = (runId: string) =>
   "A message will bring you the child's result when it ends. With nothing else to do, end your " +
   "turn with one short sentence and no tool call: that is how you wait. No tool call makes it " +
-  "come sooner.";
+  `come sooner. If you need to know where it stands, \`read_resource\` with the uri \`${runResultUri(runId)}\` says it.`;
 
 /**
  * Launch a child of the calling run and, unless `wait` is false, hold until it ends: the call
@@ -267,7 +277,7 @@ export async function startChildRun(
       { warnings },
     );
     if (wait === false) {
-      return { payload: { ...launched, message: CHILD_LAUNCHED_MESSAGE }, isError: false };
+      return { payload: { ...launched, message: childLaunchedMessage(runId) }, isError: false };
     }
 
     const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
