@@ -12,7 +12,7 @@ type RunModelError = NonNullable<components["schemas"]["Run"]["model_error"]>;
 /** Sentences for the structured reasons a refusal can name, read before the category's own. */
 const RUN_ERROR_REASON_KEY: Record<ModelErrorReason, string> = {
   // Only a platform release clears it: the sentence offers no retry nor reconnection.
-  runtime_version_too_old: "run.error.runtimeVersionTooOld",
+  runtime_version_too_old: "agents:run.error.runtimeVersionTooOld",
 };
 
 /**
@@ -39,7 +39,8 @@ export function findRunErrorReason(
  * The sentence a run's failure is shown as, chosen from what the server classified
  * (`status`, the transcript's `errorReason`, `model_error`), never from the verbatim
  * `error` text, which is shown as written only when nothing classified it. One exception: the
- * platform's own {@link CANCELLED_BY_USER} tells who cancelled a child run.
+ * platform's own {@link CANCELLED_BY_USER} tells who cancelled a child run. Each key names its
+ * namespace: a `t` is bound to its caller's first one.
  */
 export function runErrorText(
   run: {
@@ -54,15 +55,15 @@ export function runErrorText(
   if (run.status === "cancelled") {
     // Only a run of a tree is ever cancelled by anyone but a member.
     const byParent = run.root_run_id != null && run.error !== CANCELLED_BY_USER;
-    return t(byParent ? "run.cancelledByParentRun" : "run.cancelledByUser");
+    return t(byParent ? "agents:run.cancelledByParentRun" : "agents:run.cancelledByUser");
   }
   const failure = run.model_error;
   const reason = failure?.reason ?? errorReason;
   if (reason) return t(RUN_ERROR_REASON_KEY[reason]);
-  if (failure?.category === "credential_unavailable") return t("run.error.modelRefused");
-  if (failure?.category === "rate_limited") return t("run.error.modelRateLimited");
+  if (failure?.category === "credential_unavailable") return t("agents:run.error.modelRefused");
+  if (failure?.category === "rate_limited") return t("agents:run.error.modelRateLimited");
   if (failure?.status != null && failure.message) {
-    return t("run.error.model", { status: failure.status, message: failure.message });
+    return t("agents:run.error.model", { status: failure.status, message: failure.message });
   }
   return run.error ?? "";
 }

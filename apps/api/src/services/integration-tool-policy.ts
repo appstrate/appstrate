@@ -36,6 +36,7 @@ import {
   type ListedDefinition,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import { readToolAdmission } from "./org-package-settings.ts";
 
@@ -227,7 +228,7 @@ export async function approveTools(
   }
   // Counted and inserted under {@link lockToolPolicy}, so the limit is exact. What a run's spec
   // carries per tool: past it an approval would be silently left out.
-  return db.transaction(async (tx) => {
+  const approved = await db.transaction(async (tx) => {
     await lockToolPolicy(tx, target.level, target.packageId);
     const held = await tx
       .select({
@@ -279,6 +280,8 @@ export async function approveTools(
         fingerprint: integrationToolApprovals.fingerprint,
       });
   });
+  await settleToolReviews({ orgId: target.level.orgId, packageId: target.packageId });
+  return approved;
 }
 
 /**
@@ -298,7 +301,7 @@ export async function revokeToolApproval(
       { tools: [toolName] },
     );
   }
-  return db
+  const revoked = await db
     .delete(integrationToolApprovals)
     .where(
       and(
@@ -313,6 +316,9 @@ export async function revokeToolApproval(
       toolName: integrationToolApprovals.toolName,
       fingerprint: integrationToolApprovals.fingerprint,
     });
+  // On an open catalog a tool without an approval runs at any definition: none is left to review.
+  await settleToolReviews({ orgId: target.level.orgId, packageId: target.packageId });
+  return revoked;
 }
 
 /**
@@ -353,7 +359,7 @@ export async function blockTools(
 ): Promise<string[]> {
   const { level, packageId } = target;
   const wanted = [...new Set(names)];
-  return db.transaction(async (tx) => {
+  const blocked = await db.transaction(async (tx) => {
     await lockToolPolicy(tx, level, packageId);
     const holding = await toolPolicyQueries(tx, level, packageId).blocks({
       toolName: integrationToolBlocks.toolName,
@@ -387,6 +393,8 @@ export async function blockTools(
       .returning({ toolName: integrationToolBlocks.toolName });
     return inserted.map((r) => r.toolName);
   });
+  if (level.spaceId === null) await settleToolReviews({ orgId: level.orgId, packageId });
+  return blocked;
 }
 
 /** Every space's own block of the integration's tools, across the organization. */

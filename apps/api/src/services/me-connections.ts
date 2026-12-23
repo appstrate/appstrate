@@ -40,7 +40,7 @@ import {
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
 import { activeHereSql } from "./package-activation.ts";
-import { reconnectableIn, type ReconnectRow } from "./reconnect-methods.ts";
+import { reconnectableIn, replacementSpaces, type ReconnectRow } from "./reconnect-methods.ts";
 import {
   connectionLocks,
   connectionReach,
@@ -51,7 +51,9 @@ import {
 import { pinLayer, schedulesLeftUnnamedWithout } from "./schedules-named-by-layer.ts";
 import {
   connectionActions,
+  mayRenew,
   meConnectionAuthorityFilter,
+  reconnectBlockedBy,
   withinSpaces,
   ownUsableInSpace,
   type ConnectionCaller,
@@ -121,27 +123,60 @@ async function spacesServedToOwner(
   return { byConnection, orgOfSpace };
 }
 
+/** Per row, the space its hosted session opens in: to renew it, or to connect its replacement. */
+interface SessionSpaces {
+  renewal: Map<string, string>;
+  replacement: Map<string, string>;
+}
+
 /**
  * Per row the caller may renew, a space where the hosted session can open: one where the caller
- * may connect and {@link reconnectableIn} admits the row. One call per organization.
+ * may connect and {@link reconnectableIn} admits the row. A dead row that finds none, or whose
+ * account is not identified, gets one to connect a replacement in ({@link replacementSpaces}).
+ * One listing per organization.
  */
-async function reconnectSpaces(
+async function hostedSessionSpaces(
   caller: ConnectionCaller,
-  rows: readonly (ReconnectRow & { orgId: string; accountId: string })[],
+  rows: readonly (ReconnectRow & {
+    orgId: string;
+    accountId: string;
+    needsReconnection: boolean;
+  })[],
   orgRoles: ReadonlyMap<string, OrgRole>,
-): Promise<Map<string, string>> {
-  const renewable = rows.filter((r) => connectionActions(r, caller, false).includes("reconnect"));
+): Promise<SessionSpaces> {
+  const own = rows.filter((row) => mayRenew(row, caller));
   const found = await Promise.all(
-    [...Map.groupBy(renewable, (row) => row.orgId)].map(async ([orgId, connections]) => {
-      const seen = await caller.spacesSeen(orgId, orgRoles.get(orgId));
-      const spaceIds = seen
-        .filter((s) => s.permissions.has("integrations:connect"))
-        .map((s) => s.id);
-      // The account's reconnect names no client: the space's default must serve it.
-      return reconnectableIn(orgId, caller.principal.actor, connections, spaceIds, () => false);
+    [...Map.groupBy(own, (row) => row.orgId)].map(async ([orgId, connections]) => {
+      const seen = (await caller.spacesSeen(orgId, orgRoles.get(orgId))).filter((s) =>
+        s.permissions.has("integrations:connect"),
+      );
+      const spaceIds = seen.map((s) => s.id);
+      // The account's connect names no client: the space's default must serve it.
+      const renewal = await reconnectableIn(
+        orgId,
+        caller.principal.actor,
+        connections.filter((row) => displayAccountId(row.accountId) !== null),
+        spaceIds,
+        () => false,
+      );
+      const replacement = await replacementSpaces(
+        orgId,
+        connections.filter((row) => row.needsReconnection && !renewal.has(row.connectionId)),
+        spaceIds,
+        {
+          configures: new Set(
+            seen.filter((s) => s.permissions.has("integrations:configure")).map((s) => s.id),
+          ),
+          configuresOrg: seen.some((s) => caller.liftsOrgBlock(s.permissions)),
+        },
+      );
+      return { renewal, replacement };
     }),
   );
-  return new Map(found.flatMap((byConnection) => [...byConnection]));
+  return {
+    renewal: new Map(found.flatMap((org) => [...org.renewal])),
+    replacement: new Map(found.flatMap((org) => [...org.replacement])),
+  };
 }
 
 /**
@@ -251,7 +286,7 @@ export async function listMeConnections(
     .from(packages)
     .where(inArray(packages.id, uniquePackageIds));
 
-  const renewIn = await reconnectSpaces(caller, rows, orgRoles);
+  const sessionIn = await hostedSessionSpaces(caller, rows, orgRoles);
   const packageInfo = new Map<string, { displayName: string; logo: string }>();
   for (const pkg of pkgRows) {
     const manifest = asRecord(pkg.draftManifest);
@@ -369,7 +404,7 @@ export async function listMeConnections(
             ? claims.sub
             : (displayAccountId(row.accountId) ?? row.label);
 
-    const reconnectSpaceId = renewIn.get(row.connectionId) ?? null;
+    const reconnectSpaceId = sessionIn.renewal.get(row.connectionId) ?? null;
     const entry: MeConnectionEntry = {
       connection_id: row.connectionId,
       kind: "integration",
@@ -393,6 +428,8 @@ export async function listMeConnections(
       ),
       shareable_spaces: shareable.get(row.connectionId) ?? [],
       reconnect_space_id: reconnectSpaceId,
+      reconnect_blocked_by: reconnectBlockedBy(row, reconnectSpaceId !== null, "no_space"),
+      replacement_space_id: sessionIn.replacement.get(row.connectionId) ?? null,
       locked_by: locks.get(row.connectionId)?.layer ?? null,
       locked_by_level: locks.get(row.connectionId)?.level ?? null,
       reused_by_agents: reusingAgents(row),

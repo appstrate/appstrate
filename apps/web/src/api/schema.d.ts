@@ -3097,7 +3097,7 @@ export interface paths {
         };
         /**
          * List notifications
-         * @description Keyset-paginated list of the current recipient's notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`.
+         * @description Keyset-paginated list of the current recipient's notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`.
          */
         get: operations["listNotifications"];
         put?: never;
@@ -5909,7 +5909,7 @@ export interface paths {
         get?: never;
         /**
          * Mark a run read
-         * @description Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and its failure notice (`run_failed`) when the bell held one — never a message its agent sent (`agent_message`), which is read on its own page. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.
+         * @description Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.
          */
         put: operations["markRunRead"];
         post?: never;
@@ -17432,6 +17432,11 @@ export interface operations {
                                 /** Format: date-time */
                                 updatedAt: string;
                                 /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
+                                /**
                                  * Format: date-time
                                  * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
                                  */
@@ -18407,6 +18412,11 @@ export interface operations {
                             createdAt: string;
                             /** Format: date-time */
                             updatedAt: string;
+                            /**
+                             * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                             * @enum {string|null}
+                             */
+                            reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
                             /**
                              * Format: date-time
                              * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
@@ -19568,6 +19578,11 @@ export interface operations {
                                 createdAt: string;
                                 /** Format: date-time */
                                 updatedAt: string;
+                                /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
                                 /**
                                  * Format: date-time
                                  * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
@@ -21558,6 +21573,13 @@ export interface operations {
                                 }[];
                                 /** @description The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`. */
                                 reconnect_space_id: string | null;
+                                /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` exactly when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `no_space`: the caller can start the renewal in no space of `org` (`reconnect_space_id` states what a space needs).
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by: "unidentified_account" | "no_space" | null;
+                                /** @description Set only when `needs_reconnection` is true and `reconnect_space_id` is null: the space of `org` to connect a replacement in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` without `connection_id`), its own or origin space preferred. The caller may create a personal connection there, the integration is placed there and still declares the auth, and its OAuth client there, if it needs one, is available. `null` when no space does. Shares, pins and schedules stay on the original connection. */
+                                replacement_space_id: string | null;
                                 /**
                                  * @description What binds this connection for every member of the space: `admin_pin` when an admin pin names it (takes precedence), `org_default` when an org default does; null when unlocked. While locked, unsharing or deleting it is refused with 409 `connection_pinned` until an admin removes it from the pin or default.
                                  * @enum {string|null}
@@ -24410,6 +24432,8 @@ export interface operations {
             query?: {
                 /** @description When true, only unread notifications are returned. A value that is neither `true` nor `false` is rejected with `400`, as is any parameter this list does not name. */
                 unread?: boolean;
+                /** @description Only the notifications of these types, comma-separated on the wire (`type=run_failed,agent_message` returns both), combined with every other filter. Omit (or send an empty value) for every type. An unknown type is rejected with `400` for the whole list, never dropped. */
+                type?: ("run_failed" | "agent_message" | "credential_needs_reconnection" | "integration_tools_review" | "connection_scopes_requested" | "connection_requested")[];
                 limit?: number;
                 /** @description Keyset cursor — return notifications after this id (newest-first order). Supplied by the `Link: rel="next"` header. */
                 startingAfter?: string;
@@ -24449,6 +24473,13 @@ export interface operations {
                      *             "title": "Inbox sorted",
                      *             "message": "42 messages filed."
                      *           },
+                     *           "subject": {
+                     *             "packageId": "@acme/email-sorter",
+                     *             "type": "agent",
+                     *             "display_name": "Email sorter",
+                     *             "icon": "lucide:inbox",
+                     *             "color": "blue"
+                     *           },
                      *           "read_at": null,
                      *           "createdAt": "2026-01-15T10:31:12Z"
                      *         }
@@ -24479,6 +24510,38 @@ export interface operations {
                                 agent_name: string | null;
                                 /** @enum {string} */
                                 status: "failed" | "timeout";
+                                /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                                error?: string | null;
+                                /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                                model_error?: {
+                                    /** @enum {string} */
+                                    category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                    /** @description Known provider reason carried by the terminal refusal. */
+                                    reason?: "runtime_version_too_old";
+                                    retryable: boolean;
+                                    status: number | null;
+                                    message: string | null;
+                                } | null;
+                                /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                                failures?: number;
+                                /**
+                                 * Format: date-time
+                                 * @description When the first of those failures was notified.
+                                 */
+                                first_failed_at?: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -24505,6 +24568,23 @@ export interface operations {
                                 packageId: string;
                                 /** @description The integration's display name as stamped when the notice was written. */
                                 integration_name: string;
+                                /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                                tools?: string[];
+                                /** @description How many tools were waiting, those `tools` leaves out included. */
+                                tools_count?: number;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -24533,6 +24613,19 @@ export interface operations {
                                 /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                                 connection_id: string;
                                 label: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -24570,6 +24663,19 @@ export interface operations {
                                 scope_set_name: string;
                                 requested_by_name: string;
                             } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
+                            } | null;
                             /**
                              * Format: date-time
                              * @description When the recipient marked it read; null if unread
@@ -24599,6 +24705,19 @@ export interface operations {
                                 title: string;
                                 /** @description Body the agent wrote (`notify` tool). */
                                 message: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -24634,6 +24753,19 @@ export interface operations {
                                  * @enum {string}
                                  */
                                 cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -24763,6 +24895,13 @@ export interface operations {
                      *         "title": "Report ready",
                      *         "message": "This week's report is in the shared drive."
                      *       },
+                     *       "subject": {
+                     *         "packageId": "@acme/weekly-report",
+                     *         "type": "agent",
+                     *         "display_name": "Weekly report",
+                     *         "icon": "emoji:📊",
+                     *         "color": null
+                     *       },
                      *       "read_at": null,
                      *       "createdAt": "2026-01-15T10:31:12Z"
                      *     }
@@ -24787,6 +24926,38 @@ export interface operations {
                             agent_name: string | null;
                             /** @enum {string} */
                             status: "failed" | "timeout";
+                            /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                            error?: string | null;
+                            /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                            model_error?: {
+                                /** @enum {string} */
+                                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                /** @description Known provider reason carried by the terminal refusal. */
+                                reason?: "runtime_version_too_old";
+                                retryable: boolean;
+                                status: number | null;
+                                message: string | null;
+                            } | null;
+                            /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                            failures?: number;
+                            /**
+                             * Format: date-time
+                             * @description When the first of those failures was notified.
+                             */
+                            first_failed_at?: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -24813,6 +24984,23 @@ export interface operations {
                             packageId: string;
                             /** @description The integration's display name as stamped when the notice was written. */
                             integration_name: string;
+                            /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                            tools?: string[];
+                            /** @description How many tools were waiting, those `tools` leaves out included. */
+                            tools_count?: number;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -24841,6 +25029,19 @@ export interface operations {
                             /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                             connection_id: string;
                             label: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -24878,6 +25079,19 @@ export interface operations {
                             scope_set_name: string;
                             requested_by_name: string;
                         } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
+                        } | null;
                         /**
                          * Format: date-time
                          * @description When the recipient marked it read; null if unread
@@ -24907,6 +25121,19 @@ export interface operations {
                             title: string;
                             /** @description Body the agent wrote (`notify` tool). */
                             message: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -24942,6 +25169,19 @@ export interface operations {
                              * @enum {string}
                              */
                             cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -29636,6 +29876,8 @@ export interface operations {
             query?: {
                 /** @description When true, only unread notifications are returned. A value that is neither `true` nor `false` is rejected with `400`, as is any parameter this list does not name. */
                 unread?: boolean;
+                /** @description Only the notifications of these types, comma-separated on the wire (`type=run_failed,agent_message` returns both), combined with every other filter. Omit (or send an empty value) for every type. An unknown type is rejected with `400` for the whole list, never dropped. */
+                type?: ("run_failed" | "agent_message" | "credential_needs_reconnection" | "integration_tools_review" | "connection_scopes_requested" | "connection_requested")[];
                 limit?: number;
                 /** @description Keyset cursor — return notifications after this id (newest-first order). Supplied by the `Link: rel="next"` header. */
                 startingAfter?: string;
@@ -29673,6 +29915,13 @@ export interface operations {
                      *             "title": "Inbox sorted",
                      *             "message": "42 messages filed."
                      *           },
+                     *           "subject": {
+                     *             "packageId": "@acme/email-sorter",
+                     *             "type": "agent",
+                     *             "display_name": "Email sorter",
+                     *             "icon": "lucide:inbox",
+                     *             "color": "blue"
+                     *           },
                      *           "read_at": null,
                      *           "createdAt": "2026-01-15T10:31:12Z"
                      *         }
@@ -29703,6 +29952,38 @@ export interface operations {
                                 agent_name: string | null;
                                 /** @enum {string} */
                                 status: "failed" | "timeout";
+                                /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                                error?: string | null;
+                                /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                                model_error?: {
+                                    /** @enum {string} */
+                                    category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                    /** @description Known provider reason carried by the terminal refusal. */
+                                    reason?: "runtime_version_too_old";
+                                    retryable: boolean;
+                                    status: number | null;
+                                    message: string | null;
+                                } | null;
+                                /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                                failures?: number;
+                                /**
+                                 * Format: date-time
+                                 * @description When the first of those failures was notified.
+                                 */
+                                first_failed_at?: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -29729,6 +30010,23 @@ export interface operations {
                                 packageId: string;
                                 /** @description The integration's display name as stamped when the notice was written. */
                                 integration_name: string;
+                                /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                                tools?: string[];
+                                /** @description How many tools were waiting, those `tools` leaves out included. */
+                                tools_count?: number;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -29757,6 +30055,19 @@ export interface operations {
                                 /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                                 connection_id: string;
                                 label: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -29794,6 +30105,19 @@ export interface operations {
                                 scope_set_name: string;
                                 requested_by_name: string;
                             } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
+                            } | null;
                             /**
                              * Format: date-time
                              * @description When the recipient marked it read; null if unread
@@ -29823,6 +30147,19 @@ export interface operations {
                                 title: string;
                                 /** @description Body the agent wrote (`notify` tool). */
                                 message: string;
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -29858,6 +30195,19 @@ export interface operations {
                                  * @enum {string}
                                  */
                                 cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
+                            } | null;
+                            /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                            subject: {
+                                /** @description The package id (`@scope/name`). */
+                                packageId: string;
+                                /** @enum {string} */
+                                type: "agent" | "integration";
+                                /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                                display_name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
                             } | null;
                             /**
                              * Format: date-time
@@ -29947,6 +30297,13 @@ export interface operations {
                      *         "title": "Report ready",
                      *         "message": "This week's report is in the shared drive."
                      *       },
+                     *       "subject": {
+                     *         "packageId": "@acme/weekly-report",
+                     *         "type": "agent",
+                     *         "display_name": "Weekly report",
+                     *         "icon": "emoji:📊",
+                     *         "color": null
+                     *       },
                      *       "read_at": null,
                      *       "createdAt": "2026-01-15T10:31:12Z"
                      *     }
@@ -29971,6 +30328,38 @@ export interface operations {
                             agent_name: string | null;
                             /** @enum {string} */
                             status: "failed" | "timeout";
+                            /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                            error?: string | null;
+                            /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                            model_error?: {
+                                /** @enum {string} */
+                                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                /** @description Known provider reason carried by the terminal refusal. */
+                                reason?: "runtime_version_too_old";
+                                retryable: boolean;
+                                status: number | null;
+                                message: string | null;
+                            } | null;
+                            /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                            failures?: number;
+                            /**
+                             * Format: date-time
+                             * @description When the first of those failures was notified.
+                             */
+                            first_failed_at?: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -29997,6 +30386,23 @@ export interface operations {
                             packageId: string;
                             /** @description The integration's display name as stamped when the notice was written. */
                             integration_name: string;
+                            /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                            tools?: string[];
+                            /** @description How many tools were waiting, those `tools` leaves out included. */
+                            tools_count?: number;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -30025,6 +30431,19 @@ export interface operations {
                             /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                             connection_id: string;
                             label: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -30062,6 +30481,19 @@ export interface operations {
                             scope_set_name: string;
                             requested_by_name: string;
                         } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
+                        } | null;
                         /**
                          * Format: date-time
                          * @description When the recipient marked it read; null if unread
@@ -30091,6 +30523,19 @@ export interface operations {
                             title: string;
                             /** @description Body the agent wrote (`notify` tool). */
                             message: string;
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time
@@ -30126,6 +30571,19 @@ export interface operations {
                              * @enum {string}
                              */
                             cause: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable";
+                        } | null;
+                        /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`. */
+                        subject: {
+                            /** @description The package id (`@scope/name`). */
+                            packageId: string;
+                            /** @enum {string} */
+                            type: "agent" | "integration";
+                            /** @description The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id. */
+                            display_name: string;
+                            /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                            icon: string | null;
+                            /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                            color: string | null;
                         } | null;
                         /**
                          * Format: date-time

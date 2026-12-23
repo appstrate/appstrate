@@ -1,5 +1,5 @@
 {
-  "id": "5f80eaab-65fc-4aad-8cdb-12bc075f7867",
+  "id": "f549f926-44e2-4cec-bbcf-b47290da2ca3",
   "prevId": "c9f157ee-e408-49fc-ad0d-692145d77b0c",
   "version": "7",
   "dialect": "postgresql",
@@ -4681,18 +4681,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "previous_run_id": {
-          "name": "previous_run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "conversation_id": {
-          "name": "conversation_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "metadata": {
           "name": "metadata",
           "type": "jsonb",
@@ -5078,28 +5066,6 @@
           "method": "btree",
           "with": {}
         },
-        "idx_runs_previous_run_started": {
-          "name": "idx_runs_previous_run_started",
-          "columns": [
-            {
-              "expression": "previous_run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"previous_run_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_runs_org_id": {
           "name": "idx_runs_org_id",
           "columns": [
@@ -5281,15 +5247,6 @@
           "tableFrom": "runs",
           "tableTo": "runs",
           "columnsFrom": ["root_run_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "runs_previous_run_id_org_id_fk": {
-          "name": "runs_previous_run_id_org_id_fk",
-          "tableFrom": "runs",
-          "tableTo": "runs",
-          "columnsFrom": ["previous_run_id", "org_id"],
           "columnsTo": ["id", "org_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
@@ -5764,8 +5721,8 @@
           "method": "btree",
           "with": {}
         },
-        "idx_notifications_recipient": {
-          "name": "idx_notifications_recipient",
+        "idx_notifications_feed": {
+          "name": "idx_notifications_feed",
           "columns": [
             {
               "expression": "org_id",
@@ -5786,10 +5743,16 @@
               "nulls": "last"
             },
             {
-              "expression": "space_id",
+              "expression": "created_at",
               "isExpression": false,
-              "asc": true,
-              "nulls": "last"
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
             }
           ],
           "isUnique": false,
@@ -5846,9 +5809,49 @@
           "method": "btree",
           "with": {}
         },
+        "uq_notifications_run_failed_unread": {
+          "name": "uq_notifications_run_failed_unread",
+          "columns": [
+            {
+              "expression": "recipient_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"payload\"->>'packageId')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications\".\"type\" = 'run_failed' AND \"notifications\".\"read_at\" IS NULL AND \"notifications\".\"payload\"->>'failures' IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "uq_notifications_tools_review_unread": {
           "name": "uq_notifications_tools_review_unread",
           "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "recipient_type",
               "isExpression": false,

@@ -16,6 +16,7 @@ installSpaStorage({
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { NotificationDetailPage } = await import("../notification-detail.tsx");
 const { RouteGate } = await import("../../components/route-gate.tsx");
+const { makeNotification } = await import("../../test/notification-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { acceptsScope } = await import("../../lib/route-access.ts");
 
@@ -27,20 +28,20 @@ const SPACES = [
   testSpace("spc_b", ["runs:read"], "Coffre"),
 ];
 
-const NOTIFICATION = {
-  id: "11111111-1111-4111-8111-111111111111",
+const NOTIFICATION = makeNotification("agent_message", {
   spaceId: "spc_b",
-  type: "agent_message",
-  runId: "run_1",
-  payload: { packageId: "@acme/worker", agent_name: "Worker", title: "Prêt", message: "Fini." },
   read_at: "2026-09-10T10:05:00.000Z",
-  createdAt: "2026-09-10T10:00:00.000Z",
-};
+});
+const MESSAGE = "12 factures attendent votre relecture.";
 
 const ROUTE = "/o/:org/s/:space/notifications/:id";
 
 /** The page at `space` (`all` or a space), `actingSpaceId` the space a spanning render is given. */
-function renderAt(space: "all" | string, actingSpaceId: string) {
+function renderAt(
+  space: "all" | string,
+  actingSpaceId: string,
+  notification: ReturnType<typeof makeNotification> = NOTIFICATION,
+) {
   const queryClient = memberSpaceClient(SPACES);
   // The notification as its own space answers it, and as the organization does: it finds its space.
   queryClient.setQueryData(
@@ -49,7 +50,7 @@ function renderAt(space: "all" | string, actingSpaceId: string) {
       "/api/orgs/{orgId}/notifications/{id}",
       { params: { path: { orgId: "org_1", id: NOTIFICATION.id } } },
     ],
-    NOTIFICATION,
+    notification,
   );
   queryClient.setQueryData(
     [
@@ -62,7 +63,7 @@ function renderAt(space: "all" | string, actingSpaceId: string) {
         },
       },
     ],
-    NOTIFICATION,
+    notification,
   );
   return renderInSpace(
     <Routes>
@@ -93,12 +94,12 @@ describe("a notification's page", () => {
   });
 
   it("reads it through the organization under « Tous les espaces », whatever space is given", () => {
-    expect(renderAt("all", "spc_a")).toContain("Fini.");
-    expect(renderAt("all", "spc_b")).toContain("Fini.");
+    expect(renderAt("all", "spc_a")).toContain(MESSAGE);
+    expect(renderAt("all", "spc_b")).toContain(MESSAGE);
   });
 
   it("reads it in the space its address names, as a reload does", () => {
     // The message body: the page read the notification (the bar renders in the shell's slot).
-    expect(renderAt("spc_b", "spc_a")).toContain("Fini.");
+    expect(renderAt("spc_b", "spc_a")).toContain(MESSAGE);
   });
 });

@@ -3,9 +3,9 @@
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
 import { integrationOauthClients as clients, packages, spaces } from "@appstrate/db/schema";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { Actor } from "../lib/actor.ts";
-import { ownUsableInSpace } from "./connection-reach.ts";
+import { ownUsableInSpace, replaceableIn } from "./connection-reach.ts";
 import { spacesConnectionsAreUsedIn, spacesWhereConnections } from "./integration-connections.ts";
 import {
   governingIntegrationManifest,
@@ -82,13 +82,54 @@ export interface ReconnectRow {
  * the same two conditions does. The row's own or origin space first. A bounded number of
  * statements, whatever the number of rows.
  */
-export async function reconnectableIn(
+export function reconnectableIn(
   orgId: string,
   actor: Actor,
   rows: readonly ReconnectRow[],
   spaceIds: readonly string[],
   choosesIn: (spaceId: string) => boolean,
 ): Promise<Map<string, string>> {
+  return sessionSpaces(orgId, rows, spaceIds, {
+    choosesIn,
+    servesIn: (spaceId) => ownUsableInSpace(spaceId, actor),
+    usedIn: () =>
+      spacesConnectionsAreUsedIn(
+        db,
+        rows.map((r) => ({ ...r, id: r.connectionId })),
+      ),
+  });
+}
+
+/**
+ * {@link reconnectableIn} for a new connection made in each row's place, through the space's default
+ * client: the space need only admit it ({@link replaceableIn}), and nothing uses it yet, so its
+ * client has no other space to reach.
+ */
+export function replacementSpaces(
+  orgId: string,
+  rows: readonly ReconnectRow[],
+  spaceIds: readonly string[],
+  lifts: Parameters<typeof replaceableIn>[1],
+): Promise<Map<string, string>> {
+  return sessionSpaces(orgId, rows, spaceIds, {
+    choosesIn: () => false,
+    servesIn: (spaceId) => replaceableIn(spaceId, lifts),
+    usedIn: async () => new Map(),
+  });
+}
+
+/** Per row, the space a connect session can open in; `usedIn` names those its client must reach. */
+async function sessionSpaces(
+  orgId: string,
+  rows: readonly ReconnectRow[],
+  spaceIds: readonly string[],
+  rule: {
+    choosesIn: (spaceId: string) => boolean;
+    servesIn: (spaceId: SQLWrapper) => SQL;
+    usedIn: () => Promise<Map<string, string[]>>;
+  },
+): Promise<Map<string, string>> {
+  const { choosesIn, servesIn } = rule;
   const out = new Map<string, string>();
   if (rows.length === 0 || spaceIds.length === 0) return out;
   const packageIds = [...new Set(rows.map((r) => r.packageId))];
@@ -100,10 +141,7 @@ export async function reconnectableIn(
       .from(packages)
       .where(inArray(packages.id, packageIds)),
     resolveSpaceDefaults(orgId, packageIds, spaceIds),
-    spacesConnectionsAreUsedIn(
-      db,
-      rows.map((r) => ({ ...r, id: r.connectionId })),
-    ),
+    rule.usedIn(),
     readOAuthClientRegistrations(orgId, packageIds, spaceIds.filter(choosesIn)),
   ]);
   // A classic auth's choice is among the manual clients (`resolveClientChoice`).
@@ -118,7 +156,7 @@ export async function reconnectableIn(
     db,
     rows.map((r) => r.connectionId),
     [...new Set(placements.map((p) => p.spaceId))],
-    (spaceId) => ownUsableInSpace(spaceId, actor),
+    servesIn,
   );
   const byPackage = Map.groupBy(placements, (p) => p.packageId);
   const clientIds = [

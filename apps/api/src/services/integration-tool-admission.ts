@@ -24,6 +24,7 @@ import {
   type ListedDefinition,
 } from "./integration-tool-catalog.ts";
 import { lockToolPolicy } from "./integration-tool-policy.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import { readToolAdmission } from "./org-package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
@@ -119,18 +120,19 @@ const auditAdmitted = (
 /**
  * Approves for the organization, with no author, what one recorded listing admits. A tool already
  * holding approvals keeps its human ones; its automatic ones at a definition no snapshot lists any
- * more are replaced, and one that would exceed the per-tool limit stays pending. Never throws: the
- * listing is recorded either way, and what is left waits for a review.
+ * more are replaced, and one that would exceed the per-tool limit stays pending. Answers whether it
+ * approved any. Never throws: the listing is recorded either way, and what is left waits for a
+ * review.
  */
 export async function admitListedTools(params: {
   orgId: string;
   packageId: string;
   tools: readonly ListedDefinition[];
-}): Promise<void> {
+}): Promise<boolean> {
   const { orgId, packageId } = params;
   try {
     const read = await readIntegrationManifestForConnect({ orgId }, packageId);
-    if (!read.ok) return;
+    if (!read.ok) return false;
     // Read without the lock first: most listings admit nothing, and the lock is exclusive. With no
     // other listing known, this plan admits at least what the locked one does.
     const unlocked = await admissionPlan(
@@ -141,15 +143,17 @@ export async function admitListedTools(params: {
       params.tools,
       new Set(),
     );
-    if (unlocked.approve.length === 0) return;
+    if (unlocked.approve.length === 0) return false;
     const admitted = await db.transaction(async (tx) => {
       await lockToolPolicy(tx, { orgId, spaceId: null }, packageId);
       const listedKeys = listedKeysOf(await readToolSnapshots({ orgId, packageId }, tx));
       return admitLocked(tx, orgId, packageId, read.manifest, params.tools, listedKeys);
     });
     await auditAdmitted(orgId, packageId, admitted);
+    return admitted.length > 0;
   } catch (err) {
     logger.warn("listed tools not admitted", { orgId, packageId, error: getErrorMessage(err) });
+    return false;
   }
 }
 
@@ -198,4 +202,5 @@ export async function setToolAdmission(
     after: { toolAdmission: admission },
   });
   await auditAdmitted(orgId, packageId, admitted);
+  await settleToolReviews({ orgId, packageId });
 }

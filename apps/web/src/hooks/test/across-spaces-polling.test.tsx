@@ -3,7 +3,7 @@
 /**
  * A list spanning spaces does not poll: the organization's realtime stream keeps runs and chat
  * live, and the other resources refresh on navigation and focus like a list inside one space.
- * Only the notification feed keeps its own backstop poll, in a space and across spaces alike.
+ * Only the notification feed keeps its own backstop poll.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -17,7 +17,8 @@ const { useRuns } = await import("../use-paginated-runs.ts");
 const { useAllSchedules } = await import("../use-schedules.ts");
 const { useFilesPaged } = await import("../use-files.ts");
 const { useAgents, usePackageList } = await import("../use-packages.ts");
-const { useNotifications, useUnreadCount } = await import("../use-notifications.ts");
+const { useNotificationHistory, useNotifications, useUnreadCount } =
+  await import("../use-notifications.ts");
 
 /** The `refetchInterval` the hook's query was built with, keyed under `prefix`. */
 function intervalOf(useHook: () => unknown, ...prefix: string[]): unknown {
@@ -45,27 +46,21 @@ describe("a list spanning spaces", () => {
     ).toBeUndefined();
   });
 
-  it("keeps polling the notification feed and its count at one pace, across spaces or in one", () => {
-    // A notification comes of a run or a share: the 5-minute backstop, across spaces too.
-    expect(
-      intervalOf(
-        () => useNotifications({ spanning: true }),
-        "get",
-        "/api/orgs/{orgId}/notifications",
-      ),
-    ).toBe(300_000);
-    expect(
-      intervalOf(
-        () => useUnreadCount({ spanning: true }),
-        "get",
-        "/api/orgs/{orgId}/notifications/unread-count",
-      ),
-    ).toBe(300_000);
-    // One space's feed and its count: the stream keeps them live, the poll is the backstop —
-    // both, or a missed share leaves the badge and the bell disagreeing.
-    expect(intervalOf(() => useNotifications(), "get", "/api/notifications")).toBe(300_000);
-    expect(intervalOf(() => useUnreadCount(), "get", "/api/notifications/unread-count")).toBe(
+  it("keeps polling the notification feed, its history and its count at one pace", () => {
+    // The stream keeps them live, the poll is the backstop: a missed event would otherwise leave
+    // the badge, the bell and the history disagreeing.
+    const feed = "/api/orgs/{orgId}/notifications";
+    expect(intervalOf(() => useNotifications({ unread: false, enabled: true }), "get", feed)).toBe(
       300_000,
     );
+    expect(
+      intervalOf(
+        () => useNotificationHistory({ types: undefined, unread: false }),
+        "get",
+        feed,
+        "paged",
+      ),
+    ).toBe(300_000);
+    expect(intervalOf(() => useUnreadCount(), "get", `${feed}/unread-count`)).toBe(300_000);
   });
 });

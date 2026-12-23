@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ModelGenerationSettings } from "../src/model-generation.ts";
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import {
   fetchRunFiles,
   runProducedFilesPath,
@@ -46,6 +46,8 @@ async function collectSteps(
 }
 
 describe("start_run client", () => {
+  afterEach(() => mock.restore());
+
   it("launches an agent run, yields the run id, then yields the terminal run", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const responses = [
@@ -363,13 +365,15 @@ describe("start_run client", () => {
       });
     });
 
-    await expect(
-      collectSteps(
-        fetchImpl,
-        { kind: "agent", scope: "@acme", name: "writer" },
-        { maxMs: 5, backoffMs: 0 },
-      ),
-    ).resolves.toEqual([
+    // The budget counts the launch: on a stopped clock it takes none of it, so the poll always starts.
+    spyOn(performance, "now").mockReturnValue(0);
+    // Not `.resolves`, which blocks past the test's own timeout on a poll nothing ends.
+    const steps = await collectSteps(
+      fetchImpl,
+      { kind: "agent", scope: "@acme", name: "writer" },
+      { maxMs: 5, backoffMs: 0 },
+    );
+    expect(steps).toEqual([
       { id: "run_1", packageId: "@acme/writer", status: "pending", done: false, warnings: [] },
       // `done` alone says the wait ended: no `error`, which only ever reports the run's failure.
       { id: "run_1", packageId: "@acme/writer", status: "pending", done: false, warnings: [] },

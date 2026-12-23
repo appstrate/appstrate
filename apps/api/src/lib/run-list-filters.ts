@@ -13,6 +13,7 @@ import {
   closedSet,
   instant,
   packageIdFilter,
+  parseClosedSetFilter,
   parseFieldSelection,
   parseIdFilter,
   parseSpaceIdFilter,
@@ -101,10 +102,8 @@ export function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
 }
 
 /**
- * The `status` and `q` filters every run list accepts. `status` is one member
- * of the closed set or several separated by commas; an unknown member is a 400
- * for the whole list, never dropped, because dropping one widens an answer the
- * caller reads as narrowed. A repeated member collapses.
+ * The `status` and `q` filters every run list accepts, `status` on the terms of
+ * {@link parseClosedSetFilter}.
  */
 export function parseRunListFilters(query: { status?: string; q?: string }): {
   status?: RunStatus[];
@@ -115,11 +114,7 @@ export function parseRunListFilters(query: { status?: string; q?: string }): {
     throw invalidRequest("q must be 200 characters or fewer", "q");
   }
   const search = query.q?.trim() || undefined;
-  const parts = query.status ? query.status.split(",").map((part) => part.trim()) : undefined;
-  if (parts?.some((part) => !(runStatusValues as readonly string[]).includes(part))) {
-    throw invalidRequest(`status must be one of: ${runStatusValues.join(", ")}`, "status");
-  }
-  return { status: parts ? ([...new Set(parts)] as RunStatus[]) : undefined, search };
+  return { status: parseClosedSetFilter(query.status, runStatusValues, "status"), search };
 }
 
 /**

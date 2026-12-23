@@ -229,7 +229,7 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **API Keys**            | Programmatic access tokens (`apst_*`)                                                                                           |
 | **Packages**            | Org packages CRUD, import (incl. `.afps-bundle` multi-package), publish, dist-tags, version pinning                             |
 | **Library**             | Consolidated package list with per-space install state                                                                          |
-| **Notifications**       | Run notification management                                                                                                     |
+| **Notifications**       | The caller's notifications: list, count, mark as read                                                                           |
 | **Organizations**       | Org CRUD, members, invitations                                                                                                  |
 | **Profile**             | User profile management                                                                                                         |
 | **Invitations**         | Magic link invitation acceptance                                                                                                |

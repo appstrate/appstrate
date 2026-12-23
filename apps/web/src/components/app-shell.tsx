@@ -161,7 +161,7 @@ function SidebarOpener({ className }: { className?: string }) {
   const { names } = useContextNames();
   const spanning = useSpansSpaces();
   const unreadRuns = useUnreadRunCount({ spanning });
-  const { data: notificationCount } = useUnreadCount({ spanning });
+  const { data: notificationCount } = useUnreadCount();
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
   const pendingInvitations = usePendingInvitationCount();
   let label = names ? t("nav.toggleSidebarIn", { current: names }) : t("nav.toggleSidebar");

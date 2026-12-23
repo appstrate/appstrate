@@ -33,7 +33,7 @@ const propsOf = (node: Drawn) =>
     (event: object) => void
   >;
 
-/** Mounts `node` in `at`, for a member of `spaces` at `address`: what it draws, and what its reader does. */
+/** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
 export async function mountNode(
   at: HTMLElement,
   node: ReactNode,

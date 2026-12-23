@@ -21,8 +21,8 @@ import { runs } from "./runs.ts";
  * recipient opens it. It is what the run's `unread`, an agent's and a
  * schedule's `unread_count` and `GET /api/runs?unread=true` read.
  *
- * It is NOT a notification: `notifications` holds what the bell shows (a
- * failed run, a share), decided when it is written. A run is unread whether or
+ * It is NOT a notification: `notifications` holds what needs attention (a
+ * failed run, an agent's message), decided when it is written. A run is unread whether or
  * not anyone was notified about it.
  *
  * The recipient is the same polymorphic `(recipientType, recipientId)` tuple as

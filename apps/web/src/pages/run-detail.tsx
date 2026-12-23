@@ -35,6 +35,7 @@ import { agentsKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
+import { RunMessageNotice } from "../components/run-detail/run-message-notice";
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
@@ -350,6 +351,8 @@ function RunDetailBody() {
         packageId={packageId}
         integrationEntries={agent?.dependencies.integrations}
       />
+
+      <RunMessageNotice runId={run.id} />
 
       <div className="overflow-visible" data-run-detail-surface>
         <DetailTabPanel value="overview">

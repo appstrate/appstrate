@@ -69,6 +69,7 @@ export const PLATFORM_ENV_NAMESPACES: ReadonlySet<string> = new Set([
   "MODEL",
   "MODULE",
   "MODULES",
+  "NOTIFICATIONS",
   "OAUTH",
   "OIDC",
   "ORG",

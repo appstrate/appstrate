@@ -158,16 +158,20 @@ describe("« Moi ici » entries", () => {
       section.items.map((item) => item.to),
     );
 
-  it("lists access and apps to every member, whatever their role in the space", () => {
+  it("lists access, apps and notifications to every member, whatever their role in the space", () => {
     for (const granted of [[], GUEST, OPERATOR, VIEWER, SPACE_ADMIN]) {
       for (const inPersonalSpace of [false, true]) {
-        expect(meDestinations(granted, inPersonalSpace)).toEqual([`${ME}/access`, `${ME}/apps`]);
+        expect(meDestinations(granted, inPersonalSpace)).toEqual([
+          `${ME}/access`,
+          `${ME}/apps`,
+          `${ME}/notifications`,
+        ]);
       }
     }
   });
 
   it("lists apps while the oidc or the mcp module loads, which fill the page", () => {
-    expect(meDestinations([], false, NO_FEATURES)).toEqual([`${ME}/access`]);
+    expect(meDestinations([], false, NO_FEATURES)).not.toContain(`${ME}/apps`);
     expect(meDestinations([], false, { oidc: true })).toContain(`${ME}/apps`);
     expect(meDestinations([], false, { mcp: true })).toContain(`${ME}/apps`);
   });
