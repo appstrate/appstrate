@@ -3,9 +3,13 @@
 import { and, eq, inArray, isNull, count, desc, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import type { AppearanceColor } from "@appstrate/core/appearance";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { asRecord } from "@appstrate/core/safe-json";
+import { readAgentAppearance } from "@appstrate/core/validation";
 import {
   notifications,
+  packages,
   runAlertStatusValues,
   type RunAlertStatus,
   type NotificationPayloads,
@@ -13,6 +17,12 @@ import {
 } from "@appstrate/db/schema";
 import { isUuid, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
+import {
+  getPackageDisplayName,
+  getPackageIcon,
+  notEphemeralFilter,
+  orgOrSystemFilter,
+} from "../../lib/package-helpers.ts";
 import type { SpaceScope, SpacesScope } from "../../lib/scope.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import type { ListEnvelope } from "@appstrate/shared-types";
@@ -35,7 +45,28 @@ function recipientFilter(actor: Actor): SQL {
   });
 }
 
-/** Shape returned to the notifications list endpoint. */
+/** The package a notification is about, named and drawn as every package read does. */
+interface NotificationSubject {
+  packageId: string;
+  type: "agent" | "integration";
+  /** The live package's name; one that no longer resolves keeps the name stamped in the payload, else its id. */
+  display_name: string;
+  icon: string | null;
+  /** An agent's chosen colour; an integration has none. */
+  color: AppearanceColor | null;
+}
+
+/** What the `packageId` of each kind's payload names. */
+const SUBJECT_TYPE: Record<NotificationType, NotificationSubject["type"]> = {
+  run_failed: "agent",
+  agent_message: "agent",
+  credential_needs_reconnection: "integration",
+  integration_tools_review: "integration",
+  connection_scopes_requested: "integration",
+  connection_requested: "integration",
+};
+
+/** Shape returned by every read of a notification. */
 interface NotificationDto {
   id: string;
   /** The space it was written in: where its page and its run open. */
@@ -43,6 +74,7 @@ interface NotificationDto {
   type: NotificationType;
   runId: string | null;
   payload: NotificationPayloads[NotificationType] | null;
+  subject: NotificationSubject | null;
   read_at: string | null;
   createdAt: string;
 }
@@ -279,8 +311,8 @@ export async function readConnectionRequestNotice(
 // --- The feed ---
 //
 // The bell: every notification of the caller, newest first. What reaches it was
-// decided when it was written (`notifyRunFinished`, the agent's `notify`, a dead connection), so no
-// read below filters a kind.
+// decided when it was written (`notifyRunFinished`, the agent's `notify`, a dead connection): a
+// read narrows to some kinds only when its caller asks.
 
 const notificationColumns = {
   id: notifications.id,
@@ -292,17 +324,62 @@ const notificationColumns = {
   createdAt: notifications.createdAt,
 };
 
-function toNotificationDto(
-  r: Pick<typeof notifications.$inferSelect, keyof typeof notificationColumns>,
-): NotificationDto {
-  return {
+type NotificationRow = Pick<typeof notifications.$inferSelect, keyof typeof notificationColumns>;
+
+/** The rows as served, the packages they name read in one query. */
+async function toNotificationDtos(
+  orgId: string,
+  rows: readonly NotificationRow[],
+): Promise<NotificationDto[]> {
+  const packageIds = new Set(rows.flatMap((r) => r.payload?.packageId ?? []));
+  const live = packageIds.size
+    ? await db
+        .select({ id: packages.id, type: packages.type, draftManifest: packages.draftManifest })
+        .from(packages)
+        .where(
+          and(
+            orgOrSystemFilter(orgId),
+            notEphemeralFilter(),
+            inArray(packages.id, [...packageIds]),
+          ),
+        )
+    : [];
+  const packagesById = new Map(live.map((pkg) => [pkg.id, pkg]));
+  return rows.map((r) => ({
     id: r.id,
     spaceId: r.spaceId,
     type: r.type,
     runId: r.runId,
     payload: r.payload ?? null,
+    subject: toSubject(r, packagesById),
     read_at: r.readAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+function toSubject(
+  { type: kind, payload }: NotificationRow,
+  packagesById: ReadonlyMap<
+    string,
+    Pick<typeof packages.$inferSelect, "id" | "type" | "draftManifest">
+  >,
+): NotificationSubject | null {
+  if (!payload?.packageId) return null;
+  const { packageId } = payload;
+  const type = SUBJECT_TYPE[kind];
+  const pkg = packagesById.get(packageId);
+  // An id freed by a deletion can name a package of another type since.
+  if (pkg?.type !== type) {
+    const stamped = "agent_name" in payload ? payload.agent_name : payload.integration_name;
+    return { packageId, type, display_name: stamped ?? packageId, icon: null, color: null };
+  }
+  return {
+    packageId,
+    type,
+    display_name: getPackageDisplayName(pkg),
+    ...(type === "agent"
+      ? readAgentAppearance(asRecord(pkg.draftManifest))
+      : { icon: getPackageIcon(pkg), color: null }),
   };
 }
 
@@ -321,7 +398,7 @@ export async function getNotification(
     .from(notifications)
     .where(feedWhere(reach, actor, [eq(notifications.id, notificationId)]))
     .limit(1);
-  return row ? toNotificationDto(row) : null;
+  return row ? (await toNotificationDtos(reach.orgId, [row]))[0]! : null;
 }
 
 /**
@@ -410,9 +487,14 @@ export async function getUnreadNotificationCount(
 export async function listNotifications(
   reach: SpacesScope,
   actor: Actor,
-  options: { unread?: boolean; limit: number; startingAfter?: string },
+  options: {
+    unread?: boolean;
+    types?: readonly NotificationType[];
+    limit: number;
+    startingAfter?: string;
+  },
 ): Promise<ListEnvelope<NotificationDto>> {
-  const { unread = false, limit, startingAfter } = options;
+  const { unread = false, types, limit, startingAfter } = options;
   const fetchLimit = limit + 1; // one extra row to detect hasMore
 
   // No space, or not an id at all (a cursor no row has, so the empty page a stale one gets).
@@ -422,6 +504,7 @@ export async function listNotifications(
 
   const extra: SQL[] = [];
   if (unread) extra.push(isNull(notifications.readAt));
+  if (types) extra.push(inArray(notifications.type, [...types]));
   if (startingAfter) {
     // The cursor's (created_at, id) coordinate, looked up within the SAME
     // reach and recipient as the page: an unscoped lookup would be a weak
@@ -447,5 +530,5 @@ export async function listNotifications(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
 
-  return listResponse(page.map(toNotificationDto), { hasMore });
+  return listResponse(await toNotificationDtos(reach.orgId, page), { hasMore });
 }

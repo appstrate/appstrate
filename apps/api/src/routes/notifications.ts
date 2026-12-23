@@ -3,6 +3,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
+import { notificationTypeValues } from "@appstrate/db/schema";
 import { getActor } from "../lib/actor.ts";
 import { requireAnyCeiling } from "../middleware/require-permission.ts";
 import {
@@ -17,7 +18,7 @@ import { getSpaceScope, spacesOf, type SpacesScope } from "../lib/scope.ts";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { z } from "zod";
-import { closedSet, parseEmptyQuery } from "../lib/list-query.ts";
+import { closedSet, parseClosedSetFilter, parseEmptyQuery } from "../lib/list-query.ts";
 
 /**
  * The feed's ceiling: the feed is the recipient's own, so no role grant is asked
@@ -26,10 +27,12 @@ import { closedSet, parseEmptyQuery } from "../lib/list-query.ts";
  */
 export const NOTIFICATION_FEED_CEILING = RUNS_READ_PERMISSIONS;
 
-/** The query of both feeds: strict, an unknown parameter or an `unread` other than `true`/`false` is a 400. */
+/** The query of both feeds: strict, an unknown parameter or a value outside its closed set is a 400. */
 const notificationListQuerySchema = z
   .object({
     unread: closedSet(["true", "false"]),
+    // Checked by `parseClosedSetFilter`.
+    type: z.string().optional(),
     startingAfter: z.string().optional(),
     // Checked by `parseListLimit` (anything but 1..100 is a 400).
     limit: z.string().optional(),
@@ -43,6 +46,7 @@ export async function respondNotificationList(c: Context<AppEnv>, reach: SpacesS
   const limit = parseListLimit(c, { defaultLimit: 20 });
   const result = await listNotifications(reach, getActor(c), {
     unread: query.unread === "true",
+    types: parseClosedSetFilter(query.type, notificationTypeValues, "type"),
     limit,
     startingAfter: query.startingAfter || undefined,
   });
@@ -79,7 +83,7 @@ export function createNotificationsRouter() {
 
   // GET /api/notifications — recipient-scoped feed, newest first.
   // Keyset-paginated: `?startingAfter=<id>` follows the `Link: rel="next"`
-  // cursor (Stripe-style). `?unread=true` filters to unread only.
+  // cursor (Stripe-style). `?unread=true` filters to unread only, `?type=` to some kinds.
   router.get("/notifications", feedCeiling, (c) => respondNotificationList(c, spaceReach(c)));
 
   // GET /api/notifications/unread-count

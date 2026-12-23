@@ -161,19 +161,10 @@ export const notifications = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // The bell only ever queries unread rows (count, unread feed), so a
-    // single PARTIAL index keyed
-    // `(org, space, recipient_type, recipient_id, created_at DESC, id DESC)
-    // WHERE read_at IS NULL` backs every hot read: the (org, space, recipient)
-    // prefix serves the unread count, the created_at/id tail serves the unread
-    // keyset feed. The recipient is one (type, id) tuple, so this is a single
-    // composite seek — no bitmap-OR.
-    //
-    // A non-partial twin would only serve the `unread=false` (full-history)
-    // list, which has no consumer today (the bell never reads read rows), and
-    // it would cost maintenance on the fan-out write path. A paged full-history
-    // feed needs it, paired with a retention policy. The rare `unread=false`
-    // call seq-scans + sorts — fine at a recipient's row counts.
+    // The unread rows of a recipient, per space: the unread count and the unread
+    // list, the few rows of the latter sorted after the seek. Partial, so it holds
+    // only what is still unread. The recipient is one (type, id) tuple, so this is
+    // a single composite seek per space — no bitmap-OR.
     index("idx_notifications_unread")
       .on(
         table.orgId,
@@ -187,25 +178,27 @@ export const notifications = pgTable(
     // Backs the run_id FK ON DELETE CASCADE + by-run lookups
     // (`markRunNotificationsRead`: opening a run reads its notification).
     index("idx_notifications_run").on(table.runId),
-    // Recipient-keyed, NON-partial (migration 0050). The partial index above
-    // cannot serve the two delete-by-recipient callers — member removal
-    // (`services/organizations.ts`) and end-user deletion
-    // (`services/end-users.ts`) — because neither carries `read_at IS NULL`
-    // (they must remove read rows too), and the planner cannot prove a partial
-    // index's predicate from a query that does not state it. Without this,
-    // both seq-scan the whole table inside a transaction already holding the
-    // member / end-user row lock.
+    // One recipient's rows, read or not, newest first: a page of the full
+    // history is a range scan that stops at its limit. No `space_id`: the
+    // history spans spaces, and a column between the recipient and `created_at`
+    // would break the order; the spaces outside the reach are filtered out.
     //
-    // Column ORDER is deliberate and differs from the partial index's prefix:
-    // member removal is org-wide and does NOT filter `space_id`, so
-    // `space_id` goes LAST. That way member removal seeks on the first
-    // three columns and end-user deletion seeks on all four. All four
-    // predicates are equality, so only prefix-ability matters.
-    index("idx_notifications_recipient").on(
+    // NULLS FIRST is what `ORDER BY … DESC` means in Postgres. Drizzle's
+    // `desc()` alone writes NULLS LAST, an order the planner never matches to
+    // that ORDER BY, even on NOT NULL columns.
+    //
+    // The two delete-by-recipient callers seek on the first three columns:
+    // member removal (`services/organizations.ts`) and end-user deletion
+    // (`services/end-users.ts`), whose rows are all in the end-user's one space.
+    // The partial index above cannot serve them: they remove read rows too.
+    // Without this one, both scan the whole table inside a transaction holding
+    // the member / end-user row lock.
+    index("idx_notifications_feed").on(
       table.orgId,
       table.recipientType,
       table.recipientId,
-      table.spaceId,
+      table.createdAt.desc().nullsFirst(),
+      table.id.desc().nullsFirst(),
     ),
     // Space-LEADING, single column (migration 0055). `space_id` is the FK
     // target of `ON DELETE CASCADE`, and Postgres indexes only the REFERENCED
@@ -215,11 +208,9 @@ export const notifications = pgTable(
     // is partial on `read_at IS NULL` (the cascade removes read rows too) and
     // both are org-LEADING, while the cascade's only qual is `space_id`.
     //
-    // Same class as `idx_notifications_recipient` (0050), which covered the
-    // member / end-user deletes and stopped there. And the same cost: the
-    // scan runs inside the transaction that already took `FOR UPDATE` on the
-    // organizations row, so its duration is lock hold time, not just a slow
-    // statement.
+    // That scan would run inside the transaction that already took `FOR UPDATE`
+    // on the organizations row, so its duration is lock hold time, not just a
+    // slow statement.
     //
     // One column, not a composite: the cascade states `space_id` and nothing
     // else, and every other read path here is already org-leading.

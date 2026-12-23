@@ -1291,7 +1291,7 @@ index CREATE INDEX idx_model_provider_credentials_owner ON public.model_provider
 index CREATE INDEX idx_model_provider_credentials_suspended_by ON public.model_provider_credentials USING btree (suspended_by)
 index CREATE INDEX idx_model_provider_pairings_config_id ON public.model_provider_pairings USING btree (config_id)
 index CREATE INDEX idx_model_provider_pairings_org_id ON public.model_provider_pairings USING btree (org_id)
-index CREATE INDEX idx_notifications_recipient ON public.notifications USING btree (org_id, recipient_type, recipient_id, space_id)
+index CREATE INDEX idx_notifications_feed ON public.notifications USING btree (org_id, recipient_type, recipient_id, created_at DESC, id DESC)
 index CREATE INDEX idx_notifications_run ON public.notifications USING btree (run_id)
 index CREATE INDEX idx_notifications_space ON public.notifications USING btree (space_id)
 index CREATE INDEX idx_notifications_unread ON public.notifications USING btree (org_id, space_id, recipient_type, recipient_id, created_at DESC NULLS LAST, id DESC NULLS LAST) WHERE (read_at IS NULL)

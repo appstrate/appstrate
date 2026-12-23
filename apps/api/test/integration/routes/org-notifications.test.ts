@@ -32,6 +32,7 @@ import { seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import { db } from "@appstrate/db/client";
 import { notifications } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
 
 const app = getTestApp();
 
@@ -39,6 +40,7 @@ interface ListedNotification {
   id: string;
   spaceId: string;
   type: string;
+  subject: { packageId: string; type: string; display_name: string } | null;
 }
 
 describe("GET /api/orgs/{orgId}/notifications", () => {
@@ -140,6 +142,40 @@ describe("GET /api/orgs/{orgId}/notifications", () => {
     expect(res.status).toBe(204);
     expect(await orgUnreadCount(member)).toBe(1);
     expect((await list(member, "?unread=true")).map((row) => row.id)).toEqual([n.defaultMember!]);
+  });
+
+  it("filters to some types, an unknown one being a 400", async () => {
+    await db
+      .update(notifications)
+      .set({
+        type: "integration_tools_review",
+        payload: { packageId: "@orgnotif/pkg", integration_name: "Ada's integration" },
+      })
+      .where(eq(notifications.id, n.unMember!));
+    const typed = async (type: string) =>
+      (await list(member, `?type=${type}`)).map((row) => row.id).sort();
+    expect(await typed("integration_tools_review")).toEqual([n.unMember!]);
+    expect(await typed("integration_tools_review,credential_needs_reconnection")).toEqual(
+      [n.defaultMember!, n.unMember!].sort(),
+    );
+    const res = await app.request(listPath("?type=bogus"), { headers: session(member) });
+    expect(res.status).toBe(400);
+  });
+
+  it("names the package each notification is about, in the list and in the single read", async () => {
+    const subject = {
+      packageId: "@orgnotif/pkg",
+      type: "integration",
+      display_name: "Ada's integration",
+      icon: null,
+      color: null,
+    };
+    const rows = await list(member);
+    expect(rows.map((row) => row.subject)).toEqual([subject, subject]);
+    const res = await app.request(`/api/orgs/${owner.orgId}/notifications/${n.unMember}`, {
+      headers: session(member),
+    });
+    expect(((await res.json()) as ListedNotification).subject).toEqual(subject);
   });
 
   it("reads one notification in its own space only", async () => {

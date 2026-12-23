@@ -1,9 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { runAlertStatusValues } from "@appstrate/db/schema";
+import { notificationTypeValues, runAlertStatusValues } from "@appstrate/db/schema";
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
+import { APPEARANCE_PROPERTIES } from "../schemas.ts";
+
+/** The package a notification is about, resolved when it is read. */
+const notificationSubject = {
+  type: ["object", "null"],
+  additionalProperties: false,
+  required: ["packageId", "type", "display_name", "icon", "color"],
+  description:
+    "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`.",
+  properties: {
+    packageId: { type: "string", description: "The package id (`@scope/name`)." },
+    type: { type: "string", enum: ["agent", "integration"] },
+    display_name: {
+      type: "string",
+      description:
+        "The package's current display name. When the package no longer exists, the name the payload stamped, else the package id.",
+    },
+    ...APPEARANCE_PROPERTIES,
+  },
+};
 
 /**
  * One notification kind. `type` is a `const`, which discriminates the `oneOf`
@@ -12,7 +32,7 @@ import { ORG_READ_REACH } from "../parameters.ts";
 function notificationOf(kind: string, payload: Record<string, unknown>) {
   return {
     type: "object",
-    required: ["id", "spaceId", "type", "runId", "payload", "read_at", "createdAt"],
+    required: ["id", "spaceId", "type", "runId", "payload", "subject", "read_at", "createdAt"],
     properties: {
       id: { type: "string", format: "uuid", description: "Notification id" },
       spaceId: {
@@ -31,6 +51,7 @@ function notificationOf(kind: string, payload: Record<string, unknown>) {
         description: "Render-without-join data.",
         ...payload,
       },
+      subject: notificationSubject,
       read_at: {
         type: ["string", "null"],
         format: "date-time",
@@ -172,6 +193,16 @@ const notificationListQueryParameters = [
       "When true, only unread notifications are returned. A value that is neither `true` nor `false` is rejected with `400`, as is any parameter this list does not name.",
   },
   {
+    name: "type",
+    in: "query",
+    required: false,
+    style: "form",
+    explode: false,
+    schema: { type: "array", items: { type: "string", enum: [...notificationTypeValues] } },
+    description:
+      "Only the notifications of these types, comma-separated on the wire (`type=run_failed,agent_message` returns both), combined with every other filter. Omit (or send an empty value) for every type. An unknown type is rejected with `400` for the whole list, never dropped.",
+  },
+  {
     name: "limit",
     in: "query",
     required: false,
@@ -222,6 +253,13 @@ const notificationListPageResponses = {
                 agent_name: "Email sorter",
                 title: "Inbox sorted",
                 message: "42 messages filed.",
+              },
+              subject: {
+                packageId: "@acme/email-sorter",
+                type: "agent",
+                display_name: "Email sorter",
+                icon: "lucide:inbox",
+                color: "blue",
               },
               read_at: null,
               createdAt: "2026-01-15T10:31:12Z",
@@ -279,6 +317,13 @@ const notificationResponse = {
             title: "Report ready",
             message: "This week's report is in the shared drive.",
           },
+          subject: {
+            packageId: "@acme/weekly-report",
+            type: "agent",
+            display_name: "Weekly report",
+            icon: "emoji:📊",
+            color: null,
+          },
           read_at: null,
           createdAt: "2026-01-15T10:31:12Z",
         },
@@ -307,7 +352,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "List notifications",
       description:
-        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`.',
+        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

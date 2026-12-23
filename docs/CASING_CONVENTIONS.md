@@ -576,7 +576,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **OIDC management** (snake_case): SMTP `from_address`, `from_name`, `secure_mode`, test-send `message_id`; social provider `client_id`, `client_secret`; bootstrap redeem `bootstrap.org_slug`.
 
-**Notifications and files**: notification `{ id, type, runId, payload, read_at, createdAt }` (payload per 4g); File DTO carries `runId`, `packageId`, `createdAt` (4b) beside its snake_case domain fields (`chat_session_id`, …); both lists use the 4n envelope.
+**Notifications and files**: notification `{ id, spaceId, type, runId, payload, subject, read_at, createdAt }` (payload per 4g; `subject` is `{ packageId, type, display_name, icon, color }`); File DTO carries `runId`, `packageId`, `createdAt` (4b) beside its snake_case domain fields (`chat_session_id`, …); both lists use the 4n envelope.
 
 **Error bodies**: `request_id`, `retry_after`, `errors[].{field, code, message, title}` (see [Error bodies](#error-bodies-rfc-9457)).
 
