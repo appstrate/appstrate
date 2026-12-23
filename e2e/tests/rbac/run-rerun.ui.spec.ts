@@ -11,6 +11,9 @@
  * latest published version. `sent` below is what the scenarios turn on, read
  * through `URLSearchParams.get`: `null` means the param was ABSENT, which is
  * not the same wire act as sending `published`.
+ *
+ * A run that continues another is replayed after that same run: launched with its
+ * input alone, it would open a conversation of its own.
  */
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
@@ -26,8 +29,10 @@ for (const scenario of [
   // their own draft, so the fallback is about authority and nothing else.
   { role: "editor", ran: "draft", sent: "draft", inline: false },
   { role: "editor", ran: "draft", sent: "draft", inline: true },
+  { role: "editor", ran: "1.2.3", sent: "1.2.3", inline: false, continues: "run_incident_41" },
 ]) {
-  test(`rerun: ${scenario.role}, ${scenario.ran}, inline=${scenario.inline}`, async ({
+  const { continues = null } = scenario;
+  test(`rerun: ${scenario.role}, ${scenario.ran}, inline=${scenario.inline}, continues=${continues}`, async ({
     authedPage: page,
     apiClient,
     browserCtx,
@@ -69,6 +74,16 @@ for (const scenario of [
             version_ref: scenario.ran,
             file_counts: { input: 0, output: 0 },
             package_ephemeral: scenario.inline,
+            previous_response_id: continues,
+            previous_run: continues && {
+              id: continues,
+              runNumber: 41,
+              spaceId: browserCtx.org.defaultSpaceId,
+              packageId,
+              agent_name: "Incident",
+              package_ephemeral: false,
+            },
+            conversation_id: continues,
             cost: null,
             token_usage: null,
             result: null,
@@ -112,7 +127,12 @@ for (const scenario of [
     const sent = await request;
     expect(new URL(sent.url()).searchParams.get("version")).toBe(scenario.sent);
     expect(sent.postDataJSON()).toEqual(
-      scenario.role === "runner" ? { rerun_from: runId } : { input: { topic: "reviewed-input" } },
+      scenario.role === "runner"
+        ? { rerun_from: runId }
+        : {
+            input: { topic: "reviewed-input" },
+            ...(continues && { previous_response_id: continues }),
+          },
     );
   });
 }

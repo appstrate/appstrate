@@ -4,6 +4,7 @@ import { describe, it, expect } from "bun:test";
 import {
   boundContent,
   boundText,
+  boundToolResult,
   DEFAULT_TOOL_RESULT_BYTE_LIMIT,
   isTruncationMarker,
 } from "../src/bounded-content.ts";
@@ -203,5 +204,97 @@ describe("boundText — a text already cut", () => {
     const posing = `${"x".repeat(5_000)}…(truncated, 99999 bytes)`;
     const out = boundText(posing, 1_000);
     expect(out).toBe(`${"x".repeat(1_000)}…(truncated, ${Buffer.byteLength(posing)} bytes)`);
+  });
+});
+
+describe("boundToolResult", () => {
+  const LIMIT = 64 * 1024;
+  const text = (value: string) => ({ type: "text", text: value });
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+  it("returns a result that fits as it is", () => {
+    const result = { content: [text("ok")], relayed: true };
+    expect(boundToolResult(result, LIMIT)).toBe(result);
+  });
+
+  it("cuts the longest texts first and keeps everything else", () => {
+    const result = {
+      content: [text("status 200"), text("a".repeat(300 * 1024)), text("b".repeat(2_000))],
+      connectOffers: [{ connect_url: "https://example.com/c" }],
+      relayed: true,
+    };
+    const cut = boundToolResult(result, LIMIT) as typeof result;
+    expect(size(cut)).toBeLessThanOrEqual(LIMIT);
+    expect(size(cut)).toBeGreaterThan(LIMIT - 1_024);
+    expect({ ...cut, content: [cut.content[0], cut.content[2]] }).toEqual({
+      ...result,
+      content: [result.content[0]!, result.content[2]!],
+    });
+    expect(cut.content[1]!.text).toEndWith(`…(truncated, ${300 * 1024} bytes)`);
+    // The caller's value is not written to.
+    expect(result.content[1]!.text).toHaveLength(300 * 1024);
+  });
+
+  it("keeps all the text the limit has room for, whatever its JSON weighs", () => {
+    // A text that is JSON itself, one of escapes alone, one of 4-byte characters.
+    const rows = JSON.stringify(Array.from({ length: 9_000 }, (_, id) => ({ id, name: "row" })));
+    for (const body of [rows, '\n"\u0001'.repeat(100 * 1024), "😀".repeat(100 * 1024)]) {
+      const cut = boundToolResult({ content: [text(body)] }, LIMIT) as {
+        content: [{ text: string }];
+      };
+      expect(size(cut)).toBeLessThanOrEqual(LIMIT);
+      expect(size(cut)).toBeGreaterThan(LIMIT - 1_024);
+      const [head, note] = cut.content[0].text.split("…(");
+      expect(body.startsWith(head!)).toBe(true);
+      expect(note).toBe(`truncated, ${Buffer.byteLength(body)} bytes)`);
+    }
+  });
+
+  it("cuts a second text once the longest is gone", () => {
+    const result = { content: [text("a".repeat(100_000)), text("b".repeat(90_000)), text("c")] };
+    const cut = boundToolResult(result, LIMIT) as typeof result;
+    expect(size(cut)).toBeLessThanOrEqual(LIMIT);
+    expect(cut.content[0]!.text).toBe("…(truncated, 100000 bytes)");
+    expect(cut.content[1]!.text).toStartWith("b".repeat(60_000));
+    expect(cut.content[2]).toEqual(text("c"));
+  });
+
+  it("cuts to the same value again", () => {
+    const once = boundToolResult({ content: [text("日".repeat(100 * 1024))] }, LIMIT);
+    expect(boundToolResult(once, LIMIT)).toBe(once);
+  });
+
+  it("replaces a result whose texts are too little to cut, as any other value", () => {
+    const structured = { content: [text("ok")], rows: "x".repeat(300 * 1024) };
+    expect(boundToolResult(structured, LIMIT)).toEqual(boundContent(structured, LIMIT));
+    const words = { content: Array.from({ length: 20_000 }, () => text("ab")) };
+    expect(boundToolResult(words, LIMIT)).toEqual(boundContent(words, LIMIT));
+  });
+
+  it("bounds what is not a result as any other value", () => {
+    const big = "x".repeat(300 * 1024);
+    for (const value of [null, "ok", big, { rows: big }, [text(big)], { content: big }]) {
+      expect(boundToolResult(value, LIMIT)).toEqual(boundContent(value, LIMIT));
+    }
+  });
+
+  it("bounds a result that carries the marker's flag", () => {
+    const flagged = { __truncated: true, content: [text("x".repeat(300 * 1024))] };
+    const cut = boundToolResult(flagged, LIMIT);
+    expect(size(cut)).toBeLessThanOrEqual(LIMIT);
+    expect(cut).toMatchObject({ __truncated: true, content: [{ type: "text" }] });
+  });
+
+  it("summarises an image beside the text it cuts", () => {
+    const result = {
+      content: [text("x".repeat(300 * 1024)), { type: "image", data: b64, mimeType: "image/png" }],
+    };
+    const cut = boundToolResult(result, LIMIT) as typeof result;
+    expect(cut.content[1]).toEqual({
+      type: "image",
+      mimeType: "image/png",
+      bytes: imageBytes,
+    } as never);
+    expect(size(cut)).toBeGreaterThan(LIMIT - 1_024);
   });
 });

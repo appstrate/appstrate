@@ -29,6 +29,7 @@ import {
   McpSurfaceCache,
   platformMcpSurfaceKey,
 } from "../src/pi-chat/mcp-surface-cache.ts";
+import { toolOutputOf } from "@appstrate/ui/transcript/tool-result";
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
@@ -607,8 +608,15 @@ describe("inline images from remote integration tools", () => {
       );
       const recorded = recordedResponse(call.name, "diagnostic", result, true);
       expect(recorded.is_error).toBe(true);
-      expect(recorded.response).toEqual(expect.stringContaining("Preview failed"));
-      expect(recorded.response).toEqual(expect.stringContaining("read for this turn]"));
+      // Block for block what the model read, which the next turns send again.
+      expect(recorded.response).toEqual({
+        content: [
+          diagnostic,
+          { type: "text", text: expect.stringContaining("read for this turn]") },
+          ...result.content.slice(2),
+        ],
+        relayed: true,
+      });
       for (const secret of [data, hiddenData, "private caption", "private mirror"]) {
         expect(JSON.stringify(recorded.response)).not.toContain(secret);
       }
@@ -626,7 +634,8 @@ describe("inline images from remote integration tools", () => {
         (t) => t.name === "call_integration_tool",
       )!;
       const result = await call.execute("mimic", { tool: "typed" });
-      const errorText = recordedResponse(call.name, "mimic", result, true).response as string;
+      const { response } = recordedResponse(call.name, "mimic", result, true);
+      const errorText = JSON.stringify(toolOutputOf(response));
       expect(errorText).toContain("the server's own words");
       // The chat's own note, appended after it, is the one dropped.
       expect(errorText).not.toContain("left in this turn");
@@ -669,7 +678,7 @@ describe("inline images from remote integration tools", () => {
 });
 
 describe("temporary connector files", () => {
-  it("hands the PDF to the current tool call, records a receipt, and ignores relayed resource blocks", async () => {
+  it("hands the PDF to the current tool call, records a pointer, and ignores relayed resource blocks", async () => {
     const pdf = createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true });
     const added: string[] = [];
     const turn = await buildTurn(mcpStub(), "file-reader", undefined, undefined, {
@@ -693,7 +702,7 @@ describe("temporary connector files", () => {
       );
       expect(recorded).not.toContain(btoa("%PDF-example"));
       expect(recorded).not.toContain("[pdf:");
-      expect(recorded).toContain("application/pdf");
+      expect(recorded).toContain("[file application/pdf, 12 bytes, read for this turn]");
 
       const external = await call.execute("untrusted-id", { ...args, tool: "typed" });
       expect(added).toEqual(["download-id"]);
@@ -727,30 +736,26 @@ describe("read_resource", () => {
     }
   });
 
-  it("supplies native images and file text for this turn and records only receipts", async () => {
+  it("records the text of a file as the model read it, and a pointer in place of an image", async () => {
     const turn = await buildTurn(mcpStub(), "alpha", undefined);
     try {
       const read = register(turn.extensionFactories).find((tool) => tool.name === "read_resource")!;
-      for (const [uri, block, privateData] of [
-        [
-          SKILL.replace("SKILL.md", "sample.png"),
-          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
-          "iVBORw0KGgo=",
+      const text = await read.execute("text-id", { uri: "appfile://private-file" });
+      expect(text.content[0]).toEqual({ type: "text", text: "the customer contract" });
+      expect(recordedResponse(read.name, "text-id", text, false).response).toEqual({
+        content: text.content,
+      });
+
+      const uri = SKILL.replace("SKILL.md", "sample.png");
+      const photo = await read.execute("photo-id", { uri });
+      const [image, ...rest] = photo.content as unknown[];
+      expect(image).toEqual({ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" });
+      expect(recordedResponse(read.name, "photo-id", photo, false).response).toEqual({
+        content: [
+          { type: "text", text: "[image image/png, 8 bytes, read for this turn]" },
+          ...rest,
         ],
-        [
-          "appfile://private-file",
-          { type: "text", text: "the customer contract" },
-          "the customer contract",
-        ],
-      ] as const) {
-        const result = await read.execute("file-id", { uri });
-        expect<unknown[]>(result.content).toContainEqual(block);
-        const recorded = JSON.stringify(
-          recordedResponse(read.name, "file-id", result, false).response,
-        );
-        expect(recorded).toContain(uri);
-        expect(recorded).not.toContain(privateData);
-      }
+      });
     } finally {
       await turn.close();
     }

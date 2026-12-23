@@ -47,6 +47,8 @@ describe("orgToolRows", () => {
             approval: { approved_by: null, approved_at: "2026-12-01T00:00:00.000Z" },
           }),
           tool("unknown", "pending"),
+          // Usable through the connection listing the approved definition; the other one waits.
+          tool("split", "pending", { status: "available", origin: "approved", modified: true }),
           tool("stopped", "blocked", {
             block_level: "organization",
             block: {
@@ -69,6 +71,7 @@ describe("orgToolRows", () => {
     expect(by.moved?.approval).toEqual({ by: null, at: "2026-12-01T00:00:00.000Z" });
     // A pending tool no approval covered is new.
     expect(by.unknown).toMatchObject({ status: "pending", changed: false });
+    expect(by.split).toMatchObject({ status: "pending", changed: true });
     expect(by.stopped).toMatchObject({ status: "blocked" });
     expect(by.stopped?.block).toEqual({ by: "u_2", at: "2026-12-02T00:00:00.000Z" });
     expect(by.here).toMatchObject({ status: "available", block: null });

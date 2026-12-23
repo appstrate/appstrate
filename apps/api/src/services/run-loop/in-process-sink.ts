@@ -14,7 +14,7 @@
  * path.
  */
 
-import type { EventSink } from "@appstrate/afps-runtime/interfaces";
+import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { buildCloudEventEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
@@ -67,7 +67,7 @@ export async function openInProcessEventSink(
     return run;
   };
 
-  const withRetry = async (attemptOnce: () => Promise<void>): Promise<void> => {
+  const withRetry = async <T>(attemptOnce: () => Promise<T>): Promise<T> => {
     for (let attempt = 1; ; attempt++) {
       try {
         return await attemptOnce();
@@ -78,7 +78,7 @@ export async function openInProcessEventSink(
     }
   };
 
-  const deliver = async (event: RunEvent, sequence: number): Promise<void> => {
+  const deliver = async (event: RunEvent, sequence: number): Promise<EventReceipt | void> => {
     if (finalized) {
       throw gone("run_sink_closed", `run ${runId} sink was closed by its own finalize`);
     }
@@ -89,14 +89,15 @@ export async function openInProcessEventSink(
     const envelope = JSON.parse(
       JSON.stringify(buildCloudEventEnvelope({ event, sequence, id, nowMs: Date.now() })),
     ) as CloudEventEnvelope;
-    await withRetry(async () => {
+    return withRetry(async () => {
       const run = await currentRun();
       assertSinkOpen(run);
-      await ingest({ run, envelope, webhookId: id });
+      const outcome = await ingest({ run, envelope, webhookId: id });
+      return outcome.status === "persisted" ? outcome.receipt : undefined;
     });
   };
 
-  const handle = (event: RunEvent): Promise<void> => {
+  const handle = (event: RunEvent): Promise<EventReceipt | void> => {
     const sequence = nextSequence++;
     const done = queue.then(() => deliver(event, sequence));
     queue = done.catch(() => {});

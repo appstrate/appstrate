@@ -12,6 +12,7 @@ Only the operations that declare an `Idempotency-Key` parameter in the OpenAPI d
 | Operation                             | Why it matters                                                                     |
 | ------------------------------------- | ---------------------------------------------------------------------------------- |
 | `POST /api/agents/{scope}/{name}/run` | A retry must not launch a second run                                               |
+| `POST /api/responses` (Preview)       | Same, for an agent called through the [Responses API](/api/responses-api)          |
 | `POST /api/runs/inline`               | Same, for an inline agent                                                          |
 | `POST /api/runs/remote`               | Same, for a remote-backed run                                                      |
 | `POST /api/end-users`                 | A retry must not create a second end-user                                          |
@@ -26,7 +27,7 @@ The header is refused elsewhere. A `POST`, `PUT`, `PATCH`, or `DELETE` that carr
 1. You send a unique key, such as a UUID v4, with the request.
 2. Appstrate fingerprints the request: a SHA-256 over the method, the path, the query string, and the raw body. It stores the key with that fingerprint and marks it in progress.
 3. When the request finishes, the response (status, headers, body) is stored under the key.
-4. A later request with the same key and the same fingerprint gets the stored response, with the header `Idempotent-Replayed: true`. The handler does not run again.
+4. A later request with the same key and the same fingerprint gets the stored response, with the header `Idempotent-Replayed: true`. The handler does not run again. `POST /api/responses` stores the launch, not the answer: the retry gets the same run, followed to its end or streamed from its beginning (Preview).
 5. After **24 hours** the key expires. Reusing it then is a new request.
 
 ```bash

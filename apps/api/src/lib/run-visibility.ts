@@ -21,17 +21,22 @@
  * One semantic, four shapes — the read-all test itself, a WHERE fragment for
  * the queries that list, an ownership test for a loaded row, and the assertion
  * that turns it into the 404 a handler throws. Nothing re-derives ownership on
- * its own.
+ * its own. Continuing a run asks more than reading it: {@link continuesRun}.
  */
 
 import type { Context } from "hono";
 import { and, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Actor } from "@appstrate/connect";
-import { RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
+import { canReadRuns, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { runs } from "@appstrate/db/schema";
 import { actorFilter, getActor } from "./actor.ts";
 import { notFound } from "./errors.ts";
-import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "./permissions.ts";
+import {
+  callerPermissions,
+  callerSpaceGrant,
+  readsAgentContent,
+  type SpaceGrant,
+} from "./permissions.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
 import type { AppEnv } from "../types/index.ts";
 
@@ -60,6 +65,25 @@ export function readsRun(
   row: { userId: string | null; endUserId: string | null },
 ): boolean {
   return canReadEveryRun(permissions) || ownsRun(actor, row);
+}
+
+/**
+ * Whether a caller holding `permissions` in a run's space may continue that loaded run. The new run
+ * is told the whole exchange, so the caller must read all of it: the run, and what it was given
+ * (its input, its task), which `agents:read` shows. Its own runs are the exception, without which a
+ * `runner` could hold no conversation: one it did not launch by hand (a schedule that runs as it, a
+ * run of its API key's creator) can so tell it an input it is not shown.
+ */
+export function continuesRun(
+  permissions: ReadonlySet<string>,
+  actor: Actor,
+  row: { userId: string | null; endUserId: string | null },
+): boolean {
+  return (
+    canReadRuns((permission) => permissions.has(permission)) &&
+    readsRun(permissions, actor, row) &&
+    (readsAgentContent(permissions) || ownsRun(actor, row))
+  );
 }
 
 /**

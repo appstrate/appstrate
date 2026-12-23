@@ -123,6 +123,11 @@ describe("mcp catalog", () => {
     expect(paths).not.toContain("/api/runs/{id}/mcp");
   });
 
+  it("keeps the Responses API out: `start_run` and the run operations are a model's own", () => {
+    const paths = [...getCatalog().operations.values()].map((op) => op.pathTemplate);
+    expect(paths.filter((path) => path.startsWith("/api/responses"))).toEqual([]);
+  });
+
   it("keeps the credential proxy out: `call_integration_tool` is its one MCP path", async () => {
     const operations = [...getCatalog().operations.values()];
     expect(operations.filter((op) => op.pathTemplate === "/api/credential-proxy/proxy")).toEqual(

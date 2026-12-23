@@ -314,7 +314,7 @@ function skillsListingBudget(contextWindow: number): number {
 const MIN_SKILL_DESCRIPTION_CHARS = 40;
 
 /** `text` in at most `max` characters, never ending on half a surrogate pair. */
-export function cutText(text: string, max: number): string {
+function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }

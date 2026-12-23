@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -10,7 +10,15 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedApiKey, seedRun, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedPackage,
+  seedRun,
+  seedSpace,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import Ajv from "ajv";
 import {
@@ -20,7 +28,8 @@ import {
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { notificationsPaths } from "../../../src/openapi/paths/notifications.ts";
 import { db } from "@appstrate/db/client";
-import { notifications } from "@appstrate/db/schema";
+import { notifications, packages, spacePackages } from "@appstrate/db/schema";
+import { eq, sql } from "drizzle-orm";
 
 const app = getTestApp();
 
@@ -32,6 +41,13 @@ interface NotificationDto {
     packageId?: string;
     integration_name?: string;
     status?: string;
+  } | null;
+  subject: {
+    packageId: string;
+    type: string;
+    display_name: string;
+    icon: string | null;
+    color: string | null;
   } | null;
   read_at: string | null;
   createdAt: string;
@@ -223,6 +239,230 @@ describe("Notifications feed API (per-recipient)", () => {
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/notifications");
       expect(res.status).toBe(401);
+    });
+  });
+
+  // ─── The subject ────────────────────────────────────────────
+
+  describe("subject", () => {
+    /** One `agent_message` naming `packageId`, its agent stamped "Stamped". */
+    async function seedMessage(packageId: string | null, agentName: string | null = "Stamped") {
+      const run = await seedRun({
+        packageId: null,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        status: "success",
+        userId: ctx.user.id,
+      });
+      await createAgentMessageNotifications(
+        scope(),
+        { id: run.id, packageId, agentName },
+        [{ type: "user", id: ctx.user.id }],
+        { title: "Bonjour", message: "Prêt." },
+      );
+    }
+
+    /** The subject of the caller's one notification, checked equal in both reads. */
+    async function onlySubject(): Promise<NotificationDto["subject"]> {
+      const [listed, ...rest] = await listNotifications(authHeaders(ctx));
+      expect(rest).toEqual([]);
+      const res = await app.request(`/api/notifications/${listed!.id}`, {
+        headers: authHeaders(ctx),
+      });
+      expect(((await res.json()) as NotificationDto).subject).toEqual(listed!.subject);
+      return listed!.subject;
+    }
+
+    const agentManifest = (id: string, displayName: string) => ({
+      name: id,
+      version: "0.1.0",
+      type: "agent",
+      display_name: displayName,
+      icon: "lucide:bot",
+      _meta: { "dev.appstrate/ui": { color: "violet" } },
+    });
+
+    it("names and draws an agent as it is today, then as its payload stamped it once deleted", async () => {
+      const id = "@notiforg/triage";
+      await seedAgent({ id, orgId: ctx.orgId, draftManifest: agentManifest(id, "Triage") });
+      await seedMessage(id);
+      expect(await onlySubject()).toEqual({
+        packageId: id,
+        type: "agent",
+        display_name: "Triage",
+        icon: "lucide:bot",
+        color: "violet",
+      });
+
+      await db.delete(packages).where(eq(packages.id, id));
+      const gone = { packageId: id, type: "agent", icon: null, color: null };
+      expect(await onlySubject()).toEqual({ ...gone, display_name: "Stamped" });
+
+      // The id is free: a package of another type may take it, and is not the agent.
+      await seedPackage({ id, orgId: ctx.orgId, type: "skill" });
+      expect(await onlySubject()).toEqual({ ...gone, display_name: "Stamped" });
+    });
+
+    it("falls back to the id when the payload stamped no name", async () => {
+      await seedMessage("@notiforg/gone", null);
+      expect((await onlySubject())!.display_name).toBe("@notiforg/gone");
+    });
+
+    it("names an integration with its icon and no colour, a system one included", async () => {
+      await seedPackage({
+        id: "@notiforg/mail",
+        orgId: null,
+        source: "system",
+        type: "integration",
+        draftManifest: { name: "@notiforg/mail", display_name: "Mail", icon: "logos:mail" },
+      });
+      await seedNotice("mail");
+      expect(await onlySubject()).toEqual({
+        packageId: "@notiforg/mail",
+        type: "integration",
+        display_name: "Mail",
+        icon: "logos:mail",
+        color: null,
+      });
+    });
+
+    it("is null for a run that names no package", async () => {
+      await seedMessage(null);
+      expect(await onlySubject()).toBeNull();
+    });
+
+    it("keeps an agent's stamped name once no space of the reader holds it, and its live one while one does", async () => {
+      const id = "@notiforg/triage";
+      await seedAgent({ id, orgId: ctx.orgId, draftManifest: agentManifest(id, "Triage") });
+      await seedMessage(id);
+      const author = await createTestUser();
+      await addOrgMember(ctx.orgId, author.id, "member");
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.id);
+      await db.delete(spacePackages).where(eq(spacePackages.packageId, id));
+      await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, id));
+      expect(await onlySubject()).toEqual({
+        packageId: id,
+        type: "agent",
+        display_name: "Stamped",
+        icon: null,
+        color: null,
+      });
+
+      await seedSpacePackage(ctx.defaultSpaceId, id);
+      expect(await onlySubject()).toMatchObject({ display_name: "Triage", icon: "lucide:bot" });
+    });
+
+    it("draws an integration placed in no space of its reader, whose connection or decision it is", async () => {
+      const id = "@notiforg/mail";
+      const author = await createTestUser();
+      await addOrgMember(ctx.orgId, author.id, "member");
+      const personal = await ensurePersonalSpaceFor(ctx.orgId, author.id);
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        homeSpaceId: personal.id,
+        type: "integration",
+        draftManifest: { name: id, display_name: "Mail", icon: "logos:mail" },
+      });
+      await seedNotice("mail");
+      expect(await onlySubject()).toMatchObject({ display_name: "Mail", icon: "logos:mail" });
+    });
+
+    it("never resolves another organization's package", async () => {
+      const other = await createTestContext({ orgSlug: "otherorg" });
+      const id = "@otherorg/secret";
+      await seedAgent({ id, orgId: other.orgId, draftManifest: agentManifest(id, "Secret") });
+      await seedMessage(id);
+      expect(await onlySubject()).toEqual({
+        packageId: id,
+        type: "agent",
+        display_name: "Stamped",
+        icon: null,
+        color: null,
+      });
+    });
+
+    it("reads the packages of a page in one query, however many it names", async () => {
+      const selectsOfAPage = async () => {
+        const selects = spyOn(db, "select");
+        try {
+          const page = await listNotifications(authHeaders(ctx), "");
+          return { rows: page.length, selects: selects.mock.calls.length };
+        } finally {
+          selects.mockRestore();
+        }
+      };
+      await seedNotice("one");
+      await selectsOfAPage(); // Warms the caches of the request pipeline.
+      const baseline = await selectsOfAPage();
+      expect(baseline.rows).toBe(1);
+      for (const name of ["two", "three", "four"]) await seedNotice(name);
+      expect(await selectsOfAPage()).toEqual({ rows: 4, selects: baseline.selects });
+    });
+  });
+
+  // ─── The type filter ────────────────────────────────────────
+
+  describe("GET /api/notifications?type=", () => {
+    const types = async (query: string) =>
+      (await listNotifications(authHeaders(ctx), query)).map((n) => n.type).sort();
+
+    beforeEach(async () => {
+      await seedNotice("mail");
+      const run = await seedNotifiedRun("typed", "failed");
+      await createAgentMessageNotifications(
+        scope(),
+        { id: run.id, packageId: run.packageId, agentName: null },
+        [{ type: "user", id: ctx.user.id }],
+        { title: "Bonjour", message: "Prêt." },
+      );
+    });
+
+    it("takes one type, or several separated by commas", async () => {
+      expect(await types("?type=run_failed")).toEqual(["run_failed"]);
+      expect(await types("?type=run_failed,%20agent_message,run_failed")).toEqual([
+        "agent_message",
+        "run_failed",
+      ]);
+      expect(await types("?type=connection_requested")).toEqual([]);
+    });
+
+    it("reads an empty value as absent", async () => {
+      expect(await types("?type=")).toHaveLength(3);
+    });
+
+    it("refuses an unknown type for the whole list, naming the parameter", async () => {
+      for (const value of ["bogus", "run_failed,bogus", "run_failed,"]) {
+        const res = await app.request(`/api/notifications?type=${value}`, {
+          headers: authHeaders(ctx),
+        });
+        expect(res.status, value).toBe(400);
+        expect(((await res.json()) as { param?: string }).param, value).toBe("type");
+      }
+    });
+
+    it("combines with `unread` and the cursor, which the next link carries on", async () => {
+      await seedNotice("calendar");
+      await seedNotice("drive");
+      // Newest first, a minute apart: between the two rows expected stand both kinds of row a
+      // page that lost a filter would serve, another type ("typed") and a read one ("drive").
+      const idOf: Record<string, string> = {};
+      for (const [age, name] of ["calendar", "typed", "drive", "mail"].entries()) {
+        const [row] = await db
+          .update(notifications)
+          .set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, -age)) })
+          .where(sql`${notifications.payload}->>'packageId' = ${`@notiforg/${name}`}`)
+          .returning({ id: notifications.id });
+        idOf[name] = row!.id;
+      }
+      expect(await markRead(authHeaders(ctx), idOf.drive!)).toBe(204);
+
+      const pages = await walkLinkPages<{ data: NotificationDto[] }>(
+        app,
+        "/api/notifications?type=credential_needs_reconnection&unread=true&limit=1",
+        authHeaders(ctx),
+      );
+      expect(pages.map((p) => p.data.map((n) => n.id))).toEqual([[idOf.calendar!], [idOf.mail!]]);
     });
   });
 
@@ -518,6 +758,23 @@ describe("Notifications feed API (per-recipient)", () => {
       const seen = pages.flatMap((p) => p.data.map((n) => n.id));
       expect(seen).toHaveLength(5);
       expect(new Set(seen).size).toBe(5); // no duplicate, no skip
+    });
+
+    // An index in another order (NULLS LAST) answers the same rows after sorting them all.
+    it("reads a page of the history in index order, without a sort", async () => {
+      const plan = await db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL enable_seqscan = off`);
+        await tx.execute(sql`SET LOCAL enable_sort = off`);
+        return tx.execute(sql`
+          EXPLAIN SELECT id FROM notifications
+          WHERE org_id = ${ctx.orgId} AND space_id IN (${ctx.defaultSpaceId}, 'spc_other')
+            AND recipient_type = 'user' AND recipient_id = ${ctx.user.id}
+            AND (created_at, id) < (now(), gen_random_uuid())
+          ORDER BY created_at DESC, id DESC LIMIT 21`);
+      });
+      const text = JSON.stringify(plan);
+      expect(text).toContain("idx_notifications_feed");
+      expect(text).not.toContain("Sort");
     });
 
     it("an unknown/stale startingAfter cursor returns an empty page (not the head)", async () => {

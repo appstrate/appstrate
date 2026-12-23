@@ -9,11 +9,15 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ReactNode } from "react";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
-import { ConnectScopesForm } from "../connect-scopes-dialog.tsx";
+import { $api } from "../../../api/client.ts";
+import { scopeHeader } from "../../../lib/scoping-headers.ts";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
+import { ConnectScopesForm, ConnectScopesModal } from "../connect-scopes-dialog.tsx";
 import { AgentScopeList } from "../agent-scope-group.tsx";
 import { scopeChoiceFor, toolOptions, type ScopeTarget } from "../connect-scope-choice.ts";
 
@@ -139,6 +143,74 @@ describe("ConnectScopesForm", () => {
 
   it("does not warn about an empty choice while the baseline is requested", () => {
     expect(renderForm()).not.toContain(T("nothingRequested"));
+  });
+});
+
+describe("the dialog opened on a request", () => {
+  const GONE = "Cette demande n'attend plus de réponse.";
+  const request = (id: string, auth_key = "google") => ({
+    id,
+    integration_package_id: "@acme/gmail",
+    auth_key,
+    scope_set: { id: "s1", name: "Envoi" },
+    message: null,
+    created_by_name: "Alice",
+    createdAt: "2026-12-01T10:00:00Z",
+    recipients: [],
+  });
+
+  /** The dialog's body and actions for `search`, `received` being held (`stale`: read again too). */
+  function open(search: string, received: ReturnType<typeof request>[] | null, stale = false) {
+    const queryClient = memberSpaceClient([testSpace("spc_a", ["integrations:connect"])]);
+    queryClient.setDefaultOptions({ queries: { staleTime: stale ? 0 : Infinity } });
+    if (received) {
+      const { queryKey } = $api.queryOptions("get", "/api/connection-requests/received", {
+        params: { header: scopeHeader({ orgId: "org_1", spaceId: "spc_a" }) },
+      });
+      queryClient.setQueryData(queryKey, { object: "list", data: received, hasMore: false });
+    }
+    // The dialog's chrome is a portal, which draws nothing here.
+    function Body() {
+      const dialog = ConnectScopesModal({ ...TARGET, clientOptions: null })!;
+      const { children, actions } = dialog.props as Record<"children" | "actions", ReactNode>;
+      return (
+        <>
+          {children}
+          {actions}
+        </>
+      );
+    }
+    return renderInSpace(<Body />, {
+      spanning: false,
+      queryClient,
+      rest: "integrations/@acme/gmail",
+      search: `?connectScopes=google${search}`,
+    });
+  }
+  const submit = (html: string) =>
+    html.match(/<button[^>]*data-testid="connect-scopes-google-submit"[^>]*>/)![0];
+
+  it("says one that waits no more, and stays usable", () => {
+    const html = open("&connectionRequest=r1", [request("r2")]);
+    expect(html).toContain(GONE);
+    expect(html).not.toContain("connection-request-notice");
+    expect(checked(html, "connect-scopes-google-openid")).toBe(true);
+    expect(submit(html)).not.toContain('disabled=""');
+  });
+
+  it("says nothing of the kind for one that waits, for none, or before the list is read", () => {
+    const waiting = open("&connectionRequest=r1", [request("r1")]);
+    expect(waiting).toContain("connection-request-notice");
+    for (const html of [
+      waiting,
+      open("", [request("r1")]),
+      open("&connectionRequest=r1", null),
+      open("&connectionRequest=r1", [], true),
+      // It waits, for another of the integration's methods.
+      open("&connectionRequest=r1", [request("r1", "other")]),
+    ]) {
+      expect(html).not.toContain(GONE);
+    }
   });
 });
 

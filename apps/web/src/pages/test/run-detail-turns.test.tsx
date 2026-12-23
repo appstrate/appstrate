@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A run's page when the run is a turn of a conversation: what its head says and leads to, what
+ * « Relancer » sends. Mounted for real over a fake API: the head is a portal, which a static render
+ * leaves out.
+ */
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { act } from "react";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { Route, Routes } from "react-router";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+
+const container = installPlainDocument();
+installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
+
+const { client } = await import("../../api/client.ts");
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { HeaderSlotOutlet, ShellFrameProvider } =
+  await import("../../components/shell-header-slots.tsx");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { continuing, makeRun } = await import("../../test/run-fixture.ts");
+const { testSpace } = await import("../../test/space-context.ts");
+const { RunDetailPage } = await import("../run-detail.tsx");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+const AGENT = {
+  id: "@acme/reporter",
+  source: "local",
+  display_name: "Rapport trimestriel",
+  active: true,
+  home_writable: true,
+  space_ids: ["spc_a"],
+  dependencies: { skills: [], integrations: [] },
+  input: { schema: { type: "object", properties: {} }, in_force: { values: {} } },
+  manifest: {},
+};
+const run = (over: Partial<EnrichedRun> = {}) =>
+  makeRun({
+    id: "run_2",
+    spaceId: "spc_a",
+    runOrigin: "platform",
+    version_ref: "1.0.0",
+    origin_run_id: null,
+    origin_run: null,
+    root_run_id: null,
+    previous_response_id: null,
+    conversation_id: null,
+    ...over,
+  });
+const TURN = continuing({ id: "run_1" });
+
+const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
+let post: ReturnType<typeof spyOn>;
+let leave = () => {};
+const slugs = orgSlugStore.getState();
+const realFetch = globalThis.fetch;
+beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
+afterAll(() => orgSlugStore.setState(slugs, true));
+beforeEach(() => {
+  // The transcript's stream stays open, silent.
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+  post = spyOn(client, "POST").mockImplementation((async () => new Promise(() => {})) as never);
+});
+afterEach(() => {
+  leave();
+  leave = () => {};
+  post.mockRestore();
+  globalThis.fetch = realFetch;
+});
+
+/** The runs the page read, by the routes of one run. */
+let read: string[] = [];
+
+/** The page of `shown`, answered, for a member of `permissions` in its space. */
+async function page(
+  shown: EnrichedRun,
+  permissions = ["runs:read", "agents:read", "agents:run"],
+  agent: Partial<typeof AGENT> = {},
+) {
+  leave();
+  read = [];
+  const runs = [shown, run({ id: "run_3", runNumber: 43 })];
+  const get = spyOn(client, "GET").mockImplementation((async (
+    path: string,
+    { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
+  ) => {
+    if (path.endsWith("/runs/{id}")) read.push(params.path!.id!);
+    return {
+      data: path.endsWith("/runs/{id}")
+        ? runs.find(({ id }) => id === params.path?.id)
+        : path === "/api/packages/agents/{scope}/{name}"
+          ? { ...AGENT, ...agent }
+          : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
+      response: new Response(),
+    };
+  }) as never);
+  const mounted = await mountNode(
+    container(),
+    <ShellFrameProvider>
+      <HeaderSlotOutlet slot="lead" />
+      <HeaderSlotOutlet slot="actions" />
+      <Routes>
+        <Route
+          path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
+          element={<RunDetailPage />}
+        />
+      </Routes>
+    </ShellFrameProvider>,
+    [testSpace("spc_a", permissions)],
+    `/o/acme/s/spc_a/agents/${AGENT.id}/runs/${shown.id}`,
+  );
+  leave = () => {
+    mounted.unmount();
+    get.mockRestore();
+  };
+  for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
+    await act(() => Bun.sleep(1));
+    idle = mounted.queryClient.isFetching() ? 0 : idle + 1;
+  }
+  return mounted;
+}
+
+const rerun = (mounted: Awaited<ReturnType<typeof page>>) =>
+  mounted.buttons().find((button) => nameOf(button) === "Relancer")!;
+/** The launches sent, as the API receives them. */
+const launches = () =>
+  (post.mock.calls as unknown as [string, { params: { query: object }; body: object }][])
+    .filter(([path]) => path === "/api/agents/{scope}/{name}/run")
+    .map(([, { params, body }]) => ({ ...params.query, ...body }));
+
+describe("the head of a run's page", () => {
+  it("says which run it continues and which one continues it, a sub-run's too", async () => {
+    for (const over of [{}, { origin_run_id: "run_p", root_run_id: "run_p" }]) {
+      const mounted = await page(run({ ...TURN, ...over }));
+      expect(mounted.text()).toContain("Poursuit le run #41");
+      expect(mounted.text()).toContain("Poursuivi par le run #43");
+      // The run itself names the one before.
+      expect(read).not.toContain("run_1");
+    }
+  });
+
+  it("says nothing of a conversation for a run alone in its own", async () => {
+    const mounted = await page(run({ id: "run_9" }));
+    expect(mounted.text()).not.toContain("Pours");
+  });
+});
+
+describe("« Relancer » on a run that continues another", () => {
+  it("replays it by its id alone for who may not read its input: the server continues the same run", async () => {
+    const mounted = await page(run(TURN), ["runs:read", "agents:run"]);
+    await mounted.press("Relancer");
+    expect(launches()).toEqual([{ version: "1.0.0", rerun_from: "run_2" }]);
+  });
+
+  it("is refused before the press once that run was deleted, and says why", async () => {
+    const mounted = await page(run({ conversation_id: "run_1" }));
+    expect(mounted.text()).toContain("Poursuit un run supprimé");
+    expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+    expect(mounted.text()).toContain(
+      "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",
+    );
+  });
+
+  it("is refused before the press to who may not read that run, whatever else would refuse it", async () => {
+    // The server reads the run to continue before it compares versions.
+    for (const [over, agent] of [
+      [{}, {}],
+      [{ version_ref: "draft" }, { home_writable: false }],
+    ] as const) {
+      const mounted = await page(run({ ...TURN, previous_run: null, ...over }), undefined, agent);
+      expect(mounted.text()).toContain("Poursuit un autre run");
+      expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+      expect(mounted.text()).toContain(
+        "Ce run poursuit un run auquel vous n'avez pas accès : seul quelqu'un qui y a accès peut le relancer. Lancez un nouveau run.",
+      );
+    }
+  });
+
+  it("is refused before the press to who cannot edit the agent whose draft it ran", async () => {
+    // The published version would be sent, which is not the one the previous run executed.
+    for (const permissions of [undefined, ["runs:read", "agents:run"]]) {
+      const mounted = await page(run({ ...TURN, version_ref: "draft" }), permissions, {
+        home_writable: false,
+      });
+      expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+      expect(mounted.text()).toContain(
+        "Ce run poursuit un run du brouillon de l'agent : seul quelqu'un qui peut modifier l'agent peut le relancer. Lancez un nouveau run.",
+      );
+    }
+  });
+
+  it("stays open on every other run", async () => {
+    const draft = { version_ref: "draft" };
+    for (const [shown, agent] of [
+      [run(TURN), {}],
+      [run(), {}],
+      [run(TURN), { home_writable: false }],
+      [run(draft), { home_writable: false }],
+      [run({ ...TURN, ...draft }), {}],
+      // One definition, that every run of it executes.
+      [run({ ...TURN, ...draft }), { source: "system", home_writable: false }],
+    ] as const) {
+      const mounted = await page(shown, undefined, agent);
+      expect(rerun(mounted).hasAttribute("disabled")).toBe(false);
+    }
+  });
+});

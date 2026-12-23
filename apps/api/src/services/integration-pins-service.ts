@@ -1019,7 +1019,7 @@ interface AgentConnectionReadiness {
   /**
    * What blocks the run. The integration portion of the 409 envelope (same
    * `field: integrations.<id>` shape), plus `agent_not_active` when the SPACE
-   * has switched the agent off: the three execution doors answer that with a
+   * has switched the agent off: the execution doors answer that with a
    * 404, and this read reports it instead, because a panel that 404s cannot
    * tell anyone what to fix.
    */

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import agentsFr from "../../locales/fr/agents.json";
 import { RunsTable } from "../runs-table.tsx";
 import { useRunColumns } from "../run-columns.tsx";
@@ -17,7 +17,7 @@ import { RunTrigger } from "../run-trigger.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { render } from "../../test/render.tsx";
-import { makeRun, STARTED_AT } from "../../test/run-fixture.ts";
+import { continuing, makeRun, STARTED_AT } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import { formatDateField } from "../../lib/format-date.ts";
 
@@ -108,7 +108,7 @@ describe("the trigger column", () => {
     expect(trigger({})).not.toContain("lucide-git-branch");
   });
 
-  const ORIGIN: OriginRun = {
+  const ORIGIN: RelatedRun = {
     id: "run_p",
     runNumber: 42,
     spaceId: "spc_a",
@@ -116,7 +116,7 @@ describe("the trigger column", () => {
     agent_name: "Veille concurrentielle",
     package_ephemeral: false,
   };
-  const launchedBy = (origin: Partial<OriginRun>, grants?: string[]) => {
+  const launchedBy = (origin: Partial<RelatedRun>, grants?: string[]) => {
     const child = makeRun({ origin_run_id: "run_p", origin_run: { ...ORIGIN, ...origin } });
     const html = renderInSpace(
       <RunTrigger run={child} agentName={(run) => run.agent_name ?? "?"} />,
@@ -158,6 +158,66 @@ describe("the trigger column", () => {
     const html = table([makeRun({ user_name: null })]);
     expect(html).not.toContain("Alice");
     expect(html).toContain("text-muted-foreground/50");
+  });
+});
+
+describe("the row of a run that continues another", () => {
+  const TURN = continuing();
+  const HREF = 'href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_0"';
+  const textOf = (html: string) =>
+    html
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  it("leads to that run by a link of its own, over the row's and never inside it", () => {
+    const html = table([makeRun(TURN)]);
+    const link = html.match(new RegExp(`<a [^>]*${HREF}[^>]*>.*?</a>`, "s"))![0];
+    expect(link).toContain("relative z-10");
+    // Said out of its row too, where every such link reads the same.
+    expect(textOf(link)).toBe("Rapport trimestriel #42 Poursuit le run #41");
+    const row = html.match(/<a aria-label="Run #42[^>]*>.*?<\/a>/s)![0];
+    expect(row).not.toContain("Poursuit");
+  });
+
+  it("reads nothing to say so", () => {
+    const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]);
+    const held = queryClient.getQueryCache().getAll().length;
+    renderInSpace(<Harness runs={[makeRun(TURN)]} />, {
+      spanning: false,
+      queryClient,
+      rest: "runs",
+    });
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(held);
+  });
+
+  it("still says what launched it", () => {
+    const html = table([makeRun(TURN)]);
+    const cell = html.match(/<td[^>]*data-column="trigger"[^>]*>.*?<\/td>/s)![0];
+    expect(textOf(cell)).toBe("Alice Rapport trimestriel #42 Poursuit le run #41");
+  });
+
+  it("says in words that the run was deleted, with nothing to open", () => {
+    const html = table([makeRun({ previous_response_id: null, conversation_id: "run_0" })]);
+    expect(html).toContain("Poursuit un run supprimé");
+    expect(html).not.toContain("run_0");
+  });
+
+  it("is a plain row for a run that continues none, the one others continue included", () => {
+    const html = table([makeRun({ previous_response_id: null, conversation_id: null })]);
+    expect(html).not.toContain("Poursuit");
+  });
+
+  it("names it without a link where its page does not open", () => {
+    const html = table([makeRun(TURN)], {}, []);
+    expect(html).toContain("Poursuit le run #41");
+    expect(html).not.toContain("<a ");
+  });
+
+  it("says that it continues another run, with nothing to open, to who may not read that one", () => {
+    const html = table([makeRun({ ...TURN, previous_run: null })]);
+    expect(html).toContain("Poursuit un autre run");
+    expect(html).not.toContain("run_0");
   });
 });
 

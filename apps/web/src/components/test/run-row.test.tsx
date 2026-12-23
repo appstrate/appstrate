@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { makeRun } from "../../test/run-fixture.ts";
+import { continuing, makeRun } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { RunRow } from "../run-row.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -33,6 +33,56 @@ describe("RunRow", () => {
 
   it("names none in a list of the working space", () => {
     expect(row(false)).not.toContain("Studio");
+  });
+});
+
+describe("RunRow — a run that continues another", () => {
+  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs";
+  const drawn = (over: Parameters<typeof makeRun>[0]) =>
+    renderInSpace(
+      <RunRow
+        run={makeRun({ packageId: "@acme/reporter", spaceId: "spc_a", ...over })}
+        agentName="Reporter"
+      />,
+      {
+        spanning: false,
+        queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
+      },
+    );
+  const links = (html: string) =>
+    (html.match(/<a .*?<\/a>/gs) ?? []).map((link) => ({
+      href: link.match(/href="([^"]*)"/)![1],
+      nested: link.lastIndexOf("<a ") > 0,
+      text: link
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    }));
+
+  it("leads to that run beside its own link, which the row stays", () => {
+    const html = drawn(continuing());
+    const [own, previous, ...rest] = links(html);
+    expect(rest).toEqual([]);
+    expect(own).toMatchObject({ href: `${PAGE}/run_1`, nested: false });
+    expect(own!.text).toStartWith("Reporter");
+    expect(previous).toEqual({
+      href: `${PAGE}/run_0`,
+      nested: false,
+      text: "Reporter #42 Poursuit le run #41",
+    });
+  });
+
+  it("says that the run was deleted, and nothing for a run that continues none", () => {
+    expect(drawn({ conversation_id: "run_0" })).toContain("Poursuit un run supprimé");
+    const html = drawn({});
+    expect(html).not.toContain("Poursuit");
+    expect(links(html)).toHaveLength(1);
+  });
+
+  it("still tells how the run ended with its link", () => {
+    const html = drawn({});
+    const id = html.match(/<a [^>]*aria-describedby="([^"]*)"/)![1];
+    expect(html.slice(html.indexOf(`id="${id}"`))).toContain("succès");
   });
 });
 

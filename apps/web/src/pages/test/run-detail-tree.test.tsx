@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import { Route, Routes } from "react-router";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -24,7 +24,7 @@ await i18n.changeLanguage("fr");
 
 const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 
-const named = (id: string): OriginRun => ({
+const named = (id: string): RelatedRun => ({
   id,
   runNumber: 4,
   spaceId: "spc_a",

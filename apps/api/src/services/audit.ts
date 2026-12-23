@@ -108,7 +108,8 @@ export function auditDiff(
 }
 
 /**
- * In-flight audit inserts and other work a response does not wait for (tool-review notifications).
+ * In-flight audit inserts and other work a response does not wait for (tool-review notifications,
+ * a remote catalog's listing left running for the next request).
  * A caller that must not wait for the insert on its response path (the MCP router, through which
  * every chat tool call goes) hands the promise to `trackAudit` instead of awaiting it; graceful
  * shutdown then `drainAudits` so a process recycle still flushes the trail. Same shape as

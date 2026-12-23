@@ -33,13 +33,18 @@ const propsOf = (node: Drawn) =>
     (event: object) => void
   >;
 
-/** Mounts `node` in `at`, for a member of `spaces`: what it draws, and what its reader does. */
-export async function mountNode(at: HTMLElement, node: ReactNode, spaces: readonly unknown[]) {
+/** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
+export async function mountNode(
+  at: HTMLElement,
+  node: ReactNode,
+  spaces: readonly unknown[],
+  address = "/o/acme/s/spc_a/chat/chs_1",
+) {
   const root = createRoot(at);
   const queryClient = memberSpaceClient(spaces);
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
   const router = createMemoryRouter([{ path: "*", element: node }], {
-    initialEntries: ["/o/acme/s/spc_a/chat/chs_1"],
+    initialEntries: [address],
   });
   await act(async () =>
     root.render(

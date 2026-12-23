@@ -30,7 +30,7 @@ describe("apiCors", () => {
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
     const list = exposed(res);
     for (const name of CORS_EXPOSED_HEADERS) expect(list).toContain(name.toLowerCase());
-    for (const name of ["link", "request-id", "retry-after", "ratelimit", "etag"]) {
+    for (const name of ["link", "request-id", "x-request-id", "retry-after", "ratelimit", "etag"]) {
       expect(list).toContain(name);
     }
     // Server-to-server proxy headers stay private: no browser calls those routes.

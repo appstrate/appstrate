@@ -206,6 +206,16 @@ describe("a run tree, both loops in this process", () => {
         // arms it once it waits, after giving its slot back.
         const silence = [290_000, 299_999] as const;
         await waitUntil("the watch's timer", () => timers.armed(...silence));
+        // Its model is asked while what precedes the answer is recorded: later, it would be activity.
+        const [child] = await db
+          .select({ id: runs.id })
+          .from(runs)
+          .where(isNotNull(runs.rootRunId));
+        await waitUntil("the child's start on record", async () =>
+          (await runTranscript(child!.id)).some(
+            (entry) => entry.kind === "step" && entry.type === "runtime_ready",
+          ),
+        );
         const { now } = Date;
         clock = spyOn(Date, "now").mockImplementation(() => now.call(Date) + 302_000);
         timers.fire(...silence);

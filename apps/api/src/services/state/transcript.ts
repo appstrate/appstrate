@@ -5,23 +5,29 @@
  * run or a conversation. A run is one turn, whose id is the run id.
  */
 
-import { and, desc, eq, gt, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, gte, lt, lte, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import {
+  boundToolResult,
+  DEFAULT_TOOL_RESULT_BYTE_LIMIT,
+  isTruncationMarker,
+} from "@appstrate/core/bounded-content";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import {
+  boundTranscriptEntry,
+  fitTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { type DbOrTx } from "../../lib/db-helpers.ts";
+import { runNamed, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
-import { fitTranscriptEntry } from "./transcript-fit.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
 
@@ -46,11 +52,11 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
-/** {@link fitTranscriptEntry}, logged when the entry was over the store's budget. */
+/** {@link fitTranscriptEntry}, logged when the entry was over the limit. */
 function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
   const fitted = fitTranscriptEntry(entry);
-  if (fitted.bytes > TRANSCRIPT_ENTRY_BYTE_LIMIT) {
-    logger.warn("transcript entry over the store's budget: bounded", {
+  if (fitted.partBudgetBytes !== undefined) {
+    logger.warn("transcript entry over the byte limit: bounded", {
       ...owner,
       kind: entry.kind,
       bytes: fitted.bytes,
@@ -197,7 +203,7 @@ export async function runTranscriptWithheld(
     .select({ source: packages.source, ephemeral: packages.ephemeral })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
-    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId), eq(runs.spaceId, scope.spaceId)))
+    .where(runNamed(scope, runId))
     .limit(1);
   if (!row) return new Set(["system", "user"]);
   const served = row.ephemeral === true || readsAgentContent(permissions);
@@ -253,7 +259,81 @@ export async function listTranscriptEntries(
   const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   if (page.toolCallId !== undefined) filters.push(holdsToolCall(page.toolCallId));
-  const rows = await db
+  const rows = await selectEntries(filters, transcriptEntries.id, page.limit);
+  return rows.map(toEntry);
+}
+
+/**
+ * What a model still reads of the runs `runIds`, each of which ended before the next one started,
+ * in order: their entries from the first one the newest `compaction` step kept, or all of them
+ * without one; a step whose first kept entry is gone is passed over. The system instructions, which
+ * each run states anew, are left out. One read, whatever the number of runs.
+ *
+ * `complete`: false when they weigh more than `byteLimit`, and only the newest are given.
+ */
+export async function listConversationEntries(
+  scope: OrgScope,
+  runIds: readonly string[],
+  byteLimit: number,
+): Promise<{ entries: TranscriptEntry[]; complete: boolean }> {
+  const summary = alias(transcriptEntries, "summary");
+  const kept = alias(transcriptEntries, "kept");
+  const of = (table: typeof transcriptEntries | typeof summary | typeof kept) =>
+    and(eq(table.orgId, scope.orgId), inArray(table.runId, [...runIds]));
+  // A run's own event states it: anything but an id names no entry.
+  const keptFrom = sql`${summary.entry} -> 'data' ->> 'kept_from_entry_id'`;
+  const keptId = sql`case when ${keptFrom} ~ '^[0-9]{1,18}$' then (${keptFrom})::bigint end`;
+  const firstKept = db
+    .select({ id: kept.id })
+    .from(summary)
+    .innerJoin(kept, and(of(kept), eq(kept.id, keptId), lt(kept.id, summary.id)))
+    .where(
+      and(
+        of(summary),
+        eq(summary.kind, "step"),
+        sql`${summary.entry} ->> 'type' = 'compaction'`,
+        sql`${summary.entry} -> 'data' ->> 'summary' <> ''`,
+      ),
+    )
+    .orderBy(desc(summary.id))
+    .limit(1);
+  const bytes = sql`octet_length(${transcriptEntries.entry}::text)`;
+  const read = db
+    .select({
+      id: transcriptEntries.id,
+      turnId: transcriptEntries.turnId,
+      entry: transcriptEntries.entry,
+      /** What the entries after this one weigh. */
+      newerBytes: sql<number>`coalesce(sum(${bytes}) over (
+        order by ${transcriptEntries.id} desc rows between unbounded preceding and 1 preceding
+      ), 0)`
+        .mapWith(Number)
+        .as("newer_bytes"),
+      bytes: bytes.mapWith(Number).as("bytes"),
+    })
+    .from(transcriptEntries)
+    .where(
+      and(
+        of(transcriptEntries),
+        gte(transcriptEntries.id, sql`coalesce((${firstKept}), 0)`),
+        withheldFilter(new Set(["system"])),
+      ),
+    )
+    .as("read");
+  const rows = await db.select().from(read).where(lte(read.newerBytes, byteLimit)).orderBy(read.id);
+  const oldest = rows[0];
+  return {
+    entries: rows.map(toEntry),
+    complete: !oldest || oldest.newerBytes + oldest.bytes <= byteLimit,
+  };
+}
+
+function selectEntries(
+  filters: readonly (SQL | undefined)[],
+  order: SQL | typeof transcriptEntries.id,
+  limit: number,
+) {
+  return db
     .select({
       id: transcriptEntries.id,
       turnId: transcriptEntries.turnId,
@@ -261,9 +341,61 @@ export async function listTranscriptEntries(
     })
     .from(transcriptEntries)
     .where(and(...filters))
-    .orderBy(transcriptEntries.id)
-    .limit(page.limit);
-  return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
+    .orderBy(order)
+    .limit(limit);
+}
+
+function toEntry(
+  row: Pick<typeof transcriptEntries.$inferSelect, "id" | "turnId" | "entry">,
+): TranscriptEntry {
+  return { ...row.entry, id: String(row.id), turn_id: row.turnId };
+}
+
+/** A reader is served at most this of a text the model was given, a step's value, a conversation's tool result. */
+const SERVED_PART_BYTE_LIMIT = 64 * 1024;
+
+/**
+ * A page of `owner`'s entries as its readers are served them, whichever path they read by: the
+ * API's page or the live stream. The store keeps what the model read, whole; a reader is served
+ * less, so that a page of hundreds of calls stays light.
+ *
+ * - What the model wrote, its texts and its reasoning, is served as it is stored: it is the answer,
+ *   the live stream has already sent it whole, and the model's own output limit bounds it.
+ * - A conversation's tool results are cut inside their texts ({@link boundToolResult}): its thread
+ *   draws a card from their other fields.
+ * - A run's calls are cut at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, their arguments as their
+ *   results. The page of one call (`toolCallId`) serves it as it is stored, but only to a reader
+ *   from whom nothing is `withheld`: a call can quote the task, which the others are not given.
+ */
+export async function listServedEntries(
+  scope: OrgScope,
+  owner: TranscriptReadOwner,
+  page: Parameters<typeof listTranscriptEntries>[2],
+  withheld: TranscriptWithheld,
+): Promise<TranscriptEntry[]> {
+  const entries = await listTranscriptEntries(scope, owner, page, withheld);
+  const ofRun = "runId" in owner;
+  if (ofRun && page.toolCallId !== undefined && withheld.size === 0) return entries;
+  return entries.map((entry) => ({
+    ...boundTranscriptEntry(
+      ofRun ? entry : withBoundedResults(entry),
+      entry.kind === "message" && entry.role === "assistant"
+        ? TRANSCRIPT_ENTRY_BYTE_LIMIT
+        : SERVED_PART_BYTE_LIMIT,
+      ofRun ? DEFAULT_TOOL_RESULT_BYTE_LIMIT : SERVED_PART_BYTE_LIMIT,
+    ),
+    id: entry.id,
+    turn_id: entry.turn_id,
+  }));
+}
+
+function withBoundedResults(entry: TranscriptEntry): TranscriptEntry {
+  if (entry.kind !== "message" || entry.role !== "tool") return entry;
+  const parts = entry.parts.map((part) => ({
+    ...part,
+    response: boundToolResult(part.response, SERVED_PART_BYTE_LIMIT),
+  }));
+  return { ...entry, parts };
 }
 
 /**

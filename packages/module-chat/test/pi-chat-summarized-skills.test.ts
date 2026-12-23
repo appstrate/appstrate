@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import { summarizedSkills } from "../src/pi-chat/summarized-skills.ts";
-import { resolveSummaryCheckpoint } from "../src/pi-chat/transcript-session.ts";
+import { resolveSummaryCheckpoint } from "@appstrate/runner-pi";
 
 const { estimateTokens } = await loadPiCodingAgentSdk();
 const tokensOf = (text: string) =>

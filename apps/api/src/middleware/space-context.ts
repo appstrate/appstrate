@@ -39,6 +39,7 @@ import { resolveSpaceRole } from "../lib/space-role.ts";
 const SPACE_SCOPED_PREFIXES = [
   "/api/agents",
   "/api/runs",
+  "/api/responses",
   "/api/schedules",
   "/api/end-users",
   "/api/api-keys",

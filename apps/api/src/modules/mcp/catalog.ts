@@ -9,6 +9,7 @@ import type { Tool } from "@appstrate/mcp-transport";
 import { getPlatformOperations, type PlatformOperations } from "../../lib/platform-app.ts";
 import { isGranted, type RouteRequirement } from "../../lib/route-requirements.ts";
 import type { OperationSpaceScope } from "../../lib/operation-space.ts";
+import { isResponsesPath } from "../../services/responses/error.ts";
 export type { OperationSpaceScope } from "../../lib/operation-space.ts";
 
 /** Minimal shape of an OpenAPI operation node we depend on. */
@@ -121,7 +122,7 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"])
 /**
  * Kept out of the catalog: the MCP module's own routes and the transport's RFC
  * 9728 well-known (no recursive self-invocation), the run MCP server (a transport
- * for the process executing a run, not an operation), the served-skill
+ * for the process executing a run, not an operation), the Responses API, the served-skill
  * routes (the endpoint serves skills through the Skills extension, not as
  * operations), the spec document and its viewer, which `describe`
  * already serves piecewise, and the credential proxy and its tool routes, which
@@ -137,6 +138,8 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     CONNECTION_REQUEST_WRITES.has(`${method} ${pathTemplate}`) ||
     pathTemplate.startsWith("/api/mcp/") ||
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
+    // A second wire format over the runs: a model is offered `start_run` and the run operations.
+    isResponsesPath(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
     pathTemplate.startsWith("/.well-known/oauth-protected-resource") ||
     pathTemplate === "/api/openapi.json" ||

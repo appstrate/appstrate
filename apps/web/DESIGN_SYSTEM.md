@@ -85,7 +85,8 @@ they start with `packages/` or `e2e/`.
   (`ShellHeader`, `components/shell-header.tsx`): the leading control is the shell's (the
   sidebar's opener in Work, the brand in Instance, « Retour » on a phone in a rail shell), then the
   trail, the page's slots (`components/shell-header-slots.tsx`) and, at the end, the notification
-  bell whenever the address names an organization. It needs no `SidebarProvider`; Work's
+  bell whenever the address names an organization (§ 7 « Notifications »: every space the reader
+  reaches, whatever the address). It needs no `SidebarProvider`; Work's
   `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
   shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
   shell or the header: a page publishes its trail and fills the slots.
@@ -198,8 +199,14 @@ they start with `packages/` or `e2e/`.
     « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
     owns across all their organizations, each row judged (its pins, its shares) in its own
     organization's space listing, the rows of one integration headed by organization when several
-    share it; its link into the Studio opens the organization the home would (the last one
-    opened, in its last scope).
+    share it. `?connection=<id>` (a connection's notices lead there) unfolds that connection's
+    integration once, brings its row into view, focused and ringed until the focus goes elsewhere in
+    the page; one the list no longer holds is said gone in a notice above it. A connection to
+    reconnect, or that a server asked more scopes of, has that one action on the row as a button, not
+    in its « … » menu. A « Reconnecter » the server refuses stays in the menu, greyed with the reason
+    (`accountRenewal`; the integration page's rows do the same, `reconnectBlockedKey`), and a dead
+    one also gets « Créer une connexion de remplacement » when a space takes it. The page's link
+    into the Studio opens the organization the home would (the last one opened, in its last scope).
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
     space, three layouts on one rail, the route picking one: the layout is declared on the tree
     (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
@@ -208,7 +215,8 @@ they start with `packages/` or `e2e/`.
     on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
     its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
     organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
-    « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
+    « Notifications » (`/o/<org>/me/notifications`) is the reader's own history, over every space they
+    reach. « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
     organization (its MCP clients) and, for an admin, every member's (absent when neither the oidc
     module, its lists, nor the mcp module, its instructions, loads); the CLI's and GitHub Action's
     sessions name no organization, so they stay in the Account shell (« Applications »,
@@ -412,7 +420,10 @@ only the open tab's panel.
    or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
-   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
+   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`). One exception: the message
+   the run's agent sent the reader, which its notification opens (`?notification=<id>`), stands
+   there in full on every tab (`RunMessageNotice`, an `info` `Alert`), for its recipient alone: its
+   place is held while it is read, and a failed read says so with a retry (a 404 says nothing).
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
@@ -445,7 +456,10 @@ only the open tab's panel.
    through MCP stand under a heading of their own, out of the count and the total.
    A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
    to that one); a phone's header keeps the last segment alone, so « Lancé par » stands beside the
-   title there.
+   title there. The run it continues (« Poursuit le run #41 », `components/previous-turn-line.tsx`)
+   and the ones that continue it (« Poursuivi par le run #43 », `next-turn-links.tsx`) stand there at
+   every width. « Relancer » is refused before the press, with its reason, when the server is sure to
+   refuse the turn (`turnReplayRefusal`).
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -823,6 +837,10 @@ surface that picks a model uses this component.
   `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
   name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
   and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
+  The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`), is a second line there, a
+  link of its own over the row's; in the tree it stands under the name, on the dashboard before the
+  status, its icon alone under 32rem. Without a run to open it is words alone: « Poursuit un autre
+  run » for one the reader may not read, « Poursuit un run supprimé ».
 - **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a
@@ -882,7 +900,17 @@ surface that picks a model uses this component.
   recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
   request of the integration as `ConnectionRequestNotice` above the connections list, with
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
-  `lib/connect-request-params.ts`, the same address its notification leads to).
+  `lib/connect-request-params.ts`, the same address its notification leads to), which says a
+  request that no longer waits and stays usable.
+- **Notifications**: the bell (`components/notification-bell.tsx`) and the history
+  (`pages/me/notifications.tsx`, a heading per local day: `lib/day-groups.ts`) draw the same row,
+  `components/notification-item.tsx`; what each kind says and where it leads is `notificationRow`
+  (`lib/notification-row.ts`). A row is the tile of the package it is about (`NotificationTile`, a
+  neutral one for none) with the kind's glyph on its corner in the kind's tone, a short title, two
+  lines of detail, then the space and the name of what the row opens. The date ends the title's
+  line on a wide row and follows the space on a narrow one. An unread row has a dot and the
+  foreground colour, a read one `text-muted-foreground`; a screen reader hears the kind and « non
+  lue ». The whole row is one link; the history's « … » menu stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
@@ -893,7 +921,9 @@ surface that picks a model uses this component.
 - **A row has ONE way to act** (`TableRowActions`, `components/table-row-actions.tsx`):
   the « … » menu holds EVERY action of the row, and nothing else sits at the
   row's end. No pencil, download, reconnect or gear icon beside it, in any
-  table. Order, always: edit or rename first, the resource's own deeds next,
+  table. One exception, on a card row and not a table's: « Mes connexions » draws what repairs a
+  connection under its name, since a notification leads there for that alone. Order, always: edit
+  or rename first, the resource's own deeds next,
   delete last behind a separator. A click on the row opens what its main deed
   did: its detail through `rowHref` (a row link is never replaced), else its
   detail panel or its edit modal through `rowAction` (`rowActionable` leaves the rows it does not

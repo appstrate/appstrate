@@ -8,6 +8,7 @@ import {
   MEMBERSHIP_TRIGGERS,
   resourceChangeTriggers,
 } from "@appstrate/db/notify";
+import { listenClient } from "@appstrate/db/client";
 import { db } from "./db.ts";
 
 /**
@@ -32,4 +33,19 @@ export async function dropNotifyTriggers(): Promise<void> {
   ]) {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${name} ON ${table}`));
   }
+}
+
+const MARK_CHANNEL = "test_mark";
+const marks = new Map<string, () => void>();
+let listening: Promise<void> | undefined;
+
+/** Resolves once this process received every notification sent so far: they arrive in order. */
+export async function notificationsDelivered(): Promise<void> {
+  await (listening ??= listenClient.listen(MARK_CHANNEL, (mark) => marks.get(mark)?.()));
+  const mark = crypto.randomUUID();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  marks.set(mark, resolve);
+  await db.execute(sql`SELECT pg_notify(${MARK_CHANNEL}, ${mark})`);
+  await promise;
+  marks.delete(mark);
 }

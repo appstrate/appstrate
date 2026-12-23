@@ -8,6 +8,7 @@
     "quickstart",
     "---Essentials---",
     "authentication",
+    "responses-api",
     "idempotency",
     "errors"
   ]

@@ -1,110 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useCallback, useEffect } from "react";
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
-import { $api, client } from "../api/client";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
+import { $api, client } from "../api/client";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
-import { useListScope, useOrgScope } from "./use-org-scope";
+import { useOrgScope } from "./use-org-scope";
+import { useSpaces } from "./use-spaces";
 import { markAllReadIn } from "../lib/mark-all-read";
+import { scopeHeader } from "../lib/scoping-headers";
+import { isSpaceEnterable } from "../lib/space-lists";
+import type { NotificationItem } from "../lib/notification-row";
 
 /**
- * The notification feed — the dashboard bell: a failed run, a share. A run's
- * read state rides with the runs (`use-run-reads.ts`).
+ * The notification feed — the bell and the history, whatever the address: every space of the
+ * organization the reader holds a role in, as the org routes read them. A run's read state rides
+ * with the runs (`use-run-reads.ts`).
  *
- * Every write of a notification row, whoever makes it (a finished run, a share,
- * a read), is announced on the change feed (`lib/change-feed.ts`), which
- * re-reads the feed and its count; the poll is the backstop for a feed that is
- * down. `spanning` (« Tous les espaces ») reads every space the caller holds a
- * role in from the org routes, at the same pace.
+ * Every write of a notification row, whoever makes it (a failed run, an agent's message, a read),
+ * is announced on the change feed (`lib/change-feed.ts`), which re-reads the feed and its count;
+ * the poll is the backstop for a feed that is down.
  */
 const NOTIFICATION_POLL_INTERVAL_MS = 300_000;
 
-/** The feed's scope: the working space's, or every reached space's. */
-function useFeedScope(spanning: boolean) {
-  const { header } = useOrgScope();
-  // The feed asks no role grant: being in the space is the whole rule.
-  const scope = useListScope(spanning, true);
-  return {
-    header,
-    acrossOrgId: scope.acrossOrgId,
-    orgId: scope.orgId ?? "",
-    enabled: scope.enabled,
-    refetchInterval: NOTIFICATION_POLL_INTERVAL_MS,
-  };
-}
+const BELL_LIMIT = 20;
+const HISTORY_PAGE_SIZE = 25;
 
-export function useUnreadCount({ spanning = false } = {}) {
-  const scope = useFeedScope(spanning);
-  const options = {
-    refetchInterval: scope.refetchInterval,
-    enabled: scope.enabled,
-    select: (d: { count: number }) => d.count,
-  };
-  const inSpace = $api.useQuery(
-    "get",
-    "/api/notifications/unread-count",
-    { params: { header: scope.header } },
-    { ...options, enabled: !spanning && options.enabled },
-  );
-  const across = $api.useQuery(
+export function useUnreadCount() {
+  const orgId = useCurrentOrgId();
+  return $api.useQuery(
     "get",
     "/api/orgs/{orgId}/notifications/unread-count",
-    { params: { path: { orgId: scope.orgId } } },
-    { ...options, enabled: spanning && options.enabled },
+    { params: { path: { orgId: orgId ?? "" } } },
+    {
+      refetchInterval: NOTIFICATION_POLL_INTERVAL_MS,
+      enabled: !!orgId,
+      select: (d) => d.count,
+    },
   );
-  return spanning ? across : inSpace;
 }
 
-/**
- * Recipient's unread notifications (newest first), keyset-paged; `spanning`
- * lists every reached space's, each row carrying its `spaceId`. `enabled: false`
- * reads nothing (the bell's list while it is closed: its badge is the count's).
- */
-export function useNotifications({
-  spanning = false,
-  enabled = true,
-}: { spanning?: boolean; enabled?: boolean } = {}) {
-  const scope = useFeedScope(spanning);
-  const query = { unread: true, limit: 50 };
+export function useNotifications({ unread, enabled }: { unread: boolean; enabled: boolean }) {
+  const orgId = useCurrentOrgId();
+  return $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/notifications",
+    {
+      params: {
+        path: { orgId: orgId ?? "" },
+        query: { limit: BELL_LIMIT, unread: unread || undefined },
+      },
+    },
+    {
+      refetchInterval: NOTIFICATION_POLL_INTERVAL_MS,
+      enabled: enabled && !!orgId,
+      select: (page) => page.data,
+      // The previous rows stay on screen while the other list loads, never another organization's.
+      meta: { orgId },
+      placeholderData: (previous, previousQuery) =>
+        previousQuery?.meta?.orgId === orgId ? previous : undefined,
+    },
+  );
+}
+
+export function useNotificationHistory({
+  types,
+  unread,
+}: {
+  types: NotificationItem["type"][] | undefined;
+  unread: boolean;
+}) {
+  const orgId = useCurrentOrgId();
+  const path = { orgId: orgId ?? "" };
+  const query = { limit: HISTORY_PAGE_SIZE, type: types, unread: unread || undefined };
   return useInfiniteQuery({
-    queryKey: spanning
-      ? pagedQueryKey("/api/orgs/{orgId}/notifications", {
-          params: { path: { orgId: scope.orgId }, query },
-        })
-      : pagedQueryKey("/api/notifications", { params: { header: scope.header, query } }),
+    queryKey: pagedQueryKey("/api/orgs/{orgId}/notifications", { params: { path, query } }),
     queryFn: async ({ pageParam, signal }) => {
-      const paged = { ...query, startingAfter: pageParam };
-      const { data } = scope.acrossOrgId
-        ? await client.GET("/api/orgs/{orgId}/notifications", {
-            params: { path: { orgId: scope.acrossOrgId }, query: paged },
-            signal,
-          })
-        : await client.GET("/api/notifications", {
-            params: { header: scope.header, query: paged },
-            signal,
-          });
-      if (!data) throw new Error("empty response");
-      return data;
+      const { data } = await client.GET("/api/orgs/{orgId}/notifications", {
+        params: { path, query: { ...query, startingAfter: pageParam } },
+        signal,
+      });
+      return data!;
     },
     ...keysetPaging,
-    refetchInterval: scope.refetchInterval,
-    enabled: enabled && scope.enabled,
-    select: (d) => d.pages.flatMap((page) => page.data),
+    refetchInterval: NOTIFICATION_POLL_INTERVAL_MS,
+    enabled: !!orgId,
   });
 }
 
 /** Under « Tous les espaces » read through the organization, which finds its space. */
 export function useNotification(id: string | undefined) {
-  const scope = useOrgScope();
-  const spaceId = useCurrentSpaceId();
-  const orgId = useCurrentOrgId();
   const across = useAllSpaces();
-  const inSpace = $api.useQuery(
-    "get",
-    "/api/notifications/{id}",
-    { params: { header: scope.header, path: { id: id ?? "" } } },
-    { enabled: !across && !!spaceId && !!id },
-  );
+  const orgId = useCurrentOrgId();
+  const inSpace = useNotificationHere(across ? undefined : id);
   const inOrg = $api.useQuery(
     "get",
     "/api/orgs/{orgId}/notifications/{id}",
@@ -114,16 +102,56 @@ export function useNotification(id: string | undefined) {
   return across ? inOrg : inSpace;
 }
 
-export function useMarkRead() {
-  return $api.useMutation("put", "/api/notifications/{id}/read", {
-    meta: { errorHandledByCaller: true },
-  });
+/** A notification of the space the page reads in; any other space's is a 404. */
+export function useNotificationHere(id: string | undefined) {
+  const scope = useOrgScope();
+  const spaceId = useCurrentSpaceId();
+  return $api.useQuery(
+    "get",
+    "/api/notifications/{id}",
+    { params: { header: scope.header, path: { id: id ?? "" } } },
+    { enabled: !!spaceId && !!id },
+  );
 }
 
-/** « Tout marquer comme lu »: the working space's feed (`null`), or each listed space's (`markAllReadIn`). */
-export function useMarkAllRead() {
-  return useMutation({
-    mutationFn: (spaceIds: readonly string[] | null) =>
-      markAllReadIn(spaceIds, (init) => client.PUT("/api/notifications/read-all", init)),
+type ReadableNotification = Pick<NotificationItem, "id" | "spaceId" | "read_at">;
+
+/**
+ * Marks a notification read, once, in its own space, which the page's address may not name. The
+ * organization is named too: the request can leave once the row has led to an address without one.
+ * `background`: the reader asked for something else, a failure is not theirs to hear of.
+ */
+export function useReadNotification({ background }: { background: boolean }) {
+  const orgId = useCurrentOrgId();
+  const { mutate } = $api.useMutation("put", "/api/notifications/{id}/read", {
+    meta: background ? { errorHandledByCaller: true } : {},
   });
+  return useCallback(
+    ({ id, spaceId, read_at }: ReadableNotification) => {
+      if (read_at !== null) return;
+      mutate({ params: { header: scopeHeader({ orgId, spaceId }), path: { id } } });
+    },
+    [orgId, mutate],
+  );
+}
+
+export function useReadWhenShown(notification: ReadableNotification | null | undefined) {
+  const read = useReadNotification({ background: true });
+  const { id, spaceId, read_at } = notification ?? {};
+  useEffect(() => {
+    if (id && spaceId && read_at === null) read({ id, spaceId, read_at });
+  }, [id, spaceId, read_at, read]);
+}
+
+/** `unavailable` until the spaces are known too: it would read nothing and say it did. */
+export function useMarkAllRead() {
+  const { data: spaces } = useSpaces();
+  const mutation = useMutation({
+    mutationFn: () =>
+      markAllReadIn(
+        (spaces ?? []).filter(isSpaceEnterable).map((space) => space.id),
+        (init) => client.PUT("/api/notifications/read-all", init),
+      ),
+  });
+  return { ...mutation, unavailable: mutation.isPending || spaces === undefined };
 }

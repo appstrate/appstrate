@@ -3,10 +3,12 @@
 import { and, eq, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { organizations } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
+import { organizations, runs } from "@appstrate/db/schema";
 import { findCause } from "@appstrate/core/error-cause";
 import { notFound } from "./errors.ts";
 import { logger } from "./logger.ts";
+import type { SpaceScope } from "./scope.ts";
 
 /**
  * Shared helpers for system+DB merge patterns and partial update building.
@@ -143,6 +145,11 @@ export function scopedWhere(table: OrgScopedTable, opts: ScopedWhereOptions): SQ
   if (conditions.length === 0) return undefined;
   if (conditions.length === 1) return conditions[0];
   return and(...conditions);
+}
+
+/** The run a caller names in a space. An id holding what PostgreSQL refuses (a NUL) names none. */
+export function runNamed({ orgId, spaceId }: SpaceScope, id: string): SQL {
+  return and(eq(runs.id, toPgSafe(id)), eq(runs.orgId, orgId), eq(runs.spaceId, spaceId))!;
 }
 
 // --- UUID shape guard ---

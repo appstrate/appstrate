@@ -16,23 +16,14 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
 installSpaStorage();
-// What a tooltip's trigger asks of its element, past what the plain document has.
-type Elements = { Element?: unknown; HTMLElement?: unknown };
-beforeAll(() => {
-  const { HTMLElement: Element } = globalThis as Elements;
-  Object.assign(globalThis, { Element });
-  Object.assign(window, { Element });
-});
-afterAll(() => {
-  delete (globalThis as Elements).Element;
-});
 
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const mounted = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
-const { makeRun, makeRunsSummary, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { continuing, makeRun, makeRunsSummary, makeSubRuns } =
+  await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
@@ -362,6 +353,56 @@ describe("a branch of the Agents tab", () => {
     await tab.press("Retour : Agents");
     expect(tab.lines()).toContain("lead #42");
   });
+});
+
+describe("an agent that continues another run", () => {
+  const FOLLOWS = "tri #43 Poursuit le run #41";
+  const first = agentRun({
+    id: "first",
+    agent_name: "tri",
+    packageId: "@acme/tri",
+    runNumber: 41,
+    status: "failed",
+    error: "page introuvable",
+  });
+  const next = agentRun({
+    id: "next",
+    agent_name: "tri",
+    packageId: "@acme/tri",
+    runNumber: 43,
+    ...continuing({ id: "first", packageId: "@acme/tri" }),
+  });
+
+  it("leads to it from its line, a control of its own, and from its page", async () => {
+    api = { runs: [next, first] };
+    const tab = await mountNode(<Panel />);
+    expect(tab.lines()).toEqual(["tri #43", "tri #41"]);
+    await tab.press(FOLLOWS);
+    expect(tab.text()).toContain("page introuvable");
+
+    await tab.press("Retour : Agents");
+    await tab.press("tri #43");
+    await tab.press(FOLLOWS);
+    expect(tab.text()).toContain("page introuvable");
+    await tab.press("Retour : tri #43");
+    expect(tab.text()).not.toContain("page introuvable");
+  });
+
+  for (const [why, over, words] of [
+    [
+      "it was deleted",
+      { previous_response_id: null, previous_run: null },
+      "Poursuit un run supprimé",
+    ],
+    ["the reader may not read it", { previous_run: null }, "Poursuit un autre run"],
+  ] as const) {
+    it(`says in words alone that it continues one when ${why}`, async () => {
+      api = { runs: [{ ...next, ...over }] };
+      const tab = await mountNode(<Panel />);
+      expect(tab.text()).toContain(words);
+      expect(tab.buttons().map(mounted.nameOf).join()).not.toContain("Poursuit");
+    });
+  }
 });
 
 describe("a large list of agents", () => {

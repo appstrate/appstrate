@@ -8,7 +8,7 @@
  */
 
 import type { QueryKey } from "@tanstack/react-query";
-import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun, SubRunsSummary } from "@appstrate/shared-types";
 
 export const STARTED_AT = "2026-07-01T10:00:00.000Z";
 
@@ -34,6 +34,24 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     sub_runs: null,
     ...overrides,
   } as unknown as EnrichedRun;
+}
+
+/** What a run says of the one it continues, `run_0` unless told. */
+export function continuing(previous: Partial<RelatedRun> = {}) {
+  const previous_run: RelatedRun = {
+    id: "run_0",
+    runNumber: 41,
+    spaceId: "spc_a",
+    packageId: "@acme/reporter",
+    agent_name: null,
+    package_ephemeral: false,
+    ...previous,
+  };
+  return {
+    previous_response_id: previous_run.id,
+    conversation_id: previous_run.id,
+    previous_run,
+  };
 }
 
 /** What a row says of the runs below it: one that is over, nothing else recorded. */

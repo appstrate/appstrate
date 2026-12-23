@@ -38,7 +38,7 @@ curl -X POST https://your-instance/api/agents/@acme/support-triage/run \
   -d '{ "input": { "max_tickets": 10 } }'
 ```
 
-The call is fire-and-forget: it answers `201` with the created run resource (the same shape as `GET /api/runs/{id}`, with `status` usually `pending` or already `running`) and execution continues in the background. The route is rate-limited to 20 requests per minute and honours `Idempotency-Key`.
+The call is fire-and-forget: it answers `201` with the created run resource (the same shape as `GET /api/runs/{id}`, with `status` usually `pending` or already `running`) and execution continues in the background. The route is rate-limited to 20 requests per minute and honours `Idempotency-Key`. An application that already uses an OpenAI client can launch the same agents through the [Responses API](/api/responses-api) (Preview).
 
 The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
@@ -46,6 +46,7 @@ The body is closed (an unknown field is a `400`) and every field is optional. Th
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `input`                | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                  |
 | `rerun_from`           | A previous run id whose stored input is replayed. Mutually exclusive with `input`. The run must belong to the same agent (`409 rerun_agent_mismatch`).               |
+| `previous_response_id` | A finished run of the same agent to [continue](#continuing-a-run) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.                  |
 | `modelId`              | Model for this run only (system model key or organization model id).                                                                                                 |
 | `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                         |
 | `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it. |
@@ -70,7 +71,80 @@ curl "https://your-instance/api/runs/run_0194...?wait=55" \
 
 ### Rerunning
 
-Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable.
+Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continuing-a-run) another one continues that same run again (Preview).
+
+### Continuing a run
+
+<Callout type="info" title="Preview">
+  Continuing a run with `previous_response_id` is not yet in the latest release.
+</Callout>
+
+A run normally starts from nothing: it does not know what the runs before it did. To ask a follow-up question, or to have a result corrected, launch the agent again and name the run to continue in `previous_response_id`:
+
+```bash
+curl -X POST https://your-instance/api/agents/@acme/support/run \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "previous_response_id": "run_0194...",
+    "input": { "message": "Send it to my office instead." }
+  }'
+```
+
+This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. Any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
+
+You can continue the same run several times. Each new run starts from that one and knows nothing of the others.
+
+`previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/tools#child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). The web app has no control to continue a run by hand.
+
+#### What can be continued
+
+A run that has ended, whatever its status. An [inline run](#inline-runs) and a [remote run](#remote-runs) can neither continue a run nor be continued.
+
+The new run is told the whole conversation, so you must be able to read all of it:
+
+- With `runs:read`, you can continue the runs you launched. An API key can continue those of the person who created it.
+- With `runs:read-all` and `agents:read`, you can continue every run of the space.
+- An [end-user](/features/end-users) can continue their own runs.
+- An agent that launches [child runs](/features/tools#child-runs) can also continue the runs it launched itself.
+
+The launch checks these rules in this order, before it creates a run:
+
+| Refusal                                | When                                                                                                                                                                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `404 not_found`                        | The run does not exist, is in another space, or is not one you may continue.                                                                                                                                                       |
+| `409 previous_run_agent_mismatch`      | The run is one of another agent.                                                                                                                                                                                                   |
+| `409 previous_run_not_finished`        | The run is still `pending` or `running`.                                                                                                                                                                                           |
+| `409 previous_run_version_mismatch`    | The launch would run another version of the agent. The message gives the `version` to ask for: a launch without `version` takes the latest published one, so this happens when you publish between two turns.                      |
+| `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may continue. Continue an earlier run, or start a new conversation. |
+
+A draft continues a run of the draft. When the draft is identical to the latest published version, it continues a run of either.
+
+#### What the new run knows
+
+The agent starts with the whole conversation: every message, every tool call and every tool result of the runs it continues, from the first one, or from the last summary when the conversation was summarized to fit the model's context window. Three things are not given back:
+
+- **Images** that a tool returned. The platform does not store them; the agent knows their type and size.
+- **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
+- **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
+
+The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. [Memory](/features/memory) is sent again only where it changed.
+
+The new run reads at most 16 MiB of conversation since the last summary, more than any model can read. Past that it fails: continue an earlier run, or start a new conversation.
+
+When the previous run failed, was cancelled or ran out of time, the text it had finished is kept, and what it had left open is dropped. The new message tells the agent that the run did not end normally, and that its last actions may be incomplete, so that it checks them first.
+
+#### The prompt cache
+
+The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed. An image returned by a tool ends the reuse at the point where it appeared.
+
+#### Following the conversation
+
+On every run, `previous_response_id` is the run it continues, and `conversation_id` the first run of the conversation (`null` on that first run). `previous_run` describes the run it continues: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name` and `package_ephemeral`. It is `null` when you may not read that run. When the continued run is deleted, `previous_response_id` becomes `null` and `conversation_id` stays.
+
+To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](#listing-and-deleting)).
+
+In the web app, a line of the runs list and the head of a run's page say **Continues run #N** and link to it. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
 
 ### Inline runs
 
@@ -108,7 +182,7 @@ A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host
 A finished run exposes:
 
 - `result.output`: the structured value passed to the `output` tool, validated against `output.schema` when one exists. It is `null` while the run is in flight or when no output was emitted.
-- `final_message` (Preview): the text of the agent's last message, when the run ended without calling `output`; `null` otherwise. Only `GET /api/runs/{id}` and its organization-wide twin serve it, not the run lists.
+- `final_message` (Preview): the text of the agent's last message, when the run ended without calling `output`; `null` otherwise. It is served whole. Only `GET /api/runs/{id}` and its organization-wide twin serve it, not the run lists.
 - `error`: a message when the run did not succeed, kept verbatim for debugging.
 - `model_error`: for a run that failed on a model call, a `category` (`credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request` or `unknown`), whether it is `retryable`, and the provider's `status` and `message`. It is `null` on every other run. Branch on it, not on the `error` text.
 - `tool_call_count` (Preview): how many tools the agent called. It grows while the run is in flight and does not include the calls of its child runs. `null` means it was not recorded (a run launched before the count existed), not zero.
@@ -124,7 +198,7 @@ curl "https://your-instance/api/runs/run_0194.../transcript?limit=200" \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-A run's transcript is what happened, in order: the system instructions its model was given (one `system` message, first), the message that launched it (its task: the run's input, files and memory, then the agent's prompt), each assistant message (its text, its reasoning and its tool calls), each tool response, and the steps the run recorded (warnings, errors, the output, published files). The response is a list envelope of entries, each with an `id`. `after=<id>` returns the entries after that one and is the cursor for tailing. `limit` defaults to 200 (at most 1000) and, when more follow, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A reasoning part never carries the provider's signature. To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
+A run's transcript is what happened, in order: the system instructions its model was given (one `system` message, first), the message that launched it (its task: the run's input, files and memory, then the agent's prompt), each assistant message (its text, its reasoning and its tool calls), each tool response, and the steps the run recorded (warnings, errors, the output, published files). The response is a list envelope of entries, each with an `id`. `after=<id>` returns the entries after that one and is the cursor for tailing. `limit` defaults to 200 (at most 1000) and, when more follow, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A reasoning part never carries the provider's signature. What the agent wrote is served whole (Preview). The arguments and the result of a tool call are cut at 2 KiB, and `tool_call_id=<id>` serves one call uncut to a caller who also holds `agents:read` (Preview). To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
 
 ## Progress
 
@@ -191,7 +265,7 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 
 ## Listing and deleting
 
-`GET /api/runs` lists the runs of the current space. Filters: `id` (one or several run ids, comma-separated, at most 100) (Preview), `user=me`, `kind` (`all`, `package`, `inline`), `status` (one or several, comma-separated, as in `status=failed,timeout`), `q` (free text on the agent and the error, or on the run number), `start_date`, `end_date`, `chat_session_id` (the runs one of your chat conversations launched), `context_chat_session_id` (those runs and every run of their trees) (Preview), `space_kind` (`team` or `personal`: only the runs of team spaces or of personal ones, among the spaces you reach; it only narrows), `spaceId` (one or several space ids, comma-separated: only the runs of those spaces, among the spaces you reach; it only narrows and combines with `space_kind`), `origin_run_id` (the runs that run launched: its [child runs](/features/tools#child-runs) (Preview), and those launched through the MCP server during it; a run's page lists them all, with the deeper runs of its tree), `level` (`root` for the runs that belong to no other run's tree, `sub` for those launched inside one) (Preview), `root_run_id` (every run of the tree of that root, at every depth, without the root) (Preview), with `limit` (max 100) and `startingAfter` (the last run id of the previous page). `GET /api/agents/{scope}/{name}/runs` lists one agent's runs. `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters. `GET /api/orgs/{orgId}/runs/summary` takes those filters too and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
+`GET /api/runs` lists the runs of the current space. Filters: `id` (one or several run ids, comma-separated, at most 100) (Preview), `user=me`, `kind` (`all`, `package`, `inline`), `status` (one or several, comma-separated, as in `status=failed,timeout`), `q` (free text on the agent and the error, or on the run number), `start_date`, `end_date`, `chat_session_id` (the runs one of your chat conversations launched), `context_chat_session_id` (those runs and every run of their trees) (Preview), `space_kind` (`team` or `personal`: only the runs of team spaces or of personal ones, among the spaces you reach; it only narrows), `spaceId` (one or several space ids, comma-separated: only the runs of those spaces, among the spaces you reach; it only narrows and combines with `space_kind`), `origin_run_id` (the runs that run launched: its [child runs](/features/tools#child-runs) (Preview), and those launched through the MCP server during it; a run's page lists them all, with the deeper runs of its tree), `level` (`root` for the runs that belong to no other run's tree, `sub` for those launched inside one) (Preview), `root_run_id` (every run of the tree of that root, at every depth, without the root) (Preview), `previous_response_id` (the runs that [continue](#continuing-a-run) that run directly) (Preview), with `limit` (max 100) and `startingAfter` (the last run id of the previous page). `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `previous_response_id` too (Preview). `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters. `GET /api/orgs/{orgId}/runs/summary` takes those filters too and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
 
 Every run list (`/api/runs`, `/api/orgs/{orgId}/runs`, an agent's and a schedule's runs) accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads: they are then not read (`input` still is when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
 

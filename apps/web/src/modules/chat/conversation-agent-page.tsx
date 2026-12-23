@@ -288,6 +288,7 @@ export function ConversationAgentPage({
   }
   const title = runReference(names.agentName(run), run);
   const open = (page: Page) => dispatch({ type: "open-page", page, back: title });
+  const openAgent = ({ id }: Pick<TreeRun, "id">) => open({ kind: "agent", id });
   return (
     <PanelPage
       nav={nav}
@@ -308,7 +309,7 @@ export function ConversationAgentPage({
             lead={<AgentTile run={run} names={names} className="size-10" />}
             title={title}
           >
-            <AgentFacts run={run} onPage spaced={names.spanning} />
+            <AgentFacts run={run} name={title} onOpen={openAgent} onPage spaced={names.spanning} />
           </PanelPageTitle>
         </div>
         {whole ? <AgentOutcome run={whole} /> : null}
@@ -321,10 +322,7 @@ export function ConversationAgentPage({
         />
         {run.sub_runs ? (
           <PanelPageSection title={t("context.agents.subAgents")} count={run.sub_runs.total}>
-            <SubAgents
-              of={run}
-              lines={{ ...lines, onOpen: (agent) => open({ kind: "agent", id: agent.id }) }}
-            />
+            <SubAgents of={run} lines={{ ...lines, onOpen: openAgent }} />
           </PanelPageSection>
         ) : null}
         <AgentToolCalls run={run} active={active} />

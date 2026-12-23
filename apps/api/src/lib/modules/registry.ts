@@ -33,7 +33,12 @@ import {
 import { recordAuditFromContext } from "../../services/audit.ts";
 import { abortTurn, trackTurn } from "../../services/run-tracker.ts";
 import { reachedSpaces } from "../reachable-spaces.ts";
-import { appendTranscriptEntries, listTranscriptEntries } from "../../services/state/transcript.ts";
+import {
+  appendTranscriptEntries,
+  listServedEntries,
+  listTranscriptEntries,
+  NOTHING_WITHHELD,
+} from "../../services/state/transcript.ts";
 import { openTranscriptLive } from "../../services/transcript-live.ts";
 import type { AppEnv } from "../../types/index.ts";
 
@@ -116,6 +121,8 @@ function buildPlatformServices(): PlatformServices {
         ),
       list: (orgId, chatSessionId, page) =>
         listTranscriptEntries({ orgId }, { chatSessionId }, page),
+      listServed: (orgId, chatSessionId, page) =>
+        listServedEntries({ orgId }, { chatSessionId }, page, NOTHING_WITHHELD),
       openLive: (chatSessionId, turnId) => openTranscriptLive({ chatSessionId }, turnId),
     },
   };

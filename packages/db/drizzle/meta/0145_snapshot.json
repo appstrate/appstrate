@@ -1,5 +1,5 @@
 {
-  "id": "ae9d5cd3-daa0-413e-bdec-ef6116ee5b1b",
+  "id": "f549f926-44e2-4cec-bbcf-b47290da2ca3",
   "prevId": "c9f157ee-e408-49fc-ad0d-692145d77b0c",
   "version": "7",
   "dialect": "postgresql",
@@ -5721,8 +5721,8 @@
           "method": "btree",
           "with": {}
         },
-        "idx_notifications_recipient": {
-          "name": "idx_notifications_recipient",
+        "idx_notifications_feed": {
+          "name": "idx_notifications_feed",
           "columns": [
             {
               "expression": "org_id",
@@ -5743,10 +5743,16 @@
               "nulls": "last"
             },
             {
-              "expression": "space_id",
+              "expression": "created_at",
               "isExpression": false,
-              "asc": true,
-              "nulls": "last"
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
             }
           ],
           "isUnique": false,
@@ -5803,9 +5809,49 @@
           "method": "btree",
           "with": {}
         },
+        "uq_notifications_run_failed_unread": {
+          "name": "uq_notifications_run_failed_unread",
+          "columns": [
+            {
+              "expression": "recipient_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"payload\"->>'packageId')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications\".\"type\" = 'run_failed' AND \"notifications\".\"read_at\" IS NULL AND \"notifications\".\"payload\"->>'failures' IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "uq_notifications_tools_review_unread": {
           "name": "uq_notifications_tools_review_unread",
           "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "recipient_type",
               "isExpression": false,
@@ -6851,18 +6897,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "registered_issuer": {
-          "name": "registered_issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "registered_token_origin": {
-          "name": "registered_token_origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_refresh_error": {
           "name": "last_refresh_error",
           "type": "text",
@@ -7106,10 +7140,6 @@
         "ioc_issuer_is_auto": {
           "name": "ioc_issuer_is_auto",
           "value": "\"integration_oauth_clients\".\"issuer\" IS NULL OR (\"integration_oauth_clients\".\"auto_provisioned\" AND \"integration_oauth_clients\".\"issuer\" <> '')"
-        },
-        "ioc_registered_server_is_manual": {
-          "name": "ioc_registered_server_is_manual",
-          "value": "(\"integration_oauth_clients\".\"registered_issuer\" IS NULL AND \"integration_oauth_clients\".\"registered_token_origin\" IS NULL) OR (\"integration_oauth_clients\".\"system_client_ref\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
         }
       },
       "isRLSEnabled": false

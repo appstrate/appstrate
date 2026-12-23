@@ -102,6 +102,8 @@ export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
   /** A required source failed to start: the caller stops the loop. */
   onRequiredFailure: (source: ToolSource, error: unknown) => void;
   log: ToolSourceLog;
+  /** The loop's own: an optional source it stopped before its start did not fail, and logs nothing. */
+  signal?: AbortSignal;
 }
 
 /** The first required source (in source order) that failed to start, with its own error. */
@@ -319,7 +321,7 @@ function forwardTool<R extends PiToolResult>(
 /** A source's readiness and drift memory for the loop, and the refusal a call meets. */
 function hostSource(
   source: ToolSource,
-  opts: Pick<ToolSourceHostOptions, "verdict" | "onRequiredFailure" | "log">,
+  opts: Pick<ToolSourceHostOptions, "verdict" | "onRequiredFailure" | "log" | "signal">,
 ) {
   const { integrationId } = source;
   /** How the source's start ended; never rejects. */
@@ -330,7 +332,7 @@ function hostSource(
     }),
     (error: unknown): Readiness => {
       if (source.required) opts.onRequiredFailure(source, error);
-      else {
+      else if (!opts.signal?.aborted) {
         opts.log.warn("integration tool source failed to start", {
           integrationId,
           error: getErrorMessage(error),

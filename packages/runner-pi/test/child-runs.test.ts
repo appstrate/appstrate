@@ -215,6 +215,7 @@ describe("child run notices", () => {
     expect(prompts[0]).toContain("No run you launched is still running. Finish the task now");
     expect(steps.map((step) => step.type)).toEqual(["child_run_ended"]);
     expect(steps[0]!.data).toMatchObject({ living: 0, message: prompts[0] });
+    expect(steps[0]!.data).not.toHaveProperty("steered");
     expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
   });
 
@@ -307,6 +308,8 @@ describe("child run notices", () => {
     session.deliver();
     await tick();
     expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
+    // A message of its own, which a replay must not join to the next one.
+    expect(steps[0]!.data.steered).toBe(true);
 
     session.isStreaming = false;
     await settle();

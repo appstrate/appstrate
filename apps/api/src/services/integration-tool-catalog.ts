@@ -348,9 +348,12 @@ type EffectiveToolOrigin = "declared" | "approved" | "listed";
 
 export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
   status: EffectiveToolStatus;
-  /** What the organization's decisions alone make of it: `status`, unless only the space blocks it. */
+  /**
+   * What the organization's decisions alone make of it, a space's block aside: `pending` as soon as
+   * one listing holds a definition nobody approved, though another still makes it `available`.
+   */
   organization_status: EffectiveToolStatus;
-  /** What it is with every block lifted. */
+  /** What `status` is with every block lifted. */
   unblocked_status: Exclude<EffectiveToolStatus, "blocked">;
   origin: EffectiveToolOrigin;
   /** Holding an approval: a listed fingerprint is not approved. Declared, holding none: a listed definition changed. */
@@ -388,8 +391,11 @@ interface ResolveEffectiveToolCatalogInput {
 
 /**
  * A listed tool holding an approval is available only at an approved definition; one holding none
- * is available when declared or on an open catalog, pending otherwise. Declared tools first; a
- * declared tool the manifest does not describe takes the server's description.
+ * is available when declared or on an open catalog, pending otherwise. Two connections may list a
+ * tool at two definitions, and a call through each is judged at its own: one approved is enough to
+ * use the tool (`status`), one that is not still waits for the organization
+ * (`organization_status`). Declared tools first; a declared tool the manifest does not describe
+ * takes the server's description.
  */
 export function resolveEffectiveToolCatalog(
   input: ResolveEffectiveToolCatalogInput,
@@ -426,23 +432,31 @@ export function resolveEffectiveToolCatalog(
     const listed = listings.get(entry.name);
     let status: EffectiveToolEntry["unblocked_status"];
     let modified = false;
+    /** A listed definition waits for the organization, whatever `status` another listing gives. */
+    let waits = false;
     if (!listed) {
       status = absenceIsMissing ? "missing" : "available";
     } else {
       const approved = approvals.get(entry.name);
       if (approved) {
-        modified = listed.some((l) => !approved.has(l.fingerprint));
+        waits = listed.some((l) => !approved.has(l.fingerprint));
+        modified = waits;
         status = listed.some((l) => approved.has(l.fingerprint)) ? "available" : "pending";
       } else {
         modified = origin === "declared" && listed.some((l) => l.changed_at !== null);
         status = origin === "declared" || open ? "available" : "pending";
+        waits = status === "pending";
       }
     }
     const byOrganization = blockedByOrganization.has(entry.name);
     const judged = {
       ...entry,
       status,
-      organization_status: byOrganization ? ("blocked" as const) : status,
+      organization_status: byOrganization
+        ? ("blocked" as const)
+        : waits
+          ? ("pending" as const)
+          : status,
       unblocked_status: status,
       origin,
       modified,

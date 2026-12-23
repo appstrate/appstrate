@@ -32,6 +32,7 @@ import { seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import { db } from "@appstrate/db/client";
 import { notifications } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
 
 const app = getTestApp();
 
@@ -39,6 +40,7 @@ interface ListedNotification {
   id: string;
   spaceId: string;
   type: string;
+  subject: { packageId: string; type: string } | null;
 }
 
 describe("GET /api/orgs/{orgId}/notifications", () => {
@@ -140,6 +142,19 @@ describe("GET /api/orgs/{orgId}/notifications", () => {
     expect(res.status).toBe(204);
     expect(await orgUnreadCount(member)).toBe(1);
     expect((await list(member, "?unread=true")).map((row) => row.id)).toEqual([n.defaultMember!]);
+  });
+
+  it("takes `type`, and names the package each notification is about", async () => {
+    await db
+      .update(notifications)
+      .set({
+        type: "integration_tools_review",
+        payload: { packageId: "@orgnotif/pkg", integration_name: "Ada's integration" },
+      })
+      .where(eq(notifications.id, n.unMember!));
+    expect(await list(member, "?type=integration_tools_review")).toMatchObject([
+      { id: n.unMember, subject: { packageId: "@orgnotif/pkg", type: "integration" } },
+    ]);
   });
 
   it("reads one notification in its own space only", async () => {

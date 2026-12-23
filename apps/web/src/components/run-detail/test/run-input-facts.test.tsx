@@ -2,7 +2,8 @@
 
 /**
  * The overview's Input card: which files it lists as the run's input, what it
- * says without `files:read` or under a capped page, and how it shows a value.
+ * says without `files:read`, without `agents:read` or under a capped page, and
+ * how it shows a value.
  *
  * Driven through `RunInputFacts`, fed an already-resolved file list.
  */
@@ -22,6 +23,8 @@ import { RunInputFacts } from "../run-snapshot-inspector.tsx";
 const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name: "viewer" } };
 const FILES_REFUSED =
   "Votre rôle (Lecteur) ne donne pas accès aux fichiers. Demandez à un administrateur de l'espace.";
+const INPUT_REFUSED =
+  "Votre rôle (Lecteur) ne donne pas accès aux valeurs d’entrée de ce run. Demandez à un administrateur de l'espace.";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -42,6 +45,7 @@ function facts(
     inputCount?: number;
     hasMore?: boolean;
     filesDenied?: boolean;
+    inputDenied?: boolean;
     loading?: boolean;
   } = {},
 ): string {
@@ -58,6 +62,7 @@ function facts(
       isLoading={extra.loading ?? false}
       error={null}
       filesDenied={extra.filesDenied ?? false}
+      inputDenied={extra.inputDenied ?? false}
     />,
     { spanning: false, queryClient: memberSpaceClient([ATELIER]) },
   );
@@ -95,6 +100,26 @@ describe("the input files without `files:read`", () => {
     const html = facts([], { inputCount: 2 });
     expect(html).toContain(agentsFr["run.snapshotInputFilesUnavailable"]);
     expect(html).not.toContain(FILES_REFUSED);
+  });
+});
+
+describe("a run answered without an input", () => {
+  it("names the missing access to a role that may not read the values", () => {
+    const html = facts([], { inputDenied: true });
+    expect(html).toContain(INPUT_REFUSED);
+    expect(html).not.toContain(agentsFr["run.snapshotNoInput"]);
+  });
+
+  it("still lists the input files to that role, under the refusal", () => {
+    const html = facts([UPLOADED], { inputCount: 1, inputDenied: true });
+    expect(html).toContain(INPUT_REFUSED);
+    expect(html).toContain("brief.pdf");
+  });
+
+  it("says none was given to a role that may read them", () => {
+    const html = facts([]);
+    expect(html).toContain(agentsFr["run.snapshotNoInput"]);
+    expect(html).not.toContain(INPUT_REFUSED);
   });
 });
 

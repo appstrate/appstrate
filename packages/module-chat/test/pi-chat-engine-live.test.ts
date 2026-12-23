@@ -55,6 +55,7 @@ import {
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { requestOf } from "./turn-fixture.ts";
+import { holdTimers } from "../../runner-pi/test/helpers.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -109,11 +110,17 @@ interface ConnectorCall {
   name: string;
   arguments: string;
 }
+/** Several calls of one message, after the text it opens on, if any. */
+interface ScriptedCalls {
+  text?: string;
+  calls: ConnectorCall[];
+}
 /**
- * When set, decides the tool call (or none: the answer text) of provider request `step` from that
+ * When set, decides the tool calls (or none: the answer text) of provider request `step` from that
  * request's raw body, in place of `mcpSurface.call`. Reset in `afterEach`.
  */
-let providerScript: ((step: number, body: string) => ConnectorCall | undefined) | null = null;
+let providerScript:
+  ((step: number, body: string) => ConnectorCall | ScriptedCalls | undefined) | null = null;
 
 /**
  * The platform MCP endpoint, serving {@link mcpSurface}. The engine THROWS if its handshake
@@ -159,39 +166,45 @@ async function mcpResponse(req: Request): Promise<Response> {
   );
 }
 
-/** The connector call the stub drives on provider request `step`, if it drives one. */
-function connectorCall(step: number): ConnectorCall | undefined {
-  if (providerScript) return providerScript(step, capture.bodies.at(-1)!);
+/** The calls the stub drives on provider request `step`, if it drives any. */
+function connectorCalls(step: number): ScriptedCalls | undefined {
+  if (providerScript) {
+    const scripted = providerScript(step, capture.bodies.at(-1)!);
+    return scripted && ("calls" in scripted ? scripted : { calls: [scripted] });
+  }
   const call = mcpSurface.call && step <= mcpSurface.call.steps ? mcpSurface.call : undefined;
   return (
     call && {
-      id: `call_connector_${step}`,
-      name: call.name,
-      arguments: JSON.stringify(call.arguments),
+      calls: [
+        {
+          id: `call_connector_${step}`,
+          name: call.name,
+          arguments: JSON.stringify(call.arguments),
+        },
+      ],
     }
   );
 }
 
-/** An OpenAI chat-completions SSE stream: role, text or a tool call, stop + usage. */
-function openAiSse(call?: ConnectorCall): Response {
+/** An OpenAI chat-completions SSE stream: role, text or tool calls, stop + usage. */
+function openAiSse(scripted?: ScriptedCalls): Response {
   const chunk = (delta: unknown, extra = "") =>
     `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":${JSON.stringify(delta)},"finish_reason":null}]${extra}}\n\n`;
-  const body = call
+  const body = scripted
     ? {
-        tool_calls: [
-          {
-            index: 0,
-            id: call.id,
-            type: "function",
-            function: { name: call.name, arguments: call.arguments },
-          },
-        ],
+        ...(scripted.text ? { content: scripted.text } : {}),
+        tool_calls: scripted.calls.map((call, index) => ({
+          index,
+          id: call.id,
+          type: "function",
+          function: { name: call.name, arguments: call.arguments },
+        })),
       }
     : { content: ANSWER };
   const frames =
     chunk({ role: "assistant" }) +
     chunk(body) +
-    `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"${call ? "tool_calls" : "stop"}"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}\n\n` +
+    `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"${scripted ? "tool_calls" : "stop"}"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}\n\n` +
     `data: [DONE]\n\n`;
   return new Response(frames, {
     status: 200,
@@ -199,7 +212,7 @@ function openAiSse(call?: ConnectorCall): Response {
   });
 }
 
-/** An Anthropic Messages SSE stream: one text or tool_use block, its stop reason + usage. */
+/** An Anthropic Messages SSE stream: its text or tool_use blocks, its stop reason + usage. */
 interface AnthropicCompletion {
   input: number;
   output: number;
@@ -209,29 +222,18 @@ interface AnthropicCompletion {
 }
 let anthropicCompletion: ((request: number) => AnthropicCompletion) | undefined;
 
-function anthropicSse(call?: ConnectorCall): Response {
+function anthropicSse(scripted?: ScriptedCalls): Response {
   const completion = anthropicCompletion?.(capture.bodies.length) ?? { input: 12, output: 4 };
-  const block = call
-    ? [
-        {
-          type: "content_block_start",
-          index: 0,
-          content_block: { type: "tool_use", id: call.id, name: call.name, input: {} },
-        },
-        {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "input_json_delta", partial_json: call.arguments },
-        },
-      ]
-    : [
-        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: completion.text ?? ANSWER },
-        },
-      ];
+  const text = scripted ? scripted.text : (completion.text ?? ANSWER);
+  const blocks = [
+    ...(text !== undefined
+      ? [{ block: { type: "text", text: "" }, delta: { type: "text_delta", text } }]
+      : []),
+    ...(scripted?.calls ?? []).map((call) => ({
+      block: { type: "tool_use", id: call.id, name: call.name, input: {} },
+      delta: { type: "input_json_delta", partial_json: call.arguments },
+    })),
+  ];
   const events = [
     {
       type: "message_start",
@@ -248,11 +250,16 @@ function anthropicSse(call?: ConnectorCall): Response {
         },
       },
     },
-    ...block,
-    { type: "content_block_stop", index: 0 },
+    ...blocks.flatMap(({ block, delta }, index) => [
+      { type: "content_block_start", index, content_block: block },
+      { type: "content_block_delta", index, delta },
+      { type: "content_block_stop", index },
+    ]),
     {
       type: "message_delta",
-      delta: { stop_reason: completion.truncated ? "max_tokens" : call ? "tool_use" : "end_turn" },
+      delta: {
+        stop_reason: completion.truncated ? "max_tokens" : scripted ? "tool_use" : "end_turn",
+      },
       usage: { output_tokens: completion.output },
     },
     { type: "message_stop" },
@@ -356,34 +363,51 @@ const server = Bun.serve({
       const refusal = refused(capture.bodies.at(-1)!) ?? failingMidStream(path);
       if (refusal) return refusal;
       const step = capture.bodies.length;
-      const call = connectorCall(step);
-      const item = call && {
-        type: "function_call",
-        id: `fc_connector_${step}`,
-        call_id: call.id,
-        name: call.name,
-        arguments: call.arguments,
-      };
-      const events = [
-        ...(item
+      const scripted = connectorCalls(step);
+      const text = scripted ? scripted.text : ANSWER;
+      const items = [
+        ...(text
           ? [
               {
-                type: "response.output_item.added",
-                output_index: 0,
-                item: { ...item, arguments: "" },
+                type: "message",
+                id: `msg_provider_${step}`,
+                role: "assistant",
+                status: "completed",
+                phase: scripted ? "commentary" : "final_answer",
+                content: [{ type: "output_text", text, annotations: [] }],
               },
-              {
-                type: "response.function_call_arguments.delta",
-                item_id: item.id,
-                output_index: 0,
-                delta: item.arguments,
-              },
-              { type: "response.output_item.done", output_index: 0, item },
             ]
           : []),
+        ...(scripted?.calls ?? []).map((call, at) => ({
+          type: "function_call",
+          id: `fc_connector_${step}${at ? `_${at}` : ""}`,
+          call_id: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        })),
+      ];
+      const events = [
+        ...items.flatMap((item, output_index) => [
+          {
+            type: "response.output_item.added",
+            output_index,
+            item: "arguments" in item ? { ...item, arguments: "" } : { ...item, content: [] },
+          },
+          ...("arguments" in item
+            ? [
+                {
+                  type: "response.function_call_arguments.delta",
+                  item_id: item.id,
+                  output_index,
+                  delta: item.arguments,
+                },
+              ]
+            : []),
+          { type: "response.output_item.done", output_index, item },
+        ]),
         {
           type: "response.completed",
-          response: { id: "resp_1", status: "completed", output: item ? [item] : [] },
+          response: { id: "resp_1", status: "completed", output: items },
         },
       ];
       return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
@@ -395,7 +419,7 @@ const server = Bun.serve({
       capture.bodies.push(await req.text());
       const refusal = refused(capture.bodies.at(-1)!) ?? failingMidStream(path);
       if (refusal) return refusal;
-      if (!providerPark) return openAiSse(connectorCall(capture.bodies.length));
+      if (!providerPark) return openAiSse(connectorCalls(capture.bodies.length));
       const park = providerPark;
       park.arrived();
       return new Promise<Response>((resolve) => {
@@ -415,7 +439,7 @@ const server = Bun.serve({
       capture.bodies.push(await req.text());
       const refusal = refused(capture.bodies.at(-1)!);
       if (refusal) return refusal;
-      return anthropicSse(connectorCall(capture.bodies.length));
+      return anthropicSse(connectorCalls(capture.bodies.length));
     }
     if (path.startsWith("/api/mcp/")) return mcpResponse(req);
     return new Response("unexpected: " + path, { status: 404 });
@@ -625,6 +649,17 @@ async function runTurn(
     // Idempotent: the engine released it on the nominal path.
     slot!.release();
   }
+}
+
+/** `value` as a `jsonb` column gives it back: keys by length, then by bytes. */
+function asJsonb<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(asJsonb) as T;
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+      .map(([key, child]) => [key, asJsonb(child)]),
+  ) as T;
 }
 
 type Turn = Awaited<ReturnType<typeof runTurn>>;
@@ -1663,7 +1698,7 @@ describe("runPiChat against a stub provider", () => {
         );
         expect(capture.bodies).toHaveLength(2);
         expect(capture.bodies[1]).toContain(PDF_POINTER);
-        expect(outcome.answerText).toBe(apiShape === "openai-responses" ? "" : ANSWER);
+        expect(outcome.answerText).toBe(ANSWER);
         expect(turnEnd(entries)).not.toHaveProperty("error_category");
         expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       },
@@ -1850,10 +1885,244 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.bodies[0]).toContain(big.slice(0, 5_000));
   }, 30_000);
 
-  // A message cut short keeps its text alone on replay: its reasoning was never closed, and a call
-  // replayed without the reasoning it came with is refused on every later turn (OpenAI: a
-  // `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a `tool_use`
-  // without its `thinking` block). A finished message of the running preset replays whole.
+  // Providers cache a prompt by its exact prefix: the first request of a turn must start with the
+  // last request of the turn before, byte for byte.
+  describe.each([
+    {
+      apiShape: "anthropic-messages",
+      piProvider: "anthropic",
+      messages: "messages",
+      reasoning: "claude-sonnet-5-5",
+    },
+    {
+      apiShape: "openai-responses",
+      piProvider: "openai",
+      messages: "input",
+      reasoning: "gpt-6-sol",
+    },
+    {
+      apiShape: "openai-completions",
+      piProvider: "deepseek",
+      messages: "messages",
+      reasoning: "deepseek-flash",
+    },
+  ] as const)(
+    "the prompt cache across turns, on $apiShape",
+    ({ apiShape, piProvider, messages, reasoning }) => {
+      type Wire = Record<string, unknown>;
+      // The breakpoint moves to the newest message; it is no part of the cached text.
+      const text = (value: unknown): string =>
+        JSON.stringify(value, (key, inner) => (key === "cache_control" ? undefined : inner)) ?? "";
+      const sent = (body: string): string[] =>
+        (JSON.parse(body) as Record<string, unknown[]>)[messages]!.map(text);
+      /** What a provider caches before the messages. */
+      const opening = (body: string): string => {
+        const { tools, system, instructions } = JSON.parse(body) as Wire;
+        return text({ tools, system, instructions });
+      };
+
+      const liveModel = (over: Partial<OrgModel> = {}): OrgModel => ({
+        ...orgModel(),
+        apiShape,
+        pi_provider: piProvider,
+        ...over,
+      });
+
+      /** Runs a turn, then one more on what the store gives back of it. */
+      async function acrossTurns(
+        turn: Parameters<typeof runTurn>[3] = {},
+        afterFirst: () => void = () => {},
+      ) {
+        const model = turn.model ?? liveModel();
+        capture.bodies.length = 0;
+        const { stored, prompt } = await runTurn(() => "bearer", undefined, undefined, {
+          ...turn,
+          model,
+        });
+        expect(errored(stored)).toBe(false);
+        const last = capture.bodies.at(-1)!;
+        afterFirst();
+        capture.bodies.length = 0;
+        await runTurn(() => "bearer", undefined, undefined, {
+          ...turn,
+          files: undefined,
+          model,
+          history: [prompt, ...stored].map(asJsonb),
+          text: "et ensuite ?",
+        });
+        return { last, next: capture.bodies[0]!, stored };
+      }
+
+      function expectReused(last: string, next: string) {
+        expect(opening(next)).toBe(opening(last));
+        const before = sent(last);
+        expect(sent(next).slice(0, before.length)).toEqual(before);
+      }
+
+      const tool = (name: string) => ({
+        name,
+        inputSchema: { type: "object" as const, properties: {} },
+      });
+      const says = (value: string) => ({ content: [{ type: "text", text: value }] });
+      /** Calls `calls` on the first request, answers on the next. */
+      const script = (...calls: ConnectorCall[]) => {
+        providerScript = (step) => (step === 1 ? { calls } : undefined);
+      };
+
+      // `transcript_entries.entry` is `jsonb`, which gives an object's keys back in its own order.
+      it("keeps the order of a call's arguments", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says('{"zeta":1,"a":2}');
+        script({
+          id: "call_1",
+          name: "echo",
+          arguments: '{"zeta":{"bb":1,"a":[{"y":1,"x":2}]},"q":"x","2":0,"10":0}',
+        });
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("zeta");
+        expectReused(last, next);
+      }, 30_000);
+
+      const fileRead = (contents: string) => {
+        mcpSurface = { tools: [tool("read")] };
+        mcpAnswer = (_name, { uri }) => ({
+          content: [
+            {
+              type: "resource",
+              resource: { uri: String(uri), mimeType: "text/plain", text: contents },
+            },
+          ],
+        });
+        script({ id: "call_1", name: "read", arguments: '{"uri":"appfile://file_live_text"}' });
+      };
+
+      it("keeps the content of a file read", async () => {
+        fileRead("le contrat du client");
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("le contrat du client");
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a text result over 64 KiB whole", async () => {
+        const long = "é".repeat(100 * 1024);
+        fileRead(long);
+        const { last, next } = await acrossTurns();
+        expect(last).toContain(long);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps two parallel results in the order of their calls, not of their arrival", async () => {
+        mcpSurface = { tools: [tool("slow"), tool("quick")] };
+        const quickDone = Promise.withResolvers<void>();
+        mcpAnswer = async (name) => {
+          if (name === "slow") await quickDone.promise;
+          return says(`from ${name}`);
+        };
+        script(
+          { id: "call_slow", name: "slow", arguments: "{}" },
+          { id: "call_quick", name: "quick", arguments: "{}" },
+        );
+        const { last, next, stored } = await acrossTurns({
+          // The slow call answers only once Pi is done with the quick one.
+          createSession: async (options) => {
+            const { session } = await (await loadPiCodingAgentSdk()).createAgentSession(options);
+            session.subscribe((event) => {
+              if (event.type === "tool_execution_end" && event.toolName === "quick") {
+                quickDone.resolve();
+              }
+            });
+            return { session };
+          },
+        });
+        expect(toolResponses(stored).map(({ id }) => id.split("|")[0])).toEqual([
+          "call_quick",
+          "call_slow",
+        ]);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a failed call as the model read it", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => ({ ...says("refusé par le serveur"), isError: true });
+        script({ id: "call_1", name: "echo", arguments: "{}" });
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("refusé par le serveur");
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps the text a message opens its calls with", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says("ok");
+        providerScript = (step) =>
+          step === 1
+            ? { text: "Je regarde.", calls: [{ id: "call_1", name: "echo", arguments: "{}" }] }
+            : undefined;
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("Je regarde.");
+        expectReused(last, next);
+      }, 30_000);
+
+      // Some models are told their effort inside the conversation, one marker per message they wrote.
+      it("keeps the effort each message was asked for", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says("ok");
+        script({ id: "call_1", name: "echo", arguments: "{}" });
+        const { last, next } = await acrossTurns({
+          model: liveModel({
+            pi_dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
+            reasoning: true,
+          }),
+          generation: { reasoning_level: "medium" },
+        });
+        expect(last).toMatch(/effort"/);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a message with an attached file as one text", async () => {
+        const csv = {
+          type: "file",
+          uri: "appfile://file_live_csv",
+          mime_type: "text/csv",
+          name: "ventes.csv",
+        } as const;
+        const { last, next } = await acrossTurns({ text: "résume ce fichier", files: [csv] });
+        expect(last).toContain("ventes.csv");
+        expectReused(last, next);
+      }, 30_000);
+
+      // The image itself is the one accepted loss: the next turn reads a pointer in its place.
+      it("puts a pointer in the place of an image, and keeps the texts around it", async () => {
+        const png =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        mcpSurface = { tools: [tool("call_integration_tool")] };
+        mcpAnswer = () => ({
+          content: [
+            { type: "text", text: "avant" },
+            { type: "image", mimeType: "image/png", data: png },
+            { type: "text", text: "après" },
+          ],
+          _meta: { "dev.appstrate/relayed": true },
+        });
+        script({ id: "call_1", name: "call_integration_tool", arguments: '{"tool":"photo"}' });
+        const { last, next } = await acrossTurns({
+          model: liveModel({ input: ["text", "image"] }),
+        });
+        expect(last).toContain(png);
+        expect(next).not.toContain(png);
+        expect(opening(next)).toBe(opening(last));
+        const before = sent(last);
+        const holder = before.findIndex((message) => message.includes("avant"));
+        expect(sent(next).slice(0, holder)).toEqual(before.slice(0, holder));
+        const [result] = JSON.stringify(sent(next)[holder]).match(/avant.*après/)!;
+        expect(result).toContain("[image image/png, 70 bytes");
+      }, 30_000);
+    },
+  );
+
+  // A cancelled answer keeps its text alone on replay: its reasoning was never closed. Any other
+  // message of the running preset replays whole, one the output limit cut included: a call replayed without the reasoning it came with is refused on every later turn
+  // (OpenAI: a `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a
+  // `tool_use` without its `thinking` block).
   const REPLAY_WIRES = [
     {
       apiShape: "openai-responses",
@@ -1876,13 +2145,14 @@ describe("runPiChat against a stub provider", () => {
   ] as const;
 
   it.each(REPLAY_WIRES)(
-    "replays a cut-short $apiShape message as its text alone, a finished one with its reasoning",
+    "replays a cancelled $apiShape answer as its text alone, any other message with its reasoning",
     async ({ apiShape, piProvider, signature, callId }) => {
       capture.bodies.length = 0;
       const assistant = (
         id: string,
-        finish: "tool_call" | "length",
+        finish: "tool_call" | "length" | "cancelled",
         n: string,
+        calls = true,
       ): TranscriptEntry => ({
         id,
         turn_id: "trn_1",
@@ -1893,7 +2163,9 @@ describe("runPiChat against a stub provider", () => {
         parts: [
           { type: "reasoning", content: `pensée ${n}`, signature: signature(n) },
           { type: "text", content: `Texte ${n}` },
-          { type: "tool_call", id: callId(n), name: "search", arguments: { q: n } },
+          ...(calls
+            ? [{ type: "tool_call" as const, id: callId(n), name: "search", arguments: { q: n } }]
+            : []),
         ],
       });
       const result = (id: string, n: string, isError: boolean): TranscriptEntry => ({
@@ -1914,11 +2186,21 @@ describe("runPiChat against a stub provider", () => {
         userEntry("1", "cherche"),
         assistant("2", "tool_call", "done"),
         result("3", "done", false),
-        // Cut at the token limit: Pi answered its call with an error and never ran it.
-        assistant("4", "length", "cut"),
-        result("5", "cut", true),
+        // Cut at the token limit: Pi answered its call with an error, and the model went on.
+        assistant("4", "length", "limited"),
+        result("5", "limited", true),
+        assistant("6", "length", "cut", false),
         {
-          id: "6",
+          id: "7",
+          turn_id: "trn_1",
+          kind: "step",
+          type: "reprompt",
+          level: "info",
+          data: { text: "continue" },
+        },
+        assistant("8", "cancelled", "stopped"),
+        {
+          id: "9",
           turn_id: "trn_1",
           kind: "step",
           type: "turn_end",
@@ -1935,29 +2217,39 @@ describe("runPiChat against a stub provider", () => {
       // One request: a replayed message never reads as this turn's truncated answer to recover.
       expect(capture.bodies).toHaveLength(1);
       const body = capture.bodies[0]!;
-      expect(body).toContain("Texte cut");
-      for (const trace of ["pensée cut", "_cut|", "fc_cut", "toolu_cut", "réponse cut"]) {
+      expect(body).toContain("Texte stopped");
+      for (const trace of ["pensée stopped", "enc_stopped", "sig_stopped", callId("stopped")]) {
         expect(body).not.toContain(trace);
       }
+      expect(body).toContain("réponse limited");
       if (apiShape === "openai-responses") {
         const input = (JSON.parse(body) as { input: Array<Record<string, unknown>> }).input;
         const calls = input.flatMap((item, at) => (item.type === "function_call" ? [at] : []));
-        expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done"]);
-        // Its reasoning item goes before it, as the provider paired them.
-        const reasoning = input.findIndex((item) => item.id === "rs_done");
-        expect(reasoning).toBeGreaterThanOrEqual(0);
-        expect(reasoning).toBeLessThan(calls[0]!);
+        expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done", "fc_limited"]);
+        // Each one's reasoning item goes before it, as the provider paired them.
+        const reasoning = input.flatMap((item, at) => (item.type === "reasoning" ? [at] : []));
+        expect(reasoning.map((at) => input[at]!.id)).toEqual(["rs_done", "rs_limited", "rs_cut"]);
+        for (const [n, at] of calls.entries()) expect(reasoning[n]!).toBeLessThan(at);
+        expect(reasoning[1]!).toBeGreaterThan(calls[0]!);
       } else {
         const messages = (JSON.parse(body) as { messages: Array<{ content: unknown }> }).messages;
         const blocks = messages.flatMap((message) =>
           Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [],
         );
-        expect(
-          blocks.filter((block) => block.type === "tool_use").map((block) => block.id),
-        ).toEqual(["toolu_done"]);
-        const thinking = blocks.findIndex((block) => block.signature === "sig_done");
-        expect(thinking).toBeGreaterThanOrEqual(0);
-        expect(thinking).toBeLessThan(blocks.findIndex((block) => block.id === "toolu_done"));
+        const paired = blocks.flatMap((block) =>
+          block.type === "thinking"
+            ? [block.signature]
+            : block.type === "tool_use"
+              ? [block.id]
+              : [],
+        );
+        expect(paired).toEqual([
+          "sig_done",
+          "toolu_done",
+          "sig_limited",
+          "toolu_limited",
+          "sig_cut",
+        ]);
       }
     },
     30_000,
@@ -2706,6 +2998,58 @@ describe("runPiChat against a stub provider", () => {
     }, 30_000);
   });
 
+  /** A turn whose first step is summarized, each of its entries answered for after `stored`. */
+  const summarizedTurn = (stored: () => Promise<void>, stop?: AbortSignal) => {
+    capture.bodies.length = 0;
+    mcpSurface = { tools: [{ name: "read", inputSchema: { type: "object", properties: {} } }] };
+    // Alone more than the 20,000 tokens Pi keeps, and over the threshold: summarized up to it.
+    providerScript = (step) =>
+      step === 1
+        ? { text: "x".repeat(82_000), calls: [{ id: "call_1", name: "read", arguments: "{}" }] }
+        : undefined;
+    anthropicCompletion = (n) => ({ input: n === 1 ? 124_500 : 1_000, output: 4 });
+    return runTurn(() => "slow", stop, undefined, {
+      model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+      sink: (base) => ({
+        ...base,
+        append: async (...entry) => {
+          const position = await base.append(...entry);
+          await stored();
+          return position;
+        },
+      }),
+    });
+  };
+
+  it("names the entry a summary keeps from when the store has yet to answer for it", async () => {
+    const { stored } = await summarizedTurn(() => Bun.sleep(150));
+    const [compaction] = stepsOf(stored, "compaction") as unknown as [
+      { data: { kept_from_entry_id: string } },
+    ];
+    const kept = stored.filter(({ id }) => id === compaction.data.kept_from_entry_id);
+    expect(toolCalls(kept)).toMatchObject([{ id: "call_1" }]);
+  }, 20_000);
+
+  it("ends a summary's wait for a silent store once the turn is stopped", async () => {
+    const RECEIPT_WAIT_MS = 10_000;
+    const stop = new AbortController();
+    const store = Promise.withResolvers<void>();
+    const timers = holdTimers();
+    try {
+      const turn = summarizedTurn(() => store.promise, stop.signal);
+      // The second request is the summary's: a timer of this length armed before it is another's.
+      while (capture.bodies.length < 2 || !timers.armed(RECEIPT_WAIT_MS)) await Bun.sleep(5);
+      stop.abort(new Error("stopped by user"));
+      await Bun.sleep(50);
+      expect(timers.armed(RECEIPT_WAIT_MS)).toBe(false);
+      store.resolve();
+      expect(turnEnd((await turn).entries)).toMatchObject({ finish_reason: "cancelled" });
+    } finally {
+      store.resolve();
+      timers.restore();
+    }
+  }, 20_000);
+
   describe("the skills a summary took out of the context", () => {
     const URI = "skill://spc_live/acme/tone/tone/SKILL.md";
     const SKILL_MD = "---\nname: tone\ndescription: Sets the tone.\n---\nAlways answer in rhyme.";
@@ -2746,8 +3090,12 @@ describe("runPiChat against a stub provider", () => {
       mcpSurface = {
         tools: [{ name: "read", inputSchema: { type: "object", properties: { uri: {} } } }],
       };
-      mcpAnswer = () => ({
-        content: [{ type: "resource", resource: { uri: URI, mimeType: "text/markdown", text } }],
+      mcpAnswer = (_name, { uri }) => ({
+        content: [
+          uri === URI
+            ? { type: "resource", resource: { uri: URI, mimeType: "text/markdown", text } }
+            : { type: "text", text: "A file." },
+        ],
       });
       providerScript = (step) => (step === 1 ? reads(step) : undefined);
       const { after, bodies } = await turnAfter([], { text: "Write a poem" });

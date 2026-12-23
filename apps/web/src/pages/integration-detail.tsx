@@ -386,6 +386,8 @@ export function IntegrationDetailPage() {
     detail,
     onConfigure: openAuthentication,
     enabled: addsConnections,
+    // The content first, then this space's view: until both have answered, nothing is refused.
+    pending: pkgLoading || isQueryInFlight(detailQuery),
   });
   // The level storing the default in force in the working space: the line under the Connexions
   // table names it, and leads where it is set (« Tous les espaces » for the organization's).

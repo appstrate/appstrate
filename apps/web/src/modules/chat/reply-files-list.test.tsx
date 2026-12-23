@@ -133,6 +133,8 @@ describe("the files a reply opens", () => {
         spaceId: "spc_b",
         scheduleId: null,
         rootRunId: null,
+        previousResponseId: null,
+        conversationId: null,
         error: null,
         modelError: null,
         startedAt: null,

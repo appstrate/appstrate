@@ -2,7 +2,7 @@
 
 /**
  * The transcript store (`services/state/transcript.ts`): appends keep their order and are read
- * back page by page within the caller's organization, and an entry over the store's budget is
+ * back page by page within the caller's organization, and an entry over the byte limit is
  * bounded, never dropped.
  */
 
@@ -10,11 +10,7 @@ import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import {
-  TRANSCRIPT_ENTRY_BYTE_LIMIT,
-  TRANSCRIPT_PART_BYTE_LIMIT,
-  type TranscriptEntryBody,
-} from "@appstrate/core/transcript";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
@@ -101,7 +97,7 @@ describe("transcript store", () => {
     ).rejects.toThrow("records no system message");
   });
 
-  it("bounds an entry over the store's budget, keeping every part, and says so", async () => {
+  it("bounds an entry over the byte limit, keeping every part, and says so", async () => {
     const warn = spyOn(logger, "warn");
     try {
       const entry: TranscriptEntryBody = {
@@ -122,29 +118,31 @@ describe("transcript store", () => {
       expect(stored).toMatchObject({ kind: "message", role: "assistant" });
       expect((stored as { parts: unknown[] }).parts).toHaveLength(12);
       expect(warn.mock.calls.map((call) => call[0])).toContain(
-        "transcript entry over the store's budget: bounded",
+        "transcript entry over the byte limit: bounded",
       );
     } finally {
       warn.mockRestore();
     }
   });
 
-  it("bounds every part of an entry under the entry budget too", async () => {
+  it("stores an entry within the limit whole, however long its parts", async () => {
     const entry: TranscriptEntryBody = {
       kind: "message",
-      role: "assistant",
-      parts: [{ type: "text", content: "x".repeat(200 * 1024) }],
+      role: "tool",
+      parts: [
+        {
+          type: "tool_call_response",
+          id: "call_1",
+          response: { content: [{ type: "text", text: "x".repeat(400 * 1024) }] },
+          is_error: false,
+        },
+      ],
     };
-    expect(Buffer.byteLength(JSON.stringify(entry), "utf8")).toBeLessThan(
-      TRANSCRIPT_ENTRY_BYTE_LIMIT,
-    );
 
     await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, entry);
 
     const [stored] = await listTranscriptEntries({ orgId: ctx.orgId }, { runId }, { limit: 1 });
-    const content = (stored as unknown as { parts: [{ content: string }] }).parts[0].content;
-    // The cut's marker rides on top of the budget.
-    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(TRANSCRIPT_PART_BYTE_LIMIT + 256);
+    expect(stored).toMatchObject(entry);
   });
 
   it("commits the appends of one owner in the order their positions were taken", async () => {

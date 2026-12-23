@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Card } from "@appstrate/ui/components/card";
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Boxes, Unplug, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import { Boxes, Unplug, Pencil, Settings2, Trash2 } from "lucide-react";
 import { DropdownMenuLabel, DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -18,6 +19,7 @@ import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
 import { RenameModal } from "../../components/rename-modal";
+import { PendingButton } from "../../components/app-ui/pending-button";
 import { RowName } from "../../components/row-name";
 import { TableRowActions } from "../../components/table-row-actions";
 import {
@@ -25,15 +27,17 @@ import {
   ConnectionStatusBadge,
 } from "../../components/integration-connect/connection-status-badge";
 import { ConnectionDeleteConfirm } from "../../components/integration-connect/connection-delete-confirm";
-import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
+import { accountRenewal } from "../../components/integration-connect/account-renewal";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useLastOrgStudioPath } from "../../hooks/use-can-reach";
+import { useConsumedSearchParam } from "../../hooks/use-consumed-search-param";
 import { useOrg } from "../../hooks/use-org";
 import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
 import { useSpacesByOrg, type SpaceListing } from "../../hooks/use-spaces";
 import { connectionRowConfigures } from "../../lib/space-lists";
 import { connectionsByOrg } from "../../lib/connection-rows";
+import { CONNECTION_PARAM } from "../../lib/notification-row";
 import { useHostedConnectPopup } from "../../components/integration-connect/use-hosted-connect-popup";
 import { ConnectionScopeBadge } from "../../components/integration-connect/connection-scope-badge";
 import { ConnectionShareEditor } from "../../components/integration-connect/connection-share-editor";
@@ -42,8 +46,16 @@ import { ConnectionShareEditor } from "../../components/integration-connect/conn
 // Connection row (integration connection)
 // ─────────────────────────────────────────────
 
+/** Brings the row a link asked for into view and gives it the focus. */
+const revealRow = (row: HTMLElement | null) => {
+  row?.scrollIntoView({ block: "center" });
+  row?.focus({ preventScroll: true });
+};
+
 function ConnectionRow({
   conn,
+  targeted,
+  onTargetLeft,
   spaces,
   packageId,
   onRename,
@@ -53,6 +65,9 @@ function ConnectionRow({
   sharing,
 }: {
   conn: MeConnectionEntry;
+  /** The row the address asked for: focused and marked until the focus leaves it. */
+  targeted: boolean;
+  onTargetLeft: () => void;
   /** The space listing of the row's own organization: its pins and shares are judged there. */
   spaces: SpaceListing | undefined;
   packageId: string;
@@ -78,7 +93,17 @@ function ConnectionRow({
   const lockHint = lockKey ? t(lockKey) : null;
   const canRename = conn.allowed_actions.includes("rename");
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
-  const reconnectSpaceId = conn.reconnect_space_id;
+  const renewal = accountRenewal(conn, packageId, openPopup, t);
+  // The renewal the row's state asks for stands on the row, not in its menu; a refused one stays there.
+  const asked =
+    conn.requested_scopes.length > 0
+      ? "reconnect-scopes"
+      : conn.needs_reconnection
+        ? "reconnect"
+        : null;
+  const repair = renewal.actions.find(
+    ({ id, hidden, reason }) => id === asked && !hidden && !reason,
+  );
   const canShare = conn.allowed_actions.includes("share");
   const canShareAllTeamSpaces = conn.allowed_actions.includes("share_all_team_spaces");
   const shareTargets = connectionShareTargets(spaces, conn.shareable_spaces, conn.shared_spaces);
@@ -141,7 +166,23 @@ function ConnectionRow({
   return (
     <div
       data-row
-      className="border-border flex items-start justify-between gap-4 rounded-md border p-3"
+      role="group"
+      aria-label={conn.label}
+      tabIndex={-1}
+      ref={targeted ? revealRow : undefined}
+      onBlur={
+        targeted
+          ? (event) => {
+              // The window losing the focus (the reconnect popup) leaves the element its own.
+              if (event.target === document.activeElement) return;
+              if (!event.currentTarget.contains(event.relatedTarget)) onTargetLeft();
+            }
+          : undefined
+      }
+      className={cn(
+        "border-border flex items-start justify-between gap-4 rounded-md border p-3 outline-none",
+        targeted && "ring-ring ring-2",
+      )}
     >
       <div className="flex flex-1 flex-col gap-2">
         {/* Header: label (editable for integration) + status */}
@@ -151,6 +192,20 @@ function ConnectionRow({
           <ConnectionScopeBadge scope={conn.scope} />
           <ConnectionRequestedScopesBadge scopes={conn.requested_scopes} />
         </div>
+
+        {repair && (
+          <PendingButton
+            variant="outline"
+            size="sm"
+            className="self-start"
+            pending={reconnecting}
+            onClick={repair.onSelect}
+            data-testid={repair.testId}
+          >
+            <repair.icon />
+            {repair.label}
+          </PendingButton>
+        )}
 
         {/* Detail rows */}
         <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
@@ -199,32 +254,7 @@ function ConnectionRow({
             onSelect: () => setRenameOpen(true),
             hidden: !canRename,
           },
-          {
-            id: "reconnect",
-            label: t("btn.reconnect", { ns: "common" }),
-            icon: RefreshCw,
-            onSelect: () =>
-              reconnectSpaceId &&
-              void openPopup({
-                packageId,
-                authKey: conn.auth_key,
-                connectionId: conn.connection_id,
-                space: { orgId: conn.org.id, spaceId: reconnectSpaceId },
-              }),
-            hidden: reconnectSpaceId === null,
-            testId: `connection-reconnect-${conn.connection_id}`,
-          },
-          reconnectWithScopesAction({
-            label: t("integration.connection.reconnectWithScopes"),
-            openPopup,
-            enabled: reconnectSpaceId !== null,
-            packageId,
-            authKey: conn.auth_key,
-            connectionId: conn.connection_id,
-            scopes: conn.requested_scopes,
-            space: reconnectSpaceId ? { orgId: conn.org.id, spaceId: reconnectSpaceId } : undefined,
-            testId: `connection-reconnect-scopes-${conn.connection_id}`,
-          }),
+          ...renewal.actions.filter((action) => action !== repair),
           {
             id: "delete",
             label: t("integration.connection.delete"),
@@ -235,6 +265,11 @@ function ConnectionRow({
           },
         ]}
       >
+        {renewal.note && (
+          <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">
+            {renewal.note}
+          </DropdownMenuLabel>
+        )}
         {/* Said in the menu, where the dead item is: a disabled item takes no hover. */}
         {lockHint && (
           <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">
@@ -338,9 +373,11 @@ function SourceGroupCard({
 // Page
 // ─────────────────────────────────────────────
 
+const groupKey = (group: MeConnectionSourceGroup) => `${group.kind}:${group.source_id}`;
+
 export function AccountConnectionsPage() {
   const { t } = useTranslation(["settings", "common"]);
-  const { data: groups, isLoading, error } = useMyConnections();
+  const { data: groups, isLoading, isFetching, error } = useMyConnections();
   // The address names no organization: the Studio is reached in the one the home opens.
   const integrationsPath = useLastOrgStudioPath("integrations");
   // Each row is judged in its own organization: one space listing per organization listed.
@@ -361,7 +398,23 @@ export function AccountConnectionsPage() {
     [groups],
   );
 
+  // The connection the address asks for: its group opens once the list has it, or the page says the
+  // list has none, one time only. A list still being read may miss a new one.
+  const asked = useConsumedSearchParam(CONNECTION_PARAM);
+  const [targetId, setTargetId] = useState(asked);
+  const [outcome, setOutcome] = useState<"revealed" | "gone" | null>(null);
+  const askedGroup = groups?.find((group) =>
+    group.connections.some((conn) => conn.connection_id === asked),
+  );
+  if (askedGroup && outcome === null) {
+    setOutcome("revealed");
+    setExpanded((prev) => new Set(prev).add(groupKey(askedGroup)));
+  } else if (asked && groups && !isFetching && !error && outcome === null) {
+    setOutcome("gone");
+  }
+
   const toggle = (key: string) => {
+    setTargetId(null);
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -402,9 +455,15 @@ export function AccountConnectionsPage() {
         </p>
       </Card>
 
+      {outcome === "gone" && (
+        <Alert className="mb-4">
+          <AlertDescription>{t("connections.gone")}</AlertDescription>
+        </Alert>
+      )}
+
       <ItemList
         items={groups ?? []}
-        itemKey={(group) => `${group.kind}:${group.source_id}`}
+        itemKey={groupKey}
         isLoading={isLoading}
         placeholder={<SourceGroupCardSkeleton />}
         failure={error}
@@ -426,7 +485,7 @@ export function AccountConnectionsPage() {
           </EmptyState>
         }
         renderItem={(group) => {
-          const key = `${group.kind}:${group.source_id}`;
+          const key = groupKey(group);
           return (
             <SourceGroupCard
               group={group}
@@ -435,6 +494,8 @@ export function AccountConnectionsPage() {
               renderRow={(conn) => (
                 <ConnectionRow
                   conn={conn}
+                  targeted={conn.connection_id === targetId}
+                  onTargetLeft={() => setTargetId(null)}
                   spaces={spacesByOrg.get(conn.org.id)}
                   packageId={group.source_id}
                   sharing={

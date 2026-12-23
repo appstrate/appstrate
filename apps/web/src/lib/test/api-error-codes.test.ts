@@ -348,6 +348,20 @@ describe("errorMessage", () => {
     expect(errorMessage(err)).toBe(fr["apiError.slug_taken"]);
   });
 
+  it("says in a whole sentence that the run to continue ran another version", async () => {
+    const err = await problem({
+      code: "previous_run_version_mismatch",
+      detail: "Run 'run_1' ran another version of '@acme/reporter' than this launch",
+    });
+    for (const [language, sentence] of [
+      ["en", "The run to continue executed another version of the agent. Launch a new run."],
+      ["fr", "Le run à poursuivre a exécuté une autre version de l'agent. Lancez un nouveau run."],
+    ] as const) {
+      await i18n.changeLanguage(language);
+      expect(errorMessage(err)).toBe(sentence);
+    }
+  });
+
   it("says a 403 in one sentence of ours, in both languages, without the server's English", async () => {
     const err = await problem({
       code: "forbidden",
