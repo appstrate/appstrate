@@ -62,6 +62,7 @@ import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./att
 import { createFileRefusal } from "./file-refusal.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { createTurnPdfInput } from "./native-pdf.ts";
+import { toolCallKeyOrderExtension } from "./tool-call-key-order.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
 import {
@@ -443,6 +444,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
         summarizedSkillsExtension(() => givenBack),
+        toolCallKeyOrderExtension,
       ],
       toolBudget: largeResults.tokenBudget,
       ...(input.generation.temperature != null

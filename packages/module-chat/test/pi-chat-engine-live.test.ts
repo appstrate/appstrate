@@ -627,6 +627,17 @@ async function runTurn(
   }
 }
 
+/** `value` as a `jsonb` column gives it back: keys by length, then by bytes. */
+function asJsonb<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(asJsonb) as T;
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+      .map(([key, child]) => [key, asJsonb(child)]),
+  ) as T;
+}
+
 type Turn = Awaited<ReturnType<typeof runTurn>>;
 
 const stepsOf = (entries: TranscriptEntryBody[], type: string) =>
@@ -1849,6 +1860,47 @@ describe("runPiChat against a stub provider", () => {
     });
     expect(capture.bodies[0]).toContain(big.slice(0, 5_000));
   }, 30_000);
+
+  // Providers cache a prompt by its exact prefix, and `transcript_entries.entry` is `jsonb`, which
+  // gives an object's keys back in its own order: the replay must not send that order as new text.
+  it.each([
+    { apiShape: "anthropic-messages", piProvider: "anthropic", messages: "messages" },
+    { apiShape: "openai-responses", piProvider: "openai", messages: "input" },
+    { apiShape: "openai-completions", piProvider: "openai", messages: "messages" },
+  ] as const)(
+    "opens the next turn on the previous turn's last request, byte for byte, on $apiShape",
+    async ({ apiShape, piProvider, messages }) => {
+      const model = { ...orgModel(), apiShape, pi_provider: piProvider };
+      const sent = (body: string): string[] =>
+        (JSON.parse(body) as Record<string, unknown[]>)[messages]!.map((message) =>
+          // The breakpoint moves to the newest message; it is no part of the cached text.
+          JSON.stringify(message, (key, value) => (key === "cache_control" ? undefined : value)),
+        );
+      mcpSurface = { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] };
+      mcpAnswer = () => ({ content: [{ type: "text", text: '{"zeta":1,"a":2}' }] });
+      providerScript = (step) =>
+        step === 1
+          ? {
+              id: "call_1",
+              name: "echo",
+              arguments: '{"zeta":{"bb":1,"a":[{"y":1,"x":2}]},"q":"x","2":0,"10":0}',
+            }
+          : undefined;
+      capture.bodies.length = 0;
+      const { stored, prompt } = await runTurn(() => "bearer", undefined, undefined, { model });
+      const last = sent(capture.bodies.at(-1)!);
+      expect(last.join()).toContain("zeta");
+
+      capture.bodies.length = 0;
+      await runTurn(() => "bearer", undefined, undefined, {
+        model,
+        history: [prompt, ...stored].map(asJsonb),
+        text: "et ensuite ?",
+      });
+      expect(sent(capture.bodies[0]!).slice(0, last.length)).toEqual(last);
+    },
+    30_000,
+  );
 
   // A message cut short keeps its text alone on replay: its reasoning was never closed, and a call
   // replayed without the reasoning it came with is refused on every later turn (OpenAI: a

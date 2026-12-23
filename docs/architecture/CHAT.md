@@ -11,6 +11,7 @@ A conversation and a run stay two objects. They share the entry format, the driv
 - **Live deltas are never stored.** A subscriber gets the stored entries after the last id it holds, then the message in progress, then the deltas. A run executed by the CLI sends settled entries only, so it is followed message by message.
 - **Every step follows one rule in the thread**, in the chat and in the Journal. Per-turn token counts stay out of the thread.
 - **The step cap is the chat's alone**: a run is bounded by its deadline and its cost.
+- **A tool call's arguments reach the model in one key order** (`packages/module-chat/src/pi-chat/tool-call-key-order.ts`), in the running turn as in the replayed ones. `jsonb` does not keep the order the model wrote them in, and a provider's prompt cache matches the exact prefix: without it, each turn would pay again for all the previous turn's tool exchanges.
 
 ## A run in a transcript
 
