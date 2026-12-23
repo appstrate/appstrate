@@ -53,7 +53,6 @@ function runBlock(
           },
         }),
     state: response === undefined ? "running" : "success",
-    live: false,
   };
   const call = runCallOf(item)!;
   return (

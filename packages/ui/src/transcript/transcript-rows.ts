@@ -8,6 +8,8 @@
  *
  * - reasoning and tool calls that follow one another are one activity ({@link ActivityBlock}),
  *   which a text, a user message or a step ends;
+ * - the calls a message in progress holds are one line counting them ({@link PreparingCallsItem}):
+ *   none runs before its message is whole, and only then is each known by its name;
  * - the calls of one assistant message that launched runs are one block ({@link RunsBlock}), where
  *   the first stands: runs launched together, never a step of an activity;
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
@@ -83,11 +85,9 @@ export type ToolCallState = "running" | "success" | "error" | "interrupted";
 
 export interface ToolCallItem {
   kind: "tool";
-  /** `tool:<call id>`, the same while the model writes the call and once it is stored. */
+  /** `tool:<call id>`. */
   id: string;
-  /** The assistant message making the call, the same once it is stored. */
-  message?: string | undefined;
-  entryId: string | null;
+  entryId: string;
   /** The tool message holding its response. */
   responseEntryId: string | null;
   callId: string;
@@ -103,7 +103,15 @@ export interface ToolCallItem {
   /** How that run ended, when a later step told the model ({@link endedRuns}). */
   runEnded?: TerminalRunStatus;
   state: ToolCallState;
-  live: boolean;
+}
+
+/** The calls the model is writing in one message: none has started. */
+export interface PreparingCallsItem {
+  kind: "preparing";
+  /** The first call's own item id: an activity it starts keeps its id once the calls are stored. */
+  id: string;
+  entryId: null;
+  count: number;
 }
 
 export interface StepItem {
@@ -113,13 +121,16 @@ export interface StepItem {
   step: StepEntry;
 }
 
-export type TranscriptItem = MessageItem | ReasoningItem | ToolCallItem | StepItem;
+export type TranscriptItem =
+  MessageItem | ReasoningItem | ToolCallItem | PreparingCallsItem | StepItem;
+
+export type ActivityItem = ReasoningItem | ToolCallItem | PreparingCallsItem;
 
 /** Reasoning and tool calls between two texts. */
 export interface ActivityBlock {
   kind: "activity";
   id: string;
-  items: (ReasoningItem | ToolCallItem)[];
+  items: ActivityItem[];
 }
 
 /** Consecutive steps of level info or debug. */
@@ -132,7 +143,7 @@ export interface StepsBlock {
 /** The runs one assistant message launched, one or several (`runs-together.tsx`). */
 export interface RunsBlock {
   kind: "runs";
-  /** Its first run's: the message launching another does not change it. */
+  /** Its first run's. */
   id: string;
   items: ToolCallItem[];
 }
@@ -158,23 +169,13 @@ function callState(response: ToolResponsePart | undefined, running: boolean): To
 
 const LOG_CALL = platformToolName("log");
 
-/** A call the `log` step it writes stands for, from its first piece on: drawn, it would flash. */
+/** A call the `log` step it writes stands for, from its start on: drawn, it would flash. */
 function saidByItsStep(item: TranscriptItem): boolean {
   return (
     item.kind === "tool" &&
     item.name === LOG_CALL &&
     (item.state === "running" || item.state === "success")
   );
-}
-
-/** Raw JSON streamed so far, read once it parses; the raw text until then. */
-function partialArguments(content: string): unknown {
-  if (!content) return {};
-  try {
-    return JSON.parse(content) as unknown;
-  } catch {
-    return content;
-  }
 }
 
 /**
@@ -229,9 +230,7 @@ export function transcriptItems(
   const items: TranscriptItem[] = [];
   const toolItem = (
     call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup">,
-    entryId: string | null,
-    message: string | undefined,
-    isLive: boolean,
+    entryId: string,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
     const launched = launches.get(call.id);
@@ -240,7 +239,6 @@ export function transcriptItems(
     return {
       kind: "tool",
       id: `tool:${call.id}`,
-      message,
       entryId,
       responseEntryId: answered?.entryId ?? null,
       callId: call.id,
@@ -252,7 +250,6 @@ export function transcriptItems(
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
       state: callState(answered?.part, running),
-      live: isLive,
     };
   };
 
@@ -311,7 +308,7 @@ export function transcriptItems(
               });
               return;
             case "tool_call": {
-              const item = toolItem(part, entry.id, entry.message ?? entry.id, false);
+              const item = toolItem(part, entry.id);
               // An error cut its message short: the call was never made, nothing will answer it.
               const cut = entry.finish_reason === "error" && !item.response;
               items.push(cut ? { ...item, state: "interrupted" } : item);
@@ -325,21 +322,14 @@ export function transcriptItems(
         // A response is drawn with its call; one whose call is not held stands alone.
         for (const part of entry.parts) {
           if (calls.has(part.id)) continue;
-          items.push(
-            toolItem(
-              { id: part.id, name: part.id, arguments: undefined },
-              entry.id,
-              undefined,
-              false,
-            ),
-          );
+          items.push(toolItem({ id: part.id, name: part.id, arguments: undefined }, entry.id));
         }
         break;
     }
   }
 
-  const held = new Set(items.map((item) => item.id));
   for (const message of live) {
+    let preparing: PreparingCallsItem | undefined;
     for (const part of [...message.parts].sort((a, b) => a.index - b.index)) {
       const id = `live:${message.message}:${part.index}`;
       switch (part.type) {
@@ -365,22 +355,21 @@ export function transcriptItems(
           });
           break;
         case "tool_call": {
-          if (part.id && held.has(`tool:${part.id}`)) break;
-          const item = toolItem(
-            {
-              id: part.id ?? id,
-              name: part.name ?? "",
-              arguments: partialArguments(part.content),
-            },
-            null,
-            message.message,
-            true,
-          );
-          items.push({ ...item, id: part.id ? item.id : id, state: "running" });
+          // A `log` call is never counted: its step says it.
+          if ((part.id && calls.has(part.id)) || part.name === LOG_CALL) break;
+          preparing ??= {
+            kind: "preparing",
+            id: part.id ? `tool:${part.id}` : id,
+            entryId: null,
+            count: 0,
+          };
+          preparing.count += 1;
           break;
         }
       }
     }
+    // Last, whatever the message says between its calls: it is what the model is on.
+    if (preparing) items.push(preparing);
   }
   return items;
 }
@@ -424,21 +413,20 @@ export function transcriptBlocks(
 ): TranscriptBlock[] {
   if (!fold) return [...items];
   const blocks: TranscriptBlock[] = [];
-  const runsByMessage = new Map<string, RunsBlock>();
+  const runsByEntry = new Map<string, RunsBlock>();
   for (const item of items) {
     if (saidByItsStep(item)) continue;
     const last = blocks[blocks.length - 1];
     if (item.kind === "tool" && isRunCall(item)) {
-      const message = item.message ?? item.id;
-      const together = runsByMessage.get(message);
+      const together = runsByEntry.get(item.entryId);
       if (together) {
         together.items.push(item);
       } else {
         const block: RunsBlock = { kind: "runs", id: item.id, items: [item] };
-        runsByMessage.set(message, block);
+        runsByEntry.set(item.entryId, block);
         blocks.push(block);
       }
-    } else if (item.kind === "reasoning" || item.kind === "tool") {
+    } else if (item.kind === "reasoning" || item.kind === "tool" || item.kind === "preparing") {
       if (last?.kind === "activity") last.items.push(item);
       else blocks.push({ kind: "activity", id: `activity:${item.id}`, items: [item] });
     } else if (foldable(item) && last?.kind === "steps") {
@@ -523,14 +511,14 @@ export interface ActivityFacts {
   failed: number;
   /** Each run of consecutive reasoning items is one step. */
   reasoningRuns: number;
-  /** An activity of reasoning alone: its first line, and whether its text says more. */
+  /** Without a call made: its reasoning's first line, and whether there is more to open. */
   title: string;
   saysMore: boolean;
   /** What its calls acted on, in order. */
   subjects: PresentationSubject[];
 }
 
-export function activityFacts(items: readonly (ReasoningItem | ToolCallItem)[]): ActivityFacts {
+export function activityFacts(items: readonly ActivityItem[]): ActivityFacts {
   let reasoningRuns = 0;
   let inRun = false;
   const calls: ToolCallItem[] = [];
@@ -540,7 +528,7 @@ export function activityFacts(items: readonly (ReasoningItem | ToolCallItem)[]):
     if (isReasoning && !inRun) reasoningRuns += 1;
     inRun = isReasoning;
     if (item.kind === "tool") calls.push(item);
-    else reasoning.push(item.content);
+    else if (item.kind === "reasoning") reasoning.push(item.content);
   }
   const lookups = calls.filter((call) => call.lookup).length;
   const alone = calls.length === 0;
@@ -558,7 +546,8 @@ export function activityFacts(items: readonly (ReasoningItem | ToolCallItem)[]):
     failed: calls.filter((call) => call.state === "error" || call.state === "interrupted").length,
     reasoningRuns,
     title,
-    saysMore: alone && reasoningSaysMore(reasoning.join("\n")),
+    // A reasoning followed by calls being written stays in reach under their line.
+    saysMore: alone && (reasoningSaysMore(reasoning.join("\n")) || (reasoningRuns > 0 && !inRun)),
     subjects: calls.flatMap((call) => {
       const subject = presentationSubject(call.presentation);
       return subject ? [subject] : [];
@@ -719,7 +708,7 @@ function matchesFilter(item: TranscriptItem, filter: TranscriptFilter): boolean 
     case "messages":
       return item.kind === "message" || item.kind === "reasoning" || isAgentLog(item);
     case "tools":
-      return item.kind === "tool";
+      return item.kind === "tool" || item.kind === "preparing";
     case "steps":
       return item.kind === "step" && !isAgentLog(item);
     case "warnings":
@@ -752,6 +741,11 @@ function userPartText(part: UserPart): string {
   }
 }
 
+/** The line of the calls being written. */
+export function preparingText(item: PreparingCallsItem, t: TranscriptTranslate): string {
+  return t("tool.preparing", { count: item.count });
+}
+
 /** How a call is named on its line and in a search. */
 export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
   return showCall(
@@ -774,6 +768,8 @@ function itemSearchText(item: TranscriptItem, t: TranscriptTranslate): string {
         .filter(Boolean)
         .join(" ");
     }
+    case "preparing":
+      return preparingText(item, t);
     case "step": {
       const { label, detail } = stepText(item.step, t);
       return [item.step.type, label, detail, jsonOf(item.step.data)].filter(Boolean).join(" ");
@@ -845,6 +841,8 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
           : `\n  → ${jsonOf(output)}`;
       return head + args + result;
     }
+    case "preparing":
+      return `[tool] ${preparingText(item, t)}`;
     case "step": {
       const { label, detail } = stepText(item.step, t);
       return `[${item.step.type}] ${label}${detail ? ` · ${detail}` : ""}`;
@@ -854,11 +852,11 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
 
 /**
  * What a running activity is on, read off its last item: the reasoning it writes (its first line
- * once that line is whole: a label growing word by word would push what follows it), the call in
- * progress, or the model thinking after a call's response.
+ * once that line is whole: a label growing word by word would push what follows it), the calls it
+ * writes, the call in progress, or the model thinking after a call's response.
  */
 export function activityStep(
-  items: readonly (ReasoningItem | ToolCallItem)[],
+  items: readonly ActivityItem[],
   t: TranscriptTranslate,
 ): { label: string; idText?: string } {
   const last = items[items.length - 1];
@@ -866,6 +864,7 @@ export function activityStep(
     const text = last.content.trimStart();
     return { label: (text.includes("\n") && reasoningTitle(text)) || t("reasoning.running") };
   }
+  if (last?.kind === "preparing") return { label: preparingText(last, t) };
   if (last?.kind === "tool" && last.state === "running") {
     const { label, idText } = toolCallText(last, t);
     return idText ? { label, idText } : { label };
@@ -873,7 +872,16 @@ export function activityStep(
   return { label: t("reasoning.running") };
 }
 
-/** The activity still moves: a reasoning being written, a call unanswered. */
-export function activityRunning(items: readonly (ReasoningItem | ToolCallItem)[]): boolean {
-  return items.some((item) => (item.kind === "tool" ? item.state === "running" : item.live));
+/** The activity still moves: a reasoning or calls being written, a call unanswered. */
+export function activityRunning(items: readonly ActivityItem[]): boolean {
+  return items.some((item) => {
+    switch (item.kind) {
+      case "reasoning":
+        return item.live;
+      case "tool":
+        return item.state === "running";
+      case "preparing":
+        return true;
+    }
+  });
 }

@@ -138,7 +138,7 @@ export function OAuthConnectCard({
   offeredAt,
   spaceId: callSpaceId,
 }: {
-  /** Absent while the initiate call is still streaming — renders the preparing state. */
+  /** Absent while the initiate call runs — renders the preparing state. */
   authUrl?: string;
   state?: string;
   packageId?: string;

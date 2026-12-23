@@ -157,6 +157,7 @@ describe("createChatThread", () => {
       { type: "text", text: "je cherche" },
       { type: "data-item", data: { id: "tool:c2" } },
     ]);
+    expect(replyItems(reply(messages, 1)).at(-1)).toMatchObject({ kind: "preparing", count: 1 });
   });
 
   it("draws a running reply with nothing stored yet under the id its first entry keeps", () => {

@@ -38,7 +38,6 @@ function callItem(
           },
         }),
     state: response === undefined ? "running" : "success",
-    live: false,
     ...extra,
   } as ToolCallItem;
 }
@@ -80,16 +79,6 @@ describe("an invoke_operation's connect card", () => {
       expect(renderConnectCard(<CallBreakout item={item} />)).toBe("");
     },
   );
-
-  it("draws nothing while the kickoff's input is still being written", () => {
-    const item = callItem(
-      "invoke_operation",
-      { operation_id: "initiateIntegrationConnect", path_params: { packageId: "@appstrate/gm" } },
-      undefined,
-      { entryId: null, live: true },
-    );
-    expect(renderConnectCard(<CallBreakout item={item} />)).toBe("");
-  });
 
   it("draws nothing for another operation", () => {
     const html = breakout("listIntegrations", {

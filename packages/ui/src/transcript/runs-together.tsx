@@ -2,8 +2,7 @@
 
 /**
  * The runs one assistant message launched ({@link RunsBlock}): several stand in one frame, under a
- * line counting them. A lone run stands in the same place of the tree, so that the message launching
- * another as it streams adds the header and remounts nothing.
+ * line counting them; a lone run has neither.
  */
 
 import * as React from "react";

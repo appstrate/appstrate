@@ -186,6 +186,28 @@ describe("a running reply", () => {
     expect(html).toContain("Lire le fichier.");
     expect(html).not.toContain("reasoning.running");
   });
+
+  it("counts the calls being written on the turn's one line, naming none", () => {
+    const live: LiveTranscriptMessage[] = [
+      {
+        turn_id: "trn_1",
+        message: "m_live",
+        seq: 1,
+        parts: ["c1", "c2"].map((id, index) => ({
+          index,
+          type: "tool_call" as const,
+          id,
+          name: "acme_gmail__api_call",
+          content: '{"target":',
+        })),
+      },
+    ];
+    const html = render([], { running: true, live });
+    expect(statusRegions(html)).toBe(1);
+    expect(html).toContain("tool.preparing:2");
+    expect(html).not.toContain("acme_gmail__api_call");
+    expect(disclosures(html)).toBe(disclosures(render([], { running: true })));
+  });
 });
 
 describe("a run the reply launched", () => {

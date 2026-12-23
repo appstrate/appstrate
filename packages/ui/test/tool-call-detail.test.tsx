@@ -15,7 +15,6 @@ const ITEM: ToolCallItem = {
   arguments: { q: "asked" },
   lookup: false,
   state: "running",
-  live: false,
 };
 const answer = (response: unknown, is_error = false) =>
   ({ type: "tool_call_response", id: "c1", response, is_error, duration_ms: 12 }) as const;

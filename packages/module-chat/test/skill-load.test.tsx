@@ -95,7 +95,6 @@ function render(
           },
         }),
     state: part.status.type === "running" ? "running" : part.isError ? "error" : "success",
-    live: false,
   };
   const qc = new QueryClient();
   if (bytes !== undefined) {

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type * as React from "react";
+import { WrenchIcon } from "lucide-react";
 import { formatDuration } from "@appstrate/core/format";
-import { ActivityTrigger } from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
 import { CallLine, CallName, CallStep } from "./call-step.tsx";
 import { SubjectGlyph, type AgentGlyph } from "./subject-glyph.tsx";
 import { presentationSubject } from "./tool-presentation.ts";
 import { httpStatusOf, outcomePayloadOf } from "./tool-result.ts";
 import { ToolCallDetail } from "./tool-response-detail.tsx";
-import { toolCallText, type ToolCallItem } from "./transcript-rows.ts";
+import {
+  preparingText,
+  toolCallText,
+  type PreparingCallsItem,
+  type ToolCallItem,
+} from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 export interface ToolCallLineProps {
@@ -105,5 +111,15 @@ export function ToolCallLine({
     >
       <ToolCallDetail item={item} />
     </CallStep>
+  );
+}
+
+/** The calls the model is writing, counted: none has started, so none is named. */
+export function PreparingCallsLine({ item }: { item: PreparingCallsItem }) {
+  const { t } = useTranscriptText();
+  return (
+    <ActivityLine lead={<WrenchIcon aria-hidden />}>
+      <ActivityLabel active>{preparingText(item, t)}</ActivityLabel>
+    </ActivityLine>
   );
 }

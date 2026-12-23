@@ -32,8 +32,7 @@ function InvokeOperationBreakout({ item }: { item: ToolCallItem }) {
   const result = item.response?.response;
 
   if (isConnectOperation(operation)) {
-    // A call still being written has no complete input: its integration is not known yet.
-    const packageId = item.entryId === null ? undefined : connectPackageIdOf(item.arguments);
+    const packageId = connectPackageIdOf(item.arguments);
     if (!packageId) return null;
     // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
