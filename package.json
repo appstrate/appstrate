@@ -22,7 +22,7 @@
     "@commitlint/config-conventional": "^21.3.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "@readme/openapi-parser": "^11.0.0",
+    "@readme/openapi-parser": "^12.0.2",
     "@redocly/openapi-core": "^2.97.0",
     "@types/bun": "latest",
     "drizzle-orm": "^0.45.4",
