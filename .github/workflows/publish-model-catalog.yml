@@ -6,9 +6,11 @@ name: Publish Model Catalog
 # signed, under `model-catalog/` on the installer-pages branch
 # (get.appstrate.dev).
 #
-# Each file is built from the checkout that pins its Pi version, so the code
-# that weighs a record is the code that will serve it. Of pi.dev only JSON
-# data is read: nothing is installed or run.
+# Each file is built in the checkout that pins its Pi version, so the code
+# that weighs a record is the code that will serve it. The producer itself
+# (`scripts/`) comes from this workflow's own commit: the caller and the script
+# it calls change together. Of pi.dev only JSON data is read: nothing is
+# installed or run.
 #
 # Not in the `publish-installer` concurrency group on purpose: a run queued
 # behind a release there would cancel any other pending one. The two workflows
@@ -99,6 +101,12 @@ jobs:
       - name: Install dependencies
         if: steps.key.outputs.configured == 'true'
         run: bun install --frozen-lockfile
+
+      - name: Take the producer from this workflow's commit
+        if: steps.key.outputs.configured == 'true'
+        run: |
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout "$GITHUB_SHA" -- scripts
 
       - name: Fetch the catalog pi.dev serves to this Pi version
         if: steps.key.outputs.configured == 'true'
