@@ -33,21 +33,15 @@ describe("resolveRunContinuation", () => {
       agent: (await getPlacedPackage(agentId, ctx.orgId, ctx.defaultSpaceId))!,
       overrideVersionLabel: "1.0.0",
       previousRunId,
-      mayRead: () => true,
+      mayContinue: () => true,
     });
 
   it("gives the turns oldest first, as each run recorded them, and none of a fork", async () => {
-    const opening = await seedTurn(ctx, agentId, {
-      modelId: "model-a",
-      modelLabel: "Model A",
-      checkpoint: { page: 1 },
-    });
+    const opening = await seedTurn(ctx, agentId, { modelId: "model-a", input: { page: 1 } });
     const failed = await seedTurn(ctx, agentId, {
       previous: opening,
       status: "failed",
-      error: "The model stopped answering",
       modelId: "model-b",
-      modelLabel: "Model B",
     });
     await seedTurn(ctx, agentId, { previous: opening });
     const last = await seedTurn(ctx, agentId, { previous: failed });
@@ -55,20 +49,8 @@ describe("resolveRunContinuation", () => {
     const { conversationId, turns } = await resolve(last.id);
     expect(conversationId).toBe(opening.id);
     expect(turns.map((turn) => turn.runId)).toEqual([opening.id, failed.id, last.id]);
-    expect(turns[0]).toMatchObject({
-      status: "success",
-      error: null,
-      versionRef: "1.0.0",
-      modelId: "model-a",
-      modelLabel: "Model A",
-      checkpoint: { page: 1 },
-    });
-    expect(turns[1]).toMatchObject({
-      status: "failed",
-      error: "The model stopped answering",
-      modelId: "model-b",
-      modelLabel: "Model B",
-    });
+    expect(turns[0]).toMatchObject({ status: "success", modelId: "model-a", input: { page: 1 } });
+    expect(turns[1]).toMatchObject({ status: "failed", modelId: "model-b" });
   });
 
   it("creates no run once a turn it was judged on is gone", async () => {

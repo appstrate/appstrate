@@ -202,8 +202,9 @@ export const CHILD_RUN_CALL =
 export const CONTINUE_RUN_RULE =
   "The `id` of a finished run of the same agent to continue. Set it when the request follows up on " +
   "what that run did: a correction, a question about its result, the next step of the same work. " +
-  "The new run then knows that run's whole exchange, so `input` says only what is new. Leave it " +
-  "out for a new task, even for the same agent.";
+  "The new run then knows that run's whole exchange, and the files of the earlier runs come back " +
+  "by themselves, so `input` says only what is new. Leave it out for a new task, even for the " +
+  "same agent.";
 
 /** What `materializeInlineManifest` does, told to whoever composes an inline run. */
 export const INLINE_MANIFEST_RULE =

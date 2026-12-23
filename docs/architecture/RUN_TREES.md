@@ -71,9 +71,13 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
   run with a `conversation_id` and no `previous_run_id` has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
   the launch route and the MCP `start_run` through `launchAgentRun`
-  (`services/agent-run-launch.ts`), and a child launch. Each door states only which runs its
-  caller reads: at the route, those of `GET /api/runs/{id}`; for a child, those of the parent's
-  actor and those the parent launched. An unreadable run answers as a missing one.
+  (`services/agent-run-launch.ts`), and a child launch.
+- **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
+  Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
+  caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
+  given, for a run it did not launch. An API key acts for its creator, so the runs of its creator are
+  its own, whatever launched them. A child launch adds the runs its parent launched. Every run of the
+  conversation is asked the same. The run a launch names answers as a missing one when refused.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
@@ -87,10 +91,13 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. `run-continued-context.test.ts` holds it on the three wire formats.
 
-- **Read from the newest summary on.** Turns are read from the newest back to the one that holds what
-  the newest usable summary kept (`kept_from_entry_id` of its `compaction` step); a step that names
-  no entry is skipped, and without any the whole conversation is read. A turn deleted or purged since
-  the launch fails the run, which never starts from less than it says.
+- **Read from the newest summary on.** Entries are read backwards, to the first one the newest usable
+  summary kept (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step
+  that names no entry is skipped, and without any the whole conversation is read. A turn deleted or
+  purged since the launch fails the run, which never starts from less than it says.
+- **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
+  there only when its summaries keep failing. Past that the run fails, and its error says to continue
+  an earlier run or to start a new conversation.
 - **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
   (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
   alias hides what serves it, so it is given no reasoning back.

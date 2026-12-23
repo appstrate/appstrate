@@ -644,8 +644,8 @@ describe("run trees", () => {
       });
     });
 
-    it("reads what its actor reads, and the runs its parent launched", async () => {
-      const member = await memberHolding(ctx, ["agents:run"]);
+    it("continues what its actor may, and the runs its parent launched", async () => {
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
       const parent = await hostedParent({ userId: member.user.id });
       const own = await seedTurn(ctx, agentId, { userId: member.user.id });
       const launchedByParent = await seedTurn(ctx, agentId, { originRunId: parent.id });
@@ -662,11 +662,49 @@ describe("run trees", () => {
       const missing = await refusal("run_missing");
       expect(missing).toMatchObject({ status: 404, code: "not_found" });
       expect(await refusal(others.id)).toEqual(missing);
+      expect(await refusal("run_\u0000")).toEqual(missing);
+    });
+
+    it("asks of a member what the launch route asks, but not of the runs its parent launched", async () => {
+      const others = await seedTurn(ctx, agentId);
+      for (const [held, own, theirs] of [
+        [["agents:run", "agents:read"], false, false],
+        [["agents:run", "runs:read-all"], true, false],
+        [["agents:run", "agents:read", "runs:read-all"], true, true],
+      ] as const) {
+        const member = await memberHolding(ctx, [...held]);
+        const parent = await hostedParent({ userId: member.user.id });
+        const mine = await seedTurn(ctx, agentId, { userId: member.user.id });
+        const child = await seedTurn(ctx, agentId, { originRunId: parent.id });
+        for (const [run, allowed] of [
+          [mine, own],
+          [others, theirs],
+          [child, true],
+        ] as const) {
+          const launching = launch(parent.id, continuing(run.id));
+          if (allowed) await launching;
+          else expect(await refusalCode(launching)).toBe("not_found");
+        }
+      }
+    });
+
+    it("lets an end user launched without a key continue its own runs", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const parent = await hostedParent(by);
+      const own = await seedTurn(ctx, agentId, by);
+      const child = await seedTurn(ctx, agentId, { ...by, originRunId: parent.id });
+      for (const { id } of [own, child]) await launch(parent.id, continuing(id));
+      const theirs = await seedTurn(ctx, agentId, { userId: null, endUserId: other.id });
+      for (const { id } of [theirs, await seedTurn(ctx, agentId)]) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
+      }
     });
 
     it("is given back the files its parent may hand it, and no other", async () => {
       // Holds no `files:read`: the parent hands on what its own tree published, and that alone.
-      const member = await memberHolding(ctx, ["agents:run"]);
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
       const by = { userId: member.user.id, endUserId: null };
       const parent = await hostedParent(by);
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };

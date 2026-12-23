@@ -32,7 +32,7 @@ import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { readsRun } from "../lib/run-visibility.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -159,8 +159,8 @@ async function actorPermissions(
     const member = await actorRunSpaces(actor, orgId, [spaceId]);
     if (!member.has(spaceId)) return none;
     // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
-    // its own files there. One a key names holds what the key holds.
-    if (!key) return new Set(["agents:run", FILE_CONTENT_GRANT]);
+    // its own runs and files there. One a key names holds what the key holds.
+    if (!key) return new Set(["agents:run", "runs:read", FILE_CONTENT_GRANT]);
   }
   const userId = key?.userId ?? actor.id;
   const snapshot = await loadSpaceAccess(spaceId, orgId, userId);
@@ -401,8 +401,9 @@ async function launchNamedChild(
             agent: effective,
             overrideVersionLabel,
             previousRunId: request.previousResponseId,
-            // Beside what its actor reads: the runs it launched itself.
-            mayRead: (run) => run.originRunId === caller.runId || readsRun(held, actor, run),
+            // Beside what its actor may continue: the runs it launched itself.
+            mayContinue: (run) =>
+              run.originRunId === caller.runId || continuesRun(held, actor, run),
           },
         );
   const settings = await getPackageSettingsInForce({ orgId, spaceId }, agent.id);

@@ -65,7 +65,12 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import { olderThanTimestampCursor, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
+import {
+  olderThanTimestampCursor,
+  runNamed,
+  scopedWhere,
+  type DbOrTx,
+} from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { ownConversation } from "../../lib/own-conversation.ts";
@@ -1901,12 +1906,6 @@ export async function readRunStatus(scope: OrgScope, runId: string): Promise<Run
 }
 
 export async function getRun(scope: SpaceScope, id: string) {
-  const conditions = [
-    eq(runs.id, id),
-    eq(runs.orgId, scope.orgId),
-    eq(runs.spaceId, scope.spaceId),
-  ];
-
   const [row] = await db
     .select({
       id: runs.id,
@@ -1924,7 +1923,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       conversationId: runs.conversationId,
     })
     .from(runs)
-    .where(and(...conditions))
+    .where(runNamed(scope, id))
     .limit(1);
   return row ?? null;
 }

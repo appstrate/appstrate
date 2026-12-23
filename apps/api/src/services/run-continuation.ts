@@ -5,25 +5,26 @@
  * one judgment of every door: the launch route, a run's own `start_run`, a replayed continuation.
  */
 
-import { and, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { runNamed } from "../lib/db-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 
-/** What of a run says who may read it. */
-const readerColumns = {
+/** What of a run says who may continue it. */
+const launcherColumns = {
   userId: runs.userId,
   endUserId: runs.endUserId,
   originRunId: runs.originRunId,
 };
 
-/** Whether the caller of a launch reads a run of its space. */
-export type RunReader = (run: {
+/** Whether the caller of a launch may continue a run of its space (`continuesRun`). */
+type MayContinue = (run: {
   userId: string | null;
   endUserId: string | null;
   originRunId: string | null;
@@ -33,13 +34,9 @@ export type RunReader = (run: {
 export interface ConversationTurn {
   runId: string;
   status: (typeof runs.$inferSelect)["status"];
-  error: string | null;
-  versionRef: string;
   modelId: string | null;
-  modelLabel: string | null;
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
-  checkpoint: unknown;
   /** As the run was launched with it, its files named by `appfile://`. */
   input: unknown;
 }
@@ -68,7 +65,7 @@ export function previousContextUnavailable(runId: string) {
 
 /**
  * The conversation a launch of `agent` joins by continuing `previousRunId`. Throws the refusal of the
- * first rule the run breaks, a run the caller cannot read being a missing one; writes nothing.
+ * first rule the run breaks, a run the caller may not continue being a missing one; writes nothing.
  */
 export async function resolveRunContinuation(
   scope: SpaceScope,
@@ -77,24 +74,22 @@ export async function resolveRunContinuation(
     agent: LoadedPackage;
     overrideVersionLabel: string | undefined;
     previousRunId: string;
-    mayRead: RunReader;
+    mayContinue: MayContinue;
   },
 ): Promise<RunContinuation> {
-  const { agent, previousRunId, mayRead } = launch;
+  const { agent, previousRunId, mayContinue } = launch;
   const [previous] = await db
     .select({
       status: runs.status,
       packageId: runs.packageId,
       versionRef: runs.versionRef,
       conversationId: runs.conversationId,
-      ...readerColumns,
+      ...launcherColumns,
     })
     .from(runs)
-    .where(
-      and(eq(runs.id, previousRunId), eq(runs.orgId, scope.orgId), eq(runs.spaceId, scope.spaceId)),
-    )
+    .where(runNamed(scope, previousRunId))
     .limit(1);
-  if (!previous || !mayRead(previous)) throw notFound("Run not found");
+  if (!previous || !mayContinue(previous)) throw notFound("Run not found");
   if (previous.packageId !== agent.id) {
     throw conflict(
       "previous_run_agent_mismatch",
@@ -116,7 +111,7 @@ export async function resolveRunContinuation(
   }
 
   const conversationId = previous.conversationId ?? previousRunId;
-  const turns = await readTurns(scope, previousRunId, mayRead);
+  const turns = await readTurns(scope, previousRunId, mayContinue);
   // Complete when the walk reaches the run that opened the conversation.
   if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
   return { conversationId, turns };
@@ -145,7 +140,7 @@ async function launchesVersion(
 async function readTurns(
   { orgId, spaceId }: SpaceScope,
   runId: string,
-  mayRead: RunReader,
+  mayContinue: MayContinue,
 ): Promise<[ConversationTurn, ...ConversationTurn[]] | null> {
   const chain = sql`(
     WITH RECURSIVE chain AS (
@@ -161,30 +156,26 @@ async function readTurns(
       turn: {
         runId: runs.id,
         status: runs.status,
-        error: runs.error,
-        versionRef: runs.versionRef,
         modelId: runs.modelId,
-        modelLabel: runs.modelLabel,
         modelCredentialId: runs.modelCredentialId,
-        checkpoint: runs.checkpoint,
         input: runs.input,
       },
       previousRunId: runs.previousRunId,
       runOrigin: runs.runOrigin,
-      reader: readerColumns,
-      taskStored: exists(
-        db
-          .select({ one: sql`1` })
-          .from(transcriptEntries)
-          .where(
-            and(
-              eq(transcriptEntries.runId, runs.id),
-              eq(transcriptEntries.orgId, orgId),
-              eq(transcriptEntries.kind, "message"),
-              sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
-            ),
+      launcher: launcherColumns,
+      // Not an EXISTS: the planner may answer that one with a scan of every run's entries.
+      taskStored: sql<boolean | null>`(${db
+        .select({ stored: sql`true` })
+        .from(transcriptEntries)
+        .where(
+          and(
+            eq(transcriptEntries.runId, runs.id),
+            eq(transcriptEntries.orgId, orgId),
+            eq(transcriptEntries.kind, "message"),
+            sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
           ),
-      ).mapWith(Boolean),
+        )
+        .limit(1)})`,
     })
     .from(runs)
     .where(and(eq(runs.orgId, orgId), eq(runs.spaceId, spaceId), inArray(runs.id, chain)));
@@ -193,8 +184,9 @@ async function readTurns(
   const turns: ConversationTurn[] = [];
   for (let next: string | null = runId; next !== null;) {
     const row = byId.get(next);
-    if (!row || row.runOrigin !== "platform" || !row.taskStored || !mayRead(row.reader))
+    if (!row || row.runOrigin !== "platform" || !row.taskStored || !mayContinue(row.launcher)) {
       return null;
+    }
     turns.push(row.turn);
     next = row.previousRunId;
   }

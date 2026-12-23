@@ -23,7 +23,7 @@ import {
   assertDraftSelectorAllowed,
 } from "../lib/package-access.ts";
 import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
-import { readsRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
+import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion, versionRefOf } from "./agent-version-resolver.ts";
@@ -112,7 +112,7 @@ async function requestedContinuation(
     agent,
     overrideVersionLabel,
     previousRunId,
-    mayRead: (run) => readsRun(permissions, actor, run),
+    mayContinue: (run) => continuesRun(permissions, actor, run),
   });
 }
 

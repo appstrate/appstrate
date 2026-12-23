@@ -99,17 +99,24 @@ You can continue the same run several times. Each new run starts from that one a
 
 #### What can be continued
 
-A run that has ended, whatever its status, by whoever may read it: with `runs:read` your own runs, with `runs:read-all` every run of the space, and an [end-user](/features/end-users) their own. An agent that launches [child runs](/features/tools#child-runs) can also continue the runs it launched itself. An [inline run](#inline-runs) and a [remote run](#remote-runs) can neither continue a run nor be continued.
+A run that has ended, whatever its status. An [inline run](#inline-runs) and a [remote run](#remote-runs) can neither continue a run nor be continued.
+
+The new run is told the whole conversation, so you must be able to read all of it:
+
+- With `runs:read`, you can continue the runs you launched. An API key can continue those of the person who created it.
+- With `runs:read-all` and `agents:read`, you can continue every run of the space.
+- An [end-user](/features/end-users) can continue their own runs.
+- An agent that launches [child runs](/features/tools#child-runs) can also continue the runs it launched itself.
 
 The launch checks these rules in this order, before it creates a run:
 
-| Refusal                                | When                                                                                                                                                                                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `404 not_found`                        | The run does not exist, is in another space, or is not one you may read.                                                                                                                                                       |
-| `409 previous_run_agent_mismatch`      | The run is one of another agent.                                                                                                                                                                                               |
-| `409 previous_run_not_finished`        | The run is still `pending` or `running`.                                                                                                                                                                                       |
-| `409 previous_run_version_mismatch`    | The launch would run another version of the agent. The message gives the `version` to ask for: a launch without `version` takes the latest published one, so this happens when you publish between two turns.                  |
-| `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may read. Continue an earlier run, or start a new conversation. |
+| Refusal                                | When                                                                                                                                                                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `404 not_found`                        | The run does not exist, is in another space, or is not one you may continue.                                                                                                                                                       |
+| `409 previous_run_agent_mismatch`      | The run is one of another agent.                                                                                                                                                                                                   |
+| `409 previous_run_not_finished`        | The run is still `pending` or `running`.                                                                                                                                                                                           |
+| `409 previous_run_version_mismatch`    | The launch would run another version of the agent. The message gives the `version` to ask for: a launch without `version` takes the latest published one, so this happens when you publish between two turns.                      |
+| `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may continue. Continue an earlier run, or start a new conversation. |
 
 A draft continues a run of the draft. When the draft is identical to the latest published version, it continues a run of either.
 
@@ -121,7 +128,9 @@ The agent starts with the whole conversation: every message, every tool call and
 - **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
 - **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
 
-The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time and the time budget. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. [Memory](/features/memory) is sent again only where it changed.
+The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. [Memory](/features/memory) is sent again only where it changed.
+
+The new run reads at most 16 MiB of conversation since the last summary, more than any model can read. Past that it fails: continue an earlier run, or start a new conversation.
 
 When the previous run failed, was cancelled or ran out of time, the text it had finished is kept, and what it had left open is dropped. The new message tells the agent that the run did not end normally, and that its last actions may be incomplete, so that it checks them first.
 

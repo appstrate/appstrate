@@ -295,6 +295,7 @@ describe("previous_response_id", () => {
       const { instance: _i, request_id: _r, requestId: _q, ...shape } = expected;
       for (const [id, headers] of [
         ["run_missing", authHeaders(ctx)],
+        ["run_\u0000missing", authHeaders(ctx)],
         [elsewhere.id, authHeaders(ctx)],
         [inOtherSpace.id, authHeaders(ctx)],
         [inPersonal.id, authHeaders(ctx)],
@@ -454,7 +455,7 @@ describe("previous_response_id", () => {
       await launched(await launch({ previous_response_id: opening.id }, { agent: mine, headers }));
     });
 
-    it("reads as an API key does: its creator's runs, others' under `runs:read-all` only", async () => {
+    it("continues, by API key, what the key reads whole: its creator's runs, others' with `agents:read`", async () => {
       const colleague = await memberContext(ctx, "member", "operator");
       const own = await seedTurn(ctx, agentId);
       const theirs = await seedTurn(ctx, agentId, { userId: colleague.user.id });
@@ -472,7 +473,17 @@ describe("previous_response_id", () => {
       expect(await refusal({ previous_response_id: theirs.id }, { headers: plain })).toMatchObject({
         status: 404,
       });
-      const every = await keyHeaders(["agents:run", "runs:read-all"]);
+      // Reading no run, not even its creator's; or others' runs, but not what they were given.
+      for (const [scopes, id] of [
+        [["agents:run", "agents:read"], own.id],
+        [["agents:run", "runs:read-all"], theirs.id],
+      ] as const) {
+        const headers = await keyHeaders([...scopes]);
+        expect(await refusal({ previous_response_id: id }, { headers })).toMatchObject({
+          status: 404,
+        });
+      }
+      const every = await keyHeaders(["agents:run", "agents:read", "runs:read-all"]);
       await launched(await launch({ previous_response_id: theirs.id }, { headers: every }));
     });
 
@@ -517,6 +528,13 @@ describe("previous_response_id", () => {
       });
       const first = await launched(await launch({ rerun_from: opening.id }));
       expect(first).toMatchObject({ previous_response_id: null, conversation_id: null });
+    });
+
+    it("answers an id no run can have as a missing run", async () => {
+      expect(await refusal({ rerun_from: "run_\u0000" })).toMatchObject({
+        status: 404,
+        body: { code: "not_found" },
+      });
     });
 
     it("refuses it as a continuation is refused", async () => {
