@@ -6,9 +6,9 @@
  *  - a run's transcript opens on its system instructions and the message that launched it:
  *    every step recorded before the runner's first `user` message (the launch's warnings, a tool
  *    source's) is held and stored right after it, in the order it came;
- *  - each assistant message the loop streamed live is stored with the key its pieces streamed
- *    under (`message`), which retires the message in progress for a subscriber, and announced
- *    `settled` once the store answered, stored or not.
+ *  - each assistant message is stored with the key its pieces streamed under (`message`), which
+ *    retires the message in progress for a subscriber, and announced `settled` once the store
+ *    answered, stored or not: the next message is published from then on.
  */
 
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
@@ -74,14 +74,13 @@ export function orderedRunSink(
     }
     if (live && entry?.kind === "message" && entry.role === "assistant") {
       const key = live.endMessage();
-      const stored = opened.handle(key ? { ...event, entry: { ...entry, message: key } } : event);
+      const stored = opened.handle({ ...event, entry: { ...entry, message: key } });
       // Settled whatever the store answered: a message that failed to store has no entry to
       // retire it, and its bubble must not stay.
-      if (key)
-        void stored.then(
-          () => live.settled(key),
-          () => live.settled(key),
-        );
+      void stored.then(
+        () => live.settled(key),
+        () => live.settled(key),
+      );
       return stored;
     }
     return opened.handle(event);

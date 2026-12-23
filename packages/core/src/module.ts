@@ -1492,10 +1492,11 @@ export interface ConversationLiveHost {
   /** A piece of the message in progress; the first one starts a message. */
   delta(delta: Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">): void;
   /**
-   * The message in progress is handed to the store: its key, none when nothing streamed. The
-   * caller stamps the key on the stored entry (`message`), which retires the message in progress.
+   * The message in progress is handed to the store: its key, one drawn now when nothing of it
+   * streamed. The caller stamps the key on the stored entry (`message`), which retires the message
+   * in progress, and always calls `settled` with it: the next message is not sent before.
    */
-  endMessage(): string | undefined;
+  endMessage(): string;
   /** The message `key` is over, once the store answered: stored, or abandoned (the write failed). */
   settled(key: string): void;
   /** The turn is over. */
