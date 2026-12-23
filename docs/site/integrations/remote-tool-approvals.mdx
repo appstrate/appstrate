@@ -40,7 +40,7 @@ The strip at the top of the tab shows how many tools the server lists, the date 
 
 ## Tool statuses
 
-Every tool has a status and an origin. The organization's status is the same in every space; a space reads it unless it withdrew the tool itself.
+Every tool has a status and an origin. The organization's status is the same in every space; a space reads it unless it withdrew the tool itself, or the tool is listed at two definitions (below).
 
 | Status      | Meaning                                                                                                                                                                                                     |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -55,7 +55,9 @@ Every tool has a status and an origin. The organization's status is the same in 
 | `approved` | Not declared, but the organization approved one of its definitions. |
 | `listed`   | Not declared and not approved: the server lists it, nothing more.   |
 
-`GET /api/integrations/{packageId}` gives each entry of `tool_catalog` both readings: `status`, what the space can do with the tool, and `organization_status`, what the organization's decisions alone make of it. It also gives `unblocked_status` (Preview), what the tool is once every block is lifted. The tool policy views (`GET /api/org-integrations/{scope}/{name}/tool-policy` for the organization, `GET /api/integrations/{packageId}/tool-policy` for a space) list each tool in `tools`, judged at their level, with its newest `approval` (`approved_by: null` for an automatic one), the `block` that decides it and `admitted_by_auto` (Preview), whether setting the rule to **Approve everything** would approve it at once.
+`GET /api/integrations/{packageId}` gives each entry of `tool_catalog` both readings: `status`, what the space can do with the tool, and `organization_status`, what the organization's decisions alone make of it. It also gives `unblocked_status` (Preview), what `status` is once every block is lifted. The tool policy views (`GET /api/org-integrations/{scope}/{name}/tool-policy` for the organization, `GET /api/integrations/{packageId}/tool-policy` for a space) list each tool in `tools`, judged at their level, with its newest `approval` (`approved_by: null` for an automatic one), the `block` that decides it and `admitted_by_auto` (Preview), whether setting the rule to **Approve everything** would approve it at once.
+
+Two connections can list one tool at two definitions: a server that shows each account its own, or a templated URL that points each connection at its own instance. When the organization approved one of them only, the tool waits for its decision (Preview): `organization_status` is `pending`, on the **Tools** tab as in the notification. The approved definition keeps working meanwhile. A call through the connection that lists it passes, a call through the other is refused, and a space whose connections reach the approved definition reads `status: "available"`.
 
 One rule decides when an approval is needed:
 

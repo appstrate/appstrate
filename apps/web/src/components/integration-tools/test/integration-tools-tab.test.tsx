@@ -124,9 +124,11 @@ describe("IntegrationToolsTab", () => {
       ),
     };
     for (const decides of [true, false]) {
-      expect(tab({ decides, oauth: false })).toContain("1 nouveau. Aucun agent ne peut l’appeler");
+      expect(tab({ decides, oauth: false })).toContain(
+        "1 nouveau. Aucun agent ne peut appeler la définition en attente",
+      );
       expect(tab({ decides, oauth: false, policy: several })).toContain(
-        "2 nouveaux. Aucun agent ne peut les appeler",
+        "2 nouveaux. Aucun agent ne peut appeler les définitions en attente",
       );
     }
   });
