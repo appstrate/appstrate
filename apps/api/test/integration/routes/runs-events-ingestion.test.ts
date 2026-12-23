@@ -768,7 +768,13 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
         role: "assistant",
         parts: [
           { type: "reasoning", content: "thinking", signature: "sig" },
-          { type: "tool_call", id: "c1", name: "read", arguments: { path: "a.txt" } },
+          {
+            type: "tool_call",
+            id: "c1",
+            name: "read",
+            arguments: { path: "a.txt" },
+            signature: "call_sig",
+          },
         ],
         finish_reason: "tool_call",
         model: "m",

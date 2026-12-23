@@ -96,7 +96,13 @@ describe("transcript driver — assistant messages", () => {
         { type: "thinking", thinking: "", redacted: true, thinkingSignature: "opaque" },
         { type: "text", text: "Looking.", textSignature: "msg_1" },
         { type: "text", text: "" },
-        { type: "toolCall", id: "call_1", name: "gmail__api_call", arguments: { method: "GET" } },
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "gmail__api_call",
+          arguments: { method: "GET" },
+          thoughtSignature: "call_sig_1",
+        },
         { type: "toolCall", id: "call_2", name: "bash", arguments: { cmd: "ls" } },
       ],
     });
@@ -119,6 +125,7 @@ describe("transcript driver — assistant messages", () => {
             method: "GET",
             subject: { kind: "integration", id: "@appstrate/gmail" },
           },
+          signature: "call_sig_1",
         },
         { type: "tool_call", id: "call_2", name: "bash", arguments: { cmd: "ls" }, lookup: true },
       ],
@@ -132,6 +139,49 @@ describe("transcript driver — assistant messages", () => {
         cache_read_input_tokens: 0,
       },
     });
+  });
+
+  it("drops the signature of a call whose arguments it cuts", () => {
+    const { session, messages } = drive({ toolResultByteLimit: 64 });
+    const call = (id: string, cmd: string) => ({
+      type: "toolCall",
+      id,
+      name: "bash",
+      arguments: { cmd },
+      thoughtSignature: `sig_${id}`,
+    });
+    session.endMessage({
+      stopReason: "toolUse",
+      usage: USAGE,
+      content: [call("short", "ls"), call("long", "x".repeat(100))],
+    });
+    const [short, long] = messages("assistant")[0]!.parts;
+    expect(short).toHaveProperty("signature", "sig_short");
+    expect(long).toMatchObject({ arguments: { __truncated: true } });
+    expect(long).not.toHaveProperty("signature");
+  });
+
+  it("keeps an empty text for its signature on Gemini's wire alone", () => {
+    const { session, messages } = drive();
+    for (const api of ["google-generative-ai", "openai-responses"]) {
+      session.endMessage({
+        api,
+        stopReason: "stop",
+        usage: USAGE,
+        content: [
+          { type: "text", text: "Done." },
+          { type: "text", text: "" },
+          { type: "text", text: "", textSignature: "end" },
+        ],
+      });
+    }
+    expect(messages("assistant").map(({ parts }) => parts)).toEqual([
+      [
+        { type: "text", content: "Done." },
+        { type: "text", content: "", signature: "end" },
+      ],
+      [{ type: "text", content: "Done." }],
+    ]);
   });
 
   it("stamps each request's latency, from its response's start, and the window it ran against", () => {

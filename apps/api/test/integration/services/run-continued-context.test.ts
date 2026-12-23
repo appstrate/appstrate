@@ -609,7 +609,13 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
 
   it("reads the text of a turn on another model, not its reasoning", async () => {
     const other = await seedModel(otherModel);
-    serve(play({ reasoning: "Private thought.", text: "12 in June." }));
+    serve(
+      play({
+        reasoning: "Private thought.",
+        text: "12 in June.",
+        calls: [call("c1", log, { message: "June", level: "info" })],
+      }),
+    );
     const first = await turn("How much in June?", { model: other });
     const count = bodies.length;
     await turn("And in July?", { previous: first, model: other });
@@ -618,7 +624,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     expect(same).toContain("Private thought.");
     expectAccepted(switched);
     expect(switched).toContain("12 in June.");
-    for (const own of ["Private thought.", "sig_1", "enc_1", btoa("sig_1")]) {
+    for (const own of ["Private thought.", "sig_1", "enc_1", btoa("sig_1"), btoa("call_sig_1")]) {
       expect(switched).not.toContain(own);
     }
   });

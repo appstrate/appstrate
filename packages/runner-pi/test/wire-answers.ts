@@ -179,7 +179,10 @@ function completionsChunks(
   ];
 }
 
-/** Gemini has no block events: every chunk is a partial response, its usage cumulative. */
+/**
+ * Gemini has no block events: every chunk is a partial response, its usage cumulative. Of calls
+ * made together, it signs the first, and here the last part of an answer, which is empty.
+ */
 function googleChunks({ reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer) {
   const chunk = (parts: unknown[], candidatesTokenCount: number, finishReason?: string) => ({
     candidates: [
@@ -201,18 +204,19 @@ function googleChunks({ reasoning, text, calls = [], promptTokens = 100, cut, id
     ...(calls.length > 0
       ? [
           chunk(
-            calls.map((call) => ({
+            calls.map((call, at) => ({
               functionCall: {
                 id: call.id,
                 name: call.name,
                 args: JSON.parse(argumentsOf(call)) as unknown,
               },
+              ...(at === 0 ? { thoughtSignature: btoa(`call_sig_${id}`) } : {}),
             })),
             4,
           ),
         ]
       : []),
-    chunk([{ text: "" }], 5, cut ? "MAX_TOKENS" : "STOP"),
+    chunk([{ text: "", thoughtSignature: btoa(`end_sig_${id}`) }], 5, cut ? "MAX_TOKENS" : "STOP"),
   ];
 }
 

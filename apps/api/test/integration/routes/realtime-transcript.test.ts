@@ -130,11 +130,17 @@ describe("GET /api/realtime/transcript", () => {
       ).toBe(400);
     });
 
-    it("sends no reasoning signature, stored or live", async () => {
+    it("sends no signature, stored or live", async () => {
+      const call = { type: "tool_call" as const, id: "c", name: "read", arguments: {} };
+      const signed = (signature: string) => [
+        { type: "reasoning" as const, content: "hmm", signature },
+        { ...call, signature },
+        { type: "text" as const, content: "", signature },
+      ];
       await append({
         kind: "message",
         role: "assistant",
-        parts: [{ type: "reasoning", content: "hmm", signature: "sig-stored" }],
+        parts: signed("sig-stored"),
       });
       const res = await stream(`/api/realtime/transcript?runId=${runId}`, ctx);
       const live = (async () => {
@@ -142,14 +148,14 @@ describe("GET /api/realtime/transcript", () => {
         await append({
           kind: "message",
           role: "assistant",
-          parts: [{ type: "reasoning", content: "hmm", signature: "sig-live" }],
+          parts: signed("sig-live"),
         });
       })();
       const frames = await collectSSEEvents(res.body!, 2, { ignoreEvents: ["ping"] });
       await live;
       for (const frame of frames) {
         expect(frame.data).not.toContain("sig-");
-        expect(JSON.parse(frame.data).parts).toEqual([{ type: "reasoning", content: "hmm" }]);
+        expect(JSON.parse(frame.data).parts).toEqual([{ type: "reasoning", content: "hmm" }, call]);
       }
     });
   });

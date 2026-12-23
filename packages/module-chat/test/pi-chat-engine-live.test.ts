@@ -454,7 +454,11 @@ const server = Bun.serve({
     if (path.endsWith(":streamGenerateContent")) {
       capture.authHeaders.push(req.headers.get("authorization") ?? "");
       capture.bodies.push(await req.text());
-      return wireResponse(GEMINI_API, { text: ANSWER });
+      const step = capture.bodies.length;
+      return wireResponse(GEMINI_API, {
+        id: String(step),
+        ...(connectorCalls(step) ?? { text: ANSWER }),
+      });
     }
     if (path.startsWith("/api/mcp/")) return mcpResponse(req);
     return new Response("unexpected: " + path, { status: 404 });
@@ -2059,6 +2063,12 @@ describe("runPiChat against a stub provider", () => {
       messages: "messages",
       reasoning: "deepseek-flash",
     },
+    {
+      apiShape: GEMINI_API,
+      piProvider: "google",
+      messages: "contents",
+      reasoning: GEMINI_4,
+    },
   ] as const)(
     "the prompt cache across turns, on $apiShape",
     ({ apiShape, piProvider, messages, reasoning }) => {
@@ -2070,8 +2080,8 @@ describe("runPiChat against a stub provider", () => {
         (JSON.parse(body) as Record<string, unknown[]>)[messages]!.map(text);
       /** What a provider caches before the messages. */
       const opening = (body: string): string => {
-        const { tools, system, instructions } = JSON.parse(body) as Wire;
-        return text({ tools, system, instructions });
+        const { tools, system, instructions, systemInstruction } = JSON.parse(body) as Wire;
+        return text({ tools, system, instructions, systemInstruction });
       };
 
       const liveModel = (over: Partial<OrgModel> = {}): OrgModel => ({
@@ -2259,12 +2269,13 @@ describe("runPiChat against a stub provider", () => {
         script({ id: "call_1", name: "echo", arguments: "{}" });
         const { last, next } = await acrossTurns({
           model: liveModel({
+            modelId: reasoning,
             pi_dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
             reasoning: true,
           }),
           generation: { reasoning_level: "medium" },
         });
-        expect(last).toMatch(/effort"/);
+        expect(last).toMatch(/(?:effort|thinkingLevel)"/);
         expectReused(last, next);
       }, 30_000);
 
@@ -2504,6 +2515,82 @@ describe("runPiChat against a stub provider", () => {
     },
     30_000,
   );
+
+  it.each([
+    { name: "the running preset", aliased: false, kept: true },
+    { name: "an alias", aliased: true, kept: false },
+  ])(
+    "gives Gemini its own signatures back on $name: $kept",
+    async ({ aliased, kept }) => {
+      capture.bodies.length = 0;
+      const signature = btoa("call_signature");
+      const end = btoa("last_signature");
+      await runTurn(() => "bearer", undefined, undefined, {
+        model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
+        history: [
+          userEntry("1", "cherche"),
+          {
+            id: "2",
+            turn_id: "trn_1",
+            kind: "message",
+            role: "assistant",
+            model: "preset_live",
+            finish_reason: "tool_call",
+            parts: [
+              { type: "tool_call", id: "call_1", name: "search", arguments: {}, signature },
+              { type: "text", content: "", signature: end },
+            ],
+          },
+          {
+            id: "3",
+            turn_id: "trn_1",
+            kind: "message",
+            role: "tool",
+            parts: [{ type: "tool_call_response", id: "call_1", response: "ok", is_error: false }],
+          },
+          {
+            id: "4",
+            turn_id: "trn_1",
+            kind: "step",
+            type: "turn_end",
+            level: "info",
+            data: { finish_reason: "stop", model_id: "preset_live" },
+          },
+        ],
+        modelName: "preset_live",
+        aliased,
+      });
+      const { contents } = JSON.parse(capture.bodies[0]!) as { contents: GeminiContent[] };
+      const functionCall = { name: "search", args: {} };
+      expect(contents.find(({ role }) => role === "model")?.parts as unknown[]).toEqual(
+        kept
+          ? [
+              { functionCall, thoughtSignature: signature },
+              { text: "", thoughtSignature: end },
+            ]
+          : [{ functionCall }],
+      );
+    },
+    30_000,
+  );
+
+  it("reads no answer in a message that only closes its signature", async () => {
+    capture.bodies.length = 0;
+    mcpSurface = { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] };
+    mcpAnswer = () => ({ content: [{ type: "text", text: "ok" }] });
+    providerScript = (step) => ({
+      ...(step === 1 ? { text: "Je regarde." } : {}),
+      calls: step === 1 ? [{ id: "call_1", name: "echo", arguments: "{}" }] : [],
+    });
+    const { outcome, stored } = await runTurn(() => "bearer", undefined, undefined, {
+      model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
+    });
+    expect(stored.findLast((entry) => entry.kind === "message")).toMatchObject({
+      role: "assistant",
+      parts: [{ type: "text", content: "", signature: btoa("end_sig_2") }],
+    });
+    expect(outcome.answerText).toBe("Je regarde.");
+  }, 30_000);
 
   it("settles the live message and closes the live channel when the store fails", async () => {
     const calls: string[] = [];
