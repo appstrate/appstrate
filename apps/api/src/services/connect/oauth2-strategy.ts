@@ -320,7 +320,7 @@ async function assertClientOfServer(
   { resolved, client }: { resolved: ResolvedOAuthConnect; client: ResolvedConnectClient },
 ): Promise<void> {
   if (!client.registeredAt) return;
-  const issuer = resolved.issuer ?? auth.issuer;
+  const issuer = resolved.issuer ?? auth.issuer ?? resolved.authorizationServer?.issuer;
   const { tokenEndpoint } = await resolveOAuthEndpoints({
     issuer,
     tokenEndpoint: resolved.tokenEndpoint ?? auth.token_endpoint,
@@ -438,7 +438,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
     const tokenEndpoint = resolved.tokenEndpoint ?? auth.token_endpoint;
     // A server chosen per connection takes no declared resource.
     const resource = perConnection ? resolved.resource : (resolved.resource ?? auth.resource);
-    const metadata = resolved.serverMetadata;
     const result = await initiateIntegrationOAuth(oauthStateStore, {
       packageId: ctx.integrationId,
       authKey: ctx.authKey,
@@ -447,10 +446,12 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       ...(tokenEndpoint ? { tokenEndpoint } : {}),
       clientId,
       clientRef,
-      scopes: withOfflineAccess(opts.scopes ?? [], metadata?.scopesSupported),
+      scopes: withOfflineAccess(opts.scopes ?? [], resolved.serverMetadata?.scopesSupported),
       ...(oauthMeta?.scope_separator ? { scopeSeparator: oauthMeta.scope_separator } : {}),
       ...(resource ? { resource } : {}),
-      ...(metadata?.issuer !== undefined
+      // MCP authorization 2026-07-28: S256 whatever the manifest declares; the metadata that must
+      // advertise it was checked with the client.
+      ...(getRemoteSource(manifest) !== null
         ? { codeChallengeMethodsSupported: ["S256"] }
         : auth.code_challenge_methods_supported
           ? { codeChallengeMethodsSupported: auth.code_challenge_methods_supported }

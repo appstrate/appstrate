@@ -2008,10 +2008,10 @@ export interface ResolvedOAuthConnect {
   issuer?: string;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
-  /** RFC 8707 resource indicator (discovered for MCP, else manifest `resource`). */
+  /** RFC 8707 resource indicator; always set for a remote source's authorization request. */
   resource?: string;
-  /** A remote source's checked server metadata: the authorize request reads scopes and S256 from it. */
-  serverMetadata?: { issuer?: string; scopesSupported?: string[] };
+  /** A remote source's checked server metadata: the authorize request reads its scopes. */
+  serverMetadata?: { scopesSupported?: string[] };
 }
 
 /**

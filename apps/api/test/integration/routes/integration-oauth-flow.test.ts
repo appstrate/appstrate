@@ -83,8 +83,8 @@ async function setup(
     refreshTokenIssuance?: "default" | "not_supported";
     resource?: string;
     requiredIdentityClaims?: string[];
-    /** Declare `code_challenge_methods_supported: ["S256"]` (default true). */
-    declaresPkce?: boolean;
+    /** The declared `code_challenge_methods_supported` (default `["S256"]`; `null` omits it). */
+    pkceMethods?: string[] | null;
   },
   client: { clientId: string; clientSecret: string },
   /** `org`: the client reaches every space of the org, not its home alone. */
@@ -104,7 +104,9 @@ async function setup(
           tokenEndpoint: provider.tokenEndpoint,
           requiredScopes: SCOPES,
           tokenEndpointAuthMethod: manifest.tokenEndpointAuthMethod,
-          ...(manifest.declaresPkce === false ? {} : { codeChallengeMethodsSupported: ["S256"] }),
+          ...(manifest.pkceMethods === null
+            ? {}
+            : { codeChallengeMethodsSupported: manifest.pkceMethods ?? ["S256"] }),
           ...(manifest.authorizationParams
             ? { authorizationParams: manifest.authorizationParams }
             : {}),
@@ -617,12 +619,28 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     await setup(
       ctx,
       provider,
-      { tokenEndpointAuthMethod: "client_secret_post", declaresPkce: false },
+      { tokenEndpointAuthMethod: "client_secret_post", pkceMethods: null },
       { clientId: "cid", clientSecret: "shh" },
     );
     const authUrl = new URL(await beginConnect(ctx));
     expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
     expect(completionOf(await consentAndCallback(authUrl.toString()))).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    [["plain"], "plain"],
+    [[], null],
+  ])("a classic integration keeps the PKCE methods it declares: %p", async (pkceMethods, sent) => {
+    startProvider({ clientId: "cid", clientSecret: "shh" });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post", pkceMethods },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+    const authUrl = new URL(await beginConnect(ctx));
+    expect(authUrl.searchParams.get("code_challenge_method")).toBe(sent);
+    expect(authUrl.searchParams.has("resource")).toBe(false);
   });
 
   it("never reports offline_access as denied: the server decides on refresh tokens", async () => {

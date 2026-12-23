@@ -21,6 +21,7 @@ import {
 import {
   isVariableTemplate,
   renderUrlTemplate,
+  stripTrailingSlashes,
   variableRefs,
 } from "@appstrate/afps-shared/connection-variables";
 import {
@@ -30,7 +31,7 @@ import {
   scopesContributedByTools,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
-import { egressFetchImpl, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
+import { egressFetchImpl, fetchWithin, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
 import {
   clientMetadataDocumentUrl,
   presentsClientMetadataDocument,
@@ -149,30 +150,82 @@ function assertProvisionableServer(
 }
 
 /**
- * The metadata of the declared issuer of a remote source's pre-registered client: AFPS §7.3 client
- * binding (no contradicted endpoint) and MCP PKCE S256. None for a `connect.login` auth, which runs no authorization request.
+ * What a remote source's pre-registered client connects with (MCP authorization 2026-07-28), beside
+ * the endpoints and client the manifest and the administrator give. Nothing for a `connect.login`
+ * auth, which runs no authorization request.
+ *
+ *   - `resource`: the manifest's (AFPS §7.3: a declared value overrides), else the one the server
+ *     publishes (RFC 9728), else its canonical URI.
+ *   - the authorization server the flow is bound to (`iss`), which must advertise PKCE S256: the
+ *     declared issuer, whose metadata no declared endpoint may contradict, else the one the MCP
+ *     server advertises on the declared `authorization_endpoint`'s origin, when its metadata names
+ *     both declared endpoints.
+ *
+ * What the MCP server publishes only adds checks here: when it publishes nothing, or does not answer
+ * in time, the integration stays connectable by its declaration (AFPS §7.3).
  */
-async function preRegisteredServerMetadata(
+async function preRegisteredRemoteServer(
   packageId: string,
   authKey: string,
   manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
-): Promise<ResolvedOAuthConnect["serverMetadata"]> {
-  if (!auth.issuer || getRemoteSource(manifest) === null || acquiresByConnectLogin(auth)) {
-    return undefined;
-  }
-  const metadata = await resolveOAuthEndpoints({ issuer: auth.issuer });
+): Promise<Pick<ResolvedOAuthConnect, "resource" | "authorizationServer" | "serverMetadata">> {
+  const remote = getRemoteSource(manifest);
+  if (remote === null || acquiresByConnectLogin(auth)) return {};
+  const fetchImpl = fetchWithin(
+    ssrfGuardedFetch,
+    AbortSignal.timeout(ADVERTISED_SERVER_DEADLINE_MS),
+  );
+  const advertised =
+    auth.issuer && auth.resource
+      ? null
+      : (await discoverProtectedResourceMetadata({ resourceServerUrl: remote.url, fetchImpl }))
+          .metadata;
+  const resource = auth.resource ?? advertised?.resource ?? canonicalServerUri(remote.url);
+  const metadata = auth.issuer
+    ? await resolveOAuthEndpoints({ issuer: auth.issuer })
+    : await metadataOfDeclaredEndpoints(auth, advertised?.authorizationServers ?? [], fetchImpl);
   assertEndpointsMatchMetadata(packageId, authKey, auth, metadata);
-  if (metadata.issuer !== undefined) {
-    assertProvisionableServer(
-      packageId,
-      authKey,
-      auth,
-      { ...metadata, issuer: metadata.issuer },
-      true,
-    );
-  }
-  return metadata;
+  const { issuer } = metadata;
+  if (issuer === undefined) return { resource };
+  assertProvisionableServer(packageId, authKey, auth, { ...metadata, issuer }, true);
+  return {
+    resource,
+    authorizationServer: {
+      issuer,
+      issParameterSupported: metadata.authorizationResponseIssParameterSupported === true,
+    },
+    // The scopes of a server the manifest does not name are left out: it asks for its own only.
+    ...(auth.issuer ? { serverMetadata: metadata } : {}),
+  };
+}
+
+/** What a connect may wait for the discovery of a server its manifest already describes. */
+const ADVERTISED_SERVER_DEADLINE_MS = 5_000;
+
+/**
+ * The validated metadata of the server the auth's endpoints belong to, among the `advertised` ones;
+ * `{}` when none is identified. A document proves its own issuer only, and can copy the endpoints of
+ * another server: the origin of the declared `authorization_endpoint` is what ties the two.
+ */
+async function metadataOfDeclaredEndpoints(
+  auth: AfpsManifestAuth,
+  advertised: string[],
+  fetchImpl: typeof fetch,
+): Promise<ServerMetadata> {
+  const declared = auth.authorization_endpoint;
+  const issuer = declared && advertised.find((server) => sameOrigin(server, declared));
+  if (!issuer) return {};
+  const metadata = await resolveOAuthEndpoints({ issuer, fetchImpl });
+  return metadata.authorizationEndpoint === declared &&
+    metadata.tokenEndpoint === auth.token_endpoint
+    ? metadata
+    : {};
+}
+
+/** The canonical URI of an MCP server (MCP authorization 2026-07-28): no fragment, no trailing `/`. */
+function canonicalServerUri(url: string): string {
+  return stripTrailingSlashes(url.split("#", 1)[0]!);
 }
 
 /**
@@ -245,8 +298,7 @@ export async function ensureIntegrationOAuthClient(
     const clients = explicitChoice
       ? { spaceDefault: null, provisionedClient: null, explicitChoice }
       : { ...(await loadConnectDefaults(scope, packageId, authKey)), provisionedClient: null };
-    const serverMetadata = await preRegisteredServerMetadata(packageId, authKey, manifest, auth);
-    return { ...clients, ...(serverMetadata ? { serverMetadata } : {}) };
+    return { ...clients, ...(await preRegisteredRemoteServer(packageId, authKey, manifest, auth)) };
   }
 
   // RFC 9728 metadata is authoritative for the `resource` (the token's audience: a mismatch makes
@@ -258,8 +310,9 @@ export async function ensureIntegrationOAuthClient(
     const md = await readRemoteResourceMetadata(packageId, authKey, remote.url);
     if (md) {
       issuer = issuer ?? md.authorizationServers[0];
-      resource = md.resource ?? resource;
+      resource = md.resource;
     }
+    resource ??= canonicalServerUri(remote.url);
   }
 
   // SSRF: a server-advertised issuer could steer RFC 8414 discovery (fetched on the issuer host)

@@ -16,7 +16,7 @@
  */
 
 import { readCredentialRevision } from "../../helpers/refresh-fixtures.ts";
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from "bun:test";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
@@ -83,11 +83,23 @@ interface Advertise {
   metadataStatus?: number;
   /** The status the OIDC probes answer instead (default `metadataStatus`). */
   oidcStatus?: number;
+  /** The MCP server publishes no protected-resource metadata (RFC 9728). */
+  noResourceMetadata?: boolean;
+  /** The MCP server accepts connections and never answers. */
+  silentMcpServer?: boolean;
+  /** The path of the published `resource` (default `/mcp`). */
+  resourcePath?: string;
+  /** The published `authorization_servers`, given the server's own (default: that one alone). */
+  authorizationServers?: (own: string) => string[];
+  /** The metadata names the provider's own authorization endpoint, which is on another origin. */
+  copiesProviderEndpoints?: boolean;
 }
 
 /** The remote MCP server and its authorization server's metadata, fronting `provider`. */
 interface MetadataServer {
   base: string;
+  /** The requests a `silentMcpServer` left unanswered. */
+  unanswered: number;
   registrations: number;
   registeredScope?: string;
   /** Set once the conformant server exists (its client id is this server's document URL). */
@@ -96,7 +108,13 @@ interface MetadataServer {
 }
 
 function startMetadataServer(advertise: Advertise): MetadataServer {
-  const handle: MetadataServer = { base: "", registrations: 0, provider: null, stop: () => {} };
+  const handle: MetadataServer = {
+    base: "",
+    unanswered: 0,
+    registrations: 0,
+    provider: null,
+    stop: () => {},
+  };
   const iss = advertise.iss ?? true;
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -105,6 +123,13 @@ function startMetadataServer(advertise: Advertise): MetadataServer {
     async fetch(req) {
       const url = new URL(req.url);
       const base = `${url.protocol}//${url.host}`;
+      if (advertise.silentMcpServer && /^\/(mcp|\.well-known\/oauth-prot)/.test(url.pathname)) {
+        handle.unanswered++;
+        return new Promise<Response>(() => {});
+      }
+      if (advertise.noResourceMetadata && /^\/(mcp|\.well-known\/oauth-prot)/.test(url.pathname)) {
+        return new Response("no", { status: 404 });
+      }
       if (url.pathname === "/mcp") {
         return new Response("unauthorized", {
           status: 401,
@@ -114,7 +139,10 @@ function startMetadataServer(advertise: Advertise): MetadataServer {
         });
       }
       if (url.pathname === "/.well-known/oauth-protected-resource/mcp") {
-        return json({ resource: `${base}/mcp`, authorization_servers: [base] });
+        return json({
+          resource: `${base}${advertise.resourcePath ?? "/mcp"}`,
+          authorization_servers: advertise.authorizationServers?.(base) ?? [base],
+        });
       }
       const probeStatus = url.pathname.includes("openid-configuration")
         ? (advertise.oidcStatus ?? advertise.metadataStatus)
@@ -125,7 +153,9 @@ function startMetadataServer(advertise: Advertise): MetadataServer {
       if (url.pathname === "/.well-known/oauth-authorization-server") {
         return json({
           issuer: base,
-          authorization_endpoint: `${base}/authorize`,
+          authorization_endpoint: advertise.copiesProviderEndpoints
+            ? handle.provider!.authorizationEndpoint
+            : `${base}/authorize`,
           token_endpoint: handle.provider!.tokenEndpoint,
           grant_types_supported: ["authorization_code", "refresh_token"],
           ...(advertise.pkce === null
@@ -287,6 +317,16 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       declaresIssuer?: boolean;
       /** The auth's declared `token_endpoint`. */
       tokenEndpoint?: string;
+      /** The auth declares both endpoints, `token_endpoint` being the provider's by default. */
+      declaresEndpoints?: boolean;
+      /** The path of the declared `authorization_endpoint` (default `/authorize`). */
+      authorizationPath?: string;
+      /** The auth's declared `resource`. */
+      resource?: string;
+      /** The auth's declared `code_challenge_methods_supported` (default `["S256"]`). */
+      pkceMethods?: string[];
+      /** The path of `source.remote.url` (default `/mcp`). */
+      path?: string;
     } = {},
   ): Promise<void> {
     meta = startMetadataServer(advertise);
@@ -298,17 +338,27 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       ...(opts.withholdsRefreshToken ? { offlineParam: { name: "never_sent", value: "1" } } : {}),
       expiresIn: 60,
     });
+    const tokenEndpoint =
+      opts.tokenEndpoint ?? (opts.declaresEndpoints ? meta.provider.tokenEndpoint : undefined);
     const manifest = remoteIntegrationManifest({
       name: INTEGRATION,
-      url: `${meta.base}/mcp`,
+      url: `${meta.base}${opts.path ?? "/mcp"}`,
       auths: {
         [AUTH_KEY]: {
           type: "oauth2",
           tokenEndpointAuthMethod: opts.method ?? "none",
           requiredScopes: ["read"],
-          codeChallengeMethodsSupported: ["S256"],
+          codeChallengeMethodsSupported: opts.pkceMethods ?? ["S256"],
           ...(opts.declaresIssuer ? { issuer: meta.base } : {}),
-          ...(opts.tokenEndpoint ? { tokenEndpoint: opts.tokenEndpoint } : {}),
+          ...(opts.declaresEndpoints
+            ? {
+                authorizationEndpoint: advertise.copiesProviderEndpoints
+                  ? meta.provider.authorizationEndpoint
+                  : `${meta.base}${opts.authorizationPath ?? "/authorize"}`,
+              }
+            : {}),
+          ...(tokenEndpoint ? { tokenEndpoint } : {}),
+          ...(opts.resource ? { resource: opts.resource } : {}),
         },
       },
     });
@@ -384,6 +434,26 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     return new URL(res.headers.get("Location")!);
   }
 
+  /** Refresh `connection` as a resolver does once the upstream rejected its token. */
+  async function refresh(connection: typeof integrationConnections.$inferSelect) {
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const { manifest, auth } = await readIntegrationAuth(scope, INTEGRATION, AUTH_KEY);
+    return refreshConnectionCredential({
+      connection: {
+        ...connection,
+        credentialRevision: (await readCredentialRevision(connection.id))!,
+      },
+      integrationId: INTEGRATION,
+      manifest: manifest as IntegrationManifest,
+      authDef: auth as AfpsManifestAuth,
+      trigger: {
+        kind: "rejected",
+        revision: null,
+        reach: { spaceId: scope.spaceId, actor: { type: "user", id: ctx.user.id } },
+      },
+    });
+  }
+
   /** The callback page's text, read in English (it renders in the reader's language). */
   const callbackText = async (url: URL | string) =>
     (
@@ -448,23 +518,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
 
     // The manifest declares no issuer: refresh finds the token endpoint from the issuer the
     // document's name binds.
-    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    const { manifest, auth } = await readIntegrationAuth(scope, INTEGRATION, AUTH_KEY);
-    const outcome = await refreshConnectionCredential({
-      connection: {
-        ...connection!,
-        credentialRevision: (await readCredentialRevision(connection!.id))!,
-      },
-      integrationId: INTEGRATION,
-      manifest: manifest as IntegrationManifest,
-      authDef: auth as AfpsManifestAuth,
-      trigger: {
-        kind: "rejected",
-        revision: null,
-        reach: { spaceId: scope.spaceId, actor: { type: "user", id: ctx.user.id } },
-      },
-    });
-    expect(outcome.status).toBe("refreshed");
+    expect((await refresh(connection!)).status).toBe("refreshed");
     expect(provider.tokenRequests[1]).toMatchObject({ grantType: "refresh_token", status: 200 });
     expect(provider.tokenRequests[1]!.params.client_id).toBe(document);
   });
@@ -651,21 +705,22 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     },
   );
 
+  const adminClient = {
+    method: "client_secret_post",
+    clientId: "admin-app",
+    clientSecret: "shh",
+  } as const;
+  const registerAdminClient = () =>
+    createIntegrationOAuthClient(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      INTEGRATION,
+      AUTH_KEY,
+      { clientId: "admin-app", clientSecret: "shh" },
+      { governor: SYSTEM_GOVERNOR },
+    );
+
   describe("a pre-registered client of a remote source's declared issuer", () => {
-    const preRegistered = {
-      method: "client_secret_post",
-      clientId: "admin-app",
-      clientSecret: "shh",
-      declaresIssuer: true,
-    } as const;
-    const registerAdminClient = () =>
-      createIntegrationOAuthClient(
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        INTEGRATION,
-        AUTH_KEY,
-        { clientId: "admin-app", clientSecret: "shh" },
-        { governor: SYSTEM_GOVERNOR },
-      );
+    const preRegistered = { ...adminClient, declaresIssuer: true } as const;
 
     it("connects without iss, sending S256", async () => {
       await install({ cimd: false, registration: false, iss: false }, preRegistered);
@@ -705,6 +760,183 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       expect(res.status).toBe(400);
       expect(((await res.json()) as { detail: string }).detail).toContain("contradicts");
       expect(meta.provider!.authorizeRequests).toHaveLength(0);
+    });
+  });
+
+  describe("a pre-registered client of a remote source declaring endpoints, no issuer", () => {
+    const preRegistered = { ...adminClient, declaresEndpoints: true } as const;
+    /** Connect up to the server's answer, sent back to the callback as `iss` says. */
+    async function answeredWith(iss: string | null): Promise<string> {
+      const back = await consent(await begin());
+      if (iss === null) back.searchParams.delete("iss");
+      else back.searchParams.set("iss", iss);
+      return callbackText(back);
+    }
+
+    it.each([["plain"], []])(
+      "sends S256 whatever the manifest declares (%p)",
+      async (...methods) => {
+        await install(
+          { cimd: false, registration: false },
+          { ...preRegistered, pkceMethods: methods },
+        );
+        await registerAdminClient();
+        const authUrl = await begin();
+        expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+        expect(await callbackText(await consent(authUrl))).not.toContain("error");
+        expect(meta.provider!.tokenRequests).toHaveLength(1);
+      },
+    );
+
+    it("binds the flow to the server the MCP server advertises for those endpoints", async () => {
+      await install(
+        {
+          cimd: false,
+          registration: false,
+          authorizationServers: (own) => ["https://other.example.com", own],
+        },
+        preRegistered,
+      );
+      await registerAdminClient();
+      for (const iss of ["https://elsewhere.example.com", null]) {
+        expect(await answeredWith(iss)).toContain("did not come from the authorization server");
+      }
+      expect(meta.provider!.tokenRequests).toHaveLength(0);
+      expect(await answeredWith(meta.base)).not.toContain("error");
+      expect(meta.provider!.tokenRequests).toHaveLength(1);
+    });
+
+    it("refuses that server when it does not advertise PKCE S256", async () => {
+      await install({ cimd: false, registration: false, pkce: ["plain"] }, preRegistered);
+      await registerAdminClient();
+      const res = await postConnect();
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe(
+        "authorization_server_pkce_unsupported",
+      );
+      expect(meta.provider!.authorizeRequests).toHaveLength(0);
+    });
+
+    it("takes no server on another origin for that one, whatever endpoints it names", async () => {
+      // PKCE-less too: a document that copied the provider's endpoints refuses nothing.
+      await install(
+        { cimd: false, registration: false, pkce: null, copiesProviderEndpoints: true },
+        preRegistered,
+      );
+      await registerAdminClient();
+      expect(await answeredWith("https://provider.example.com")).not.toContain("error");
+      expect(meta.provider!.tokenRequests).toHaveLength(1);
+    });
+
+    it("waits once for an MCP server that never answers", async () => {
+      await install({ cimd: false, registration: false, silentMcpServer: true }, preRegistered);
+      await registerAdminClient();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const sped = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms / 50));
+      try {
+        expect((await begin()).searchParams.get("code_challenge_method")).toBe("S256");
+      } finally {
+        sped.mockRestore();
+      }
+      // The deadline covers the whole discovery: the locations after the first are not tried.
+      expect(meta.unanswered).toBe(1);
+    });
+
+    it("leaves out the scopes only that server lists", async () => {
+      await install(
+        { cimd: false, registration: false, scopes: ["read", "offline_access"] },
+        preRegistered,
+      );
+      await registerAdminClient();
+      expect((await begin()).searchParams.get("scope")).toBe("read");
+    });
+
+    it.each([
+      [
+        "names another token endpoint",
+        {},
+        { tokenEndpoint: "https://elsewhere.example.com/token" },
+      ],
+      ["names another authorization endpoint", {}, { authorizationPath: "/elsewhere" }],
+      ["does not answer", { metadataStatus: 503 }, {}],
+      ["publishes no metadata", { metadataStatus: 404 }, {}],
+      ["is not advertised", { noResourceMetadata: true }, {}],
+    ] as const)(
+      "stays connectable by its declaration when the server %s",
+      async (_case, advertise, declared) => {
+        // PKCE-less where it answers: the metadata of another server refuses nothing.
+        await install(
+          { cimd: false, registration: false, pkce: null, ...advertise },
+          { ...preRegistered, ...declared },
+        );
+        await registerAdminClient();
+        const authUrl = await begin();
+        expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+        const state = await oauthStateStore.get(authUrl.searchParams.get("state")!);
+        expect(state!.integration!.issuer).toBeUndefined();
+        expect(state!.integration!.tokenEndpoint).toBe(
+          "tokenEndpoint" in declared ? declared.tokenEndpoint : meta.provider!.tokenEndpoint,
+        );
+      },
+    );
+
+    it("sends nobody to a server the client's credentials were not entered for", async () => {
+      await install({ cimd: false, registration: false }, preRegistered);
+      await registerAdminClient();
+      await db
+        .update(integrationOauthClients)
+        .set({ registeredIssuer: "https://former.example.com" });
+      const res = await postConnect();
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe("oauth_client_server_changed");
+    });
+  });
+
+  describe("the RFC 8707 resource of a remote source", () => {
+    // Not what the server's URL would give: the fallback drops the trailing slash.
+    const published = () => `${meta.base}/mcp/`;
+    const admin = { ...adminClient, declaresIssuer: true } as const;
+
+    it("is the published one, on authorize, exchange and refresh", async () => {
+      await install({ cimd: false, registration: false, resourcePath: "/mcp/" }, admin);
+      await registerAdminClient();
+      expect(await callbackText(await consent(await begin()))).not.toContain("error");
+      const [connection] = await db.select().from(integrationConnections);
+      expect(connection!.oauthResource).toBe(published());
+      expect((await refresh(connection!)).status).toBe("refreshed");
+      const provider = meta.provider!;
+      expect(provider.authorizeRequests[0]!.params.resource).toBe(published());
+      expect(provider.tokenRequests.map((r) => [r.grantType, r.params.resource])).toEqual([
+        ["authorization_code", published()],
+        ["refresh_token", published()],
+      ]);
+    });
+
+    it.each([
+      ["issuer", admin],
+      ["endpoints", { ...adminClient, declaresEndpoints: true }],
+    ] as const)(
+      "is the manifest's for a pre-registered client, ahead of the published one (declared %s)",
+      async (_case, client) => {
+        await install(
+          { cimd: false, registration: false },
+          { ...client, resource: "api://mcp-app" },
+        );
+        await registerAdminClient();
+        expect((await begin()).searchParams.get("resource")).toBe("api://mcp-app");
+      },
+    );
+
+    it.each([
+      ["a pre-registered client", admin],
+      ["a provisioned client", { declaresIssuer: true, clientId: "dcr-1" }],
+    ] as const)("is the server's URL when it publishes none: %s", async (_case, client) => {
+      await install(
+        { cimd: false, registration: true, noResourceMetadata: true },
+        { ...client, path: "/mcp/#tools" },
+      );
+      if (client === admin) await registerAdminClient();
+      expect((await begin()).searchParams.get("resource")).toBe(`${meta.base}/mcp`);
     });
   });
 
