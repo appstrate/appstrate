@@ -1076,116 +1076,33 @@ describe("tool outputs are validated against the listed outputSchema", () => {
       await client.close();
     }
   });
-});
-
-describe("a server's outputSchema is checked within a bound", () => {
-  const outsideSchema = /does not match the tool's output schema/;
-  /** Each definition refers twice to the one below: far more evaluations than the schema holds. */
-  const costly = {
-    $ref: "#/$defs/d16",
-    $defs: {
-      d0: { type: "object", required: ["ok"] },
-      ...Object.fromEntries(
-        Array.from({ length: 16 }, (_, i) => [
-          `d${i + 1}`,
-          { anyOf: [{ $ref: `#/$defs/d${i}` }, { $ref: `#/$defs/d${i}` }] },
-        ]),
-      ),
-    },
-  };
-  const patterned = {
-    type: "object",
-    required: ["id"],
-    properties: { id: { type: "string", pattern: "^b" } },
-  };
-  const counted = {
-    type: "object",
-    properties: { n: { type: "array", items: { type: "number" } } },
-  };
-
-  /** A modern server declaring `outputSchema`, whose calls answer `structured()` unchecked. */
-  async function serving(
-    outputSchema: Record<string, unknown>,
-    structured: () => unknown,
-    options: { mismatchFirst?: boolean } = {},
-  ) {
-    const base = modernMcpHandler({ tools: [echo] });
-    const sent: string[] = [];
-    let refuse = options.mismatchFirst === true;
-    const client = await createMcpHttpClient(freshUrl(), {
-      fetch: handlerFetch(async (request) => {
-        const text = request.method === "POST" ? await request.clone().text() : "";
-        const { id, method } = JSON.parse(text) as { id: number; method: string };
-        sent.push(method);
-        const answer = (result: object) =>
-          Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
-        if (method === "tools/list") {
-          const tools = [{ name: "typed", inputSchema: { type: "object" }, outputSchema }];
-          return answer({ ttlMs: 0, cacheScope: "public", tools });
-        }
-        if (method !== "tools/call") return base(request);
-        if (refuse) {
-          refuse = false;
-          const error = { code: -32020, message: "Header mismatch" };
-          return Response.json({ jsonrpc: "2.0", id, error }, { status: 400 });
-        }
-        return answer({ content: [], structuredContent: structured() });
-      }),
-    });
-    return { client, sent };
-  }
-
-  it("accepts unvalidated what is over the bound, and still refuses an ordinary mismatch", async () => {
-    let answer: unknown = {};
-    const verdict = async (schema: Record<string, unknown>, value: unknown) => {
-      answer = value;
-      const { client } = await serving(schema, () => answer);
-      try {
-        expect((await client.listTools()).tools).toHaveLength(1);
-        return await client.callTool({ name: "typed" }).then(
-          () => "accepted",
-          (err: Error) => (outsideSchema.test(err.message) ? "refused" : err.message),
-        );
-      } finally {
-        await client.close();
-      }
-    };
-    expect(await verdict(costly, {})).toBe("accepted");
-    // The rest of a schema is checked without its pattern.
-    expect(await verdict(patterned, { id: "a" })).toBe("accepted");
-    expect(await verdict(patterned, {})).toBe("refused");
-    // The bound is on the schema times the value.
-    expect(await verdict(counted, { n: Array(1_000).fill("x") })).toBe("refused");
-    expect(await verdict(counted, { n: Array(200_000).fill("x") })).toBe("accepted");
-  });
 
   it("checks no output of a session that never asked for the whole list", async () => {
+    const tool = { ...typed, handler: async () => ({ content: [], structuredContent: {} }) };
+    const base = modernMcpHandler({ tools: [tool as AppstrateToolDefinition] });
     for (const paged of [true, false]) {
-      const { client, sent } = await serving(patterned, () => ({}), { mismatchFirst: true });
+      const sent: string[] = [];
+      const client = await createMcpHttpClient(freshUrl(), {
+        fetch: handlerFetch(async (request) => {
+          const { id, method } = (await request.clone().json()) as { id: number; method: string };
+          sent.push(method);
+          if (method !== "tools/call" || sent.includes("tools/call", sent.indexOf(method) + 1)) {
+            return base(request);
+          }
+          const error = { code: -32020, message: "Header mismatch" };
+          return Response.json({ jsonrpc: "2.0", id, error }, { status: 400 });
+        }),
+      });
       try {
         if (paged) await client.listToolsPage();
         // The listing a HeaderMismatch causes changes nothing to it.
         expect((await client.callTool({ name: "typed" })).structuredContent).toEqual({});
-        expect(sent.slice(paged ? 2 : 1)).toEqual(["tools/call", "tools/list", "tools/call"]);
+        expect(sent.slice(-3)).toEqual(["tools/call", "tools/list", "tools/call"]);
         await client.listTools();
         await expect(client.callTool({ name: "typed" })).rejects.toThrow(outsideSchema);
       } finally {
         await client.close();
       }
-    }
-  });
-
-  it("holds over a transport that is not HTTP", async () => {
-    const client = await rawServer((method) =>
-      method === "tools/list"
-        ? { tools: [{ name: "typed", inputSchema: { type: "object" }, outputSchema: costly }] }
-        : { content: [], structuredContent: {} },
-    );
-    try {
-      await client.listTools();
-      expect((await client.callTool({ name: "typed" })).structuredContent).toEqual({});
-    } finally {
-      await client.close();
     }
   });
 });
@@ -1245,6 +1162,19 @@ describe("connectMcpClient: a 2025 server listing 2026-07-28 definitions", () =>
       const listed = await client.listTools();
       expect(listed.tools as unknown).toEqual(LISTED.slice(0, 2));
       expect(listed.excluded.map(({ name }) => name)).toEqual(["boolean_out", "missing_ref"]);
+      expect(listed.excluded[1]!.reason).toStartWith("outputSchema does not compile: ");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("keeps such a tool on a page read alone, and serves its call unvalidated", async () => {
+    const { client } = await connect(() => ({ any: "object" }));
+    try {
+      const page = await client.listToolsPage();
+      expect(page.tools.map(({ name }) => name)).toEqual(["plain", "array_out", "missing_ref"]);
+      const result = await client.callTool({ name: "missing_ref" });
+      expect(result.structuredContent).toEqual({ any: "object" });
     } finally {
       await client.close();
     }
@@ -1286,10 +1216,6 @@ describe("tools/list pagination", () => {
       };
     });
 
-  /** Every page holds one tool and names `next(cursor)`. */
-  const endless = (next: (cursor: string | undefined) => string) =>
-    rawServer((_method, params) => ({ tools: [tool(0)], nextCursor: next(params?.cursor) }));
-
   it("lists every page and validates the outputs of tools from each", async () => {
     const client = await paged(3);
     try {
@@ -1326,17 +1252,16 @@ describe("tools/list pagination", () => {
     }
   });
 
-  it("refuses a repeated cursor that brings more tools, with no partial list", async () => {
-    for (const cursor of ["same", ""]) {
-      let page = 0;
-      const client = await rawServer(() => ({ tools: [tool(page++)], nextCursor: cursor }));
-      try {
-        await expect(client.listTools()).rejects.toThrow(
-          `tools/list repeated its cursor '${cursor}'`,
-        );
-      } finally {
-        await client.close();
-      }
+  it("follows a repeated cursor while its pages bring more tools", async () => {
+    let page = 0;
+    const client = await rawServer(() => ({
+      tools: [tool(Math.min(page++, 2))],
+      nextCursor: "same",
+    }));
+    try {
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["p0", "p1", "p2"]);
+    } finally {
+      await client.close();
     }
   });
 
@@ -1360,17 +1285,21 @@ describe("tools/list pagination", () => {
   });
 
   it("refuses a server still paginating past 64 pages, with no partial list", async () => {
-    const client = await endless((cursor) => String(Number(cursor ?? 0) + 1));
-    try {
-      await expect(client.listTools()).rejects.toThrow("tools/list did not end within 64 pages");
-    } finally {
-      await client.close();
+    let page = 0;
+    // A page without entries does not end the list.
+    for (const tools of [() => [tool(page++)], () => []]) {
+      const client = await rawServer(() => ({ tools: tools(), nextCursor: "next" }));
+      try {
+        await expect(client.listTools()).rejects.toThrow("tools/list did not end within 64 pages");
+      } finally {
+        await client.close();
+      }
     }
   });
 
-  const many = (n: number): AppstrateToolDefinition[] =>
+  const many = (page: number, n: number): AppstrateToolDefinition[] =>
     Array.from({ length: n }, (_, i) => ({
-      descriptor: { name: `p${i}`, inputSchema: { type: "object" as const } },
+      descriptor: { name: `p${page}_${i}`, inputSchema: { type: "object" as const } },
       handler: async () => ({ content: [] }),
     }));
 
@@ -1387,13 +1316,13 @@ describe("tools/list pagination", () => {
   }
 
   it("refuses a listing past 1000 tools, and accepts one of exactly 1000", async () => {
-    const at = await pagesPair(() => many(250), 4);
+    const at = await pagesPair((page) => many(page, 250), 4);
     try {
       expect((await at.listTools()).tools).toHaveLength(1000);
     } finally {
       await at.close();
     }
-    const past = await pagesPair((page) => many(page === 4 ? 1 : 250), 5);
+    const past = await pagesPair((page) => many(page, page === 4 ? 1 : 250), 5);
     try {
       await expect(past.listTools()).rejects.toThrow("tools/list holds more than 1000 tools");
     } finally {

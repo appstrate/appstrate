@@ -94,13 +94,11 @@ timeout into an idle timeout.
 
 ### `untrustedOriginRefusal(request, trustedOrigins)`
 
-The Origin rule of the Streamable HTTP transport, which covers every connection:
-an endpoint mounts it ahead of its authentication, since the serve functions
-below receive a request that is already authenticated. A request whose `Origin`
-header is present and not in `trustedOrigins` (`null` included) is answered 403,
-in a JSON-RPC error without `id`; any other returns `undefined`. A client that is
-not a browser sends no `Origin`. An endpoint no web page calls passes `[]`, as
-the sidecar does. The platform mounts it in `applyAuthPipeline`
+The Origin rule of the Streamable HTTP transport, for an endpoint to mount ahead
+of its authentication. A request whose `Origin` header is present and not in
+`trustedOrigins` (`null` included) is answered 403, in a JSON-RPC error without
+`id`; any other returns `undefined`. An endpoint no web page calls passes `[]`,
+as the sidecar does. The platform mounts it in `applyAuthPipeline`
 (`apps/api/src/lib/auth-pipeline.ts`).
 
 ### `serveModernPost(post, logger)` / `serveDualEraPost(post, logger)`
@@ -199,11 +197,10 @@ with the wire's `inputSchema.$schema` string and without `execution`, which
 the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
 private), its `inputSchema.properties` and `required`, if any, are an object
 and an array of strings (JSON Schema's own constraint, which the model
-provider may enforce on the whole request), its `x-mcp-header` declarations
-are valid (SEP-2243) and its `outputSchema`, if any, compiles without the
-keywords a server's schema is not checked with (below). A page compiles a
-bounded amount of schema (`src/tool-list.ts`): a tool whose `outputSchema` is
-over the bound is kept without that check.
+provider may enforce on the whole request) and its `x-mcp-header` declarations
+are valid (SEP-2243). `listTools()` also excludes a tool whose `outputSchema`
+does not compile: the SDK would refuse each of its calls. A session that reads
+pages alone keeps it, and validates no result.
 `_meta` is not judged: sanitising drops one that is not an object. An entry
 without a name is skipped.
 
@@ -217,12 +214,12 @@ The error is the SDK's `InvalidResult`, whose message names the entry at fault
 stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
 such an entry is excluded alone.
 
-A cursor is opaque, the empty string included: a page without `nextCursor`
-ends the list. So does one naming a cursor already followed, when it holds
-nothing new: a server that writes `nextCursor: ""` on its last page answers the
-empty cursor with its first page again, which is not counted twice. If that page
-holds anything new, the listing throws. `listSkills()` and `listPrompts()` follow
-the same rule.
+A cursor is opaque, the empty string included: the walk reads only whether a
+page names one. The list ends at a page without `nextCursor`, or at one that
+holds entries and brings no new name, which is left out: a server that writes
+`nextCursor: ""` on its last page answers the empty cursor with its first page
+again. `listSkills()` and `listPrompts()` follow the same walk, exported as
+`walkPages`.
 
 A modern call mirrors the parameters its tool declares with `x-mcp-header`
 (SEP-2243), so it needs that declaration. The session learns it from any
@@ -236,17 +233,8 @@ within the bounds above and resends the call once. On a legacy connection
 nothing is mirrored, and -32020 is the server's own error, never resent.
 
 From its first `listTools()`, a session also validates each result against the
-`outputSchema` its tool was listed with, in both eras. A session that only
-reads pages, or lists nothing, validates none.
-
-That validation goes through `serverOutputValidator`, bounded because the
-server chose both the schema and the value. It leaves `pattern`,
-`patternProperties`, `uniqueItems`, `dependentRequired`, `dependencies` and
-`format` unchecked, and stops at the first error. It accepts the result
-unvalidated when the schema is recursive, over 32 KiB with what its references
-repeat, or otherwise over the budget below, or when the schema times the size
-of the value is over its own: MCP makes this validation a SHOULD. A schema is
-compiled once per listing.
+`outputSchema` its tool was listed with, through the SDK's own validator, in
+both eras. A session that only reads pages, or lists nothing, validates none.
 
 Credentials and egress belong to the injected `fetch` (the credential proxy):
 the SDK is never given an auth provider and leaves redirects to it. A fault
@@ -268,40 +256,22 @@ called as above, on the era the connection negotiated.
 ### `exposeTool(tool, { integrationId, namespace, isTaken })`
 
 Turns a listed third-party tool into the one its host serves: named
-`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
-`outputSchema` of any root shape as it is, descriptions and the keywords
-below aside), stamped with its integration. It answers `name_collision`
-instead when no free name is left.
+`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`), stamped with its
+integration. It answers `name_collision` instead when no free name is left.
 
-The agent loop validates a call's arguments in the process that hosts every
-run, so sanitising bounds what a third-party schema costs to validate:
+The model reads the `inputSchema` the server wrote, its descriptions bounded
+and each `pattern` restated in its `description`: a provider refuses the whole
+request over a regular expression outside the dialect it supports. The server
+validates the arguments (MCP: servers MUST validate all tool inputs); the agent
+loop checks and coerces what it can decide in one pass
+(`packages/runner-pi/src/mcp-forward.ts`).
 
-- **Keywords.** Neither schema keeps a `pattern`, a `patternProperties` or a
-  `uniqueItems`, whose cost depends on the value alone, nor a
-  `dependentRequired` or a `dependencies`, which compile in the square of the
-  names they list. All but `patternProperties` are restated in their schema's
-  `description`. A schema that loses one also loses the keywords that would
-  then refuse what the server accepts (`not`, `if`, `maxContains`,
-  `unevaluated*`), and its `oneOf` becomes `anyOf`.
-- **Budgets.** Both schemas share 8 KiB, and `evaluationsPerNode`
-  (`src/schema-cost.ts`) bounds what one node of a value can cost: the
-  subschemas it is evaluated against, the entries they list, the text their
-  errors repeat, and a union's branches again for each. The count errs on the
-  high side: a recursive schema, or a reference other than a plain JSON
-  pointer, is over it. No reference is ever fetched. What a value's own keys
-  add to the errors is not bounded: the model writes them.
-
-A tool over a budget is degraded, never dropped, and the server still
-validates its arguments. `reduced` names the steps taken:
+Both schemas share 8 KiB. A tool over it is degraded, never dropped, and
+`reduced` names the steps taken:
 
 1. `output_schema`: the `outputSchema` is removed.
-2. `schema_documentation`: an input schema over 8 KiB loses its documentation
-   keywords.
-3. `schema_references`: an input schema over the evaluation budget has each
-   reference turned into words (`Defined by #/$defs/Filter`), then, if it still
-   is, each `format` and `multipleOf`. Its definitions stay for the model to
-   read, and no validator evaluates them.
-4. `input_schema`: an input schema still over a budget becomes
+2. `schema_documentation`: the input schema loses its documentation keywords.
+3. `input_schema`: an input schema still over the bound becomes
    `{ type: "object" }`, and the tool's description says so.
 
 The definition was judged when its page was read: a host reports a
@@ -320,8 +290,7 @@ first), both paginating by `pageSize`, `inProcessTransport`, `handlerFetch`,
 and `forgetProtocolEras()` to reset the per-endpoint era cache between tests.
 `modernMcpRequestInit(method, params, options)` is the 2026-07-28 request a
 test sends a server of its own (`_meta` and the mirrored headers), and
-`compileOutputSchema` the engine a served tool's `structuredContent` is
-checked with, every keyword included: the schema is the platform's own.
+`compileOutputSchema` the engine a tool's `structuredContent` is checked with.
 
 ### Re-exports from the SDK
 

@@ -4,14 +4,15 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { validateToolArguments } from "@earendil-works/pi-ai";
+import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
 import {
-  exposeTool,
   TOOL_INTEGRATION_META_KEY,
+  type AppstrateTool,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory, type McpToolForwardOptions } from "../src/mcp-forward.ts";
 import { integrationOf } from "../src/tool-integration.ts";
+import { runAgainstStub, stubGatewayModel } from "./helpers.ts";
 
 const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-forward-"));
 afterAll(() => fs.rm(workspace, { recursive: true, force: true }));
@@ -46,65 +47,81 @@ function forward(result: CallToolResult, options: Partial<McpToolForwardOptions>
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 describe("mcpToolForwardFactory", () => {
-  // Pi validates a call's arguments against `parameters` in the process that runs the loop.
-  it("registers a third-party tool with no regular expression for Pi to run", () => {
-    const exposed = exposeTool(
+  /** What the loop makes of a call's `args`: the arguments it passes on, or its refusal. */
+  function check(inputSchema: AppstrateTool["inputSchema"], args: ToolCall["arguments"]) {
+    const { tool } = forward(text("ok"), { tool: { name: "docs__search", inputSchema } });
+    const call = { type: "toolCall" as const, id: "c1", name: tool.name, arguments: args };
+    try {
+      return validateToolArguments(tool as never, call);
+    } catch (err) {
+      return (err as Error).message.split("\n")[1]!.trim();
+    }
+  }
+  const object = (properties: Record<string, object>, rest: object = {}) =>
+    ({ type: "object", properties, ...rest }) as AppstrateTool["inputSchema"];
+
+  it("sends the model the schema the server wrote", async () => {
+    const inputSchema = object(
+      { id: { type: "string", pattern: "^a", format: "uri" }, next: { $ref: "#/$defs/node" } },
       {
-        name: "search",
-        inputSchema: {
-          type: "object",
-          properties: { q: { type: "string", pattern: "^(a+)+$" } },
-          required: ["q"],
-        },
+        additionalProperties: false,
+        $defs: { node: { oneOf: [{ $ref: "#" }, { type: "null" }] } },
       },
-      { integrationId: "@acme/docs", namespace: "docs", isTaken: () => false },
     );
-    if ("exclusion" in exposed) throw new Error(exposed.exclusion);
-    const { tool } = forward(text("found"), { tool: exposed.descriptor });
-    // The pattern refuses this value: accepting it shows the validator never ran the pattern.
-    expect(
-      validateToolArguments(tool as never, {
-        type: "toolCall",
-        id: "call_1",
-        name: tool.name,
-        arguments: { q: "aaaaa!" },
-      }),
-    ).toEqual({ q: "aaaaa!" });
+    const extension = mcpToolForwardFactory({
+      mcp: { callTool: async () => text("ok"), readResource: async () => ({ contents: [] }) },
+      tool: { name: "docs__search", inputSchema },
+      workspace,
+    });
+    const { requests } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { noWorkspace: true, extensionFactories: [extension], modelRetry: false },
+    });
+    const { tools } = JSON.parse(requests[0]!.body) as {
+      tools: Array<{ function: { name: string; parameters: unknown } }>;
+    };
+    const sent = tools.find((tool) => tool.function.name === "docs__search");
+    expect(sent!.function.parameters).toEqual(inputSchema);
   });
 
-  it("keeps a recursive input readable to the model, and valid to call", () => {
-    type Filter = { op: string; filters: Filter[] };
-    const branch = (op: string) => ({
-      type: "object",
-      required: ["op", "filters"],
-      properties: {
-        op: { const: op },
-        filters: { type: "array", items: { $ref: "#/$defs/filter" } },
-      },
-    });
-    const exposed = exposeTool(
+  it("coerces a call's arguments, and refuses those outside what it checks", () => {
+    const optional = { anyOf: [{ type: "integer" }, { type: "null" }] };
+    const schema = object(
       {
-        name: "search",
-        inputSchema: {
-          type: "object",
-          required: ["filter"],
-          properties: { filter: { $ref: "#/$defs/filter" } },
-          $defs: { filter: { anyOf: [branch("and"), branch("or")] } },
-        },
+        n: { type: "integer", minimum: 1 },
+        optional,
+        list: { type: "array", items: object({ on: { type: "boolean" } }), maxItems: 1 },
+        mode: { enum: ["a", "b"] },
       },
-      { integrationId: "@acme/docs", namespace: "docs", isTaken: () => false },
+      { required: ["n"] },
     );
-    if ("exclusion" in exposed) throw new Error(exposed.exclusion);
-    const { tool } = forward(text("found"), { tool: exposed.descriptor });
-    const { $defs } = tool.parameters as { $defs?: { filter?: { anyOf?: unknown[] } } };
-    expect($defs?.filter?.anyOf).toHaveLength(2);
-    expect(JSON.stringify($defs)).toContain("#/$defs/filter");
-    let filter: Filter = { op: "and", filters: [] };
-    for (let depth = 0; depth < 8; depth++) filter = { op: "or", filters: [filter, filter] };
-    const call = { type: "toolCall" as const, id: "call_1", name: tool.name };
-    expect(validateToolArguments(tool as never, { ...call, arguments: { filter } })).toEqual({
-      filter,
+    expect(check(schema, { n: "2", optional: "42", list: [{ on: "true" }], mode: "a" })).toEqual({
+      n: 2,
+      optional: 42,
+      list: [{ on: true }],
+      mode: "a",
     });
+    expect(check(schema, { n: 1, optional: null })).toEqual({ n: 1, optional: null });
+    expect(check(schema, {})).toBe("- n: missing");
+    expect(check(schema, { n: 0 })).toStartWith("- n: ");
+    expect(check(schema, { n: 1, mode: "c" })).toStartWith("- mode: ");
+    expect(check(schema, { n: 1, list: [{}, {}] })).toStartWith("- list: ");
+    expect(check(schema, { n: 1, optional: {} })).toStartWith("- optional: ");
+  });
+
+  it("leaves to the server what it does not check", () => {
+    const string = { type: "string" };
+    const schema = object(
+      {
+        union: { anyOf: [object({ a: string }, { required: ["a"] }), { $ref: "#/$defs/code" }] },
+        ref: { $ref: "#/$defs/code", type: "integer" },
+        tuple: { type: "array", prefixItems: [string], items: { type: "integer" } },
+        id: { type: "string", pattern: "^a", format: "uri" },
+      },
+      { additionalProperties: false, $defs: { code: { type: "integer" } } },
+    );
+    const args = { union: { b: 1 }, ref: "x", tuple: ["a", 1], id: "b", other: true };
+    expect(check(schema, args)).toEqual(args);
   });
 
   it("forwards a call to the upstream name", async () => {

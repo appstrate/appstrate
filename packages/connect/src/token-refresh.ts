@@ -11,7 +11,7 @@ import {
   type TokenErrorKind,
 } from "./token-utils.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { CLIENT_SERVER_CHANGED, servesClient, type ClientServer } from "./client-server.ts";
+import { servesClient, type ClientServer } from "./client-server.ts";
 import { oauthEgressFetch } from "./oauth-egress.ts";
 
 export interface RefreshContext {
@@ -27,7 +27,6 @@ export interface RefreshContext {
   tokenEndpointAuthMethod?: OAuthTokenAuthMethod;
   /** The server the credentials were entered for, compared with `issuer` and `tokenEndpoint`. */
   registeredAt?: ClientServer;
-  /** The issuer the auth declares, when it declares one. */
   issuer?: string;
   /**
    * RFC 8707 `resource` the token was requested for. A refresh is a token request, so it binds
@@ -65,8 +64,8 @@ export interface RefreshContext {
  *   agent request (wrong header name, wrong auth scheme, wrong endpoint).
  *
  * - `"client_rejected"`: the server rejected the client itself (`invalid_client`
- *   or `unauthorized_client`), or the client's credentials were entered for another server and
- *   nothing was sent (`oauth_client_server_changed`). The grant may be intact: callers MUST NOT flag
+ *   or `unauthorized_client`), or its credentials were entered for another server and nothing was
+ *   sent (no `oauthError`). The grant may be intact: callers MUST NOT flag
  *   the connection nor count it as a transient failure.
  *
  * - `"misconfigured"`: the request is wrong whatever the grant (`invalid_scope`,
@@ -135,10 +134,6 @@ export async function performTokenRequest(
     throw new RefreshError(
       `${opts.label} not sent: the OAuth client's credentials were entered for another authorization server than ${ctx.tokenEndpoint}`,
       "client_rejected",
-      undefined,
-      undefined,
-      undefined,
-      CLIENT_SERVER_CHANGED,
     );
   }
   // AFPS default for `token_endpoint_auth_method` is

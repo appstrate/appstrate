@@ -500,7 +500,6 @@ function withheldDetail(integrationId: string, { name, reason }: WithheldTool): 
   }
 }
 
-/** The remote's catalog key under the caller's organization. */
 function catalogKeyOf(
   input: Pick<RemoteToolsInput, "scope" | "integrationId">,
   manifest: IntegrationManifest,
@@ -513,47 +512,6 @@ function catalogKeyOf(
     version: manifest.version,
     url,
   });
-}
-
-/** The server's catalog, listed in a session of its own under `listMs`, and recorded as a snapshot. */
-async function loadCatalog(
-  input: RemoteToolsInput,
-  { connectionId, url }: Pick<ResolvedRemote, "connectionId" | "url">,
-  /** May throw, which fails the load; otherwise a snapshot not written leaves the catalog. */
-  onSnapshotFailure: (err: unknown) => void = () => {},
-): Promise<ReadCatalog> {
-  let listed: Awaited<ReturnType<typeof listToolPages>> | undefined;
-  const catalog = await withMcpSession(
-    { ...input, connectionId, timeoutMs: timeouts.listMs, signal: null },
-    url,
-    async (client, signal) => {
-      listed = await listToolPages(client, signal, input.integrationId);
-      return boundedCatalog(
-        listed.tools.map((tool) => ({
-          ...sanitiseToolDescriptor(tool),
-          fingerprint: toolDefinitionFingerprint(tool),
-          mirrored: headerParameters(tool.inputSchema),
-        })),
-        listed.truncated,
-      );
-    },
-  );
-  // Written once the session is closed, so the snapshot never holds the server's connection open.
-  if (listed) {
-    await recordToolSnapshot({
-      orgId: input.scope.orgId,
-      packageId: input.integrationId,
-      connectionId,
-      ...listed,
-    }).catch((err: unknown) => {
-      logger.warn("credential-proxy: tool snapshot not recorded", {
-        integrationId: input.integrationId,
-        error: getErrorMessage(err),
-      });
-      onSnapshotFailure(err);
-    });
-  }
-  return catalog;
 }
 
 /**
@@ -590,14 +548,45 @@ export async function listRemoteTools(
   let listingFailure: string | undefined =
     described === undefined ? (input.cachedOnly ? "not_cached" : "timeout") : undefined;
   if (described === undefined && !input.signal.aborted && !input.cachedOnly) {
-    const load = () =>
-      loadCatalog(input, { connectionId, url }, (err) => {
-        // A refresh exists to write the snapshot: the platform's own failure, not the server's.
-        if (input.fresh) {
-          snapshotFailure = err;
-          throw err;
-        }
-      });
+    const load = async () => {
+      let listed: Awaited<ReturnType<typeof listToolPages>> | undefined;
+      const catalog = await withMcpSession(
+        { ...input, connectionId, timeoutMs: timeouts.listMs, signal: null },
+        url,
+        async (client, signal) => {
+          listed = await listToolPages(client, signal, input.integrationId);
+          return boundedCatalog(
+            listed.tools.map((tool) => ({
+              ...sanitiseToolDescriptor(tool),
+              fingerprint: toolDefinitionFingerprint(tool),
+              mirrored: headerParameters(tool.inputSchema),
+            })),
+            listed.truncated,
+          );
+        },
+      );
+      // Written once the session is closed, so the snapshot never holds the server's connection
+      // open; one that cannot be written must not fail the listing it records.
+      if (listed) {
+        await recordToolSnapshot({
+          orgId: input.scope.orgId,
+          packageId: input.integrationId,
+          connectionId,
+          ...listed,
+        }).catch((err: unknown) => {
+          logger.warn("credential-proxy: tool snapshot not recorded", {
+            integrationId: input.integrationId,
+            error: getErrorMessage(err),
+          });
+          // A refresh exists to write the snapshot: the platform's own failure, not the server's.
+          if (input.fresh) {
+            snapshotFailure = err;
+            throw err;
+          }
+        });
+      }
+      return catalog;
+    };
     try {
       // Tracked whole: it may outlive the request, and writes its snapshot after its journal row.
       described = await untilAborted(
@@ -752,15 +741,11 @@ export async function callRemoteTool(
     const withheld = catalog.withheld.find((tool) => tool.name === input.name);
     if (withheld) throw withheldToolRefusal(input, withheld);
   }
-  // Best effort: without them the call goes as is, and a server that requires them says so.
-  const mirroredParameters = (signal: AbortSignal) =>
-    untilAborted(
-      catalogCache.get(catalogKeyOf(input, manifest, resolved), () => loadCatalog(input, resolved)),
-      AbortSignal.any([signal, listingDeadline(true)]),
-    ).then(
-      (catalog) => catalog.tools.find(({ tool }) => tool.name === input.name)?.mirrored,
-      () => undefined,
-    );
+  // Unread, the call goes without them: a server that requires them refuses it before the tool
+  // runs, and the client lists the tools and sends it again.
+  const mirrored = catalogCache
+    .peek(catalogKeyOf(input, manifest, resolved))
+    ?.tools.find(({ tool }) => tool.name === input.name)?.mirrored;
   // Set once the session is open: a failure after it is the `tools/call` exchange's. This client
   // is given no output schema, so the SDK validates no output and raises no -32602 of its own
   // after the call: one caught here is the server's.
@@ -768,10 +753,7 @@ export async function callRemoteTool(
   const result = await withMcpSession(
     { ...input, connectionId, timeoutMs: timeouts.callMs },
     url,
-    async (client, signal) => {
-      // Only this era mirrors parameters as headers: no other server is listed for a call.
-      const mirrored =
-        client.getProtocol()?.era === "modern" ? await mirroredParameters(signal) : undefined;
+    (client, signal) => {
       calling = true;
       return client.callTool(
         { name: input.name, arguments: input.arguments },

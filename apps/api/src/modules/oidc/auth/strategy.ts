@@ -230,11 +230,8 @@ async function resolveInstanceUser(claims: AccessTokenClaims): Promise<AuthResol
   //
   // No `orgRole` and no `scopeCeiling` is the session-equivalent shape: this
   // token IS the user (the CLI's device-flow login), so it gets the user's full
-  // authority in whichever org they select. A token bound to an MCP resource
-  // loses the MCP scopes it was not granted, here and nowhere else: every reader
-  // of `mcp:read` and `mcp:invoke`, dispatched requests included, reads the
-  // permissions this ceiling narrows. A token bound to a space resource is
-  // capped in `authenticate` above, like a space API key.
+  // authority in whichever org they select. A token bound to an MCP resource is
+  // held to the MCP scopes it was granted (`mcpTokenCeiling`).
   const binding = mcpBindingFromAudiences(claims.audiences ?? []);
   const scopeCeiling = binding && mcpTokenCeiling(claims.scope);
   return {

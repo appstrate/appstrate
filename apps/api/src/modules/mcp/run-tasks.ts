@@ -31,19 +31,8 @@ import {
   type McpToolContext,
 } from "./tools.ts";
 
-const MIN_POLL_MS = 4_000;
-const MAX_POLL_MS = 30_000;
-
-/**
- * Half the run's age, within bounds. A client that reads the task at once, then on this schedule,
- * asks at 0, 4, 8, 12, 18, 27 and 40.5 s: 7 reads and the launch in a run's first minute, then 2 a
- * minute. A dozen runs launched together cost 96 of the 120 requests a minute the endpoint allows
- * a caller, then 24. A result is read at most 4 s, or half the run's duration, after it exists.
- */
-export function runPollIntervalMs(startedAt: string, now = Date.now()): number {
-  const half = Math.round((now - Date.parse(startedAt)) / 2);
-  return Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, half));
-}
+/** Keeps a dozen runs followed together under the endpoint's rate limit. */
+const POLL_INTERVAL_MS = 10_000;
 
 type RunRecord = Record<string, unknown>;
 
@@ -56,10 +45,7 @@ export function buildRunTaskStore(ctx: McpToolContext, surface: McpSurface): Tas
   const spaceId = ctx.scope.spaceId;
   const { invokes } = ctx.orgSpaces?.current.surface ?? surface;
 
-  /**
-   * The path of the run a task id names, when it is of the space this request entered and the
-   * caller may run operations there, as reading or cancelling a run by `invoke_operation` asks.
-   */
+  /** Undefined for a run of another space, or where the caller may run no operation. */
   const runPath = (taskId: string): string | undefined => {
     const id = parseRunTaskId(taskId);
     return id && id.spaceId === spaceId && invokes
@@ -95,16 +81,15 @@ export function buildRunTaskStore(ctx: McpToolContext, surface: McpSurface): Tas
   };
 
   const task = (run: RunRecord, status: Task["status"], updatedAt?: string, message?: string) => {
-    const createdAt = asString(run.started_at) ?? new Date().toISOString();
+    const createdAt = String(run.started_at);
     return {
       taskId: runTaskId({ spaceId, runId: String(run.id) }),
       status,
       ...(message ? { statusMessage: message } : {}),
       createdAt,
       lastUpdatedAt: updatedAt ?? createdAt,
-      // A run's row is kept until its agent's runs or its organization are deleted.
       ttlMs: null,
-      pollIntervalMs: runPollIntervalMs(createdAt),
+      pollIntervalMs: POLL_INTERVAL_MS,
     };
   };
 
@@ -135,12 +120,7 @@ export function buildRunTaskStore(ctx: McpToolContext, surface: McpSurface): Tas
         { payload: withLaunchWarnings(projectStartRunPayload(run, true), { warnings }) },
         client,
       );
-      return {
-        ...task(run, "completed", endedAt),
-        status: "completed",
-        // A task's `failed` is a protocol error's: a run that failed says so in its result.
-        result: { ...result, isError: run.status !== "success" },
-      };
+      return { ...task(run, "completed", endedAt), status: "completed", result };
     },
     // A run asks its client for no input: every key is unknown, and ignored.
     update: async (taskId) => (await readRun(runPath(taskId))) !== undefined,

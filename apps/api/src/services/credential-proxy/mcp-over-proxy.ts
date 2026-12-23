@@ -21,6 +21,7 @@ import {
   type AppstrateMcpClient,
   type AppstrateTool,
   type CallToolResult,
+  walkPages,
 } from "@appstrate/mcp-transport";
 import { untilAborted } from "@appstrate/runner-pi";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -132,14 +133,12 @@ class McpCredentialRejectedError extends Error {
   }
 }
 
-/** Bounds a server answering `nextCursor` forever with empty pages. */
+/** Pages read of one server's list. */
 const MAX_LISTED_PAGES = 20;
 
 /**
- * A server's `tools/list`, page by page, within the bounds above. `invalid` names the entries the
- * listing rejected (`readToolListPage`), each logged with its reason. A cursor already
- * followed ends it, as the client's `listTools()`: the whole list was read when that page holds
- * nothing new, a part of it otherwise.
+ * A server's `tools/list`, page by page ({@link walkPages}), within the bounds above. `invalid`
+ * names the entries the listing rejected (`readToolListPage`), each logged with its reason.
  */
 export async function listToolPages(
   client: AppstrateMcpClient,
@@ -148,16 +147,15 @@ export async function listToolPages(
 ): Promise<{ tools: AppstrateTool[]; truncated: boolean; invalid: string[] }> {
   const tools = new Map<string, AppstrateTool>();
   const invalid = new Set<string>();
-  const followed = new Set<string>();
-  let cursor: string | undefined;
-  let ended = false;
-  for (let page = 0; page < MAX_LISTED_PAGES && !ended; page++) {
-    const before = tools.size + invalid.size;
-    const res = await client.listToolsPage({
-      ...(cursor !== undefined ? { cursor } : {}),
-      signal,
-    });
-    for (const { name, reason } of res.excluded) {
+  const pages = walkPages(
+    "tools/list",
+    (cursor) => client.listToolsPage({ ...(cursor !== undefined ? { cursor } : {}), signal }),
+    (page) => [...page.tools, ...page.excluded].map(({ name }) => name),
+  );
+  let read = 0;
+  let truncated = false;
+  for await (const page of pages) {
+    for (const { name, reason } of page.excluded) {
       logger.warn("credential-proxy: MCP tool definition rejected", {
         integrationId,
         name: untrustedText(name),
@@ -165,7 +163,7 @@ export async function listToolPages(
       });
       invalid.add(name);
     }
-    for (const tool of res.tools) {
+    for (const tool of page.tools) {
       // A name the platform cannot record (`observedToolNameSchema`) is dropped.
       if (observedToolNameSchema.safeParse(tool.name).success) tools.set(tool.name, tool);
       else
@@ -173,15 +171,14 @@ export async function listToolPages(
           length: tool.name.length,
         });
     }
-    if (cursor !== undefined) followed.add(cursor);
-    const repeated = res.nextCursor !== undefined && followed.has(res.nextCursor);
-    ended = res.nextCursor === undefined || (repeated && tools.size + invalid.size === before);
-    if (repeated || tools.size >= OBSERVED_TOOLS_MAX_COUNT) break;
-    cursor = res.nextCursor;
+    if (++read === MAX_LISTED_PAGES || tools.size >= OBSERVED_TOOLS_MAX_COUNT) {
+      truncated = page.nextCursor !== undefined;
+      break;
+    }
   }
   return {
     tools: [...tools.values()].slice(0, OBSERVED_TOOLS_MAX_COUNT),
-    truncated: tools.size > OBSERVED_TOOLS_MAX_COUNT || !ended,
+    truncated: truncated || tools.size > OBSERVED_TOOLS_MAX_COUNT,
     invalid: [...invalid],
   };
 }
@@ -713,30 +710,21 @@ const JSON_RPC_INVALID_PARAMS = -32602;
 const MAX_PAGE_URL_CHARS = 2_048;
 
 /**
- * What the server's `data` adds to two errors no retry clears: the client capabilities it
- * requires, or the page the user has to open. Both are its own text: only a name shaped as one is
- * relayed, and only an `https:` address with no user part, which could pass for its host.
+ * What two errors no retry clears ask for: a client capability, or a page the user has to open. Its
+ * address is the server's own text: only an `https:` one is relayed, with no user part, which could
+ * pass for its host.
  */
 function serverRequirement(err: unknown): string {
   if (!isMcpProtocolError(err)) return "";
-  const data = isPlainObject(err.data) ? err.data : {};
   if (err.code === ProtocolErrorCode.MissingRequiredClientCapability) {
-    const required = isPlainObject(data.requiredCapabilities) ? data.requiredCapabilities : {};
-    const names = Object.entries(required)
-      .flatMap(([name, value]) => {
-        const nested = isPlainObject(value) ? Object.keys(value) : [];
-        return nested.length > 0 ? nested.map((key) => `${name}.${key}`) : [name];
-      })
-      .filter((name) => /^[\w./-]{1,64}$/.test(name))
-      .slice(0, 10);
     return (
-      " The server requires client capabilities the platform does not have" +
-      (names.length > 0 ? ` (${names.join(", ")})` : "") +
-      ": the same call gets the same answer, whatever the connection."
+      " The server requires a client capability the platform does not have: the same call gets the " +
+      "same answer, whatever the connection."
     );
   }
   if (err.code === ProtocolErrorCode.UrlElicitationRequired) {
-    const page = (Array.isArray(data.elicitations) ? data.elicitations : [])
+    const elicitations = isPlainObject(err.data) ? err.data.elicitations : undefined;
+    const page = (Array.isArray(elicitations) ? elicitations : [])
       .map((entry: unknown) => (isPlainObject(entry) ? URL.parse(String(entry.url)) : null))
       .find(
         (url) =>

@@ -12,7 +12,7 @@ import {
 const object = { type: "object" };
 
 describe("readToolListPage — the definitions a run can serve", () => {
-  it("keeps each one verbatim, an outputSchema of any compilable root included", () => {
+  it("keeps each one verbatim, an outputSchema of any root included", () => {
     const tools = [
       { name: "plain", inputSchema: object },
       { name: "nullable", inputSchema: object, outputSchema: { type: ["null", "object"] } },
@@ -53,11 +53,6 @@ describe("readToolListPage — the definitions a run can serve", () => {
       "inputSchema.properties: ",
     ],
     ["a null required", { inputSchema: { ...object, required: null } }, "inputSchema.required: "],
-    [
-      "an outputSchema no engine compiles",
-      { inputSchema: object, outputSchema: { type: "nope" } },
-      "outputSchema does not compile: ",
-    ],
   ])("excludes %s, naming the member at fault on one bounded line", (_label, entry, reason) => {
     const page = readToolListPage({ tools: [{ name: "bad", ...entry }] });
     expect(page.tools).toEqual([]);
@@ -68,36 +63,6 @@ describe("readToolListPage — the definitions a run can serve", () => {
     expect(new TextEncoder().encode(line).byteLength).toBeLessThanOrEqual(
       MAX_PARAMETER_DESCRIPTION_BYTES,
     );
-  });
-
-  it("keeps a tool whose outputSchema is over the bound to compile, unjudged", () => {
-    const broken = { type: "nope" };
-    const sized = (length: number) => ({ description: "d".repeat(length), ...broken });
-    const judge = (outputs: Record<string, unknown>[]) => {
-      const page = readToolListPage({
-        tools: outputs.map((outputSchema, i) => ({
-          name: `t${i}`,
-          inputSchema: object,
-          outputSchema,
-        })),
-      });
-      return { kept: page.tools.map(({ name }) => name), excluded: page.excluded.length };
-    };
-    expect(judge([sized(25_000)])).toEqual({ kept: [], excluded: 1 });
-    expect(judge([sized(35_000)])).toEqual({ kept: ["t0"], excluded: 0 });
-    // The bound of the page: the first two schemas leave no room for the third.
-    expect(judge([sized(30_000), sized(30_000), sized(30_000)])).toEqual({
-      kept: ["t2"],
-      excluded: 2,
-    });
-    // However small, each schema has an engine of its own.
-    expect(judge(Array(1_000).fill(broken)).excluded).toBe(512);
-  });
-
-  it("does not read a keyword that is never checked", () => {
-    const outputSchema = { type: "string", pattern: "(" };
-    const tools = [{ name: "patterned", inputSchema: object, outputSchema }];
-    expect(readToolListPage({ tools }) as unknown).toEqual({ tools, excluded: [] });
   });
 
   it("skips an entry it cannot report by name", () => {

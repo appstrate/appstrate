@@ -537,10 +537,7 @@ describe("performTokenRequest — credentials entered for another authorization 
       const { outcome, sent } = await send(server);
       expect(sent).toBe(0);
       expect(outcome).toBeInstanceOf(RefreshError);
-      expect(outcome).toMatchObject({
-        kind: "client_rejected",
-        oauthError: "oauth_client_server_changed",
-      });
+      expect(outcome).toMatchObject({ kind: "client_rejected", oauthError: undefined });
     }
   });
 

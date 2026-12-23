@@ -139,8 +139,7 @@ export function getOidcAuthApi(): OidcAuthApi {
 
 /**
  * Whether `query` is an authorization request the provider validated and signed on its way to a
- * hosted page, whole and unexpired. Until this holds, its `redirect_uri` and `scope` are only what
- * the link says. Same check as the consent endpoint's own.
+ * hosted page, whole and unexpired: the consent endpoint's own check.
  */
 export async function isSignedAuthorizationRequest(query: string): Promise<boolean> {
   const { $context } = getAuth() as unknown as { $context: Promise<{ secret: string }> };

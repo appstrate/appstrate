@@ -930,7 +930,7 @@ constraint integration_oauth_clients ioc_enforced_is_default CHECK (((NOT defaul
 constraint integration_oauth_clients ioc_issuer_is_auto CHECK (((issuer IS NULL) OR (auto_provisioned AND (issuer <> ''::text))))
 constraint integration_oauth_clients ioc_public_iff_no_secret CHECK (((system_client_ref IS NOT NULL) OR ((token_endpoint_auth_method = 'none'::text) AND (client_secret_encrypted = ''::text)) OR ((token_endpoint_auth_method IS DISTINCT FROM 'none'::text) AND (client_secret_encrypted <> ''::text))))
 constraint integration_oauth_clients ioc_refresh_error_dated CHECK (((last_refresh_error IS NULL) = (last_refresh_error_at IS NULL)))
-constraint integration_oauth_clients ioc_registered_server_is_manual CHECK ((((registered_issuer IS NULL) AND (registered_token_origin IS NULL)) OR ((system_client_ref IS NULL) AND (NOT auto_provisioned))))
+constraint integration_oauth_clients ioc_registered_server_is_manual CHECK ((((registered_issuer IS NULL) AND (registered_token_origin IS NULL)) OR ((registered_token_origin IS NOT NULL) AND (system_client_ref IS NULL) AND (NOT auto_provisioned))))
 constraint integration_oauth_clients ioc_system_xor_own CHECK ((((system_client_ref IS NULL) AND (client_id IS NOT NULL) AND (client_id <> ''::text)) OR ((system_client_ref IS NOT NULL) AND (client_id IS NULL) AND (client_secret_encrypted = ''::text) AND (token_endpoint_auth_method IS NULL) AND (redirect_uri IS NULL) AND (NOT auto_provisioned))))
 constraint integration_pins integration_pins_additions_admin_only CHECK (((user_id IS NULL) OR (NOT allow_additional_connections)))
 constraint integration_pins integration_pins_additions_need_imposed CHECK (((NOT allow_additional_connections) OR (cardinality(connection_ids) > 0)))

@@ -3,8 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import { ProtocolErrorCode, type CallToolResult } from "@modelcontextprotocol/client";
 import { type AppstrateToolDefinition } from "../src/index.ts";
-import { serverOutputValidator } from "../src/output-schema-compiler.ts";
-import { compileOutputSchema, createInProcessPair } from "../src/testing.ts";
+import { createInProcessPair } from "../src/testing.ts";
 
 const outputSchema = {
   type: "object" as const,
@@ -78,18 +77,6 @@ describe("createInProcessPair — the outputSchema engine", () => {
     }
   });
 
-  it("checks a pattern the platform's own schema declares", async () => {
-    const schema = { type: "object", properties: { id: { type: "string", pattern: "^b" } } };
-    const pair = await createInProcessPair([returning("own", schema, { id: "a" })]);
-    try {
-      await expect(pair.client.callTool({ name: "own", arguments: {} })).rejects.toThrow(
-        /outside its outputSchema/,
-      );
-    } finally {
-      await pair.close();
-    }
-  });
-
   it("validates each tool against its own schema when two declare the same $id", async () => {
     const $id = "https://example.com/out";
     const pair = await createInProcessPair([
@@ -104,51 +91,5 @@ describe("createInProcessPair — the outputSchema engine", () => {
     } finally {
       await pair.close();
     }
-  });
-});
-
-describe("compileOutputSchema", () => {
-  const refuses = (schema: Record<string, unknown>, value: unknown) => {
-    const compiled = compileOutputSchema(schema);
-    return compiled.ok ? !compiled.validate(value).valid : compiled.error;
-  };
-
-  it("reads a schema in the dialect it declares, and refuses one it does not know", () => {
-    const tuple = (dialect: string) => ({
-      $schema: `http://json-schema.org/${dialect}/schema#`,
-      items: [{ type: "string" }],
-      prefixItems: [{ type: "number" }],
-    });
-    expect(refuses(tuple("draft-07"), [1])).toBe(true);
-    expect(refuses(tuple("draft-07"), ["a"])).toBe(false);
-    expect(refuses({ prefixItems: [{ type: "number" }] }, ["a"])).toBe(true);
-    expect(refuses(tuple("draft-04"), [1])).toContain("unsupported dialect");
-  });
-
-  it("reports the first error alone", () => {
-    const compiled = compileOutputSchema({ items: { type: "string" } });
-    if (!compiled.ok) throw new Error(compiled.error);
-    expect(compiled.validate([1, 2, 3]).errorMessage).toBe("data/0 must be string");
-  });
-
-  it("answers at once for a schema that declares itself asynchronous", () => {
-    expect(refuses({ $async: true, type: "object" }, 1)).toBe(true);
-  });
-});
-
-describe("serverOutputValidator", () => {
-  it("compiles a schema once, whatever the number of calls", () => {
-    let reads = 0;
-    const schema = {
-      get type() {
-        reads += 1;
-        return "object";
-      },
-    };
-    expect(serverOutputValidator.getValidator(schema)(1).valid).toBe(false);
-    const compiling = reads;
-    expect(compiling).toBeGreaterThan(0);
-    expect(serverOutputValidator.getValidator(schema)(1).valid).toBe(false);
-    expect(reads).toBe(compiling);
   });
 });

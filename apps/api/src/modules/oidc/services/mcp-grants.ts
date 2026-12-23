@@ -12,6 +12,7 @@
  * it ends them all.
  */
 
+import { isLoopbackHost } from "@better-auth/core/utils/host";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import {
@@ -47,9 +48,6 @@ export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export function hashOAuthToken(token: string): string {
   return new Bun.CryptoHasher("sha256").update(token).digest("base64url");
 }
-
-/** The scope without which a token bound to an MCP resource performs no action. */
-const ACTING_SCOPE: McpScope = "mcp:invoke";
 
 /** At most one activity write per grant per interval, as for CLI sessions. */
 const LAST_USED_TOUCH_INTERVAL_MS = 60 * 1000;
@@ -352,7 +350,7 @@ async function listMcpGrants(scope: GrantScope, executor: DbOrTx = db): Promise<
       const candidate = add(row.userId, row.clientId, resource, chainStart.get(chain)!);
       if (!candidate) continue;
       candidate.authorizations.add(chain);
-      if (row.scopes.includes(ACTING_SCOPE)) candidate.acts = true;
+      if (row.scopes.includes("mcp:invoke" satisfies McpScope)) candidate.acts = true;
     }
   }
 
@@ -448,8 +446,6 @@ export function listMcpGrantsForOrg(scope: {
   return listMcpGrants(scope);
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 function describeClient(
   client:
     | {
@@ -467,7 +463,7 @@ function describeClient(
   if (!client || client.selfService) {
     const origin = (client?.redirectUris ?? [])
       .map(hostOf)
-      .find((host) => host !== null && !LOOPBACK_HOSTS.has(host.replace(/:\d+$/, "")));
+      .find((host) => host !== null && !isLoopbackHost(host));
     return { clientOrigin: origin ?? null, clientRegistration: "dynamic" };
   }
   return { clientOrigin: client.uri ? hostOf(client.uri) : null, clientRegistration: "managed" };

@@ -828,13 +828,23 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       expect(meta.provider!.tokenRequests).toHaveLength(1);
     });
 
-    it("waits once for an MCP server that never answers", async () => {
-      await install({ cimd: false, registration: false, silentMcpServer: true }, preRegistered);
+    it.each([
+      ["refuses the connect when no resource is declared", undefined, 503],
+      ["connects by the declared resource", "api://mcp-app", 200],
+    ] as const)("%s and the MCP server never answers", async (_case, resource, status) => {
+      await install(
+        { cimd: false, registration: false, silentMcpServer: true },
+        { ...preRegistered, resource },
+      );
       await registerAdminClient();
       const timeout = AbortSignal.timeout.bind(AbortSignal);
       const sped = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms / 50));
       try {
-        expect((await begin()).searchParams.get("code_challenge_method")).toBe("S256");
+        const res = await postConnect();
+        expect(res.status).toBe(status);
+        if (status === 503) {
+          expect(await res.json()).toMatchObject({ code: "authorization_server_unreachable" });
+        }
       } finally {
         sped.mockRestore();
       }
@@ -913,19 +923,14 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     });
 
     it.each([
-      ["issuer", admin],
-      ["endpoints", { ...adminClient, declaresEndpoints: true }],
-    ] as const)(
-      "is the manifest's for a pre-registered client, ahead of the published one (declared %s)",
-      async (_case, client) => {
-        await install(
-          { cimd: false, registration: false },
-          { ...client, resource: "api://mcp-app" },
-        );
-        await registerAdminClient();
-        expect((await begin()).searchParams.get("resource")).toBe("api://mcp-app");
-      },
-    );
+      ["a pre-registered client, declared issuer", admin],
+      ["a pre-registered client, declared endpoints", { ...adminClient, declaresEndpoints: true }],
+      ["a provisioned client", { declaresIssuer: true, clientId: "dcr-1" }],
+    ] as const)("is the manifest's, ahead of the published one: %s", async (_case, client) => {
+      await install({ cimd: false, registration: true }, { ...client, resource: "api://mcp-app" });
+      if ("clientSecret" in client) await registerAdminClient();
+      expect((await begin()).searchParams.get("resource")).toBe("api://mcp-app");
+    });
 
     it.each([
       ["a pre-registered client", admin],

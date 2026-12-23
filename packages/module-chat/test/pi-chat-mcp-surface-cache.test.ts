@@ -295,13 +295,15 @@ describe("platform MCP surface cache", () => {
       expect(stub.methods).toEqual([]);
       // The prompt the model gets is the same bytes, so the provider cache still hits.
       expect(second.instructions).toBe(first.instructions!);
-      const firstTools = register(first.extensionFactories);
-      const secondTools = register(second.extensionFactories);
-      expect(
-        secondTools.map(({ name, description, parameters }) => [name, description, parameters]),
-      ).toEqual(
-        firstTools.map(({ name, description, parameters }) => [name, description, parameters]),
-      );
+      const declared = (turn: typeof first) =>
+        JSON.stringify(
+          register(turn.extensionFactories).map(({ name, description, parameters }) => [
+            name,
+            description,
+            parameters,
+          ]),
+        );
+      expect(declared(second)).toBe(declared(first));
     } finally {
       await second.close();
     }

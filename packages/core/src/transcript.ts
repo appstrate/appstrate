@@ -455,8 +455,9 @@ export function boundTranscriptEntry(
  * The live transcript stream (`GET /api/realtime/transcript`) of one owner, a run or a
  * conversation. A subscriber resuming after the entry it last holds receives, in order, the stored
  * entries after it, then the message in progress (`partial`), then `delta`s and new `entry`s as
- * they come, `settled` for a message that ends. Only an `entry` frame carries an SSE
- * `id` (its position), so a reconnection's `Last-Event-ID` is always the last entry received.
+ * they come, `settled` for a message that ends. A message begun while the one before it was being
+ * stored opens on a `partial` too, sent once that one is settled. Only an `entry` frame carries an
+ * SSE `id` (its position), so a reconnection's `Last-Event-ID` is always the last entry received.
  *
  * A message in progress is named by `message`, a key its producer draws when the message starts,
  * and its pieces are numbered by `seq` from 1. A `partial` holds every piece up to its `seq`; a

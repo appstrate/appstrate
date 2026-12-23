@@ -48,10 +48,11 @@ function redirectFields(authDecl: Record<string, unknown>, redirectUri = "") {
 }
 
 describe("OAuth client modal notice of a changed server", () => {
-  const notice = (serverChanged: boolean, publicClient: boolean) =>
+  const notice = (serverChanged: boolean, publicClient: boolean, authDecl = {}) =>
     render(
       <OAuthClientServerNotice
         existing={integrationClient("icl_a", { server_changed: serverChanged })}
+        authDecl={{ type: "oauth2", ...authDecl } as IntegrationManifestAuth}
         publicClient={publicClient}
       />,
     );
@@ -66,6 +67,23 @@ describe("OAuth client modal notice of a changed server", () => {
       expect(notice(true, false)).not.toContain(save);
       expect(notice(true, true)).toContain(save);
       expect(notice(true, true)).not.toContain(secret);
+    }
+    await i18nModule.default.changeLanguage("fr");
+  });
+
+  it("names the declared issuer and the host of the declared token endpoint", async () => {
+    const issuer = "https://login.example.test/tenant";
+    const token_endpoint = "https://api.example.test:8443/oauth/token";
+    for (const [lang, server, host] of [
+      ["fr", `Nouveau serveur : ${issuer}`, "envoyés à api.example.test:8443<"],
+      ["en", `New server: ${issuer}`, "sent to api.example.test:8443<"],
+    ] as const) {
+      await i18nModule.default.changeLanguage(lang);
+      const both = notice(true, false, { issuer, token_endpoint });
+      expect(both).toContain(server);
+      expect(both).toContain(host);
+      expect(notice(true, false, { issuer })).not.toContain(host.slice(0, -1));
+      expect(notice(true, false, { token_endpoint })).not.toContain(server);
     }
     await i18nModule.default.changeLanguage("fr");
   });

@@ -13,7 +13,6 @@ import { db } from "@appstrate/db/client";
 import { encrypt } from "@appstrate/connect";
 import { getEnv } from "@appstrate/env";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
-import { modernMcpRequestInit } from "@appstrate/mcp-transport/testing";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
   notifications,
@@ -863,43 +862,37 @@ describe("run MCP server", () => {
 
     it("answers an untrusted Origin 403 before any tool runs, and serves a trusted one", async () => {
       const run = await seedRemoteRun();
-      const eras = [
-        (body: string) => ({ init: { headers: { Accept: MCP_ACCEPT } }, body }),
-        () => {
-          const init = modernMcpRequestInit("tools/call", LOG_CALL);
-          return { init, body: String(init.body) };
-        },
-      ];
-      const legacyBody = JSON.stringify({
+      const body = JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
         params: LOG_CALL,
       });
-      const send = (era: (typeof eras)[number], origin: string) => {
-        const { init, body } = era(legacyBody);
-        const headers = new Headers(init.headers);
-        headers.set("content-type", "application/json");
-        headers.set("origin", origin);
-        for (const [name, value] of Object.entries(signed(SECRET)(body))) headers.set(name, value);
-        return app.request(path(run.id), { method: "POST", headers, body });
-      };
+      const send = (origin: string) =>
+        app.request(path(run.id), {
+          method: "POST",
+          headers: {
+            ...signed(SECRET)(body),
+            "content-type": "application/json",
+            Accept: MCP_ACCEPT,
+            Origin: origin,
+          },
+          body,
+        });
 
-      for (const era of eras) {
-        for (const origin of ["https://elsewhere.test", "null"]) {
-          const res = await send(era, origin);
-          expect(res.status).toBe(403);
-          expect(res.headers.get("WWW-Authenticate")).toBeNull();
-          expect(await res.json()).toEqual({
-            jsonrpc: "2.0",
-            error: { code: -32000, message: expect.any(String) },
-          });
-        }
+      for (const origin of ["https://elsewhere.test", "null"]) {
+        const res = await send(origin);
+        expect(res.status).toBe(403);
+        expect(res.headers.get("WWW-Authenticate")).toBeNull();
+        expect(await res.json()).toEqual({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: expect.any(String) },
+        });
       }
       expect(await runTranscript(run.id)).toEqual([]);
 
-      for (const era of eras) expect((await send(era, getEnv().APP_URL)).status).toBe(200);
-      expect(await runTranscript(run.id)).toHaveLength(2);
+      expect((await send(getEnv().APP_URL)).status).toBe(200);
+      expect(await runTranscript(run.id)).toHaveLength(1);
     });
 
     it("answers an untrusted Origin 403 before the signature and the method are looked at", async () => {

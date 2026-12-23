@@ -54,7 +54,8 @@ const SOURCES = [
   "packages/module-*/src/**/*.ts",
 ];
 // The MCP module's `code` literals, and `core`'s MCP tool-result helpers (`mcp-result.ts`,
-// `mcp-spaces.ts`: `missing_argument`, `unknown_space`), are tool-result refusals read by the model, never a problem body.
+// `mcp-spaces.ts`: `missing_argument`, `unknown_space`), are tool-result refusals read by the
+// model, or the `insufficient_scope` an MCP client's access token gets: never the dashboard's.
 // The Firecracker runner daemon answers the platform's sandbox backend, never a browser.
 const NOT_A_SOURCE =
   /\/test\/|\.test\.ts$|\/openapi\/|\/openapi\.ts$|\/ui\/|^apps\/api\/src\/modules\/mcp\/|^apps\/api\/src\/modules\/firecracker\/runner\/|^packages\/core\/src\/mcp-(?:result|spaces)\.ts$/;
@@ -153,7 +154,7 @@ const EMITTED_OUT_OF_SIGHT = [
   // `services/integration-oauth-provisioning.ts`), on a `variables.<name>` field.
   "authorization_server_unavailable",
   "authorization_server_mismatch",
-  // The provisioning refusal of `assertProvisionableServer`
+  // The refusal of `assertAdvertisesPkceS256`
   // (`services/integration-oauth-provisioning.ts`).
   "authorization_server_pkce_unsupported",
   // The agent's `api_call` limit (`limitRefusal` in `services/credential-proxy/core.ts`).

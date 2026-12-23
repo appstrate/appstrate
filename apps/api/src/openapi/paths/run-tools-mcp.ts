@@ -33,7 +33,7 @@ const untrustedOrigin = {
   content: mcpUntrustedOriginContent,
 } as const;
 
-/** What the MCP transport and the platform's request pipeline answer on either mount. */
+/** What the MCP transport and the platform's request pipeline answer. */
 export const runToolsMcpResponses = {
   "200": {
     description:
@@ -65,7 +65,7 @@ export const runToolsMcpResponses = {
   "429": { $ref: "#/components/responses/RateLimited" },
 } as const;
 
-/** The GET (and every other non-POST verb) of either mount. */
+/** The GET, as every other non-POST verb. */
 export const runToolsMcpGetResponses = {
   "403": untrustedOrigin,
   "405": {

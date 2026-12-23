@@ -6,6 +6,7 @@
  * tools.
  */
 
+import { isPlainObject } from "@appstrate/core/safe-json";
 import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   readToolIntegration,
@@ -145,6 +146,54 @@ export interface McpToolForwardOptions {
   present?: ToolPresenter;
 }
 
+/** Keywords of a declared schema the loop checks as they are. */
+const CHECKED_KEYWORDS = [
+  "type",
+  "enum",
+  "const",
+  "required",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+];
+
+/**
+ * The part of a declared input schema the loop decides, in one pass over the arguments. It accepts
+ * what the declared one accepts: the server validates the arguments (MCP: servers MUST validate all
+ * tool inputs).
+ */
+function checkedSchema(declared: unknown): Record<string, unknown> {
+  // Before 2020-12, a `$ref` replaces the keywords beside it.
+  if (!isPlainObject(declared) || "$ref" in declared) return {};
+  const checked: Record<string, unknown> = {};
+  const { properties, items } = declared;
+  const type = unionTypes(declared.anyOf ?? declared.oneOf);
+  if (type) checked.type = type;
+  for (const keyword of CHECKED_KEYWORDS) {
+    if (keyword in declared) checked[keyword] = declared[keyword];
+  }
+  if (isPlainObject(properties)) {
+    checked.properties = Object.fromEntries(
+      Object.entries(properties).map(([name, schema]) => [name, checkedSchema(schema)]),
+    );
+  }
+  // Beside `prefixItems`, `items` describes only the items after it.
+  if (isPlainObject(items) && !("prefixItems" in declared)) checked.items = checkedSchema(items);
+  return checked;
+}
+
+/** The types of a union whose every branch has one: an optional integer is often written so. */
+function unionTypes(branches: unknown): unknown[] | undefined {
+  if (!Array.isArray(branches)) return undefined;
+  const types = branches.flatMap((branch) => (isPlainObject(branch) ? branch.type : undefined));
+  return types.includes(undefined) ? undefined : [...new Set(types)];
+}
+
 /** A Pi tool forwarding each call to an MCP client. */
 export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFactory {
   const { mcp, tool } = opts;
@@ -156,7 +205,11 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
         name: tool.name,
         label: tool.name,
         description: tool.description ?? `Integration tool: ${tool.name}`,
-        parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
+        // Pi declares a tool by serialising its `parameters`: the model reads the server's schema.
+        parameters: unsafeSchema<Record<string, unknown>>({
+          ...checkedSchema(tool.inputSchema),
+          toJSON: () => tool.inputSchema,
+        }),
         async execute(toolCallId, params, signal) {
           const args = (params as Record<string, unknown>) ?? {};
           const call: McpToolCallPlan = opts.plan ? await opts.plan(args, signal) : { args };

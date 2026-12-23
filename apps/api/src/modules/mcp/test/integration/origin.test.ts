@@ -3,8 +3,8 @@
 /**
  * The Origin rule of the platform's MCP endpoints, over the real app: a request a trusted web
  * origin sent, or one that names none, is served; any other is a 403 before a tool runs, on the
- * organization's endpoint and on a space's, in both protocol eras. The rule comes first: the
- * credential, the method and the scopes of a refused request are not looked at.
+ * organization's endpoint and on a space's. The rule comes first: the credential, the method and
+ * the scopes of a refused request are not looked at.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -22,7 +22,6 @@ import {
 import {
   mcpAuthHeaders,
   mcpHeaders,
-  mcpModernRpc,
   mcpPath,
   mintMcpInstanceToken,
   MCP_ACCEPT,
@@ -32,21 +31,22 @@ import { registerTestPlatformApp } from "../../../../../test/helpers/platform-ap
 const app = getTestApp();
 await registerTestPlatformApp();
 
-const CREATE_SPACE = {
-  name: "invoke_operation",
-  arguments: { operation_id: "createSpace", body: { name: "From a page" } },
-};
+const CALL = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "tools/call",
+  params: {
+    name: "invoke_operation",
+    arguments: { operation_id: "createSpace", body: { name: "From a page" } },
+  },
+});
 
-const ERAS = {
-  "2025": (headers: Record<string, string>) =>
-    app.request(mcpPath(headers), {
-      method: "POST",
-      headers: { ...mcpHeaders(headers), "content-type": "application/json", Accept: MCP_ACCEPT },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: CREATE_SPACE }),
-    }),
-  "2026-07-28": async (headers: Record<string, string>) =>
-    (await mcpModernRpc(app)(headers, "tools/call", CREATE_SPACE)).response,
-};
+const send = (headers: Record<string, string>) =>
+  app.request(mcpPath(headers), {
+    method: "POST",
+    headers: { ...mcpHeaders(headers), "content-type": "application/json", Accept: MCP_ACCEPT },
+    body: CALL,
+  });
 
 /** The refusal of the Origin rule. */
 async function expectOriginRefusal(res: Response) {
@@ -73,45 +73,37 @@ describe("Origin of an MCP request", () => {
   const spaceCount = async () =>
     (await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, ctx.orgId))).length;
 
-  for (const [era, send] of Object.entries(ERAS)) {
-    for (const [endpoint, headersOf] of Object.entries(ENDPOINTS)) {
-      it(`${endpoint} endpoint, ${era}: an untrusted Origin is a 403 and no tool runs`, async () => {
-        const before = await spaceCount();
-        for (const origin of ["https://elsewhere.test", "null"]) {
-          await expectOriginRefusal(await send({ ...headersOf(ctx), Origin: origin }));
-        }
-        expect(await spaceCount()).toBe(before);
-      });
-    }
-
-    it(`${era}: a request without Origin and one of the app's own origin are served`, async () => {
+  for (const [endpoint, headersOf] of Object.entries(ENDPOINTS)) {
+    it(`${endpoint} endpoint: an untrusted Origin is a 403 and no tool runs`, async () => {
       const before = await spaceCount();
-      expect((await send(orgOnlyHeaders(ctx))).status).toBe(200);
-      const own = await send({ ...orgOnlyHeaders(ctx), Origin: getEnv().APP_URL });
-      expect(own.status).toBe(200);
-      expect(await spaceCount()).toBe(before + 2);
+      for (const origin of ["https://elsewhere.test", "null"]) {
+        await expectOriginRefusal(await send({ ...headersOf(ctx), Origin: origin }));
+      }
+      expect(await spaceCount()).toBe(before);
     });
   }
+
+  it("serves a request without Origin and one of the app's own origin", async () => {
+    const before = await spaceCount();
+    expect((await send(orgOnlyHeaders(ctx))).status).toBe(200);
+    const own = await send({ ...orgOnlyHeaders(ctx), Origin: getEnv().APP_URL });
+    expect(own.status).toBe(200);
+    expect(await spaceCount()).toBe(before + 2);
+  });
 
   for (const [endpoint, headersOf] of Object.entries(ENDPOINTS)) {
     it(`${endpoint} endpoint: the refusal comes before the credential, the method and the scopes`, async () => {
       const path = mcpPath(headersOf(ctx));
       const readOnly = await mintMcpInstanceToken(app, ctx, { scope: "openid mcp:read" });
-      const call = JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: CREATE_SPACE,
-      });
       const requests: Array<[number, RequestInit]> = [
-        [401, { method: "POST", body: call }],
-        [401, { method: "POST", body: call, headers: { Authorization: "Bearer not-a-token" } }],
+        [401, { method: "POST", body: CALL }],
+        [401, { method: "POST", body: CALL, headers: { Authorization: "Bearer not-a-token" } }],
         [405, { method: "GET", headers: mcpHeaders(headersOf(ctx)) }],
       ];
       // The token is bound to the organization's resource, not to a space's.
       if (endpoint === "organization") {
         const headers = { Authorization: `Bearer ${readOnly}` };
-        requests.push([403, { method: "POST", body: call, headers }]);
+        requests.push([403, { method: "POST", body: CALL, headers }]);
       }
       for (const [otherwise, init] of requests) {
         const from = (origin: Record<string, string>) =>

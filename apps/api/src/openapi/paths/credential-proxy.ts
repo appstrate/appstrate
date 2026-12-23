@@ -741,13 +741,10 @@ const integrationToolSchema = {
       type: "array",
       items: extensibleEnum(TOOL_DESCRIPTOR_REDUCTIONS),
       description:
-        "`remote` only, when the server's schemas exceeded the size or the validation-cost bound: " +
-        "the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; " +
+        "`remote` only, when the server's schemas exceeded the size bound: the steps applied, in " +
+        "order, so the schemas shown are partial. `output_schema`: dropped; " +
         "`schema_documentation`: documentation keywords (descriptions, titles, examples, " +
         "annotations) stripped from `input_schema`; " +
-        "`schema_references`: each `$ref` of `input_schema`, then its `format` and `multipleOf` if " +
-        "need be, written out in its `description`, the definitions staying readable and the " +
-        "server validating what they constrain; " +
         "`input_schema`: replaced by an empty object schema, the server validating the arguments.",
     },
     catalog_unreadable: {
@@ -1310,9 +1307,9 @@ export const credentialProxyPaths = {
             "reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a " +
             "JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake " +
             "included: MCP's answer to an unsupported protocol version; `mcp_error: { code, " +
-            "message }`, its message untrusted text; `detail` names the client capabilities a " +
-            "-32021 requires and the page a -32042 has the user open, an address the platform did " +
-            "not check; `Proxy-Status` error `http_protocol_error` " +
+            "message }`, its message untrusted text; `detail` says when a -32021 requires a client " +
+            "capability the platform does not have, and names the page a -32042 has the user open, " +
+            "an address the platform did not check; `Proxy-Status` error `http_protocol_error` " +
             "and `received-status=<status>`, the HTTP status it came in); " +
             "`upstream_response_too_large` — the tool " +
             "ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the " +

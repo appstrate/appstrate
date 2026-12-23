@@ -413,7 +413,7 @@ describe("an OAuth client whose last refresh the provider refused", () => {
 describe("an OAuth client whose credentials belong to another server", () => {
   const BADGE = "oauth-client-server-changed-icl_a";
 
-  it("says so before any refresh was stopped, in a short label", async () => {
+  it("says so in a short label", async () => {
     for (const [lang, label] of [
       ["fr", "Serveur changé"],
       ["en", "Server changed"],
@@ -423,32 +423,6 @@ describe("an OAuth client whose credentials belong to another server", () => {
       expect(html).toContain(BADGE);
       expect(html).toContain(`>${label}<`);
     }
-  });
-
-  it("stands for the refresh stopped for it, whose code no provider answered", async () => {
-    await i18n.changeLanguage("fr");
-    const html = renderToStaticMarkup(
-      <>
-        {clientCell()(
-          clientRow({
-            server_changed: true,
-            last_refresh_error: "oauth_client_server_changed",
-            last_refresh_error_at: "2026-03-04T12:00:00Z",
-          }),
-        )}
-      </>,
-    );
-    expect(html).toContain(BADGE);
-    expect(html).not.toContain("oauth-client-refresh-error");
-    expect(html).not.toContain("oauth_client_server_changed");
-  });
-
-  it("says nothing of a refresh stopped for a server that is the client's again", async () => {
-    await i18n.changeLanguage("fr");
-    const html = renderToStaticMarkup(
-      <>{clientCell()(clientRow({ last_refresh_error: "oauth_client_server_changed" }))}</>,
-    );
-    expect(html).not.toContain("client-badges");
   });
 
   it("CONTROL: says nothing for a client of the integration's own server", async () => {

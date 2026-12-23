@@ -63,10 +63,9 @@ const MCP_TASKS_DESCRIPTION =
   "(`io.modelcontextprotocol/tasks`, MCP 2026-07-28 only). To a request that declares it, " +
   "`start_run` answers a task handle once the run is launched, unless `wait` is `0`. The task is " +
   "the run: `tasks/get` answers its state, then the result `start_run` would have returned " +
-  "(`isError: true` when the run failed or timed out; its `warnings` those about integrations, " +
-  "with a title as `message`), and `tasks/cancel` is `cancelRun`, " +
-  "acknowledged on a run that already ended. A task the caller may not read is a JSON-RPC " +
-  "`-32602` `Task not found`, as an unknown one is. ";
+  "(its `warnings` those about integrations, with a title as `message`), and `tasks/cancel` is " +
+  "`cancelRun`, acknowledged on a run that already ended. A task the caller may not read is a " +
+  "JSON-RPC `-32602` `Task not found`, as an unknown one is. ";
 
 /** Permissions and the refusal shapes, shared by the organization and space endpoints. */
 const MCP_REFUSALS_DESCRIPTION =
@@ -81,11 +80,6 @@ const MCP_REFUSALS_DESCRIPTION =
   "`isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` " +
   "refusal. For `tools/call`, only an unknown tool name is a JSON-RPC `-32602`.";
 
-/**
- * The 403s of a page of another origin and of a caller who may not enter, and the one challenge
- * among them: RFC 6750 `insufficient_scope` asks for a wider token, so it answers only what a wider
- * token would fix.
- */
 const MCP_FORBIDDEN_DESCRIPTION =
   "`application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource " +
   "lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` " +

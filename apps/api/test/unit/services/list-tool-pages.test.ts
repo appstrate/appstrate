@@ -66,11 +66,6 @@ describe("listToolPages", () => {
     });
   });
 
-  it("stops at a cursor answering itself while the list goes on, and says it is cut", async () => {
-    const read = await listed((_cursor, nth) => ({ names: [`t${nth}`], nextCursor: "" }));
-    expect(read).toEqual({ names: ["t0", "t1"], truncated: true, asked: [undefined, ""] });
-  });
-
   it("stops at 20 pages, and says the list is cut", async () => {
     const read = await listed((_cursor, nth) => ({ names: [], nextCursor: String(nth) }));
     expect(read.asked).toHaveLength(20);

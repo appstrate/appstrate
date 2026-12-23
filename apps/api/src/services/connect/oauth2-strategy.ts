@@ -16,7 +16,6 @@ import {
   getRemoteSource,
 } from "@appstrate/core/integration";
 import {
-  clientServerOf,
   initiateIntegrationOAuth,
   performTokenRequest,
   RefreshError,
@@ -25,7 +24,6 @@ import {
   servesClient,
   SsrfBlockedError,
   withOfflineAccess,
-  type ClientServer,
   type RefreshExchangeResult,
 } from "@appstrate/connect";
 import { LoginError, renderTokenGrant, type LoginConfig } from "@appstrate/connect/connect";
@@ -304,37 +302,34 @@ function grantRefusal(err: unknown): unknown {
   return err;
 }
 
-/** The known facts of `server`: its issuer, and where its token endpoint is. */
-function serverLabel({ issuer, tokenOrigin }: ClientServer): string {
-  if (issuer === null) return `${tokenOrigin}`;
-  return tokenOrigin === null ? issuer : `${issuer} (token endpoint on ${tokenOrigin})`;
+function serverLabel(issuer: string | null | undefined, tokenEndpoint: string): string {
+  return issuer ? `${issuer} (token endpoint on ${tokenEndpoint})` : tokenEndpoint;
 }
 
 /**
- * Refuse, before anyone is sent to a server, a client whose credentials were entered for another
- * one. An endpoint discovery does not answer is left to the flow, which refuses it by itself.
+ * Refuse a client whose credentials were entered for another server than the auth declares. A token
+ * endpoint nothing names is left to the flow, which refuses it by itself.
  */
 async function assertClientOfServer(
   ctx: ConnectContext,
   auth: AfpsManifestAuth,
-  { resolved, client }: { resolved: ResolvedOAuthConnect; client: ResolvedConnectClient },
+  { authorizationServer }: ResolvedOAuthConnect,
+  { clientRef, registeredAt }: ResolvedConnectClient,
 ): Promise<void> {
-  if (!client.registeredAt) return;
-  const issuer = resolved.issuer ?? auth.issuer ?? resolved.authorizationServer?.issuer;
-  const { tokenEndpoint } = await resolveOAuthEndpoints({
-    issuer,
-    tokenEndpoint: resolved.tokenEndpoint ?? auth.token_endpoint,
-  });
-  if (!tokenEndpoint || servesClient(client.registeredAt, { issuer, tokenEndpoint })) return;
+  if (!registeredAt) return;
+  const issuer = auth.issuer ?? authorizationServer?.issuer;
+  const tokenEndpoint =
+    auth.token_endpoint ?? (await resolveOAuthEndpoints({ issuer })).tokenEndpoint;
+  if (!tokenEndpoint || servesClient(registeredAt, { issuer, tokenEndpoint })) return;
   throw new ApiError({
     status: 409,
     code: "oauth_client_server_changed",
     title: "OAuth Client Server Changed",
     detail:
-      `The credentials of OAuth client '${client.clientRef}' were entered for the authorization server ` +
-      `${serverLabel(client.registeredAt)}, but '${ctx.integrationId}' auth '${ctx.authKey}' now uses ` +
-      `${serverLabel(clientServerOf({ issuer, tokenEndpoint }))}: they are not sent there. An administrator ` +
-      `checks the new server, then saves the client's credentials again.`,
+      `The credentials of OAuth client '${clientRef}' were entered for the authorization server ` +
+      `${serverLabel(registeredAt.issuer, registeredAt.tokenOrigin)}, but '${ctx.integrationId}' ` +
+      `auth '${ctx.authKey}' now uses ${serverLabel(issuer, tokenEndpoint)}: they are not sent there. ` +
+      `An administrator checks the new server, then saves the client's credentials again.`,
   });
 }
 
@@ -361,7 +356,7 @@ async function connectClientFor(
       choice,
     );
     const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
-    await assertClientOfServer(ctx, auth, { resolved, client });
+    await assertClientOfServer(ctx, auth, resolved, client);
     if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
     return { resolved, client };
   };
@@ -691,8 +686,8 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           : {}),
       });
     } catch (err) {
-      // Every other throw is the request refused before sending (a malformed grant, an
-      // incoherent client); only the egress guard's refusal of a built request is also unsent.
+      // Every other throw is the request refused before sending (a malformed grant, an incoherent
+      // client), as is the egress guard's. A client saved again since it was picked counts as sent.
       if (err instanceof RefreshError && !(err.cause instanceof SsrfBlockedError)) {
         ctx.onGrantPresented?.();
       }

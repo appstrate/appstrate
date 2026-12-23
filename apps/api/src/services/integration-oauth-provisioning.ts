@@ -25,7 +25,6 @@ import {
   variableRefs,
 } from "@appstrate/afps-shared/connection-variables";
 import {
-  acquiresByConnectLogin,
   authRequiredScopes,
   getRemoteSource,
   scopesContributedByTools,
@@ -58,6 +57,7 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import {
+  authorizationServerUnreachable,
   createAutoProvisionedClient,
   getAutoProvisionedClient,
   loadConnectDefaults,
@@ -104,26 +104,18 @@ function provisioningFailed(packageId: string, authKey: string, reason: string, 
   );
 }
 
-/** An authorization server that did not answer: retryable, unlike a refusal of its metadata. */
-function authorizationServerUnreachable(packageId: string, authKey: string, reason: string) {
-  return new ApiError({
-    status: 503,
-    code: "authorization_server_unreachable",
-    title: "Authorization Server Unreachable",
-    detail: `The authorization server of '${packageId}' auth '${authKey}' could not be reached: ${reason}`,
-  });
-}
-
+/** The MCP server's RFC 9728 document, `null` when it publishes none; 503 unless `optional`. */
 async function readRemoteResourceMetadata(
   packageId: string,
   authKey: string,
   resourceServerUrl: string,
+  { fetchImpl = ssrfGuardedFetch, optional = false } = {},
 ) {
   const { metadata, metadataUnreachable } = await discoverProtectedResourceMetadata({
     resourceServerUrl,
-    fetchImpl: ssrfGuardedFetch,
+    fetchImpl,
   });
-  if (metadataUnreachable)
+  if (metadataUnreachable && !optional)
     throw authorizationServerUnreachable(
       packageId,
       authKey,
@@ -132,15 +124,13 @@ async function readRemoteResourceMetadata(
   return metadata;
 }
 
-/** Refuse, before any client is provisioned, an MCP server whose metadata lacks PKCE S256. */
-function assertProvisionableServer(
+/** Refuse the authorization server of an MCP server when its metadata lacks PKCE S256. */
+function assertAdvertisesPkceS256(
   packageId: string,
   authKey: string,
-  auth: AfpsManifestAuth,
-  metadata: { issuer: string; codeChallengeMethodsSupported?: string[] },
-  mcp: boolean,
+  metadata: Pick<ServerMetadata, "issuer" | "codeChallengeMethodsSupported">,
 ): void {
-  if (!mcp || acquiresByConnectLogin(auth) || advertisesPkceS256(metadata)) return;
+  if (advertisesPkceS256(metadata)) return;
   throw new ApiError({
     status: 403,
     code: "authorization_server_pkce_unsupported",
@@ -149,50 +139,50 @@ function assertProvisionableServer(
   });
 }
 
+/** RFC 8707 `resource` of a remote source: declared (AFPS §7.3), else published, else its URI. */
+function resourceOf(
+  auth: AfpsManifestAuth,
+  published: { resource: string } | null,
+  url: string,
+): string {
+  return auth.resource ?? published?.resource ?? canonicalServerUri(url);
+}
+
 /**
- * What a remote source's pre-registered client connects with (MCP authorization 2026-07-28), beside
- * the endpoints and client the manifest and the administrator give. Nothing for a `connect.login`
- * auth, which runs no authorization request.
- *
- *   - `resource`: the manifest's (AFPS §7.3: a declared value overrides), else the one the server
- *     publishes (RFC 9728), else its canonical URI.
- *   - the authorization server the flow is bound to (`iss`), which must advertise PKCE S256: the
- *     declared issuer, whose metadata no declared endpoint may contradict, else the one the MCP
- *     server advertises on the declared `authorization_endpoint`'s origin, when its metadata names
- *     both declared endpoints.
- *
- * What the MCP server publishes only adds checks here: when it publishes nothing, or does not answer
- * in time, the integration stays connectable by its declaration (AFPS §7.3).
+ * What a registered client of a remote source connects with, beside its manifest's endpoints: the
+ * `resource`, and the authorization server the flow is bound to, when one is identified (AFPS §7.3:
+ * a failed discovery blocks nothing the manifest declares).
  */
-async function preRegisteredRemoteServer(
+async function registeredClientServer(
   packageId: string,
   authKey: string,
   manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
 ): Promise<Pick<ResolvedOAuthConnect, "resource" | "authorizationServer" | "serverMetadata">> {
   const remote = getRemoteSource(manifest);
-  if (remote === null || acquiresByConnectLogin(auth)) return {};
+  if (remote === null) return {};
   const fetchImpl = fetchWithin(
     ssrfGuardedFetch,
     AbortSignal.timeout(ADVERTISED_SERVER_DEADLINE_MS),
   );
-  const advertised =
+  const published =
     auth.issuer && auth.resource
       ? null
-      : (await discoverProtectedResourceMetadata({ resourceServerUrl: remote.url, fetchImpl }))
-          .metadata;
-  const resource = auth.resource ?? advertised?.resource ?? canonicalServerUri(remote.url);
+      : await readRemoteResourceMetadata(packageId, authKey, remote.url, {
+          fetchImpl,
+          optional: auth.resource !== undefined,
+        });
+  const resource = resourceOf(auth, published, remote.url);
   const metadata = auth.issuer
-    ? await resolveOAuthEndpoints({ issuer: auth.issuer })
-    : await metadataOfDeclaredEndpoints(auth, advertised?.authorizationServers ?? [], fetchImpl);
+    ? await resolveOAuthEndpoints({ issuer: auth.issuer, fetchImpl })
+    : await metadataOfDeclaredEndpoints(auth, published?.authorizationServers ?? [], fetchImpl);
   assertEndpointsMatchMetadata(packageId, authKey, auth, metadata);
-  const { issuer } = metadata;
-  if (issuer === undefined) return { resource };
-  assertProvisionableServer(packageId, authKey, auth, { ...metadata, issuer }, true);
+  if (metadata.issuer === undefined) return { resource };
+  assertAdvertisesPkceS256(packageId, authKey, metadata);
   return {
     resource,
     authorizationServer: {
-      issuer,
+      issuer: metadata.issuer,
       issParameterSupported: metadata.authorizationResponseIssParameterSupported === true,
     },
     // The scopes of a server the manifest does not name are left out: it asks for its own only.
@@ -298,22 +288,13 @@ export async function ensureIntegrationOAuthClient(
     const clients = explicitChoice
       ? { spaceDefault: null, provisionedClient: null, explicitChoice }
       : { ...(await loadConnectDefaults(scope, packageId, authKey)), provisionedClient: null };
-    return { ...clients, ...(await preRegisteredRemoteServer(packageId, authKey, manifest, auth)) };
+    return { ...clients, ...(await registeredClientServer(packageId, authKey, manifest, auth)) };
   }
 
-  // RFC 9728 metadata is authoritative for the `resource` (the token's audience: a mismatch makes
-  // the token unusable against the MCP server). The manifest may pin the issuer.
-  let issuer = auth.issuer;
-  let resource = auth.resource;
   const remote = getRemoteSource(manifest);
-  if (remote?.url) {
-    const md = await readRemoteResourceMetadata(packageId, authKey, remote.url);
-    if (md) {
-      issuer = issuer ?? md.authorizationServers[0];
-      resource = md.resource;
-    }
-    resource ??= canonicalServerUri(remote.url);
-  }
+  const published = remote && (await readRemoteResourceMetadata(packageId, authKey, remote.url));
+  const resource = remote ? resourceOf(auth, published, remote.url) : auth.resource;
+  let issuer = auth.issuer ?? published?.authorizationServers[0];
 
   // SSRF: a server-advertised issuer could steer RFC 8414 discovery (fetched on the issuer host)
   // at internal infra; a blocked one degrades to "no discovery".
@@ -329,14 +310,8 @@ export async function ensureIntegrationOAuthClient(
   // AFPS §7.3: the issuer's validated metadata wins; a manifest endpoint stands in only without it.
   const discovered = issuer ? await resolveOAuthEndpoints({ issuer }) : {};
   assertEndpointsMatchMetadata(packageId, authKey, auth, discovered);
-  if (discovered.issuer !== undefined) {
-    assertProvisionableServer(
-      packageId,
-      authKey,
-      auth,
-      { ...discovered, issuer: discovered.issuer },
-      remote !== null,
-    );
+  if (remote && discovered.issuer !== undefined) {
+    assertAdvertisesPkceS256(packageId, authKey, discovered);
   }
   const authorizationEndpoint = discovered.authorizationEndpoint ?? auth.authorization_endpoint;
   const tokenEndpoint = discovered.tokenEndpoint ?? auth.token_endpoint;
@@ -471,7 +446,7 @@ async function ensurePerConnectionOAuthClient(
     );
   }
   const issuer = endpoints.issuer;
-  assertProvisionableServer(packageId, authKey, auth, { ...endpoints, issuer }, remote !== null);
+  if (remote) assertAdvertisesPkceS256(packageId, authKey, endpoints);
   for (const url of [
     endpoints.authorizationEndpoint,
     endpoints.tokenEndpoint,

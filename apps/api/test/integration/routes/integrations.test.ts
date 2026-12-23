@@ -1486,6 +1486,8 @@ describe("OAuth client CRUD", () => {
       systemClientRef: null,
       tokenEndpointAuthMethod: null,
       hasClientSecret: true,
+      registeredIssuer: null,
+      registeredTokenOrigin: "https://oauth2.googleapis.com",
     };
     // Create and delete also record the client's reach: its integration's home alone by default.
     const access = {

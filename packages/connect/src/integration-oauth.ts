@@ -386,10 +386,7 @@ function mixUpRefusal(
   return null;
 }
 
-/**
- * The stored flow an authorization response answers, once {@link mixUpRefusal} finds the response
- * to come from that flow's server. A refused response spends the state.
- */
+/** The stored flow a response answers, {@link mixUpRefusal} passed; a refused one spends the state. */
 async function flowOfResponse(
   store: OAuthStateStore,
   state: string,
@@ -424,9 +421,8 @@ async function flowOfResponse(
 }
 
 /**
- * End the flow an error response (RFC 6749 §4.1.2.1) answers. Throws {@link OAuthCallbackError}
- * when the response is not from that flow's server: its `error` is then neither acted on nor shown
- * (MCP authorization 2026-07-28, authorization response validation).
+ * End the flow an error response (RFC 6749 §4.1.2.1) answers. Throws when it is not from that
+ * flow's server: its `error` is then neither acted on nor shown (MCP authorization 2026-07-28).
  */
 export async function handleIntegrationOAuthError(
   store: OAuthStateStore,

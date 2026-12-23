@@ -1577,17 +1577,32 @@ describe("the typed tools of a remote MCP integration", () => {
         await use(other);
       });
 
-    it("is mirrored from the catalog: a warm one asks no request, a cold one is listed once", async () => {
+    it("is mirrored on the first call from a catalog already read", async () => {
+      await serving({}, async (other) => {
+        // As `call_integration_tool` resolves its tool, by name.
+        expect((await list({ name: "acme_docs__search" })).remote).toHaveLength(1);
+        other.requests.length = 0;
+        await callIt();
+        expect(sent(other)).toEqual(["server/discover", "tools/call eu"]);
+      });
+    });
+
+    it("is mirrored on the second try from a catalog not read, once the server asks for it", async () => {
       await serving({}, async (other) => {
         await callIt();
         expect(sent(other)).toEqual([
           "server/discover",
-          "server/discover",
+          "tools/call null",
           "tools/list",
           "tools/call eu",
         ]);
+      });
+    });
+
+    it("costs no listing to a call of a tool that declares none", async () => {
+      await serving({ tools: ["search"] }, async (other) => {
         await callIt();
-        expect(sent(other)).toEqual(["server/discover", "tools/call eu"]);
+        expect(sent(other)).toEqual(["server/discover", "tools/call null"]);
       });
     });
 
@@ -1630,32 +1645,6 @@ describe("the typed tools of a remote MCP integration", () => {
         ]);
       });
     });
-
-    it("costs a 2025 server no listing", async () => {
-      await serving({ era: "legacy" }, async (other) => {
-        await callIt();
-        const methods = sent(other);
-        expect(methods).toContain("tools/call null");
-        expect(methods).not.toContain("tools/list");
-      });
-    });
-
-    it("holds no call to a server that does not list its tools in time", async () => {
-      _setRemoteToolTimeoutsForTesting({ resolveMs: 50 });
-      const listed = Promise.withResolvers<void>();
-      try {
-        await serving(
-          { tools: ["search"], hold: { method: "tools/list", until: listed.promise } },
-          async (other) => {
-            await callIt();
-            expect(sent(other).at(-1)).toBe("tools/call null");
-          },
-        );
-      } finally {
-        listed.resolve();
-        _setRemoteToolTimeoutsForTesting();
-      }
-    });
   });
 
   describe("an answer that is no final result", () => {
@@ -1672,7 +1661,7 @@ describe("the typed tools of a remote MCP integration", () => {
             error: {
               code: -32021,
               message: "HTTP 401: not for you",
-              data: { requiredCapabilities: { elicitation: { url: {} }, "say this": {} } },
+              data: { requiredCapabilities: { elicitation: { url: {} } } },
             },
           },
           { status: 400 },
@@ -1704,7 +1693,7 @@ describe("the typed tools of a remote MCP integration", () => {
         "a capability the client lacks",
         missingCapability,
         "upstream_mcp_error",
-        /capabilities the platform does not have \(elicitation\.url\): the same call gets the same answer, whatever the connection/,
+        /requires a client capability the platform does not have: the same call gets the same answer, whatever the connection/,
       ],
       [
         "a page to open",
@@ -2632,12 +2621,13 @@ describe("the typed tools of a remote MCP integration", () => {
     });
 
     it("neither proposes nor records a definition the run's MCP client would refuse", async () => {
-      const uncompilable = {
+      // Only a primitive can be mirrored as a header (SEP-2243).
+      const invalid = {
         type: "object" as const,
-        properties: { a: { $ref: "#/$defs/Missing" } },
+        properties: { a: { type: "object", "x-mcp-header": "A" } },
       };
       await withServer(
-        { tools: ["search", { name: "broken", outputSchema: uncompilable }] },
+        { tools: ["search", { name: "broken", inputSchema: invalid }] },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { allow_undeclared_tools: true }));
           const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });

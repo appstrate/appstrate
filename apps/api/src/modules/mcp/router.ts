@@ -29,9 +29,9 @@
  * Also serves RFC 9728 Protected Resource Metadata PER ENDPOINT so spec-compliant
  * MCP clients can discover this instance's authorization server, and registers
  * a `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` challenge
- * (RFC 9728 §5.1) emitted on the 401 (no/invalid token) and the 403
- * (insufficient scope) via the generic auth-challenge registry — the trigger
- * that lets a tokenless client start the OAuth flow against the right resource.
+ * (RFC 9728 §5.1) emitted on the 401 (no/invalid token) via the generic
+ * auth-challenge registry — the trigger that lets a tokenless client start the
+ * OAuth flow against the right resource.
  */
 
 import { authorizeBundlePackages, heldPlacementAuthority } from "../../lib/package-access.ts";
@@ -178,7 +178,7 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 // JSON-RPC envelope-granularity limit per caller per minute. Sized for
 // interactive agent loops (search → describe → invoke, repeated) while still
 // bounding cheap abuse of search/describe, which touch no rate-limited route.
-export const MCP_RATE_LIMIT_PER_MIN = 120;
+const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /**
  * Server `instructions` injected into the client's system prompt, returned by
@@ -435,11 +435,7 @@ function forwardAuthHeaders(src: Headers): Headers {
   return out;
 }
 
-/**
- * The `WWW-Authenticate` value of `error` for `resource`. `createResourceServerChallenge` owns the
- * serialization: the well-known segment inserted ahead of the resource path (RFC 9728 §3.1), every
- * auth-param quoted (RFC 6750). An error naming its own scopes keeps them; a 401 names them all.
- */
+/** An error naming its own scopes keeps them in the challenge; a 401 names them all. */
 function bearerChallenge(error: Error, resource: string): string | undefined {
   const challenge = createResourceServerChallenge(error, resource, { challengeScopes: MCP_SCOPES });
   return new Headers(challenge?.headers).get("WWW-Authenticate") ?? undefined;
@@ -567,12 +563,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   app.get(PRM_PATH, describeResource);
   app.get(PRM_SPACE_PATH, describeResource);
 
-  // RFC 9728 §5.1 challenge of a 401: it points at the PRM URL, from which a client
-  // (Claude Code, …) starts an OAuth flow. Registered for the family PREFIX so it fires on
-  // every org and space endpoint, while the resource is derived from the ACTUAL request path —
-  // the tokenless client is pointed at the requested endpoint's well-known and gets a token
-  // bound to that org or space. Anchored on the canonical APP_URL base for the same
-  // proxy-safety reason as the PRM `resource` above.
+  // RFC 9728 §5.1: registered for the prefix of every org and space endpoint, it points at the
+  // metadata of the one requested, so the token a client then asks for is bound to it.
   registerAuthChallenge(MCP_RESOURCE_PREFIX, ({ credentialPresented, path }) => {
     const resource = deriveMcpResourceUri(path);
     if (!resource) return undefined;
@@ -594,10 +586,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     app.use(path, rateLimitMcp(MCP_RATE_LIMIT_PER_MIN));
   }
 
-  // The one 403 a wider token would lift, so the one carrying a step-up challenge. Judged on
-  // the token alone and before any space is entered: a role's refusal must not hide it, and a
-  // tool a token cannot call is not declared to it, so only here can the call be told apart
-  // from an unknown tool. A session or an API key has no OAuth scope to ask for.
+  // Ahead of the space's entry: a role's refusal must not hide a missing scope, and a tool the
+  // token cannot call is not declared to it, so later the call would name an unknown tool.
   const requireTokenScopes = async (c: Context<McpEnv>, next: () => Promise<void>) => {
     // Hono caches the body: the handler serves this same parse.
     const post = parseMcpPost(await c.req.arrayBuffer());
@@ -893,7 +883,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
-    // `start_run` answers with a task to a client that takes one, and only it does.
     const tasks = surface.runs ? buildRunTaskStore(toolCtx, surface) : undefined;
     // Any audit insert the tool layer triggered is already tracked (see
     // `observe` above) and flushed at shutdown, not here.
@@ -928,8 +917,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   // (GET) and has no session to terminate (DELETE), so POST is the only
   // meaningful verb. Reject everything else with 405 + `Allow: POST` rather
   // than letting the SDK open a dangling GET SSE stream that never receives a
-  // message. The `Origin` check and auth still run first (global pipeline), so an
-  // untrusted page is answered 403 and an unauthenticated request 401, whatever the verb.
+  // message. Auth still runs first (global pipeline), so an unauthenticated
+  // request of any verb is rejected with 401 before reaching here.
   const notAllowed = () => {
     throw methodNotAllowed(["POST"]);
   };

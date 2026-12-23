@@ -12,9 +12,6 @@
  * A CSRF token pairs with a signed cookie to prevent cross-site consent
  * forgery — the POST handler rejects any submission where the token body
  * field does not match the cookie.
- *
- * Everything shown is what the user approves, so the caller renders it from an
- * authorization request the server signed (`isSignedAuthorizationRequest`).
  */
 
 import { isLoopbackHost } from "@better-auth/core/utils/host";
@@ -98,8 +95,8 @@ const FULL_REACH_NOTICE_FR =
   "elle ne le restreint pas.";
 
 const MCP_INVOKE_NOTICE_FR =
-  "Cette application pourra faire, dans l'organisation qu'elle cible, tout ce que votre rôle " +
-  "vous permet d'y faire.";
+  "Cette application pourra faire, dans l'organisation ou l'espace qu'elle cible, tout ce que " +
+  "votre rôle vous permet d'y faire.";
 
 const MCP_READ_NOTICE_FR =
   "Accès en lecture seule : cette application verra ce que votre rôle vous permet de voir, " +
@@ -109,16 +106,15 @@ const MCP_READ_NOTICE_FR =
  * What the authorization grants beyond the words of the scope list.
  *
  * `org` and `space` tokens carry the scope claim as a ceiling, so the list is
- * the limit it looks like. Of an `instance` token bound to an MCP resource, the
- * two MCP scopes bind (`mcpTokenCeiling`): `mcp:read` alone acts on nothing,
- * `mcp:invoke` acts within the user's live role. Any other `instance` token is
- * the user, whatever its claim names.
+ * the limit it looks like. An `instance` token bound to an MCP resource is held
+ * to its MCP scopes (`mcpTokenCeiling`), and serves nothing without `mcp:read`.
+ * Any other `instance` token is the user, whatever its claim names.
  */
 function reachNotice(props: ConsentPageProps): string | undefined {
   if (props.clientLevel !== "instance") return undefined;
   if (!props.mcpBound) return FULL_REACH_NOTICE_FR;
-  if (props.scopes.includes("mcp:invoke")) return MCP_INVOKE_NOTICE_FR;
-  return props.scopes.includes("mcp:read") ? MCP_READ_NOTICE_FR : undefined;
+  if (!props.scopes.includes("mcp:read")) return undefined;
+  return props.scopes.includes("mcp:invoke") ? MCP_INVOKE_NOTICE_FR : MCP_READ_NOTICE_FR;
 }
 
 /**
