@@ -27,6 +27,8 @@
  * vendor input to reconcile.
  */
 
+import { asRecordOrNull } from "./safe-json.ts";
+
 /**
  * Stable, provider-neutral class for a failed model call.
  *
@@ -126,33 +128,75 @@ function statusFromMessage(message: string): number | undefined {
   return matched ? Number(matched[1]) : undefined;
 }
 
-/**
- * The agent SDK's wording of a provider refusal: `<status> <JSON body>`. The status is an HTTP
- * one (100–599), the range `runs.model_error_status` accepts.
- */
-const PROVIDER_REFUSAL = /^([1-5]\d\d) (\{[\s\S]*\})$/;
-
-/** The JSON object of a provider refusal body, or undefined when it is not one. */
-function refusalBody(body: string): Record<string, unknown> | undefined {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
+/** What a failure text's JSON body says of a provider's refusal. */
+interface ProviderError {
+  /** The HTTP status (100–599, the range `runs.model_error_status` accepts), when one is named. */
+  status?: number;
+  /** The provider's error object, or the body itself when it nests none. */
+  error: Record<string, unknown>;
+  /** The provider's own sentence. */
+  message?: string;
 }
 
 /**
- * The reason a `<status> <JSON body>` refusal names in `error.details.error_code`. Read from
- * that structured code only — never from the provider's prose nor from the model id.
+ * The texts the agent SDK gives a refusal whose JSON body it kept: `<status> <body>`, and from
+ * Google's client the body alone, or behind `got status: <status>. ` for an error inside a stream.
+ */
+const PROVIDER_REFUSAL = /^(?:([1-5]\d\d) |got status: [^{]*\. )?(\{[\s\S]*\})$/;
+
+const isErrorStatus = (code: unknown): code is number =>
+  typeof code === "number" && Number.isInteger(code) && code >= 400 && code < 600;
+
+function jsonObject(text: string): Record<string, unknown> | null {
+  try {
+    return asRecordOrNull(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/** The one reader of a provider's error in a failure text; undefined for a text without a JSON body. */
+function readProviderError(text: string): ProviderError | undefined {
+  const refusal = PROVIDER_REFUSAL.exec(text.trim());
+  let body = refusal ? jsonObject(refusal[2]!) : null;
+  if (!refusal || !body) return undefined;
+  // Google's client wraps a body not sent as `application/json`, which its streaming endpoint's
+  // errors are not: the body is then the text of the wrapper's own `error.message`.
+  const wrapped = asRecordOrNull(body["error"])?.["message"];
+  const inner = typeof wrapped === "string" ? jsonObject(wrapped) : null;
+  if (asRecordOrNull(inner?.["error"])) body = inner!;
+
+  const error = asRecordOrNull(body["error"]) ?? body;
+  const { code } = error;
+  const status = refusal[1] ? Number(refusal[1]) : isErrorStatus(code) ? code : undefined;
+  const sentence = error["message"] ?? body["message"];
+  const message = typeof sentence === "string" ? sentence.trim() : "";
+  return {
+    ...(status !== undefined ? { status } : {}),
+    error,
+    ...(message ? { message } : {}),
+  };
+}
+
+/**
+ * Whether a provider's error is Google's structured throttle, a 429 `RESOURCE_EXHAUSTED`. Google
+ * words a per-minute limit as an account out of quota ("check your plan and billing details"),
+ * nearly OpenAI's sentence for one that is: only this status tells them apart.
+ */
+function isGoogleThrottle({ error }: ProviderError): boolean {
+  return error["code"] === 429 && error["status"] === "RESOURCE_EXHAUSTED";
+}
+
+/**
+ * The reason a refusal names in `error.details.error_code`. Read from that structured code only —
+ * never from the provider's prose nor from the model id.
  */
 export function modelErrorReason(message: string): ModelErrorReason | undefined {
-  const refusal = PROVIDER_REFUSAL.exec(message);
-  const body = refusal ? refusalBody(refusal[2]!) : undefined;
-  const { error } = (body ?? {}) as { error?: { details?: { error_code?: unknown } } };
-  const code = error?.details?.error_code;
+  return reasonOf(readProviderError(message));
+}
+
+function reasonOf(provider: ProviderError | undefined): ModelErrorReason | undefined {
+  const code = asRecordOrNull(provider?.error["details"])?.["error_code"];
   return typeof code === "string" &&
     Object.prototype.hasOwnProperty.call(REASON_BY_PROVIDER_ERROR_CODE, code)
     ? REASON_BY_PROVIDER_ERROR_CODE[code]
@@ -189,7 +233,8 @@ function isTerminalRequestStatus(status: number | undefined): status is number {
  *
  * The cascade is ordered by how much the caller can DO about the failure, not
  * by status: a dead credential and a throttle are read first, whatever code
- * carried them.
+ * carried them. Google's throttle comes before both, its wording being that of a
+ * dead account ({@link isGoogleThrottle}).
  *
  * Below those two, a KNOWN status wins over the prose around it — a 4xx is
  * terminal and a 5xx is transient — and the generic "upstream model error"
@@ -200,12 +245,17 @@ function isTerminalRequestStatus(status: number | undefined): status is number {
 export function classifyModelError(input: ModelErrorInput): ModelErrorClassification {
   const message = input.message.trim();
   const normalized = message.toLowerCase();
-  const status = input.status ?? statusFromMessage(message);
+  const provider = readProviderError(message);
+  const status =
+    input.status ??
+    (isErrorStatus(provider?.status) ? provider.status : statusFromMessage(message));
   const requestId = /\b(req_[A-Za-z0-9_-]+)\b/.exec(message)?.[1];
-  const reason = modelErrorReason(message);
+  const reason = reasonOf(provider);
 
   let category: ModelErrorCategory;
-  if (
+  if (provider && isGoogleThrottle(provider)) {
+    category = "rate_limited";
+  } else if (
     status === 401 ||
     status === 402 ||
     status === 403 ||
@@ -260,28 +310,19 @@ export interface ModelFailure extends ModelErrorClassification {
 
 /**
  * Read one failed model call's text ONCE, server-side, into what a reader branches on — so no
- * client parses the SDK's English. The status comes from the `<status> <body>` envelope, else
- * from the text; the provider's sentence from the body's `error.message` or `message`.
+ * client parses the SDK's English. The status and the provider's sentence come from its error
+ * ({@link readProviderError}); a text without one has its status read off its words.
  */
 export function describeModelFailure(message: string, reportedCategory?: unknown): ModelFailure {
   const trimmed = message.trim();
-  const refusal = PROVIDER_REFUSAL.exec(trimmed);
-  const status = refusal ? Number(refusal[1]) : statusFromMessage(trimmed);
-  const providerMessage = refusal ? providerSentence(refusal[2]!) : undefined;
+  const provider = readProviderError(trimmed);
+  const status = provider?.status ?? statusFromMessage(trimmed);
   const category = MODEL_ERROR_CATEGORIES.find((value) => value === reportedCategory);
   return {
     ...(category
       ? { category, retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category] }
       : classifyModelError({ message: trimmed, ...(status !== undefined ? { status } : {}) })),
     ...(status !== undefined ? { status } : {}),
-    ...(providerMessage ? { providerMessage } : {}),
+    ...(provider?.message ? { providerMessage: provider.message } : {}),
   };
-}
-
-function providerSentence(body: string): string | undefined {
-  const parsed = refusalBody(body);
-  if (!parsed) return undefined;
-  const { error, message } = parsed as { error?: { message?: unknown }; message?: unknown };
-  const found = error?.message ?? message;
-  return typeof found === "string" && found.trim() ? found.trim() : undefined;
 }

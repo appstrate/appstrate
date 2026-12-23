@@ -3,7 +3,7 @@
 /**
  * The classification rules, tested where they now live.
  *
- * Every case came verbatim from the chat module's own
+ * Unless it says otherwise, a case came verbatim from the chat module's own
  * `chat-error-classification.test.ts` — moving the rules must not move a single
  * verdict, so both fields here are what was asserted before the move.
  *
@@ -20,7 +20,13 @@ import {
   MODEL_ERROR_CATEGORIES,
   MODEL_ERROR_RETRYABLE_BY_CATEGORY,
 } from "../src/model-error.ts";
-import { syntheticAliasClassifierMessage } from "../src/model-swap.ts";
+import { syntheticAliasClassifierMessage, syntheticAliasErrorBody } from "../src/model-swap.ts";
+
+/** What Google's client reports of a body not typed as JSON: the body, as text, in one of its own. */
+const nestedByGoogleClient = (body: string) =>
+  JSON.stringify({
+    error: { message: JSON.stringify(JSON.parse(body), null, 2), code: 429, status: "" },
+  });
 
 describe("classifyModelError", () => {
   it("turns an aliased 402 into actionable provider-neutral metadata", () => {
@@ -39,6 +45,51 @@ describe("classifyModelError", () => {
     expect(classifyModelError({ message: "429 rate limit from hidden-backend" })).toEqual({
       category: "rate_limited",
       retryable: true,
+    });
+  });
+
+  describe("a 429 worded as an account out of quota", () => {
+    const PROSE = "You exceeded your current quota, please check your plan and billing details.";
+    const google = (error: Record<string, unknown>) =>
+      JSON.stringify({
+        error: { code: 429, message: PROSE, status: "RESOURCE_EXHAUSTED", ...error },
+      });
+
+    const FORMS: Array<[string, (body: string) => string]> = [
+      ["the bare body", (body) => body],
+      ["the body inside a stream", (body) => `got status: RESOURCE_EXHAUSTED. ${body}`],
+      ["the body nested as text", nestedByGoogleClient],
+    ];
+    for (const [form, text] of FORMS) {
+      it(`is a throttle under Google's RESOURCE_EXHAUSTED: ${form}`, () => {
+        const message = text(google({ details: [{ retryDelay: "45s" }] }));
+        const throttled = { category: "rate_limited", retryable: true } as const;
+        expect(classifyModelError({ message })).toEqual(throttled);
+        expect(classifyModelError({ message, status: 429 })).toEqual(throttled);
+      });
+    }
+
+    it("stays a dead account without that structured status", () => {
+      for (const message of [
+        `429 ${JSON.stringify({ error: { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" } })}`,
+        // Named in the prose, or on another code, it is not the status of a throttle.
+        google({ status: "FAILED_PRECONDITION", message: `RESOURCE_EXHAUSTED: ${PROSE}` }),
+        google({ code: 403 }),
+        nestedByGoogleClient(google({ status: "FAILED_PRECONDITION" })),
+        `429 RESOURCE_EXHAUSTED ${PROSE}`,
+      ]) {
+        expect(classifyModelError({ message })).toEqual({
+          category: "credential_unavailable",
+          retryable: false,
+        });
+      }
+    });
+
+    it("is a throttle through an alias, whose text is the platform's own", () => {
+      const body = syntheticAliasErrorBody({ alias: "house", real: "gemini-2.5-flash" }, 429);
+      for (const message of [body, `got status: undefined. ${body}`, nestedByGoogleClient(body)]) {
+        expect(classifyModelError({ message }).category).toBe("rate_limited");
+      }
     });
   });
 
@@ -233,6 +284,24 @@ describe("describeModelFailure", () => {
       category: "credential_unavailable",
       status: 401,
     });
+  });
+
+  it("reads the body of each text Google's client gives, over a number in its sentence", () => {
+    const sentence = "The image is 503 pixels wide";
+    const body = JSON.stringify({ error: { message: sentence, code: 429 } });
+    for (const text of [body, `got status: undefined. ${body}`, nestedByGoogleClient(body)]) {
+      expect(describeModelFailure(text)).toEqual({
+        category: "rate_limited",
+        retryable: true,
+        status: 429,
+        providerMessage: sentence,
+      });
+      expect(classifyModelError({ message: text }).category).toBe("rate_limited");
+    }
+    // A page in place of the error stays the sentence, under the status of the answer.
+    expect(
+      describeModelFailure(JSON.stringify({ error: { message: "<p>404</p>", code: 502 } })),
+    ).toMatchObject({ status: 502, providerMessage: "<p>404</p>" });
   });
 
   it("keeps the status alone when the body names no message or is not JSON", () => {
