@@ -235,6 +235,29 @@ describe("what the model read of a run", () => {
   });
 
   // A provider refuses a reasoning item with nothing after it, and refuses it on every later turn.
+  it.each([{ signature: "sig-2" }, {}])(
+    "leaves out the reasoning a message ends on (%o)",
+    (cut) => {
+      const kept: AssistantParts = [
+        { type: "reasoning", content: "hm", signature: "sig-1" },
+        { type: "text", content: "I look at the files first.", signature: "msg_1" },
+      ];
+      const built = project([
+        assistant([...kept, { type: "reasoning", content: "Then", ...cut }], {
+          finish_reason: "length",
+        }),
+      ]);
+      expect(built.history).toEqual([
+        expect.objectContaining({
+          content: [
+            { type: "thinking", thinking: "hm", thinkingSignature: "sig-1" },
+            { type: "text", text: "I look at the files first.", textSignature: "msg_1" },
+          ],
+        }),
+      ]);
+    },
+  );
+
   it("leaves out a message that holds nothing but reasoning", () => {
     const built = project([
       user("go"),

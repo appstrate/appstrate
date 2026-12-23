@@ -92,7 +92,9 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
 opens its session on them with the projection the chat uses (`packages/runner-pi/src/transcript/`).
 A provider reads its prompt cache by the exact start of a request, so the rule is: same version,
 model, connections and door, no summary, and the first request of a turn starts with the last one of
-the turn before, byte for byte, unless the model is an alias or wrote nothing but reasoning. `run-continued-context.test.ts` holds it on the four wire formats.
+the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
+alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
+`run-continued-context.test.ts` holds the rule on the four wire formats.
 
 - **Read from the newest summary on.** Entries are read backwards, to the first one the newest usable
   summary kept (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step
@@ -106,7 +108,9 @@ the turn before, byte for byte, unless the model is an alias or wrote nothing bu
   alias hides what serves it, so it is given no reasoning back.
 - **A turn that did not finish keeps what it finished.** A cancelled message keeps its text; its
   open reasoning and its calls, which never ran, are left out. A message the output limit cut is kept
-  whole, with the errors Pi answered its calls with: the model read both and went on. A call whose result was never recorded is answered as having none.
+  whole but for the reasoning it ends on, which a provider refuses with nothing after it, and with the
+  errors Pi answered its calls with: the model read both and went on. A call whose result was never
+  recorded is answered as having none.
 - **The system prompt is built anew**, never replayed, and holds nothing that changes from one run to
   the next: the launch instant, the time budget, the folder of a child in a shared workspace and the
   files are stated in the task message.

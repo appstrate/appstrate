@@ -337,8 +337,9 @@ export function buildTranscriptHistory(
     const content = assistantContent(entry, own);
     // A call left out is answered by a result that is left out too, not by an earlier call's.
     for (const part of entry.parts) if (part.type === "tool_call") calls.delete(part.id);
-    // Reasoning alone goes too: a provider refuses it with nothing after it.
-    if (content.every((block) => block.type === "thinking")) return;
+    // Reasoning the output limit cut ends the message: a provider refuses it with nothing after it.
+    while (content.at(-1)?.type === "thinking") content.pop();
+    if (content.length === 0) return;
     for (const block of content) {
       if (block.type !== "toolCall") continue;
       calls.set(block.id, {
