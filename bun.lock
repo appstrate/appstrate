@@ -320,7 +320,7 @@
         "drizzle-orm": "^0.45.4",
         "hono": "^5.0.5",
         "postgres": "^4.3.0",
-        "stripe": "^23.2.0",
+        "stripe": "^23.4.0",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -2496,7 +2496,7 @@
 
     "strip-json-comments": ["strip-json-comments@5.0.3", "", {}, "sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw=="],
 
-    "stripe": ["stripe@23.2.0", "", { "peerDependencies": { "@types/node": ">=20" }, "optionalPeers": ["@types/node"] }, "sha512-0W0J4yA9qFO2rnF61v8Y62OiO2SmAR+Cv04VJaFUMpCxiq8lG5bxEYbeSMSpMDR9ofFZGd+Z/iUIgSFbOolmUw=="],
+    "stripe": ["stripe@23.4.0", "", { "peerDependencies": { "@types/node": ">=20" }, "optionalPeers": ["@types/node"] }, "sha512-9TCSxe0M1pQheiq1CwF0at7AOLZn3FWQma5KOk3k239jNZRMbknTsMeNPQO2xCxXEzDAoYn9LNznScfroZq91A=="],
 
     "strtok3": ["strtok3@10.10.1", "", { "dependencies": { "@tokenizer/token": "^1.0.0" } }, "sha512-uuXU2KlNtsS0DzVX2XrWkinJexA8aKUORvf4h1sbejC8YB572RgXo5iwo3hK/io/dEp77eR2101wHZF3Tm2z9A=="],
 
