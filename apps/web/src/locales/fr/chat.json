@@ -85,7 +85,6 @@
   "run.launchFailed": "Échec du lancement",
   "run.launchInterrupted": "Lancement interrompu",
   "run.openPage": "Ouvrir la page du run",
-  "run.filesTruncated": "Seuls les 100 premiers fichiers sont affichés.",
   "run.noAccess": "Votre rôle ne donne pas accès aux runs de cet espace.",
   "connect.popupBlocked": "Fenêtre bloquée.",
   "connect.openInTab": "Ouvrir dans un onglet",

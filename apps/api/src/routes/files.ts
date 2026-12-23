@@ -72,7 +72,7 @@ export async function respondFileList(c: Context<AppEnv>, orgId: string, grants:
     ...fileLifecycleCeiling(c),
     // Only a run's inputs leave the listed spaces; every other row is in `grants`, which then
     // decides its capabilities as the request's reach would.
-    fileAccess: filters.runId ? await requestFileAccess(c) : { grants },
+    fileAccess: filters.runIds ? await requestFileAccess(c) : { grants },
   });
   setCursorLinkHeader({ c, hasMore: page.hasMore, lastId: page.data.at(-1)?.id });
   return c.json(page);

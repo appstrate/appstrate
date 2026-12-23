@@ -30,12 +30,10 @@ import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
 import { ThinkingStatus } from "./thinking-status.tsx";
 
-const UNDER_HEADER_CLASS = "pb-1.5";
-
 function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string | undefined }) {
   if (files.length === 0) return null;
   return (
-    <div className={`flex flex-wrap gap-1.5 ${UNDER_HEADER_CLASS}`}>
+    <div className="flex flex-wrap gap-1.5 pb-1.5">
       {files.map((file) => (
         <FileAttachment
           key={file.id}
@@ -48,18 +46,16 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
 
 function RunsBelow({
   runId,
-  spaceId,
   any,
   children,
 }: {
   runId: string;
-  spaceId: string | undefined;
   /** Its row counts some: without any, nothing is read. */
   any: boolean;
   children: React.ReactNode;
 }) {
   const host = React.useContext(NestedRunHostContext);
-  const runs = useRunsBelow(runId, spaceId, any);
+  const runs = useRunsBelow(runId, any);
   const value = React.useMemo(() => host && { ...host, runs }, [host, runs]);
   return <NestedRunHostContext value={value}>{children}</NestedRunHostContext>;
 }
@@ -87,7 +83,6 @@ export function ChatRunBlock({
     runId,
     call.status,
     call.packageId ?? (label?.startsWith("@") ? label : undefined),
-    spaceId,
     runReadAccess((permission) => canIn(spaceId, permission)),
   );
   const status = runCallStatus(item, call, facts);
@@ -134,17 +129,11 @@ export function ChatRunBlock({
               {announcement}
             </span>
             <FileChips files={files} spaceId={spaceId} />
-            {/* One page of at most 100 rows, not paged: a longer list says so. */}
-            {live.producedFilesTruncated ? (
-              <p className={`text-muted-foreground text-xs ${UNDER_HEADER_CLASS}`}>
-                {t("run.filesTruncated")}
-              </p>
-            ) : null}
           </>
         ),
         around: runId
           ? (content) => (
-              <RunsBelow runId={runId} spaceId={spaceId} any={(facts?.subRuns?.total ?? 0) > 0}>
+              <RunsBelow runId={runId} any={(facts?.subRuns?.total ?? 0) > 0}>
                 {content}
               </RunsBelow>
             )

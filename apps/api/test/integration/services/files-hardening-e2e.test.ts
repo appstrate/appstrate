@@ -229,7 +229,7 @@ describe("files hardening — cross-phase interactions", () => {
     const [doc1] = await db.select().from(files).where(eq(files.name, "keep-1.txt"));
 
     // Existing content stays fully readable (list, resolve, download) over-limit.
-    const listed = await listFilesIn(scope, userActor, { runId }, NO_GRANTS);
+    const listed = await listFilesIn(scope, userActor, { runIds: [runId] }, NO_GRANTS);
     expect(listed.data).toHaveLength(2);
     const resolved = await resolveInSpace(scope, userActor, doc1!.id, NO_GRANTS);
     expect(resolved?.capabilities.download).toBe(true);

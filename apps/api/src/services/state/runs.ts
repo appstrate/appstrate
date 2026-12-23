@@ -2094,6 +2094,7 @@ function globalRunConditions(
   actor: Actor | null,
 ): { readable: SQL; filter: SQL } {
   const {
+    ids,
     kind,
     status,
     startDate,
@@ -2113,6 +2114,7 @@ function globalRunConditions(
 
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
   const conditions = [readable, ...runListConditions({ status, search })];
+  if (ids) conditions.push(inArray(runs.id, ids));
   if (ownOnly) conditions.push(runReadCondition(grants, actor, ownOnly));
   if (unread) conditions.push(unreadRunCondition(actor));
   if (startDate) conditions.push(gte(runs.startedAt, startDate));

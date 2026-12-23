@@ -62,13 +62,12 @@ function api(rows: Record<string, object>, transcript: PublicTranscriptEntry[], 
     if (pathname === "/api/runs/run_1/transcript") {
       return Response.json({ data: transcript, hasMore: false });
     }
-    if (pathname === "/api/runs" && searchParams.get("root_run_id") === "run_1") {
-      return Response.json({ data: below, hasMore: false });
+    if (pathname === "/api/orgs/org_1/runs") {
+      const ids = searchParams.get("id")?.split(",");
+      const data = ids ? ids.flatMap((id) => rows[id] ?? []) : below;
+      return Response.json({ data, hasMore: false });
     }
-    const row = rows[pathname.replace("/api/runs/", "")];
-    return Response.json(row ?? { data: [] }, {
-      status: row || pathname === "/api/files" ? 200 : 404,
-    });
+    return Response.json({ data: [], hasMore: false });
   });
 }
 
@@ -149,6 +148,8 @@ describe("a run the reply launched, as read", () => {
     setActivityAutoOpenEnabled(true);
     const drawn = mount(reply, api({ run_1: lead }, calls, [child]));
     await untilSaid(drawn, "transcript.run.tools:1");
+    // The row has a read of its own, which may land after the transcript.
+    await untilSaid(drawn, "Lead");
     act(() => setActivityAutoOpenEnabled(false));
     expect(drawn()).toContain("Lead");
     expect(drawn()).not.toContain("transcript.run.tools");

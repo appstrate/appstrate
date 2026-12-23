@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
   ChatTransportProvider,
@@ -23,6 +22,13 @@ import { installPlainDocument } from "../../ui/test/plain-document.ts";
 const container = installPlainDocument();
 
 const RUN = "run_1";
+const FIELDS =
+  "fields=id%2Cstatus%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs&limit=100";
+const rowsPath = (...ids: string[]) => `/api/orgs/org_1/runs?id=${ids.join("%2C")}&${FIELDS}`;
+const filesPath = (...ids: string[]) =>
+  `/api/orgs/org_1/files?runId=${ids.join("%2C")}&purpose=agent_output&limit=100`;
+const ROW = rowsPath(RUN);
+const FILES = filesPath(RUN);
 const ALL: RunReadAccess = { runs: true, files: true };
 
 const fileRow = (id: string, runId = RUN) => ({
@@ -34,7 +40,9 @@ const fileRow = (id: string, runId = RUN) => ({
   runId,
 });
 
-/** A transport answering by path; `stream` plays the host's organization stream. */
+const page = (data: unknown[], hasMore = false) => ({ object: "list", data, hasMore });
+
+/** A transport answering by path, {@link ROW} by the row alone; `stream` plays the host's organization stream. */
 function fakeTransport(routes: Record<string, () => unknown>) {
   const calls: string[] = [];
   const followers = new Set<RunFollower>();
@@ -50,7 +58,8 @@ function fakeTransport(routes: Record<string, () => unknown>) {
       calls.push(path);
       const answer = routes[path];
       if (!answer) throw Object.assign(new Error("not found"), { status: 404 });
-      return Response.json(await answer());
+      const body = await answer();
+      return Response.json(path === ROW ? page([body]) : body);
     },
   };
   const stream = {
@@ -59,6 +68,12 @@ function fakeTransport(routes: Record<string, () => unknown>) {
     open: () => act(() => followers.forEach((f) => f.onOpen())),
   };
   return { transport, calls, stream };
+}
+
+/** Waits for the first request: a line's read leaves with those asked for beside it. */
+async function out(calls: readonly string[]) {
+  for (let turn = 0; turn < 100 && !calls.length; turn += 1) await act(() => Bun.sleep(1));
+  expect(calls).toHaveLength(1);
 }
 
 let mounted: QueryClient;
@@ -86,8 +101,8 @@ function mount(
   function Probe({ runId, open }: { runId: string; open: boolean }) {
     const call = { runId, launchFailed: false, ...(initialStatus && { status: initialStatus }) };
     facts = useRunFacts([call]).get(runId);
-    last = useRunStatus(runId, initialStatus, undefined, undefined, access);
-    below = useRunsBelow(runId, undefined, open && facts?.subRuns != null);
+    last = useRunStatus(runId, initialStatus, undefined, access);
+    below = useRunsBelow(runId, open && facts?.subRuns != null);
     return null;
   }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -118,13 +133,9 @@ function mount(
 describe("useRunStatus", () => {
   it("lists what a finished run produced, from the authoritative read", async () => {
     const { transport } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success", packageId: "@acme/agent" }),
-      [runProducedFilesPath(RUN)]: () => ({
-        object: "list",
-        // A file chained in from an earlier run is listed by the route but is not this run's.
-        data: [fileRow("file_out"), fileRow("file_in", "run_0")],
-        hasMore: true,
-      }),
+      [ROW]: () => ({ id: RUN, status: "success", packageId: "@acme/agent" }),
+      // A file chained in from an earlier run is listed by the route but is not this run's.
+      [FILES]: () => page([fileRow("file_out"), fileRow("file_in", "run_0")]),
     });
     const probe = mount(transport, "success");
     await settle();
@@ -132,43 +143,41 @@ describe("useRunStatus", () => {
     expect(probe.facts()?.status).toBe("success");
     expect(state.packageId).toBe("@acme/agent");
     expect(state.producedFiles.map((f) => f.id)).toEqual(["file_out"]);
-    expect(state.producedFilesTruncated).toBe(true);
     probe.unmount();
   });
 
   it("keeps an empty list when the file read fails", async () => {
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [ROW]: () => ({ id: RUN, status: "success" }),
     });
     const probe = mount(transport, "success");
     await settle();
-    expect(calls).toContain(runProducedFilesPath(RUN));
+    expect(calls).toContain(FILES);
     expect(probe.read().producedFiles).toEqual([]);
-    expect(probe.read().producedFilesTruncated).toBe(false);
     probe.unmount();
   });
 
   it("reads no files for a reader without `files:read`", async () => {
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, "success", { access: { runs: true, files: false } });
     await settle();
-    expect(calls).not.toContain(runProducedFilesPath(RUN));
+    expect(calls).not.toContain(FILES);
     expect(probe.read().producedFiles).toEqual([]);
     probe.unmount();
   });
 
   it("re-reads the files of a run still in flight when asked", async () => {
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "running" }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, undefined);
     await settle();
     // In flight: nothing reads the files until a publication asks for it.
-    expect(calls).not.toContain(runProducedFilesPath(RUN));
+    expect(calls).not.toContain(FILES);
     act(() => probe.read().refreshFiles());
     await settle();
     expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
@@ -177,8 +186,8 @@ describe("useRunStatus", () => {
 
   it("says how a run stored as under way ended from its read alone, the stream silent", async () => {
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, "pending");
     await settle();
@@ -190,8 +199,8 @@ describe("useRunStatus", () => {
 
   it("follows its own run on the host's stream, then reads its files once and stops", async () => {
     const { transport, calls, stream } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "running" }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, "pending");
     await settle();
@@ -201,7 +210,7 @@ describe("useRunStatus", () => {
     await settle();
     expect(probe.facts()).toMatchObject({ status: "success", duration: 42 });
     expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
-    expect(calls.filter((path) => path === runProducedFilesPath(RUN))).toHaveLength(1);
+    expect(calls.filter((path) => path === FILES)).toHaveLength(1);
     expect(stream.followers.size).toBe(0);
     probe.unmount();
   });
@@ -209,7 +218,7 @@ describe("useRunStatus", () => {
   it("reads the run again when the stream opens, for the end it missed", async () => {
     let status = "running";
     const { transport, stream } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status }),
+      [ROW]: () => ({ id: RUN, status }),
     });
     const probe = mount(transport, "pending");
     await settle();
@@ -223,8 +232,9 @@ describe("useRunStatus", () => {
   it("reads the run again when the stream opens under a read already out", async () => {
     const early = Promise.withResolvers<unknown>();
     const answers = [early.promise, { id: RUN, status: "failed" }];
-    const { transport, stream } = fakeTransport({ [`/api/runs/${RUN}`]: () => answers.shift() });
+    const { transport, calls, stream } = fakeTransport({ [ROW]: () => answers.shift() });
     const probe = mount(transport, "pending");
+    await out(calls);
     stream.open();
     early.resolve({ id: RUN, status: "running" });
     await settle();
@@ -234,8 +244,8 @@ describe("useRunStatus", () => {
 
   it("shows nothing of the previous run under another run id", async () => {
     const { transport } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "failed", duration: 42 }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "failed", duration: 42 }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, "pending");
     await settle();
@@ -247,7 +257,7 @@ describe("useRunStatus", () => {
   });
 
   it("reads the run again under a new authority, whose host drops what the last one read", async () => {
-    const owner = fakeTransport({ [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }) });
+    const owner = fakeTransport({ [ROW]: () => ({ id: RUN, status: "success" }) });
     const persona = fakeTransport({});
     const probe = mount(owner.transport, undefined);
     await settle();
@@ -255,59 +265,55 @@ describe("useRunStatus", () => {
     probe.client.removeQueries();
     probe.show(persona.transport);
     await settle();
-    expect(persona.calls).toEqual([`/api/runs/${RUN}`]);
+    expect(persona.calls).toEqual([ROW]);
     expect(probe.facts()?.status).toBeUndefined();
     probe.unmount();
   });
 
   it("reads the files after the end, not by a read already out when the run ended", async () => {
     const early = Promise.withResolvers<unknown>();
-    const answers = [early.promise, { object: "list", data: [fileRow("file_1"), fileRow("late")] }];
+    const answers = [early.promise, page([fileRow("file_1"), fileRow("late")])];
     const { transport, stream } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
-      [runProducedFilesPath(RUN)]: () => answers.shift(),
+      [ROW]: () => ({ id: RUN, status: "running" }),
+      [FILES]: () => answers.shift(),
     });
     const probe = mount(transport, "pending");
     await settle();
     act(() => probe.read().refreshFiles());
     stream.update({ id: RUN, status: "success" });
     await settle();
-    early.resolve({ object: "list", data: [fileRow("file_1")] });
+    early.resolve(page([fileRow("file_1")]));
     await settle();
     expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_1", "late"]);
     probe.unmount();
   });
 
-  it("shows the last page as read: a deleted file goes, and so does the cut", async () => {
-    const answers = [
-      { object: "list", data: [fileRow("file_1"), fileRow("gone")], hasMore: true },
-      { object: "list", data: [fileRow("file_1")], hasMore: false },
-    ];
+  it("shows the files as last read: a deleted one goes", async () => {
+    const answers = [page([fileRow("file_1"), fileRow("gone")]), page([fileRow("file_1")])];
     const { transport } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => answers.shift(),
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => answers.shift(),
     });
     const probe = mount(transport, "success");
     await settle();
-    expect(probe.read().producedFilesTruncated).toBe(true);
+    expect(probe.read().producedFiles).toHaveLength(2);
     act(() => probe.read().refreshFiles());
     await settle();
     expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_1"]);
-    expect(probe.read().producedFilesTruncated).toBe(false);
     probe.unmount();
   });
 
   it("reads the files again when the network comes back after a failed read", async () => {
     let down = true;
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => {
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => {
         if (down) throw new Error("unreachable");
-        return { object: "list", data: [fileRow("file_out")] };
+        return page([fileRow("file_out")]);
       },
     });
     const probe = mount(transport, "success");
-    const reads = () => calls.filter((path) => path === runProducedFilesPath(RUN)).length;
+    const reads = () => calls.filter((path) => path === FILES).length;
     try {
       await settle();
       expect(reads()).toBe(1);
@@ -325,8 +331,8 @@ describe("useRunStatus", () => {
 
   it("reads a finished run no more when the network comes back", async () => {
     const { transport, calls } = fakeTransport({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => page([fileRow("file_out")]),
     });
     const probe = mount(transport, "success");
     await settle();
@@ -344,8 +350,8 @@ describe("useRunStatus", () => {
 
   it("reads a finished run and its files again under a new authority", async () => {
     const routes = (id: string) => ({
-      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
-      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow(id)] }),
+      [ROW]: () => ({ id: RUN, status: "success" }),
+      [FILES]: () => page([fileRow(id)]),
     });
     const probe = mount(fakeTransport(routes("owner")).transport, "success");
     await settle();
@@ -358,8 +364,9 @@ describe("useRunStatus", () => {
 
   it("never goes back: a read that left before the end does not undo it", async () => {
     const read = Promise.withResolvers<unknown>();
-    const { transport, stream } = fakeTransport({ [`/api/runs/${RUN}`]: () => read.promise });
+    const { transport, calls, stream } = fakeTransport({ [ROW]: () => read.promise });
     const probe = mount(transport, "pending");
+    await out(calls);
     stream.update({ id: RUN, status: "success" });
     read.resolve({ id: RUN, status: "running" });
     await settle();
@@ -390,7 +397,6 @@ describe("useRunStatus", () => {
 });
 
 describe("what a run's line says of it, kept up to date", () => {
-  const ROW = `/api/runs/${RUN}`;
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
   const reads = (calls: string[], path = ROW) => calls.filter((call) => call === path).length;
@@ -504,7 +510,7 @@ describe("what a run's line says of it, kept up to date", () => {
     line.unmount();
   });
 
-  const TREE = `/api/runs?root_run_id=${RUN}&limit=100&fields=id%2Cstatus%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs`;
+  const TREE = `/api/orgs/org_1/runs?root_run_id=${RUN}&${FIELDS}`;
 
   it("reads the runs below an open run in one read of its tree, page after page, refreshed with it", async () => {
     const next = `${TREE}&startingAfter=run_a`;
