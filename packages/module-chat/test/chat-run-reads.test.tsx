@@ -24,11 +24,14 @@ import { requestAnswering, transportOver } from "./fake-request.ts";
 import { testHost } from "./test-host.ts";
 import {
   assistantEntry,
+  runResponse,
+  stepEntry,
   threadOf,
   ThreadRuntime,
   toolCallPart,
   toolEntry,
   toolResponsePart,
+  turnEndEntry,
 } from "./thread-fixture.tsx";
 
 const container = installPlainDocument();
@@ -71,8 +74,8 @@ function api(rows: Record<string, object>, transcript: PublicTranscriptEntry[], 
   });
 }
 
-/** Mounts the reply `entries` make, its turn running; returns the text it draws. */
-function mount(entries: readonly PublicTranscriptEntry[], request: ChatRequest) {
+/** Mounts the reply `entries` make, its turn running; returns where it is drawn, and draws it anew. */
+function mountAt(entries: readonly PublicTranscriptEntry[], request: ChatRequest) {
   const at = container();
   const root = createRoot(at);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -80,12 +83,12 @@ function mount(entries: readonly PublicTranscriptEntry[], request: ChatRequest) 
     "X-Org-Id": "org_1",
     "X-Space-Id": "spc_1",
   }));
-  act(() =>
+  const draw = (drawn: readonly PublicTranscriptEntry[], running: boolean) =>
     root.render(
       <QueryClientProvider client={client}>
         <ChatHostProvider value={host}>
           <ChatTransportProvider value={transport}>
-            <ThreadRuntime messages={threadOf(entries, { running: true })} isRunning>
+            <ThreadRuntime messages={threadOf(drawn, { running })} isRunning={running}>
               <ThreadPrimitive.Messages
                 components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
               />
@@ -93,9 +96,19 @@ function mount(entries: readonly PublicTranscriptEntry[], request: ChatRequest) 
           </ChatTransportProvider>
         </ChatHostProvider>
       </QueryClientProvider>,
-    ),
-  );
+    );
+  act(() => draw(entries, true));
   unmount = () => act(() => root.unmount());
+  return {
+    at,
+    redraw: (next: readonly PublicTranscriptEntry[], running: boolean) =>
+      act(() => draw(next, running)),
+  };
+}
+
+/** {@link mountAt}, for its text alone. */
+function mount(entries: readonly PublicTranscriptEntry[], request: ChatRequest) {
+  const { at } = mountAt(entries, request);
   return () => at.textContent ?? "";
 }
 
@@ -153,5 +166,62 @@ describe("a run the reply launched, as read", () => {
     act(() => setActivityAutoOpenEnabled(false));
     expect(drawn()).toContain("Lead");
     expect(drawn()).not.toContain("transcript.run.tools");
+  });
+});
+
+describe("an agent's answer taking its run's line", () => {
+  const call = assistantEntry("e_a", [
+    toolCallPart("c_1", "continue_run", { agent: "digest", answer_to: "user" }),
+  ]);
+  const record = stepEntry("e_l", "run_launched", {
+    tool_call_id: "c_1",
+    runId: "run_1",
+    spaceId: "spc_1",
+    packageId: "@acme/digest",
+  });
+  const answer = toolEntry("e_r", [
+    toolResponsePart("c_1", runResponse({ id: "run_1" }, { text: "Tout est prêt.", shown: true })),
+  ]);
+  const row = { id: "run_1", status: "success", agent_name: "Digest" };
+
+  /** The elements under `node` holding `attribute` with `value`. */
+  function withAttribute(node: Element, attribute: string, value: string): Element[] {
+    const inside = [...node.childNodes].flatMap((child) =>
+      withAttribute(child as Element, attribute, value),
+    );
+    return node.getAttribute?.(attribute) === value ? [node, ...inside] : inside;
+  }
+
+  it("shows the run at work, then the answer, its end said once", async () => {
+    const { at, redraw } = mountAt([call, record], api({ run_1: row }, [], []));
+    await untilSaid(() => at.textContent ?? "", "Digest");
+    expect(withAttribute(at, "role", "group")).toHaveLength(0);
+    const said = withAttribute(at, "role", "status").find(
+      (region) => region.textContent === "transcript.run.ended",
+    );
+    expect(said).toBeDefined();
+
+    redraw([call, record, answer], true);
+    expect(withAttribute(at, "aria-label", "run.answerFrom")).toHaveLength(1);
+    expect(at.textContent).toContain("Tout est prêt.");
+    // The very region that said it, unchanged, and no other: nothing is announced anew.
+    const regions = withAttribute(at, "role", "status");
+    expect(regions).toEqual([said!]);
+    expect(regions[0]?.textContent).toBe("transcript.run.ended");
+  });
+
+  it("reads the same once the turn ended, and opened again", async () => {
+    const settled = [call, record, answer, turnEndEntry("e_end")];
+    const live = mountAt([call, record, answer], api({ run_1: row }, [], []));
+    await untilSaid(() => live.at.textContent ?? "", "Digest");
+    const during = live.at.textContent;
+    live.redraw(settled, false);
+    expect(live.at.textContent).toBe(during);
+    unmount();
+
+    const again = mountAt(settled, api({ run_1: row }, [], []));
+    again.redraw(settled, false);
+    await untilSaid(() => again.at.textContent ?? "", "Digest");
+    expect(again.at.textContent).toBe(during);
   });
 });

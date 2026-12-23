@@ -88,13 +88,16 @@ describe("an invoke_operation's connect card", () => {
   });
 });
 
-describe("a start_run's connect cards", () => {
+describe("a launch's connect cards", () => {
   const refused = {
     connectOffers: [{ connect_url: "https://app/c?t=1", packageId: "@appstrate/gmail" }],
   };
 
-  it("draws a card per offer once the call settled", () => {
-    const item = callItem("start_run", { scope: "@acme", name: "digest" }, refused);
+  it.each([
+    ["start_run", { scope: "@acme", name: "digest" }],
+    ["continue_run", { agent: "digest" }],
+  ])("draws a card per offer once a %s settled", (name, args) => {
+    const item = callItem(name, args, refused);
     expect(renderConnectCard(<CallBreakout item={item} />)).toContain("connect.start");
   });
 

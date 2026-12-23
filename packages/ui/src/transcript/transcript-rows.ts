@@ -50,7 +50,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall, isTerminalRunStatus } from "./run-call.ts";
+import { isRunCall, isTerminalRunStatus, runCallOf } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -754,7 +754,12 @@ export function preparingText(item: PreparingCallsItem, t: TranscriptTranslate):
 /** How a call is named on its line and in a search. */
 export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
   return showCall(
-    { toolName: item.name, args: item.arguments, presentation: item.presentation },
+    {
+      toolName: item.name,
+      args: item.arguments,
+      presentation: item.presentation,
+      packageId: runCallOf(item)?.packageId,
+    },
     t,
   );
 }

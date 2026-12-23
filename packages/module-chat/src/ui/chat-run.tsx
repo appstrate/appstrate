@@ -4,7 +4,8 @@
  * A run the conversation launched, as the thread draws it: the shared nested run
  * (`NestedRunBlock`) with what the chat adds to it: its row kept current (`useRunStatus`), which the
  * reply hands to the renderer (`useRunFacts`), its agent, link and files, and the turn's spark. A
- * live run the reader may not read says so rather than running forever.
+ * live run the reader may not read says so rather than running forever. Once the platform shows the
+ * agent's answer as it is, the answer takes the line's place ({@link AgentAnswer}).
  */
 
 import * as React from "react";
@@ -20,6 +21,7 @@ import {
   runCallStatus,
   runStatusLabel,
 } from "@appstrate/ui/transcript/run-call";
+import { RUN_HEAD_STACK_CLASS, RunHead } from "@appstrate/ui/transcript/run-head";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
@@ -60,13 +62,53 @@ function RunsBelow({
   return <NestedRunHostContext value={value}>{children}</NestedRunHostContext>;
 }
 
+/**
+ * What an agent answers the person, as it wrote it: who speaks, the link to its run, its files, its
+ * text. A table wider than the frame scrolls inside it.
+ */
+function AgentAnswer({
+  title,
+  glyph,
+  href,
+  files,
+  children,
+  ...anchor
+}: ReturnType<typeof useRevealAnchor> & {
+  title: string;
+  glyph: React.ReactNode;
+  href: string | undefined;
+  files: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const { t } = useChatHost();
+  return (
+    <div
+      {...anchor}
+      role="group"
+      aria-label={t("run.answerFrom", { agent: title })}
+      className={`bg-primary/5 border-primary/25 isolate my-2 rounded-lg border px-3 py-1 ${REVEAL_RING_CLASS}`}
+    >
+      <RunHead lead={glyph} controls={href ? <RunPageLink href={href} /> : null}>
+        <span className={RUN_HEAD_STACK_CLASS}>
+          <span className="text-foreground min-w-0 font-medium wrap-anywhere">{title}</span>
+        </span>
+      </RunHead>
+      {files}
+      <div className="pb-2 [&_table]:block [&_table]:overflow-x-auto">{children}</div>
+    </div>
+  );
+}
+
 export function ChatRunBlock({
   props,
   waitedOn,
+  answer = null,
 }: {
   props: NestedRunBlockProps;
   /** The turn waits on it: its line holds the turn's status region. */
   waitedOn: boolean;
+  /** The agent's answer, drawn, when the person reads it as it is. */
+  answer?: React.ReactNode;
 }) {
   const { item, call } = props;
   const { t, runHref } = useChatHost();
@@ -76,7 +118,7 @@ export function ChatRunBlock({
   const result = item.response?.response;
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
-  const label = runCallLabel(item.arguments);
+  const label = runCallLabel(item.arguments, call.packageId);
   const host = React.useContext(NestedRunHostContext);
   const facts = runId ? host?.runs?.get(runId) : undefined;
   const live = useRunStatus(
@@ -111,36 +153,40 @@ export function ChatRunBlock({
         ? t("run.noAccess")
         : "";
 
+  const glyph = <AgentGlyph agent={agent} label={title} />;
+  const fileChips = <FileChips files={files} spaceId={spaceId} />;
+
   return (
-    <NestedRunBlock
-      {...props}
-      slot={{
-        title,
-        unreadable: denied,
-        lead: waitedOn ? (
-          <ThinkingStatus label={title} />
-        ) : (
-          <AgentGlyph agent={agent} label={title} />
-        ),
-        trailing: href ? <RunPageLink href={href} /> : null,
-        under: (
-          <>
-            <span role="status" className="sr-only">
-              {announcement}
-            </span>
-            <FileChips files={files} spaceId={spaceId} />
-          </>
-        ),
-        around: runId
-          ? (content) => (
-              <RunsBelow runId={runId} any={(facts?.subRuns?.total ?? 0) > 0}>
-                {content}
-              </RunsBelow>
-            )
-          : undefined,
-        root: { ...anchor, className: `rounded-sm ${REVEAL_RING_CLASS}` },
-        onFilesPublished: live.refreshFiles,
-      }}
-    />
+    <>
+      {/* Outside what it speaks of: the answer taking the line's place does not say the end again. */}
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+      {answer ? (
+        <AgentAnswer {...anchor} title={title} glyph={glyph} href={href} files={fileChips}>
+          {answer}
+        </AgentAnswer>
+      ) : (
+        <NestedRunBlock
+          {...props}
+          slot={{
+            title,
+            unreadable: denied,
+            lead: waitedOn ? <ThinkingStatus label={title} /> : glyph,
+            trailing: href ? <RunPageLink href={href} /> : null,
+            under: fileChips,
+            around: runId
+              ? (content) => (
+                  <RunsBelow runId={runId} any={(facts?.subRuns?.total ?? 0) > 0}>
+                    {content}
+                  </RunsBelow>
+                )
+              : undefined,
+            root: { ...anchor, className: `rounded-sm ${REVEAL_RING_CLASS}` },
+            onFilesPublished: live.refreshFiles,
+          }}
+        />
+      )}
+    </>
   );
 }

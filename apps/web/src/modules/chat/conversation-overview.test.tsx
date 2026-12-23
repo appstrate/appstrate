@@ -26,6 +26,7 @@ const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, runsSummaryKey } =
   await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
+const { ACROSS_SPACES, agentsKeys } = await import("../../lib/query-keys.ts");
 const { ConversationOverview } = await import("./conversation-overview.tsx");
 const { AssistantCallsPage } = await import("./assistant-calls-page.tsx");
 const { filterCalls } = await import("./use-conversation-tools.ts");
@@ -602,6 +603,27 @@ describe("the page of a call", () => {
     const text = textOf(callPage("run", client));
     expect(text).toContain(i18n.t("chat:context.calls.agent"));
     expect(text).toContain("Relire le plan");
+  });
+
+  it("names the agent of a continued run, called by a bare name, as the Agents tab does", () => {
+    const continued = (response: unknown) => {
+      const client = stored([
+        { calls: [toolPart("run", { name: "continue_run", args: { agent: "bot" }, response })] },
+      ]);
+      client.setQueryData(agentsKeys.list("org_1", ACROSS_SPACES), [
+        { id: "@acme/bot", display_name: "Relecteur" },
+      ]);
+      return textOf(callPage("run", client));
+    };
+    const label = i18n.t("chat:tool.name.continue_run");
+    const run = { id: "run_1", status: "success", packageId: "@acme/bot" };
+    const named = continued(run);
+    expect(named).toContain(label);
+    expect(named).toContain("Relecteur");
+    // A refused one names no package: it keeps the name it was called with.
+    const refused = continued({ code: "previous_run_not_finished", error: "Still working." });
+    expect(refused).toContain("bot");
+    expect(refused).not.toContain("Relecteur");
   });
 });
 

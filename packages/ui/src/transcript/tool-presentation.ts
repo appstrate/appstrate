@@ -86,12 +86,17 @@ function commandDescription(input: unknown): string | undefined {
   return stringField(input, "description")?.replace(/\s+/g, " ").trim() || undefined;
 }
 
-function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target?: string } {
+function ownTarget(
+  toolName: string,
+  input: unknown,
+  packageId: string | undefined,
+): { Icon: LucideIcon; target?: string } {
   switch (toolName) {
     case "invoke_operation":
       return { Icon: ZapIcon, target: stringField(input, "operation_id") };
     case "start_run":
-      return { Icon: PlayIcon, target: runCallLabel(input) };
+    case "continue_run":
+      return { Icon: PlayIcon, target: runCallLabel(input, packageId) };
     case "call_integration_tool":
       return { Icon: PlugIcon, target: integrationToolName(input) };
     case "import_package_file":
@@ -189,10 +194,16 @@ function targetPath(request: unknown): string | undefined {
  * another reads as the assistant launching one: by the run it names.
  */
 export function showCall(
-  call: { toolName: string; args: unknown; presentation?: ToolPresentation | undefined },
+  call: {
+    toolName: string;
+    args: unknown;
+    presentation?: ToolPresentation | undefined;
+    /** The package of the run it launched, once known. */
+    packageId?: string | undefined;
+  },
   t: TranscriptTranslate,
 ): ShownCall {
-  const own = ownTarget(call.toolName, call.args);
+  const own = ownTarget(call.toolName, call.args, call.packageId);
   const ownLabel = t(`tool.name.${call.toolName}`, { defaultValue: call.toolName });
   const p = call.presentation;
   const plain = (): ShownCall => ({
