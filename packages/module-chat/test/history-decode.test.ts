@@ -20,6 +20,8 @@ describe("loadHistory", () => {
         restricted: false,
         space_ids: ["spc_a"],
         usage: { input_tokens: 3, output_tokens: 4 },
+        cost: 0.02,
+        cost_pricing_status: "priced",
         skill_discovery: true,
         pins: [],
       }),
@@ -37,6 +39,8 @@ describe("loadHistory", () => {
       restricted: false,
       space_ids: ["spc_a"],
       usage: { input_tokens: 3, output_tokens: 4 },
+      cost: 0.02,
+      cost_pricing_status: "priced",
       skills: { skillDiscovery: true, pins: [] },
     });
     expect(request.calls.map((c) => c.path)).toEqual(["/api/orgs/org_1/chat/sessions/chs_1"]);

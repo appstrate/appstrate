@@ -2,10 +2,10 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
+import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
 import { runs } from "@appstrate/db/schema";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
 import type { SubRunsSummary } from "@appstrate/shared-types";
-import { worstPricingStatus } from "../pricing-provenance.ts";
 
 /** The columns of a run {@link runSums} adds up. */
 export const summedRunColumns = {

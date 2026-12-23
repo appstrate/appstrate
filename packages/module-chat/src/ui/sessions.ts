@@ -14,6 +14,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import type { TokenUsage } from "@appstrate/core/token-usage";
+import type { PricingStatus } from "@appstrate/db/pricing-status";
 import type { SkillSettingsPatch, PinnedSkill } from "../skills.ts";
 import type { StoredSkills } from "./chat-skills.ts";
 import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
@@ -230,12 +231,19 @@ export async function updateSessionSkills(
   return storedSkillsOf((await res.json()) as { skill_discovery: boolean; pins: PinnedSkill[] });
 }
 
-/** A conversation as the detail route serves it: its row, skill selection and usage. */
-export interface SessionHistory extends SessionSummary {
-  skills: StoredSkills;
+/** What the detail route adds to a conversation's row as is. */
+interface SessionDetail extends SessionSummary {
   createdAt: string;
-  /** Tokens of every model call metered for the conversation's turns. */
+  /** Tokens of every model call metered for the conversation's turns, not for the runs it launched. */
   usage: TokenUsage;
+  /** What those calls cost in USD; null while none was metered. */
+  cost: number | null;
+  cost_pricing_status: PricingStatus | null;
+}
+
+/** A conversation as the detail route serves it: its row, skill selection and spend. */
+export interface SessionHistory extends SessionDetail {
+  skills: StoredSkills;
 }
 
 /** `null` when the caller has no such conversation (the route's 404). */
@@ -250,11 +258,9 @@ export async function loadHistory(
     if (errorStatus(error) === 404) return null;
     throw error;
   }
-  const { skill_discovery, pins, ...row } = (await res.json()) as SessionSummary & {
+  const { skill_discovery, pins, ...row } = (await res.json()) as SessionDetail & {
     skill_discovery: boolean;
     pins: PinnedSkill[];
-    createdAt: string;
-    usage: TokenUsage;
   };
   return { ...row, skills: storedSkillsOf({ skill_discovery, pins }) };
 }

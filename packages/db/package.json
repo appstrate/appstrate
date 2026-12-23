@@ -8,6 +8,7 @@
     "./schema": "./src/schema/index.ts",
     "./run-status": "./src/run-status.ts",
     "./pricing-status": "./src/pricing-status.ts",
+    "./worst-pricing-status": "./src/worst-pricing-status.ts",
     "./client": "./src/client.ts",
     "./conversation-runs": "./src/conversation-runs.ts",
     "./core-migrations": "./src/core-migrations.ts",
