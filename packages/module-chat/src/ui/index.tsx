@@ -158,6 +158,8 @@ export interface ChatPageProps {
    * navigates its URL.
    */
   onConversationChange?: SelectConversation;
+  /** What the host stands on the composer (the agents that go). Pass a memoised node. */
+  composerBand?: React.ReactNode;
   /**
    * Presents a clicked chat file — or the single file a live run produced —
    * through the host's in-app viewer. Delivered
@@ -212,6 +214,7 @@ export function ChatPage({
   newChatKey,
   initialComposerDraft,
   onConversationChange,
+  composerBand,
   onOpenFile,
   onOpenThreadItem,
   useFileImageSrc,
@@ -431,6 +434,8 @@ export function ChatPage({
                 serverGenerating={serverGenerating}
                 storedSpaceId={storedSpaceId}
                 storedRestricted={storedRestricted}
+                activeRuns={activeRow?.active_runs}
+                composerBand={composerBand}
               />
             </div>
           </ModelPickerProvider>
@@ -451,6 +456,10 @@ interface ConversationProps extends Pick<
   storedSpaceId: string | null | undefined;
   /** Server session row limit; `undefined` = no row. */
   storedRestricted: boolean | undefined;
+  /** Server session row count of the runs it launched that go; `undefined` = no row. */
+  activeRuns: number | undefined;
+  /** See `ChatPageProps`. */
+  composerBand: React.ReactNode;
 }
 
 /**
@@ -460,8 +469,8 @@ interface ConversationProps extends Pick<
  *
  * `memo`: `ChatPage` re-renders on every session-list refetch, and this subtree hosts the
  * thread. Every prop is either a primitive (`id`, `isPersisted`, the `server*` / `stored*`
- * fields of the active row) or a host value the host memoises (`onConversationChange`,
- * `uploadFile`, and `transport`, rebuilt when the list filter changes), so a list refetch that
+ * fields of the active row, `activeRuns`) or a host value the host memoises (`onConversationChange`,
+ * `uploadFile`, `composerBand`, and `transport`, rebuilt when the list filter changes), so a list refetch that
  * leaves the active row untouched is a no-op here.
  */
 const Conversation = memo(function Conversation({
@@ -618,10 +627,14 @@ function ConversationNotFound({
 
 function ConversationInner({
   composerTools,
+  composerBand,
+  activeRuns,
   initialComposerDraft,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "initialComposerDraft"> & { composerTools: React.ReactNode }) {
+  Pick<ConversationProps, "initialComposerDraft" | "composerBand" | "activeRuns"> & {
+    composerTools: React.ReactNode;
+  }) {
   const { transcript } = props;
   const { runtime, messageQueue, resend } = useConversationRuntime(props);
   return (
@@ -636,6 +649,8 @@ function ConversationInner({
             <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
               <Thread
                 composerTools={composerTools}
+                composerBand={composerBand}
+                activeRuns={activeRuns}
                 initialComposerDraft={initialComposerDraft}
                 messageQueue={messageQueue}
               />

@@ -60,13 +60,18 @@ const LAYER_CLASS = "flex min-h-0 flex-1 flex-col";
 /** The shell header's one control for the context panel, wherever it is drawn. */
 export function ConversationContextToggle({
   expanded,
+  activeRuns,
   dispatch,
 }: {
   expanded: boolean;
+  /** The agents the conversation launched that go: the closed panel's toggle counts them. */
+  activeRuns: number;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const label = expanded ? t("context.hide") : t("context.show");
+  const going = expanded ? 0 : activeRuns;
+  const action = expanded ? t("context.hide") : t("context.show");
+  const label = going > 0 ? `${action} · ${t("agentsBand.running", { count: going })}` : action;
   const Icon = expanded ? PanelRightCloseIcon : PanelRightIcon;
   return (
     <Tooltip>
@@ -75,7 +80,8 @@ export function ConversationContextToggle({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size={going > 0 ? "sm" : "icon-sm"}
+            className={cn(going > 0 && "gap-1.5 px-2")}
             aria-label={label}
             aria-expanded={expanded}
             aria-controls={CONVERSATION_CONTEXT_PANEL_ID}
@@ -83,6 +89,12 @@ export function ConversationContextToggle({
           />
         }
       >
+        {going > 0 ? (
+          <span className="text-primary flex items-center gap-1 text-xs tabular-nums">
+            <Spinner className="size-3.5" />
+            {going}
+          </span>
+        ) : null}
         <Icon />
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>

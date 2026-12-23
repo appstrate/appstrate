@@ -1304,6 +1304,14 @@ the header, muted, on the column's edge: the run's files, as they are published 
 `file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
+Agents outlive the turn that launched them, so a conversation has two states that never share a
+sign: the assistant answers (the spark, in the thread) and agents go (primary, `active_runs` of the
+conversation, those it launched itself). The second shows wherever the reader is, the panel closed
+or not: a band stands on the composer (`running-agents-band.tsx`) with how many go and since when,
+« Détails » unfolding three of them, then a link to the Agents tab; the panel's closed toggle counts
+them; the conversation's row in the list counts them once no turn runs (its spinner is a turn's, its
+dot an unread reply's). Under the last reply a line says what the conversation waits for, while no
+turn runs. The composer sends all along.
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
 canvas and floats beside the thread as ONE block (`rounded-2xl shadow-xs`), whatever it shows, the
 one place a card takes a shadow outside what floats over the page. It has three tabs, each named by its text and

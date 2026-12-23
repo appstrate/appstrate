@@ -8,7 +8,12 @@
 import type { Locator } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
-import { mockRunTranscript, type TranscriptEntry } from "../../helpers/chat-transcript.ts";
+import {
+  mockRunTranscript,
+  toolCallEntry,
+  userEntry,
+  type TranscriptEntry,
+} from "../../helpers/chat-transcript.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
 
 /**
@@ -236,4 +241,46 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
     await expectWhole(text, longLine);
   }
   await expect.poll(() => under(subRuns, longName)).toBe(true);
+});
+
+test("the launch record of a run is drawn only under a filter, in its Journal and in a sub-run opened there", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const spaceId = browserCtx.org.defaultSpaceId;
+  await stubRunTree(page, spaceId);
+  const step = (id: number, type: string, data: Record<string, unknown>): TranscriptEntry => ({
+    id: String(id),
+    turn_id: "trn_1",
+    kind: "step",
+    type,
+    level: "info",
+    data,
+  });
+  const call = { scope: "@acme", name: "recherche" };
+  await mockRunTranscript(page, "recherche", [step(1, "runtime_ready", {})]);
+  await mockRunTranscript(page, "veille", [
+    userEntry(1, "Compare les offres"),
+    step(2, "runtime_ready", { total_to_ready_ms: 120 }),
+    toolCallEntry(3, { id: "c1", name: "appstrate_platform__start_run", arguments: call }),
+    step(4, "run_launched", {
+      tool_call_id: "c1",
+      runId: "recherche",
+      spaceId,
+      packageId: "@acme/recherche",
+    }),
+  ]);
+  await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  await page.getByRole("tab", { name: /Journal/ }).click();
+
+  const record = page.getByText("Environnement prêt", { exact: true });
+  await expect(page.getByText("Compare les offres", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Recherche web/ }).click();
+  await expect(page.getByText("Ce run n’a encore rien écrit.", { exact: true })).toBeVisible();
+  await expect(record).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^Filtres/ }).click();
+  await page.getByRole("button", { name: /^Type/ }).click();
+  await page.getByRole("option", { name: /^Étapes/ }).click();
+  await expect(record).toBeVisible();
 });

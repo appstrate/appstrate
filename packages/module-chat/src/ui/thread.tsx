@@ -123,11 +123,17 @@ import {
 
 export function Thread({
   composerTools,
+  composerBand,
+  activeRuns = 0,
   initialComposerDraft,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
   composerTools?: React.ReactNode;
+  /** The host's band standing on the composer, if any. */
+  composerBand?: React.ReactNode;
+  /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
+  activeRuns?: number;
   initialComposerDraft?: string;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
@@ -177,12 +183,21 @@ export function Thread({
             scrollbar. */}
             <ThreadPrimitive.Viewport className={THREAD_VIEWPORT_CLASS}>
               <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+              {/* The wake answers as the author: a reader's conversation gets none. */}
+              {canWrite && activeRuns > 0 ? (
+                <AuiIf condition={(s) => !s.thread.isRunning}>
+                  <AwaitingAgentsLine count={activeRuns} />
+                </AuiIf>
+              ) : null}
 
               <div className="min-h-6 flex-grow" />
 
               <ThreadPrimitive.ViewportFooter className={THREAD_FOOTER_CLASS}>
                 <ScrollToBottom />
-                <Composer tools={composerTools} queue={messageQueue} />
+                <div className="flex w-full flex-col">
+                  {composerBand}
+                  <Composer tools={composerTools} queue={messageQueue} />
+                </div>
                 <Disclaimer />
               </ThreadPrimitive.ViewportFooter>
             </ThreadPrimitive.Viewport>
@@ -202,6 +217,23 @@ export function Thread({
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ConversationContextProvider>
+  );
+}
+
+/** Under the last reply while no turn runs and agents go: what the conversation waits for. */
+function AwaitingAgentsLine({ count }: { count: number }) {
+  const { t } = useChatHost();
+  return (
+    <div
+      role="status"
+      data-testid="chat-awaiting-agents"
+      className={cn(
+        "text-muted-foreground w-full max-w-(--thread-max-width) py-2",
+        READING_TEXT_CLASS,
+      )}
+    >
+      {t("thread.awaitingAgents", { count })}
+    </div>
   );
 }
 

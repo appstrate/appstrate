@@ -110,6 +110,7 @@ describe("changing the limit of an existing conversation", () => {
       id: "chs_1",
       title: "Title",
       generating: false,
+      active_runs: 0,
       unread: false,
       updatedAt: "",
       spaceId,
