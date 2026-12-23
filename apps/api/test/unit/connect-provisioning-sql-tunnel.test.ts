@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// @run-tests docker — its last suite installs the key on real sshd builds.
+
 /**
  * The SQL integration's `tunnel` auth: the platform mints the key the runner
  * opens its SSH tunnel with, and hands the user the block that installs it on

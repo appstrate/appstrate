@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// @run-tests docker — starts an SSH server and databases on the engine.
+
 /**
  * `@appstrate/sql` through an SSH tunnel, end to end and with nothing faked on
  * the path: the platform mints the key and hands out the install block, the

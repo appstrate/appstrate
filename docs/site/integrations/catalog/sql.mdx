@@ -30,7 +30,7 @@ The runner can reach only the host and port of the connection, through the sidec
 
 The connection to the database comes from the machine that runs your agents' runs: the database sees the public IPv4 address through which that machine reaches the Internet. On a self-hosted instance, it is the outbound address of the server where the runs' containers or virtual machines run. Allow that address, on the connection's port, in the database server's firewall or in its provider's network rules.
 
-An organization [proxy](/features/proxies) does not carry this traffic: the sidecar connects to the database itself, so a proxy's fixed address is not the one to allow.
+The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy) (`PROXY_URL`) does not carry this traffic: the sidecar connects to the database itself, so the proxy's address is not the one to allow.
 
 A direct connection is always encrypted (TLS), and the server's certificate is verified against the host name. A server without TLS is reached through an SSH tunnel.
 

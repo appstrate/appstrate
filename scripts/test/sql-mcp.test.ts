@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// @run-tests docker — starts the databases on the engine.
+
 /**
  * Tests for the `@appstrate/sql` system package server, called the way an
  * agent calls it: MCP `tools/call` requests, answered by the server's own
@@ -19,6 +21,7 @@
  * floor for every other address. The databases are started and removed by the
  * block itself. Gated like the other docker suites: `TEST_DOCKER=1` locally,
  * always on in CI; the block skips when docker is not running.
+ * The tests that wait out a real delay run only with `SQL_MCP_WAIT_TESTS=1`.
  *
  * Lives in `scripts/test/` beside `ssh-mcp.test.ts`, for the same reasons:
  * it tests a SYSTEM PACKAGE, not the platform, and a test inside the package
@@ -3659,6 +3662,13 @@ if (dockerWanted && !dockerEnabled) {
   console.warn("sql-mcp: docker is not running, the MySQL block is skipped");
 }
 
+/**
+ * The tests that wait out a real delay (the 30 s limit, a tunnel idle for 2 min), some 12 minutes in
+ * all: too long for CI, so run them by hand when the server, its Bun range or the egress listener
+ * changes. `SQL_MCP_WAIT_TESTS=1 TEST_DOCKER=1 TEST_TIER=0 bun test scripts/test/sql-mcp.test.ts`
+ */
+const waitTests = process.env.SQL_MCP_WAIT_TESTS === "1";
+
 const COMPOSE_FILE = join(import.meta.dir, "fixtures/sql-mcp/compose.yml");
 const PROJECT = process.env.SQL_MCP_TEST_PROJECT ?? "appstrate-sql-mcp-test";
 const ROOT_PASSWORD = "root-test-pass";
@@ -4776,7 +4786,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
       ]);
     }, 30_000);
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       `stops a read at 30 s, by ${spec.label}'s limit`,
       async () => {
         const started = performance.now();
@@ -4790,7 +4800,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
       60_000,
     );
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       spec.limitCoversAll
         ? "stops a SHOW at 30 s, by MariaDB's own limit, which covers every statement"
         : "stops a statement MySQL's limit does not cover at 30 s, by a KILL QUERY on a second connection",
@@ -4809,7 +4819,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
       60_000,
     );
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       spec.limitCoversAll
         ? "stops a read at 30 s by MariaDB's own limit when the account may not open the KILL's second connection"
         : "answers at 30 s when MySQL refuses the KILL's second connection, and cuts the session",
@@ -5818,7 +5828,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
         expect(await settled(count, 20_000)).toBe(0);
       };
 
-      it.skipIf(!spec.slow).each([
+      it.skipIf(!spec.slow || !waitTests).each([
         [
           "its second connection is refused (MAX_USER_CONNECTIONS 1, error 1226)",
           "lonely",
@@ -5867,7 +5877,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
         90_000,
       );
 
-      it.skipIf(!spec.slow)(
+      it.skipIf(!spec.slow || !waitTests)(
         spec.limitCoversAll
           ? "stops a write at 30 s by MariaDB's own limit, and MariaDB rolls it back"
           : "stops a write at 30 s by a KILL QUERY, and MySQL rolls it back",
@@ -5898,7 +5908,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
       );
 
       // Ended by MySQL's own limits, set to 30 s in the session (error 1205), before the KILL at 30.5 s.
-      it.skipIf(!spec.slow).each([
+      it.skipIf(!spec.slow || !waitTests).each([
         [
           "a row lock (innodb_lock_wait_timeout)",
           "UPDATE shop.slow SET v = 'held' WHERE id = 1",
@@ -5969,7 +5979,7 @@ describe.skipIf(!dockerEnabled).each(ENGINE_CASES.map((c) => [c.title, c] as con
     });
 
     // The sidecar cuts a tunnel idle for 2 min, a delay no test can shorten.
-    it.skipIf(!spec.platform)(
+    it.skipIf(!spec.platform || !waitTests)(
       "reads again after the egress cuts idle tunnels (2 min), without an error",
       async () => {
         expect((await ok("SELECT 1 AS one")).rows).toEqual([[1]]);
@@ -6940,7 +6950,7 @@ describe.skipIf(!dockerEnabled).each(PG_CASES.map((c) => [c.title, c] as const))
       expect(msg).not.toContain(secret);
     }, 30_000);
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       "refuses a server without TLS",
       async () => {
         expect(await failed("SELECT 1", await connectionEnv({ port: plainPort }))).toBe(
@@ -6950,7 +6960,7 @@ describe.skipIf(!dockerEnabled).each(PG_CASES.map((c) => [c.title, c] as const))
       30_000,
     );
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       "stops a read at 30 s, by PostgreSQL's statement_timeout",
       async () => {
         const started = performance.now();
@@ -6965,7 +6975,7 @@ describe.skipIf(!dockerEnabled).each(PG_CASES.map((c) => [c.title, c] as const))
       60_000,
     );
 
-    it.skipIf(!spec.slow)(
+    it.skipIf(!spec.slow || !waitTests)(
       "stops a write at 30 s and says PostgreSQL rolled it back",
       async () => {
         const started = performance.now();
