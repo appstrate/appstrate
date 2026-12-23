@@ -319,6 +319,21 @@ async function planContinue(
 /** What a shown answer tells the model, which goes on when another call of its message was not. */
 const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.";
 
+/** What an answer meant for the user and not shown tells the model, which else believes it was read. */
+const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them whole.";
+
+/** Whether a run succeeded and answered something, to a call that meant its answer for the user. */
+function answersUser(answerTo: AnswerTo | undefined, payload: Payload): boolean {
+  if (answerTo !== "user" || payload.done !== true || payload.status !== "success") return false;
+  const { message, ...data } = (payload.result ?? {}) as Payload;
+  // A payload that was cut has the head of its answer in place of its `result`.
+  return (
+    payload.truncated === true ||
+    Object.keys(data).length > 0 ||
+    String(message ?? "").trim() !== ""
+  );
+}
+
 /**
  * The agent's answer when the user reads it as it is, `undefined` when it goes back to the model:
  * the one place that decides. Only a text the run succeeded in giving whole is shown (a payload that
@@ -327,17 +342,13 @@ const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.
  * the agent's author.
  */
 function answerShown(answerTo: AnswerTo | undefined, payload: Payload): string | undefined {
-  if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
-    return undefined;
+  if (!answersUser(answerTo, payload)) return undefined;
   if (payload.files_not_sent !== undefined) return undefined;
   const warnings = (payload.warnings ?? []) as { code?: string }[];
   const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
   if (!warnings.every(({ code }) => aboutRun.includes(code))) return undefined;
   const { message, ...data } = (payload.result ?? {}) as Payload;
-  if (typeof message !== "string" || !message.trim() || Object.keys(data).length > 0) {
-    return undefined;
-  }
-  return message;
+  return typeof message === "string" && Object.keys(data).length === 0 ? message : undefined;
 }
 
 /**
@@ -411,6 +422,7 @@ function runToolExtension(
         const shownAnswer = answerShown(planned.answerTo, result.details as Payload);
         let nextStep: string | undefined;
         if (shownAnswer !== undefined) nextStep = SHOWN_ANSWER_NOTE;
+        else if (answersUser(planned.answerTo, finalPayload)) nextStep = UNSHOWN_ANSWER_NOTE;
         else if (done === false) nextStep = START_RUN_CHAT_RESUME;
         return withTurnBudgetNote(
           {

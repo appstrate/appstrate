@@ -3948,6 +3948,9 @@ describe("the run tools of a turn", () => {
           files_not_sent: Object.entries(reasons).map(([name, reason]) => ({ file: name, reason })),
         });
         expect(turn.responses[0]).not.toHaveProperty("shownToUser");
+        expect(turn.responses[0]!.content[1]!.text).toStartWith(
+          "The user has not read this answer: give it to them whole.",
+        );
         expect(turn.outcome.answerText).toBe(ANSWER);
       },
       30_000,
@@ -3984,6 +3987,7 @@ describe("the run tools of a turn", () => {
     ];
     const runs = [run("run_1"), run("run_2", { packageId: "@acme/legal" })];
     const NOTE = "The user has read this answer, as the agent wrote it.";
+    const UNREAD = "The user has not read this answer: give it to them whole.";
     const shown = ({ responses }: Awaited<ReturnType<typeof turnOf>>) =>
       responses.map(({ shownToUser }) => shownToUser === true);
 
@@ -4034,20 +4038,35 @@ describe("the run tools of a turn", () => {
     }, 30_000);
 
     it.each<[reason: string, call: Call, outcome?: RunOutcome]>([
-      ["the model asked for it", ask("brand", "you")],
-      ["the run failed", ask("brand"), { status: "failed", error: "Boom" }],
-      ["the run was cancelled", ask("brand"), { status: "cancelled" }],
-      ["the run timed out", ask("brand"), { status: "timeout" }],
       ["it is structured data", ask("brand"), { result: { total: 3 } }],
       ["it holds data beside its text", ask("brand"), { result: { message: "Oui", total: 3 } }],
-      ["its text is blank", ask("brand"), { result: { message: " \n" } }],
-      ["the run gave none", ask("brand"), { result: null }],
       ["it is cut", ask("brand"), { result: { message: "é".repeat(20_000) } }],
       ...CONNECTION_RESOLUTION_WARNING_CODES.map((code): [string, Call, RunOutcome] => [
         `an integration is missing (${code})`,
         ask("brand"),
         { warnings: [{ code, field: "integrations.@acme/crm", message: "No connection." }] },
       ]),
+    ])(
+      "goes back to the model, told that the user has not read it, when %s",
+      async (_reason, call, outcome = {}) => {
+        const turn = await turnOf([call], { runs, outcomes: { brand: outcome } });
+        expect(shown(turn)).toEqual([false]);
+        expect(capture.bodies).toHaveLength(2);
+        expect(capture.bodies[1]).not.toContain(NOTE);
+        // In the budget's block, which no reader of the thread sees.
+        expect(turn.responses[0]!.content[1]!.text).toStartWith(`${UNREAD}\n[turn budget]`);
+        expect(turn.outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+      },
+      30_000,
+    );
+
+    it.each<[reason: string, call: Call, outcome?: RunOutcome]>([
+      ["the model asked for it", ask("brand", "you")],
+      ["the run failed", ask("brand"), { status: "failed", error: "Boom" }],
+      ["the run was cancelled", ask("brand"), { status: "cancelled" }],
+      ["the run timed out", ask("brand"), { status: "timeout" }],
+      ["its text is blank", ask("brand"), { result: { message: " \n" } }],
+      ["the run gave none", ask("brand"), { result: null }],
       [
         "the run is not finished",
         [
@@ -4063,13 +4082,14 @@ describe("the run tools of a turn", () => {
         ],
       ],
     ])(
-      "goes back to the model when %s",
+      "goes back to the model, told nothing of who read it, when %s",
       async (_reason, call, outcome = {}) => {
         const turn = await turnOf([call], { runs, outcomes: { brand: outcome } });
         expect(turn.launches).toHaveLength(1);
         expect(shown(turn)).toEqual([false]);
         expect(capture.bodies).toHaveLength(2);
         expect(capture.bodies[1]).not.toContain(NOTE);
+        expect(capture.bodies[1]).not.toContain(UNREAD);
         expect(turn.outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
       },
       30_000,
