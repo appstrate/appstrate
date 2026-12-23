@@ -107,16 +107,40 @@ afterEach(() => {
 });
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
-const answer = async (path: string) => {
+/** However many turns a slow runner takes; bounded, so that the assertion after it says what never came. */
+async function until(happened: () => boolean) {
+  for (let i = 0; i < 200 && !happened(); i++) await settle();
+}
+
+/** The page has asked for `path` and waits for it. */
+async function asked(path: string) {
+  await until(() => held.has(path));
   expect([...held.keys()]).toContain(path);
+}
+async function answer(path: string) {
+  await asked(path);
   await act(async () => held.get(path)!());
-  await settle();
-};
+}
 
 /** The dialog reads the request and its permission set in turn, once open. */
 async function shows(page: { text: () => string }, sentence: string) {
-  for (let i = 0; i < 20 && !page.text().includes(sentence); i++) await settle();
+  await until(() => page.text().includes(sentence));
   expect(page.text()).toContain(sentence);
+}
+
+/** Nothing refused, the address kept, while the page waits for `path`. */
+async function waitsFor(page: { address: () => string }, path: string, search = SEARCH) {
+  await asked(path);
+  expect(refused).not.toHaveBeenCalled();
+  expect(page.address()).toBe(search);
+}
+
+/** Refused once: the address it leaves names no dialog to refuse again, or to open. */
+async function refuses(page: { address: () => string; text: () => string }) {
+  await until(() => page.address() === "");
+  expect(page.address()).toBe("");
+  expect(refused).toHaveBeenCalledTimes(1);
+  expect(page.text()).toBe("");
 }
 
 /** The open dialog's request: its chrome is a portal and its form's boxes ask for a real document. */
@@ -157,14 +181,13 @@ async function open(search = SEARCH, { spacesKnown = true } = {}) {
     `/o/acme/s/spc_a/integrations/@acme/notes${search}#connections`,
   );
   unmount = page.unmount;
-  await settle();
   return { ...page, address: () => address };
 }
 
 describe("an integration's page opened on a connection request", () => {
   it("opens the dialog on it once the integration is read, the address kept", async () => {
     const page = await open();
-    expect(page.address()).toBe(SEARCH);
+    await waitsFor(page, "/api/integrations/{packageId}");
     await answer("/api/integrations/{packageId}");
     await shows(page, "Alice vous demande de connecter cette intégration");
     expect(page.address()).toBe(SEARCH);
@@ -173,29 +196,28 @@ describe("an integration's page opened on a connection request", () => {
 
   it("waits for the reader's rights as well", async () => {
     const page = await open(SEARCH, { spacesKnown: false });
-    expect(page.address()).toBe(SEARCH);
+    await waitsFor(page, "/api/spaces");
     await answer("/api/spaces");
-    expect(page.address()).toBe(SEARCH);
+    await waitsFor(page, "/api/integrations/{packageId}");
     await answer("/api/integrations/{packageId}");
     await shows(page, "Alice vous demande de connecter cette intégration");
+    expect(page.address()).toBe(SEARCH);
     expect(refused).not.toHaveBeenCalled();
   });
 
   it("refuses a method the integration does not have", async () => {
-    const page = await open("?connectScopes=other&connectionRequest=r1");
-    expect(refused).not.toHaveBeenCalled();
+    const other = "?connectScopes=other&connectionRequest=r1";
+    const page = await open(other);
+    await waitsFor(page, "/api/integrations/{packageId}", other);
     await answer("/api/integrations/{packageId}");
-    expect(refused).toHaveBeenCalledTimes(1);
-    expect(page.address()).toBe("");
-    expect(page.text()).toBe("");
+    await refuses(page);
   });
 
   it("refuses a reader who may not connect", async () => {
     spaces = [testSpace("spc_a", ["integrations:read"])];
     const page = await open();
+    await waitsFor(page, "/api/integrations/{packageId}");
     await answer("/api/integrations/{packageId}");
-    expect(refused).toHaveBeenCalledTimes(1);
-    expect(page.address()).toBe("");
-    expect(page.text()).toBe("");
+    await refuses(page);
   });
 });
