@@ -45,6 +45,7 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
+import { CONTINUE_RUN_RULE } from "@appstrate/core/start-run-client";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
@@ -711,7 +712,11 @@ const START_RUN: StubSurface["tools"][number] = {
   description: "Launch a run.",
   inputSchema: {
     type: "object",
-    properties: { kind: { type: "string" }, space_id: { type: "string" } },
+    properties: {
+      kind: { type: "string" },
+      space_id: { type: "string" },
+      previous_response_id: { type: "string", description: CONTINUE_RUN_RULE },
+    },
     required: ["kind"],
   },
 };
@@ -3431,7 +3436,13 @@ describe("the run tools of a turn", () => {
     const declared = () =>
       (
         JSON.parse(capture.bodies[0]!) as {
-          tools: { function: { name: string; parameters: Record<string, unknown> } }[];
+          tools: {
+            function: {
+              name: string;
+              description: string;
+              parameters: { properties: Record<string, { description?: string }> };
+            };
+          }[];
         }
       ).tools.map((tool) => tool.function);
     expect(declared().map(({ name }) => name)).toEqual([
@@ -3446,6 +3457,19 @@ describe("the run tools of a turn", () => {
       required: ["kind"],
     });
     expect(declared()[2]!.parameters).toMatchObject({ required: ["agent", "answer_to"] });
+
+    // Chosen by trials with a real model: a change has to be tried again.
+    expect(declared()[2]!.description).toBe(
+      "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. The files attached to that message go with it either way. When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
+    );
+    const ANSWER_TO =
+      "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. `you`: the answer comes back to you and you go on; choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
+    expect(declared()[2]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
+    expect(declared()[1]!.parameters.properties.answer_to!.description).toEndWith(ANSWER_TO);
+    // Every other client follows up with `start_run`; the chat does with `continue_run`.
+    const previous = declared()[1]!.parameters.properties.previous_response_id!.description;
+    expect(previous).toContain("when `continue_run` cannot");
+    expect(previous).not.toContain(CONTINUE_RUN_RULE);
 
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), named("read")] };

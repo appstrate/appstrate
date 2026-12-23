@@ -183,7 +183,8 @@ ${tools(
       "To keep a copy, launch an inline run that declares `@appstrate/sandbox`, fetches the source with that integration and writes it to outputs/. For an exact copy, give the run a revision-specific source or require the same strong ETag using If-Match. If the source lacks a version guarantee, changed, or no longer allows access, ask before saving another version. Use a run for Office formats and other files requiring conversion.\n",
     ),
 )}${runs(
-    `- If the request needs external information or context and names no source, use an available integration rather than answering from memory.
+    `- When the user's message answers an agent, or follows up on what it did, call \`continue_run\`. \`start_run\` is for an agent not used yet in this conversation, or for a new task.
+- If the request needs external information or context and names no source, use an available integration rather than answering from memory.
 ${tools(
   "- Run an agent instead when the task needs a runtime — a shell, a filesystem, code execution, a file to produce, long multi-step processing, a fan-out — or the integration tools cannot do it:",
   "- If the request needs an integration, an MCP, or any external action, run an agent:",
@@ -242,7 +243,7 @@ Example — the manifest of a lead run (add the integrations and skills its chil
 )}
 Read \`start_run\`'s returned \`result\` field — that is the sub-agent's deliverable; answer the user from it and never fabricate it. If the run fails, read its \`error\` and report it plainly; launch it again only with what made it fail changed.
 
-After a successful \`start_run\`, deliver the result directly and briefly: present the \`result\` content (formatted for readability) and stop. Do not narrate what the run did, restate its progress logs, or add closing commentary — the user watched the run live on its card. One short lead-in sentence at most. A \`warnings\` item names an integration the run started without: say so in one sentence and never present the result as covering that source. Code \`integration_served_without_connection\` is the exception: the run used that integration without an account, so say instead that its tools needing one may have failed.
+When a successful run's answer comes back to you, deliver it directly and briefly: present the \`result\` content (formatted for readability) and stop. Never repeat an answer the user has already read. Do not narrate what the run did, restate its progress logs, or add closing commentary — the user watched the run live on its card. One short lead-in sentence at most. A \`warnings\` item names an integration the run started without: say so in one sentence and never present the result as covering that source. Code \`integration_served_without_connection\` is the exception: the run used that integration without an account, so say instead that its tools needing one may have failed.
 
 `,
     "\n",

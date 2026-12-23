@@ -20,8 +20,12 @@ import {
   useChatHarness,
 } from "./chat-stream-harness.ts";
 
-const LAUNCH = (request: string) =>
+/** What the platform's server answers, for every MCP client. */
+const SERVED = (request: string) =>
   `# Run Appstrate agent \`@acme/summarizer\`\n\n## Request\n\n${request || "(none)"}\n`;
+/** What the chat stores and shows the model: its own `start_run` takes one argument more. */
+const LAUNCH = (request: string) =>
+  `Add \`answer_to\` to the \`start_run\` call below: this chat requires it.\n\n${SERVED(request)}`;
 const launchPart = (extra: Record<string, unknown> = {}) => ({
   type: "data-agent-prompt",
   data: { name: "run-summarizer", title: "Summarizer", ...extra },
@@ -37,7 +41,7 @@ const promptsDispatch = (gets: Array<Record<string, unknown>>) =>
         if (params.name !== "run-summarizer") return undefined;
         const args = (params.arguments ?? {}) as { request?: string };
         return {
-          messages: [{ role: "user", content: { type: "text", text: LAUNCH(args.request ?? "") } }],
+          messages: [{ role: "user", content: { type: "text", text: SERVED(args.request ?? "") } }],
         };
       },
     },

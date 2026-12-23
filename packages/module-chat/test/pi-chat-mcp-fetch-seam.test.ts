@@ -206,6 +206,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
       expect(Object.keys(startRun.parameters.properties ?? {})).toEqual([
         "kind",
         "wait",
+        "previous_response_id",
         "answer_to",
       ]);
 

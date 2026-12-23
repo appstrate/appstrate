@@ -315,7 +315,7 @@
   "apiError.agent_has_no_message_input": "This agent takes no message: add a text field named \"message\" to its input.",
   "apiError.agent_requires_other_input": "This agent requires more input than a message: launch it with all of it filled in.",
   "apiError.ambiguous_agent_name": "Several agents of this conversation have this name: give its full name.",
-  "apiError.attached_file_not_sent": "Only text can be sent when continuing a run: launch the agent with the attached file.",
+  "apiError.attached_file_not_sent": "An attached file has no place in the agent's inputs: it was not sent.",
   "apiError.agent_has_no_history_input": "This agent takes no earlier messages: add a list named \"history\" to its input, or send only the last message.",
   "apiError.unsupported_parameter": "The request holds a parameter that is not supported: {{message}}",
   "apiError.inline_run_not_allowed_in_space": "Your role in this space does not allow composing an agent on the fly. Run it from a space where you can create agents.",

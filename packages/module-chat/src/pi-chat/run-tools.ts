@@ -76,10 +76,17 @@ type RunPlan =
   | { args: Payload; at: LaunchSpace; answerTo?: AnswerTo; filesNotSent?: FileNotSent[] };
 
 const ANSWER_TO_DESCRIPTION =
-  "`user`: the user reads the agent's answer as it is and your turn ends there, you can write " +
-  "nothing more. `you`: the answer comes back to you and you go on; choose it whenever you still " +
-  "have something to do: part of the user's message is still to answer, another agent is to " +
-  "call, or you are trying the agent yourself.";
+  "`user`: the user reads the agent's answer as it is and your turn ends there: you can write " +
+  "nothing more, and a question of theirs that you gave to no agent stays unanswered. `you`: the " +
+  "answer comes back to you and you go on; choose it when the user's message also asks you " +
+  "something, when another agent needs this answer, or when you are trying the agent yourself.";
+
+/** `previous_response_id` in the chat, where following up on a run is `continue_run`'s to do. */
+const PREVIOUS_RUN_DESCRIPTION =
+  "kind:agent ONLY. The `id` of a finished run of the same agent to continue, when `continue_run` " +
+  "cannot: its refusal gives the `id`, or the run is not of this conversation. The new run knows " +
+  "that run's whole exchange, and the files of the earlier runs come back by themselves, so " +
+  "`input` says only what is new.";
 
 const CONTINUE_RUN_PARAMETERS = {
   type: "object",
@@ -420,12 +427,15 @@ function runToolExtension(
   };
 }
 
-/** `schema` with the `answer_to` the chat adds to the platform's `start_run`. */
-function withAnswerTo(schema: { properties?: Record<string, unknown> }): Record<string, unknown> {
+/** The platform's `start_run` as the chat declares it, beside its `continue_run`. */
+function chatStartRunSchema(schema: {
+  properties?: Record<string, unknown>;
+}): Record<string, unknown> {
   return {
     ...schema,
     properties: {
       ...schema.properties,
+      previous_response_id: { type: "string", description: PREVIOUS_RUN_DESCRIPTION },
       answer_to: {
         type: "string",
         enum: ANSWER_TO_VALUES,
@@ -446,7 +456,9 @@ export function runToolExtensions(
       {
         name: START_RUN_TOOL,
         description: startRun.description ?? "Launch an Appstrate run.",
-        parameters: withAnswerTo(startRun.inputSchema as { properties?: Record<string, unknown> }),
+        parameters: chatStartRunSchema(
+          startRun.inputSchema as { properties?: Record<string, unknown> },
+        ),
       },
       (args) => planStart(ctx, args),
     ),
@@ -455,7 +467,9 @@ export function runToolExtensions(
       {
         name: CONTINUE_RUN_TOOL,
         description:
-          "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word.",
+          "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. " +
+          "The files attached to that message go with it either way. " +
+          "When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
         parameters: CONTINUE_RUN_PARAMETERS,
       },
       (args, signal) => planContinue(ctx, args as Parameters<typeof planContinue>[1], signal),
