@@ -18,6 +18,7 @@
 import { readCredentialRevision } from "../../helpers/refresh-fixtures.ts";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from "bun:test";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
+import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -750,6 +751,19 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       );
     });
 
+    it("answers a retryable 503 while that server does not answer, then connects", async () => {
+      const advertise: Advertise = { cimd: false, registration: false };
+      await install(advertise, preRegistered);
+      await registerAdminClient();
+      clearAllCachesLocally();
+      advertise.metadataStatus = 503;
+      const res = await postConnect();
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "authorization_server_unreachable" });
+      delete advertise.metadataStatus;
+      expect((await begin()).searchParams.get("client_id")).toBe("admin-app");
+    });
+
     it("refuses a token endpoint the server's metadata contradicts (AFPS §7.3)", async () => {
       await install(
         { cimd: false, registration: false },
@@ -829,22 +843,26 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     });
 
     it.each([
-      ["refuses the connect when no resource is declared", undefined, 503],
-      ["connects by the declared resource", "api://mcp-app", 200],
-    ] as const)("%s and the MCP server never answers", async (_case, resource, status) => {
+      ["the server's URL", { declaresEndpoints: true }],
+      ["the server's URL, bound to the declared issuer", { declaresIssuer: true }],
+      ["the declared resource", { declaresEndpoints: true, resource: "api://mcp-app" }],
+    ] as const)("connects by %s when the MCP server never answers", async (_case, declared) => {
       await install(
         { cimd: false, registration: false, silentMcpServer: true },
-        { ...preRegistered, resource },
+        { ...adminClient, ...declared },
       );
       await registerAdminClient();
       const timeout = AbortSignal.timeout.bind(AbortSignal);
-      const sped = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms / 50));
+      const sped = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms / 10));
       try {
-        const res = await postConnect();
-        expect(res.status).toBe(status);
-        if (status === 503) {
-          expect(await res.json()).toMatchObject({ code: "authorization_server_unreachable" });
-        }
+        const authUrl = await begin();
+        expect(authUrl.searchParams.get("resource")).toBe(
+          "resource" in declared ? declared.resource : `${meta.base}/mcp`,
+        );
+        const state = await oauthStateStore.get(authUrl.searchParams.get("state")!);
+        expect(state!.integration!.issuer).toBe(
+          "declaresIssuer" in declared ? meta.base : undefined,
+        );
       } finally {
         sped.mockRestore();
       }

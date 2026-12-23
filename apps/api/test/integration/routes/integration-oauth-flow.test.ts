@@ -51,6 +51,7 @@ import { decryptCredentialsToStringMap } from "@appstrate/connect";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
 import { readIntegrationAuth } from "../../../src/services/integration-connections.ts";
 import { setOrgDefaultClientEnforcement } from "../../../src/services/oauth-clients.ts";
+import { oauthStateStore } from "../../../src/services/connect/oauth-state-store.ts";
 import { getCache } from "../../../src/infra/index.ts";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -1242,6 +1243,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       expect(problem.detail).toContain(originOf(provider));
       expect(problem.detail).toContain(originOf(other));
       expect(problem.detail).toContain("saves the client's credentials again");
+      expect(problem.detail).toContain("registers a new client and makes it the default");
 
       // An edit of anything else says nothing of the server.
       await editClient({ redirect_uri: null });
@@ -1401,6 +1403,134 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       const refused = await startConnect();
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ code: "oauth_client_server_changed" });
+    });
+
+    describe("while the declared issuer does not answer", () => {
+      const issuerOnly = { authorization_endpoint: undefined, token_endpoint: undefined };
+      /** The two well-known locations of a root issuer, each asked once. */
+      const ONE_DISCOVERY = 2;
+
+      const forgetServer = () =>
+        db
+          .update(integrationOauthClients)
+          .set({ registeredIssuer: null, registeredTokenOrigin: null });
+
+      it.each([
+        ["recorded", false],
+        ["not recorded", true],
+      ] as const)(
+        "answers a retryable 503 when it alone names the endpoints (server %s)",
+        async (_case, forget) => {
+          const issuer = startIssuer(provider);
+          issuer.state.down = true;
+          await editAuth({ issuer: issuer.url, ...issuerOnly });
+          if (forget) await forgetServer();
+          const refused = await startConnect();
+          expect(refused.status).toBe(503);
+          expect(await refused.json()).toMatchObject({ code: "authorization_server_unreachable" });
+          expect(issuer.state.requests).toBe(ONE_DISCOVERY);
+
+          issuer.state.down = false;
+          await consentAndCallback(await beginConnect(ctx));
+          expect(await storedConnection()).not.toBeNull();
+        },
+      );
+
+      it.each(["authorization_endpoint", "token_endpoint"])(
+        "answers a retryable 503 when only the %s is missing",
+        async (missing) => {
+          const issuer = startIssuer(provider);
+          issuer.state.down = true;
+          await editAuth({ issuer: issuer.url, [missing]: undefined });
+          const refused = await startConnect();
+          expect(refused.status).toBe(503);
+          expect(await refused.json()).toMatchObject({ code: "authorization_server_unreachable" });
+          expect(issuer.state.requests).toBe(ONE_DISCOVERY);
+        },
+      );
+
+      it("asks it once on a reconnect", async () => {
+        await consentAndCallback(await beginConnect(ctx));
+        const connection = (await storedConnection())!;
+        const issuer = startIssuer(provider);
+        issuer.state.down = true;
+        await editAuth({ issuer: issuer.url, ...issuerOnly });
+        const refused = await app.request(
+          `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+            body: JSON.stringify({ connection_id: connection.id }),
+          },
+        );
+        expect(refused.status).toBe(503);
+        expect(issuer.state.requests).toBe(ONE_DISCOVERY);
+      });
+
+      it("connects by the endpoints the manifest declares", async () => {
+        const issuer = startIssuer(provider);
+        issuer.state.down = true;
+        await editAuth({ issuer: issuer.url });
+        const authUrl = await beginConnect(ctx);
+        expect(issuer.state.requests).toBe(ONE_DISCOVERY);
+        await consentAndCallback(authUrl);
+        expect(await storedConnection()).not.toBeNull();
+      });
+
+      it("keeps a hosted link, which works once the server is back", async () => {
+        const issuer = startIssuer(provider);
+        issuer.state.down = true;
+        await editAuth({ issuer: issuer.url, ...issuerOnly });
+        const minted = await app.request(
+          `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/session`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+            body: "{}",
+          },
+        );
+        expect(minted.status).toBe(200);
+        const link = new URL(((await minted.json()) as { connect_url: string }).connect_url);
+        const open = () =>
+          app.request(`${link.pathname}${link.search}`, {
+            redirect: "manual",
+            headers: { "Accept-Language": "en" },
+          });
+
+        for (let click = 0; click < 2; click++) {
+          const refused = await open();
+          expect(refused.status).toBe(503);
+          const html = await refused.text();
+          expect(html).toContain("is not answering right now");
+          expect(html).toContain("open this link again");
+        }
+
+        issuer.state.down = false;
+        const opened = await open();
+        expect(opened.status).toBe(302);
+        await consentAndCallback(opened.headers.get("Location")!);
+        expect(await storedConnection()).not.toBeNull();
+      });
+    });
+
+    it("takes PKCE and the iss requirement from the declared issuer's metadata", async () => {
+      const issuer = startIssuer(provider, {
+        code_challenge_methods_supported: ["plain"],
+        authorization_response_iss_parameter_supported: true,
+      });
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+        code_challenge_methods_supported: undefined,
+      });
+      const authUrl = new URL(await beginConnect(ctx));
+      expect(authUrl.searchParams.get("code_challenge_method")).toBe("plain");
+      const state = await oauthStateStore.get(authUrl.searchParams.get("state")!);
+      expect(state!.integration).toMatchObject({
+        issuer: issuer.url,
+        issParameterSupported: true,
+      });
     });
 
     it("saves nothing when the declared issuer publishes no token endpoint", async () => {

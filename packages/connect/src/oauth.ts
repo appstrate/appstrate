@@ -18,9 +18,9 @@ import { type TokenErrorKind } from "./token-utils.ts";
  * - `"client_rejected"`: the token endpoint refused the client itself
  *   (`invalid_client` / `unauthorized_client`); only fixing its registration helps.
  *
- * - `"misconfigured"`: the token endpoint refused the request itself
- *   (`invalid_scope` / `unsupported_grant_type`); only fixing the
- *   integration manifest or client helps.
+ * - `"misconfigured"`: the token endpoint refused the request itself (its scope
+ *   or resource, for example), or nothing names an endpoint the flow needs; only
+ *   fixing the integration manifest or client helps.
  *
  * - `"transient"`: anything else (network, 5xx, non-JSON, other 4xx, unknown
  *   OAuth error codes, a 2xx with neither `access_token` nor `error`). The

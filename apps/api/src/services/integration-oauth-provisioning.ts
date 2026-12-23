@@ -17,6 +17,7 @@ import {
   OAUTH_STATE_TTL_SECONDS,
   sameUrlIdentifier,
   withOfflineAccess,
+  type AuthorizationServerBinding,
 } from "@appstrate/connect";
 import {
   isVariableTemplate,
@@ -30,7 +31,7 @@ import {
   scopesContributedByTools,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
-import { egressFetchImpl, fetchWithin, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
+import { egressFetchImpl, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
 import {
   clientMetadataDocumentUrl,
   presentsClientMetadataDocument,
@@ -62,12 +63,12 @@ import {
   getAutoProvisionedClient,
   loadConnectDefaults,
   orgAuthClients,
+  serverDiscoveryFetch,
   type IntegrationOAuthClientWithSecret,
   type ResolvedConnectClient,
   type ResolvedOAuthConnect,
+  type ServerMetadata,
 } from "./oauth-clients.ts";
-
-type ServerMetadata = Awaited<ReturnType<typeof resolveOAuthEndpoints>>;
 
 /** Discovery and DCR URLs are manifest-, user- (AFPS §8.7) and server-derived: every hop guarded. */
 const ssrfGuardedFetch = egressFetchImpl();
@@ -104,18 +105,17 @@ function provisioningFailed(packageId: string, authKey: string, reason: string, 
   );
 }
 
-/** The MCP server's RFC 9728 document, `null` when it publishes none; 503 unless `optional`. */
+/** The MCP server's RFC 9728 document, `null` when it publishes none; 503 when it does not answer. */
 async function readRemoteResourceMetadata(
   packageId: string,
   authKey: string,
   resourceServerUrl: string,
-  { fetchImpl = ssrfGuardedFetch, optional = false } = {},
 ) {
   const { metadata, metadataUnreachable } = await discoverProtectedResourceMetadata({
     resourceServerUrl,
-    fetchImpl,
+    fetchImpl: ssrfGuardedFetch,
   });
-  if (metadataUnreachable && !optional)
+  if (metadataUnreachable)
     throw authorizationServerUnreachable(
       packageId,
       authKey,
@@ -148,10 +148,21 @@ function resourceOf(
   return auth.resource ?? published?.resource ?? canonicalServerUri(url);
 }
 
+/** The server a flow is bound to (RFC 9207), from its validated metadata; none without it. */
+function serverBinding(metadata: ServerMetadata): AuthorizationServerBinding | undefined {
+  return metadata.issuer === undefined
+    ? undefined
+    : {
+        issuer: metadata.issuer,
+        issParameterSupported: metadata.authorizationResponseIssParameterSupported === true,
+      };
+}
+
 /**
  * What a registered client of a remote source connects with, beside its manifest's endpoints: the
  * `resource`, and the authorization server the flow is bound to, when one is identified (AFPS §7.3:
- * a failed discovery blocks nothing the manifest declares).
+ * a failed discovery blocks nothing the manifest declares, so a silent MCP server counts as one
+ * that publishes nothing).
  */
 async function registeredClientServer(
   packageId: string,
@@ -161,37 +172,29 @@ async function registeredClientServer(
 ): Promise<Pick<ResolvedOAuthConnect, "resource" | "authorizationServer" | "serverMetadata">> {
   const remote = getRemoteSource(manifest);
   if (remote === null) return {};
-  const fetchImpl = fetchWithin(
-    ssrfGuardedFetch,
-    AbortSignal.timeout(ADVERTISED_SERVER_DEADLINE_MS),
-  );
-  const published =
+  const fetchImpl = serverDiscoveryFetch();
+  // Together, so that a silent MCP server does not spend the deadline of the declared issuer.
+  const [published, declared] = await Promise.all([
     auth.issuer && auth.resource
       ? null
-      : await readRemoteResourceMetadata(packageId, authKey, remote.url, {
-          fetchImpl,
-          optional: auth.resource !== undefined,
-        });
-  const resource = resourceOf(auth, published, remote.url);
-  const metadata = auth.issuer
-    ? await resolveOAuthEndpoints({ issuer: auth.issuer, fetchImpl })
-    : await metadataOfDeclaredEndpoints(auth, published?.authorizationServers ?? [], fetchImpl);
+      : discoverProtectedResourceMetadata({ resourceServerUrl: remote.url, fetchImpl }).then(
+          ({ metadata }) => metadata,
+        ),
+    auth.issuer ? resolveOAuthEndpoints({ issuer: auth.issuer, fetchImpl }) : undefined,
+  ]);
+  const metadata =
+    declared ??
+    (await metadataOfDeclaredEndpoints(auth, published?.authorizationServers ?? [], fetchImpl));
   assertEndpointsMatchMetadata(packageId, authKey, auth, metadata);
-  if (metadata.issuer === undefined) return { resource };
-  assertAdvertisesPkceS256(packageId, authKey, metadata);
+  const authorizationServer = serverBinding(metadata);
+  if (authorizationServer) assertAdvertisesPkceS256(packageId, authKey, metadata);
   return {
-    resource,
-    authorizationServer: {
-      issuer: metadata.issuer,
-      issParameterSupported: metadata.authorizationResponseIssParameterSupported === true,
-    },
+    resource: resourceOf(auth, published, remote.url),
+    ...(authorizationServer ? { authorizationServer } : {}),
     // The scopes of a server the manifest does not name are left out: it asks for its own only.
-    ...(auth.issuer ? { serverMetadata: metadata } : {}),
+    ...(declared ? { serverMetadata: declared } : {}),
   };
 }
-
-/** What a connect may wait for the discovery of a server its manifest already describes. */
-const ADVERTISED_SERVER_DEADLINE_MS = 5_000;
 
 /**
  * The validated metadata of the server the auth's endpoints belong to, among the `advertised` ones;
@@ -506,10 +509,7 @@ async function provisionClient(
     spaceDefault: null,
     provisionedClient: null,
     ...connect,
-    authorizationServer: {
-      issuer,
-      issParameterSupported: metadata.authorizationResponseIssParameterSupported === true,
-    },
+    authorizationServer: serverBinding(metadata),
   };
   if (presentsClientMetadataDocument(metadata)) {
     return { ...resolved, metadataDocumentClient: metadataDocumentClient(issuer) };

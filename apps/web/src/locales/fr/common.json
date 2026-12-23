@@ -700,7 +700,7 @@
   "connectPopup.callbackClientUnavailable": "Le client OAuth avec lequel cette connexion a démarré n'est plus disponible. Demandez à un administrateur de vérifier les clients OAuth de l'intégration, puis reconnectez-vous.",
   "connectPopup.callbackClientRejected": "Le fournisseur a rejeté le client OAuth de cette intégration. Demandez à un administrateur de vérifier l'enregistrement du client, puis reconnectez-vous.",
   "connectPopup.callbackClientServerChanged": "Le client OAuth de cette intégration a été enregistré pour un autre serveur d'autorisation pendant votre connexion. Veuillez relancer la connexion.",
-  "connectPopup.callbackMisconfigured": "Le fournisseur a refusé la requête OAuth de cette intégration (type d'octroi, champs ou scopes). Demandez à un administrateur de vérifier la configuration de l'intégration, puis reconnectez-vous.",
+  "connectPopup.callbackMisconfigured": "Le fournisseur a refusé la requête OAuth de cette intégration (par exemple son type d'octroi, ses scopes ou la ressource demandée). Demandez à un administrateur de vérifier la configuration de l'intégration, puis reconnectez-vous.",
   "connectPopup.callbackTransient": "La connexion n'a pas pu aboutir. Veuillez réessayer dans un instant.",
   "connectPopup.callbackIssuerMismatch": "La réponse d'autorisation ne vient pas du serveur d'autorisation avec lequel cette connexion a démarré. Veuillez relancer la connexion.",
   "connectPopup.callbackFailed": "La connexion n'a pas pu aboutir. Veuillez réessayer.",

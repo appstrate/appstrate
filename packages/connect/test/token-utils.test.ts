@@ -175,6 +175,7 @@ describe("classifyTokenErrorBody", () => {
     ["unauthorized_client", "client_rejected"],
     ["invalid_request", "transient"],
     ["invalid_scope", "misconfigured"],
+    ["invalid_target", "misconfigured"],
     ["unsupported_grant_type", "misconfigured"],
     ["unsupported_response_type", "transient"],
     ["temporarily_unavailable", "transient"],

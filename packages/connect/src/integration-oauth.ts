@@ -206,17 +206,19 @@ export async function initiateIntegrationOAuth(
     authorizationEndpoint: input.authorizationEndpoint,
     tokenEndpoint: input.tokenEndpoint,
   });
+  // Metadata that did not answer may on a retry; an endpoint nothing names is the manifest's to add.
+  const missingEndpoint = endpoints.metadataUnreachable ? "transient" : "misconfigured";
   if (!endpoints.authorizationEndpoint) {
     throw new OAuthCallbackError(
       "No authorization_endpoint resolved (declare it on the auth or supply a discoverable issuer)",
-      "transient",
+      missingEndpoint,
       integrationSubjectIdSentinel(input.packageId, input.authKey),
     );
   }
   if (!endpoints.tokenEndpoint) {
     throw new OAuthCallbackError(
       "No token_endpoint resolved (declare it on the auth or supply a discoverable issuer)",
-      "transient",
+      missingEndpoint,
       integrationSubjectIdSentinel(input.packageId, input.authKey),
     );
   }

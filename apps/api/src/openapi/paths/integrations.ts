@@ -1407,7 +1407,7 @@ const CONNECT_LOGIN_502 =
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`). A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
+  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`) or, when that server issued another `client_id`, which cannot be edited, registers a new client and makes it the default. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -2848,7 +2848,7 @@ export const integrationsPaths = {
         "429": { $ref: "#/components/responses/RateLimited" },
         "503": {
           description:
-            "`authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server, or the remote MCP server whose `resource` the integration does not declare, did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
+            "`authorization_server_unreachable` — the authorization server's metadata (RFC 8414) or, for an auto-provisioned client, the remote MCP server that names it, did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. With a registered client, only when the integration leaves out an endpoint that this metadata would name. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2992,7 +2992,7 @@ export const integrationsPaths = {
         },
         "503": {
           description:
-            "The authorization server, or the remote MCP server that names it, did not answer (`authorization_server_unreachable`), named on the HTML error page. The link is used up when the client is auto-provisioned; with a registered client it can be opened again. The page says which.",
+            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. With an auto-provisioned client, the remote MCP server that names it counts too, and the link is used up. With a registered client, only when the integration leaves out an endpoint that the server's metadata would name, and the link can be opened again. The page says which.",
           content: htmlErrorPage,
         },
       },
@@ -3165,7 +3165,7 @@ export const integrationsPaths = {
         "503": {
           ...connectRunResponses["503"],
           content: hostedSubmitProblemJson,
-          description: `oauth2: the authorization server, or the remote MCP server that names it, did not answer (\`authorization_server_unreachable\`). When the client is auto-provisioned the page session ends, with \`connect_session_ended: true\`; with a registered client the form can be submitted again. ${connectRunResponses["503"].description}`,
+          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`). With an auto-provisioned client, the remote MCP server that names it counts too, and the page session ends, with \`connect_session_ended: true\`. With a registered client, only when the integration leaves out an endpoint that the server's metadata would name, and the form can be submitted again. ${connectRunResponses["503"].description}`,
         },
       },
     },

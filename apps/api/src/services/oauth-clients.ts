@@ -1103,7 +1103,16 @@ type RegisteredServerColumns = Pick<
   "registeredIssuer" | "registeredTokenOrigin"
 >;
 
+/** What discovery (RFC 8414 / OIDC) answers of an authorization server. */
+export type ServerMetadata = Awaited<ReturnType<typeof resolveOAuthEndpoints>>;
+
+/** What a request may wait for the discovery of a server the manifest describes, probes included. */
 const SERVER_DISCOVERY_DEADLINE_MS = 5_000;
+
+/** The guarded fetch of one such discovery. */
+export function serverDiscoveryFetch(): typeof fetch {
+  return fetchWithin(egressFetchImpl(), AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS));
+}
 
 /** The server `manifest` declares for an auth; empty when a connection chooses it (AFPS §7.3). */
 function declaredServer(manifest: IntegrationManifest, authKey: string): NamedServer {
@@ -1132,11 +1141,7 @@ async function serverEnteredFor(
   let tokenEndpoint = declared;
   if (tokenEndpoint === undefined) {
     if (issuer === undefined) return null;
-    const fetchImpl = fetchWithin(
-      egressFetchImpl(),
-      AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS),
-    );
-    const discovered = await resolveOAuthEndpoints({ issuer, fetchImpl });
+    const discovered = await resolveOAuthEndpoints({ issuer, fetchImpl: serverDiscoveryFetch() });
     if (discovered.metadataUnreachable) {
       throw authorizationServerUnreachable(
         packageId,
@@ -2014,8 +2019,11 @@ export interface ResolvedOAuthConnect {
   tokenEndpoint?: string;
   /** RFC 8707 resource indicator; always set for a remote source's authorization request. */
   resource?: string;
-  /** A remote source's checked server metadata: the authorize request reads its scopes. */
-  serverMetadata?: { scopesSupported?: string[] };
+  /**
+   * What the metadata of a remote source's server answered, checked: the authorize request reads
+   * its scopes. Absent when a registered client's manifest names no `issuer`.
+   */
+  serverMetadata?: ServerMetadata;
 }
 
 /**

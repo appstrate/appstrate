@@ -77,11 +77,13 @@ const CLIENT_REJECTED_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The scope or the grant type is wrong, whatever the grant's state. `invalid_request` is not here:
- * providers also answer it for a dead refresh token, so it stays transient and is counted.
+ * The scope, the resource (RFC 8707) or the grant type is wrong, whatever the grant's state.
+ * `invalid_request` is not here: providers also answer it for a dead refresh token, so it stays
+ * transient and is counted.
  */
 const MISCONFIGURED_ERRORS: ReadonlySet<string> = new Set([
   "invalid_scope",
+  "invalid_target",
   "unsupported_grant_type",
 ]);
 
@@ -121,8 +123,8 @@ function redactErrorDescription(description: string): string {
  * refresh token, where retrying is pointless and the stored PKCE state should
  * be dropped. `invalid_client` / `unauthorized_client` map to `"client_rejected"`:
  * the grant is untouched, only fixing the client registration helps.
- * `invalid_scope` / `unsupported_grant_type` map to
- * `"misconfigured"`: the scope or grant type is a manifest or
+ * `invalid_scope` / `invalid_target` / `unsupported_grant_type` map to
+ * `"misconfigured"`: the scope, resource or grant type is a manifest or
  * client defect that a reconnect cannot fix. Any other code (including
  * `unsupported_response_type`, an authorization-endpoint code outside §5.2) or a
  * body with no string `error` stays `"transient"`: an ambiguous signal never
