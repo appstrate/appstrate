@@ -124,7 +124,7 @@ its conversation, so a later one always carries `conversation_id`. The condition
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
   `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
   (`subRunsOf`); none when `?fields=` leaves it out.
-- **Read state.** The latest message reads the ones before it, in the order of the lists
+- **Read state.** A message reads the ones before it, in the order of the lists
   (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
   when its reader opens it. A run launched by a chat session does so though it records no read state
   of its own; a child run does not, as its parent alone is told its end. No failure notice is

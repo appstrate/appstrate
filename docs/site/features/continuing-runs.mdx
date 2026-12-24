@@ -104,13 +104,7 @@ On every run, `previous_response_id` is the run it continues, and `conversation_
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, or when its agent was [marked as made to be talked to](/features/agents#the-manifest) at its launch. Every run list takes three parameters for that (Preview):
-
-| Parameter              | The list keeps                                                                           |
-| ---------------------- | ---------------------------------------------------------------------------------------- |
-| `fold=conversation`    | One row per conversation: its latest run among those the other filters keep.             |
-| `in_conversation`      | `true`: the runs that belong to a conversation. `false`: the others.                     |
-| `conversation_id=<id>` | The runs of one conversation, on every branch. The id is that of the run that opened it. |
+A run belongs to a conversation when it continues a run, when a run you may read continues it, or when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 

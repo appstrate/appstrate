@@ -131,7 +131,7 @@ The fields the platform reads:
 | `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
 | `skills_configuration.<id>`               | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
 | `icon`, `_meta["dev.appstrate/ui"].color` | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
-| `_meta["dev.appstrate/interaction"].mode` | `conversation` marks an agent made to be talked to (Preview). It is a hint for the web app and changes nothing in how the agent runs. It applies as soon as you save, without publishing. The agent list and detail return it as `interaction_mode`, and each run keeps the value its agent had at launch.                                      |
+| `_meta["dev.appstrate/interaction"].mode` | `conversation` marks [an agent people talk to](#an-agent-people-talk-to) (Preview). The agent list and detail return it as `interaction_mode`, and each run keeps the value its agent had at launch.                                                                                                                                            |
 
 The platform validates manifests on every write path.
 
@@ -194,7 +194,7 @@ In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to a
 
 **Mark the agent as a conversation agent** (Preview) when people should talk to it. Open its editor and check **Conversation agent**, below its icon and colour. In the manifest, this writes `_meta["dev.appstrate/interaction"].mode`. You need the right to edit the agent. The mark applies as soon as you save, without publishing.
 
-- The agent wears a **Conversation** badge in the agent lists and on its page, and the **Agent type** filter of the **Agents** page sorts agents by it.
+- The agent wears a **Conversation** badge in the agent lists and on its page, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
 - Its main button becomes **Discuss** where you can use the chat and the agent is published and active. It [opens the chat with the agent chosen](/using-appstrate/chat-agents#start-from-the-agent). **Run** moves to the **Actions** menu of the agent's page.
 
 The mark changes nothing in how the agent runs: not its prompt, its inputs, its rights or its cost. An agent without it can be talked to all the same.
