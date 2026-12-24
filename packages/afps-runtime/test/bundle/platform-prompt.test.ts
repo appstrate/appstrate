@@ -1104,6 +1104,58 @@ describe("renderPlatformPrompt", () => {
     });
   });
 
+  describe("which fields User Input lists", () => {
+    const QUESTION = { type: "string", description: "What to answer" };
+    const REPORT = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+    type Case = [label: string, schema: object | undefined, input: object, listed: string[]];
+    const cases: Case[] = [
+      ["the values given, without a schema", undefined, { a: "x" }, ["- **a**: x"]],
+      ["the values given, for a schema that names no `properties`", {}, { a: "x" }, ["- **a**: x"]],
+      [
+        "the values given, for a schema whose `properties` are empty",
+        { properties: {} },
+        { a: "x", b: [1] },
+        ["- **a**: x", "- **b**: [1]"],
+      ],
+      [
+        "the declared fields, with or without a value, and no other",
+        { properties: { question: QUESTION, depth: { type: "number" } }, required: ["question"] },
+        { question: "Why?", other: "x" },
+        [
+          "- **question** (string, required): What to answer — `Why?`",
+          "- **depth** (number, optional): ",
+        ],
+      ],
+      [
+        "the declared fields, when no value is given",
+        { properties: { question: QUESTION } },
+        {},
+        ["- **question** (string, optional): What to answer"],
+      ],
+      [
+        "nothing for a schema of files alone",
+        { properties: { report: REPORT } },
+        { report: "appfile://file_1" },
+        [],
+      ],
+    ];
+
+    it.each(cases)("%s", (_, inputSchema, input, listed) => {
+      const { task } = renderPlatformPrompt({
+        template: "T",
+        context: ctx({ input: input as Record<string, unknown> }),
+        inputSchema,
+      });
+      expect(task).toBe(["## User Input\n", ...listed, "\n---\n\nT"].join("\n"));
+    });
+
+    it("no section when a schema declares no field and no value is given", () => {
+      for (const inputSchema of [undefined, {}, { properties: {} }]) {
+        expect(renderPlatformPrompt({ template: "T", context: ctx(), inputSchema }).task).toBe("T");
+      }
+    });
+  });
+
   describe("User Input value rendering", () => {
     const cases: Array<[string, unknown, string]> = [
       ["object", { a: 1 }, '{"a":1}'],

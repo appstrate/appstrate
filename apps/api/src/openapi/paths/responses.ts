@@ -156,11 +156,11 @@ export const responsesPaths = {
                 model: {
                   type: "string",
                   description:
-                    "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`).",
+                    "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version.",
                 },
                 input: {
                   description:
-                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent. It goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text. A field that takes no text is given the JSON the text holds. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them). The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                   anyOf: [
                     { type: "string" },
                     { type: "array", items: { type: "object", additionalProperties: true } },
@@ -206,7 +206,7 @@ export const responsesPaths = {
           },
         },
         "400": refusal(
-          "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+          "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read or that does not fill the agent's fields, a function call left without its output or an output no call waits for, no space named, earlier messages for an agent that takes no `history`, or an input its schema refuses.",
         ),
         "401": UNAUTHORIZED,
         "402": refusal("Usage refused by a billing module, as on `runAgent`."),

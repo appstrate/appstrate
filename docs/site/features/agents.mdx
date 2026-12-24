@@ -180,7 +180,7 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 
 Two input field names have a meaning by convention (Preview):
 
-- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/continuing-runs).
+- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) gives it the user's words as they are. An agent without it can be called too: [where the text goes](/api/responses-api#where-the-text-goes) then depends on its other fields. It is also the natural field for the new message when you [continue a run](/features/continuing-runs).
 - **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 
 They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
