@@ -872,6 +872,25 @@ describe("llm_usage settlement — proxy rows still metered at finalize", () => 
     expect(spend.pricing).toBe("priced");
   });
 
+  it("ends a cancelled run at once, and re-caches its cost when the call is metered", async () => {
+    const runId = await seedProxyRun();
+    const release = await streamedCallMeteredLater(runId);
+
+    const started = Date.now();
+    await synthesiseFinalize(runId, {
+      status: "cancelled",
+      error: { message: "Cancelled by user" },
+    });
+    const elapsed = Date.now() - started;
+    const settled = await cachedSpend(runId);
+    release();
+    expect((await awaitRunProxyMetering(runId, 1_000)).drained).toBe(true);
+
+    expect(elapsed).toBeLessThan(RUN_PROXY_METERING_WAIT_MS / 2);
+    expect(settled).toMatchObject({ status: "cancelled", cost: null });
+    expect((await cachedSpend(runId)).cost).toBeCloseTo(0.005, 12);
+  });
+
   it("does not hold finalize past its bound on a call whose metering is stuck", async () => {
     const runId = await seedProxyRun();
     const release = await streamedCallMeteredLater(runId);

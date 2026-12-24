@@ -560,7 +560,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     call's usage tap ends, possibly after its loop settled on that last
   //     message: await those still metered in this process (bounded). A row
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
-  await awaitRunProxyMetering(run.id);
+  if (status !== "cancelled") await awaitRunProxyMetering(run.id);
 
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);

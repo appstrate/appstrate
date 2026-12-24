@@ -679,10 +679,11 @@ export function drainProxyMetering(
 /**
  * Bound of {@link awaitRunProxyMetering}. The tap of a stream whose client read
  * it to the end ends with it, leaving one ledger insert: well under this. A tap
- * still reading after a cancel or a kill is a generation the provider has not
- * finished (the upstream fetch outlives its client), which no short wait covers
- * and a long one would hold the cancel request, or a stop-time finalize within
- * `PLATFORM_STOP_FINALIZE_TIMEOUT_MS`, on.
+ * still reading after a kill is a generation the provider has not finished (the
+ * upstream fetch outlives its client), which no short wait covers and a long one
+ * would hold a stop-time finalize within `PLATFORM_STOP_FINALIZE_TIMEOUT_MS` on.
+ * A cancelled run does not wait at all (`finalizeRun`): its last call is still
+ * generating, and the run can be continued only once it has ended.
  */
 export const RUN_PROXY_METERING_WAIT_MS = 2_000;
 
