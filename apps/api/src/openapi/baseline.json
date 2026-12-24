@@ -6485,7 +6485,7 @@
         "operationId": "createResponse",
         "tags": ["Responses"],
         "summary": "Create a response with a saved agent",
-        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.",
+        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -6516,7 +6516,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`)."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -6533,7 +6533,7 @@
                   "previous_response_id": {
                     "type": ["string", "null"],
                     "minLength": 1,
-                    "description": "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone."
+                    "description": "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds only what is new: the outputs of the response's function calls, the message, or both."
                   },
                   "stream": {
                     "type": ["boolean", "null"],
@@ -6542,6 +6542,50 @@
                   "background": {
                     "type": ["boolean", "null"],
                     "description": "Let the run go on without the client."
+                  },
+                  "tools": {
+                    "type": ["array", "null"],
+                    "maxItems": 128,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "function"
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^(?!.*__)[a-zA-Z0-9_-]{1,64}$",
+                          "description": "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case."
+                        },
+                        "description": {
+                          "description": "What the tool does, for the model.",
+                          "type": ["string", "null"]
+                        },
+                        "parameters": {
+                          "description": "The JSON Schema of the call's arguments, of type `object`. Null or absent: the tool takes none.",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "strict": {
+                          "description": "Given back as it was sent. The arguments are always validated.",
+                          "type": ["boolean", "null"]
+                        }
+                      },
+                      "required": ["type", "name"],
+                      "additionalProperties": false
+                    },
+                    "description": "The functions the application executes itself, at most 512 KiB together. The agent is given them after its own tools."
                   },
                   "parallel_tool_calls": {
                     "description": "Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty."
@@ -6620,9 +6664,6 @@
                   },
                   "temperature": {
                     "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
-                  },
-                  "tools": {
-                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools."
                   },
                   "top_p": {
                     "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
@@ -6751,6 +6792,12 @@
                     "response.output_text.done": {
                       "$ref": "#/components/schemas/ResponseOutputTextDoneEvent"
                     },
+                    "response.function_call_arguments.delta": {
+                      "$ref": "#/components/schemas/ResponseFunctionCallArgumentsDeltaEvent"
+                    },
+                    "response.function_call_arguments.done": {
+                      "$ref": "#/components/schemas/ResponseFunctionCallArgumentsDoneEvent"
+                    },
                     "response.mcp_call_arguments.delta": {
                       "$ref": "#/components/schemas/ResponseMcpCallArgumentsDeltaEvent"
                     },
@@ -6784,7 +6831,7 @@
             }
           },
           "400": {
-            "description": "An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7097,7 +7144,7 @@
         "operationId": "getResponse",
         "tags": ["Responses"],
         "summary": "Retrieve a response",
-        "description": "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.",
+        "description": "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, what the run delivered with `output` as its last message, and the calls it handed over to the application as `function_call` items.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -58018,8 +58065,33 @@
           "tools": {
             "type": "array",
             "items": {
-              "not": {}
-            }
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "function"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": ["string", "null"]
+                },
+                "parameters": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "strict": {
+                  "type": ["boolean", "null"]
+                }
+              },
+              "required": ["type", "name", "description", "parameters", "strict"],
+              "additionalProperties": false
+            },
+            "description": "The tools the application sent with the request; the agent's own are not listed."
           },
           "top_p": {
             "type": "null"
@@ -58164,6 +58236,35 @@
               "error",
               "approval_request_id"
             ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "function_call"
+              },
+              "id": {
+                "type": "string"
+              },
+              "call_id": {
+                "type": "string",
+                "description": "The id a `function_call_output` answers the call by."
+              },
+              "name": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "string",
+                "description": "The arguments, as JSON text."
+              },
+              "status": {
+                "type": "string",
+                "enum": ["in_progress", "completed"]
+              }
+            },
+            "required": ["type", "id", "call_id", "name", "arguments", "status"],
             "additionalProperties": false
           }
         ]
@@ -59971,6 +60072,60 @@
           "type",
           "sequence_number"
         ],
+        "additionalProperties": false
+      },
+      "ResponseFunctionCallArgumentsDeltaEvent": {
+        "type": "object",
+        "properties": {
+          "output_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "const": "response.function_call_arguments.delta"
+          },
+          "sequence_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["output_index", "item_id", "delta", "type", "sequence_number"],
+        "additionalProperties": false
+      },
+      "ResponseFunctionCallArgumentsDoneEvent": {
+        "type": "object",
+        "properties": {
+          "output_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "const": "response.function_call_arguments.done"
+          },
+          "sequence_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["output_index", "item_id", "arguments", "type", "sequence_number"],
         "additionalProperties": false
       },
       "ResponseMcpCallArgumentsDeltaEvent": {

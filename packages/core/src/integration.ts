@@ -2198,7 +2198,11 @@ export interface AgentIntegrationScopeError {
 }
 
 /** The tools of the run itself, which `@appstrate/runner-pi` registers: no manifest selects them. */
-const RUN_OWN_TOOLS: ReadonlySet<string> = new Set(["output", "publish_file", "read_resource"]);
+export const RUN_OWN_TOOLS: ReadonlySet<string> = new Set([
+  "output",
+  "publish_file",
+  "read_resource",
+]);
 
 const LISTED_TOOLS_MAX = 40;
 

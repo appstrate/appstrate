@@ -6881,11 +6881,13 @@ export interface paths {
          *
          *     **Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.
          *
+         *     **Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.
+         *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
          *     **Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.
          *
-         *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.
+         *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.
          */
         post: operations["createResponse"];
         delete?: never;
@@ -6903,7 +6905,7 @@ export interface paths {
         };
         /**
          * Retrieve a response
-         * @description The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.
+         * @description The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, what the run delivered with `output` as its last message, and the calls it handed over to the application as `function_call` items.
          */
         get: operations["getResponse"];
         put?: never;
@@ -10865,7 +10867,17 @@ export interface components {
             };
             /** @constant */
             tool_choice: "auto";
-            tools: unknown[];
+            /** @description The tools the application sent with the request; the agent's own are not listed. */
+            tools: {
+                /** @constant */
+                type: "function";
+                name: string;
+                description: string | null;
+                parameters: {
+                    [key: string]: unknown;
+                };
+                strict: boolean | null;
+            }[];
             top_p: null;
             /** @constant */
             truncation: "auto";
@@ -10926,6 +10938,22 @@ export interface components {
             response: components["schemas"]["Response"];
             /** @constant */
             type: "response.failed";
+            sequence_number: number;
+        };
+        ResponseFunctionCallArgumentsDeltaEvent: {
+            output_index: number;
+            item_id: string;
+            delta: string;
+            /** @constant */
+            type: "response.function_call_arguments.delta";
+            sequence_number: number;
+        };
+        ResponseFunctionCallArgumentsDoneEvent: {
+            output_index: number;
+            item_id: string;
+            arguments: string;
+            /** @constant */
+            type: "response.function_call_arguments.done";
             sequence_number: number;
         };
         ResponseInProgressEvent: {
@@ -11009,6 +11037,17 @@ export interface components {
                 content: unknown;
             } | null;
             approval_request_id: null;
+        } | {
+            /** @constant */
+            type: "function_call";
+            id: string;
+            /** @description The id a `function_call_output` answers the call by. */
+            call_id: string;
+            name: string;
+            /** @description The arguments, as JSON text. */
+            arguments: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed";
         };
         ResponseOutputItemAddedEvent: {
             output_index: number;
@@ -38154,16 +38193,31 @@ export interface operations {
                 "application/json": {
                     /** @description The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`). */
                     model: string;
-                    /** @description What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`). */
+                    /** @description What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`). */
                     input: string | {
                         [key: string]: unknown;
                     }[];
-                    /** @description The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone. */
+                    /** @description The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds only what is new: the outputs of the response's function calls, the message, or both. */
                     previous_response_id?: string | null;
                     /** @description Answer with events. */
                     stream?: boolean | null;
                     /** @description Let the run go on without the client. */
                     background?: boolean | null;
+                    /** @description The functions the application executes itself, at most 512 KiB together. The agent is given them after its own tools. */
+                    tools?: {
+                        /** @constant */
+                        type: "function";
+                        /** @description 1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case. */
+                        name: string;
+                        /** @description What the tool does, for the model. */
+                        description?: string | null;
+                        /** @description The JSON Schema of the call's arguments, of type `object`. Null or absent: the tool takes none. */
+                        parameters?: {
+                            [key: string]: unknown;
+                        } | null;
+                        /** @description Given back as it was sent. The arguments are always validated. */
+                        strict?: boolean | null;
+                    }[] | null;
                     /** @description Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty. */
                     parallel_tool_calls?: unknown;
                     /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
@@ -38216,8 +38270,6 @@ export interface operations {
                     safety_identifier?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
                     temperature?: unknown;
-                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools. */
-                    tools?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
                     top_p?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
@@ -38298,7 +38350,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses. */
+            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses. */
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
+- `RUN_OWN_TOOLS` of `@appstrate/core/integration` is exported: the names of the tools of a run itself (#2839).
 - A `tool_call_response` part of `@appstrate/core/transcript` takes `name`, its tool's: set on the result of a client tool, whose call is in the transcript of the run before (#2839).
 - A `tool_call` part of `@appstrate/core/transcript` takes `client: true`: the tool is the calling application's. Of a run that succeeded, such a call with no response was handed over to it (#2839).
 - `@appstrate/core/form` exports the rule of what a file field takes, which the launch form and the chat's `continue_run` share: `fileFieldLimits` (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`), `fileMatchesAccept` (an HTML `accept` attribute) and `fileRefusal` (`type` or `size`).

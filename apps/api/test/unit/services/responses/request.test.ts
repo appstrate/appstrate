@@ -17,6 +17,7 @@ const ACCEPTED: Partial<Record<keyof ResponseCreateParamsBase, unknown>> = {
   previous_response_id: "run_1",
   stream: true,
   background: true,
+  tools: [{ type: "function", name: "look", parameters: null, strict: true }],
   parallel_tool_calls: true,
   service_tier: "auto",
   store: true,
@@ -105,6 +106,25 @@ describe("the parameters of a create request", () => {
     }
   });
 
+  it("name the tools of another type among what they refuse", () => {
+    const tools = [
+      { type: "function", name: "shell", parameters: { type: "object" }, strict: false },
+      { type: "custom", name: "apply_patch" },
+      { type: "web_search" },
+    ];
+    const { code, param, message } = refusal(() =>
+      parseCreateRequest({
+        model: "@a/b",
+        input: "Hi",
+        instructions: "Code.",
+        store: false,
+        tools,
+      }),
+    );
+    expect({ code, param }).toEqual({ code: "unsupported_parameter", param: "instructions" });
+    expect(message).toMatch(/`store`.*`tools` \(only tools of type `function`/);
+  });
+
   it("are refused when the format does not have them, whatever their value", () => {
     expect(refusal(() => parseCreateRequest({ ...ACCEPTED, made_up: null }))).toMatchObject({
       code: "unsupported_parameter",
@@ -129,34 +149,97 @@ describe("the model", () => {
 
 describe("the input", () => {
   it("is the message when it is a text", () => {
-    expect(readInput("Hi")).toEqual({ message: "Hi", earlier: [] });
+    for (const continues of [false, true]) {
+      expect(readInput("Hi", continues)).toEqual({ results: [], message: "Hi", earlier: [] });
+    }
   });
 
   it("splits after the assistant's last message, whatever stood between them", () => {
-    const { message, earlier } = readInput([
-      { role: "user", content: "One" },
-      { role: "user", content: [{ type: "input_text", text: "Two" }] },
-      { type: "reasoning", id: "rs_1", summary: [] },
-      { type: "mcp_call", id: "mcp_1" },
-      {
-        type: "message",
-        id: "msg_1",
-        role: "assistant",
-        status: "completed",
-        content: [
-          { type: "output_text", text: "Three", annotations: [] },
-          { type: "refusal", refusal: ", no" },
-        ],
-      },
-      { role: "user", content: "Four" },
-      { type: "function_call_output", call_id: "c1", output: "x" },
-      { role: "user", content: "Five" },
-    ]);
+    const { results, message, earlier } = readInput(
+      [
+        { role: "user", content: "One" },
+        { role: "user", content: [{ type: "input_text", text: "Two" }] },
+        { type: "reasoning", id: "rs_1", summary: [] },
+        { type: "mcp_call", id: "mcp_1" },
+        { type: "function_call", call_id: "c1", name: "look", arguments: "{}" },
+        { type: "function_call_output", call_id: "c1", output: "x" },
+        {
+          type: "message",
+          id: "msg_1",
+          role: "assistant",
+          status: "completed",
+          content: [
+            { type: "output_text", text: "Three", annotations: [] },
+            { type: "refusal", refusal: ", no" },
+          ],
+        },
+        { role: "user", content: "Four" },
+        { type: "reasoning", id: "rs_2", summary: [] },
+        { role: "user", content: "Five" },
+      ],
+      false,
+    );
+    expect(results).toEqual([]);
     expect(message).toBe("Four\n\nFive");
     expect(earlier).toEqual([
       { role: "user", text: "One" },
       { role: "user", text: "Two" },
       { role: "assistant", text: "Three, no" },
     ]);
+  });
+
+  const user = { role: "user", content: "In June?" };
+  const output = (call_id: unknown, given: unknown = "x") => ({
+    type: "function_call_output",
+    call_id,
+    output: given,
+  });
+  const CALL = { type: "function_call", call_id: "c1", name: "look", arguments: "{}" };
+
+  it("gives the results a continued response waits for, with a message or without", () => {
+    const parts = [
+      { type: "input_text", text: "Ly" },
+      { type: "input_text", text: "on" },
+    ];
+    const results = [
+      { callId: "c1", output: "Lyon" },
+      { callId: "c2", output: "" },
+    ];
+    const outputs = [CALL, output("c1", parts), output("c2", "")];
+    const alone = readInput(outputs, true);
+    expect(alone).toEqual({ results, earlier: [] });
+    expect(readInput([...outputs, user], true)).toEqual({
+      results,
+      message: "In June?",
+      earlier: [],
+    });
+  });
+
+  it.each<[string, Record<string, unknown>[], string]>([
+    ["without the call it answers", [output(undefined), user], "input[0].call_id"],
+    ["with an image", [output("c1", [{ type: "input_image" }])], "input[0].output[0]"],
+    ["with a file", [output("c1", [{ type: "input_file" }])], "input[0].output[0]"],
+    ["without an output", [output("c1", null)], "input[0].output"],
+    ["after the message", [user, output("c1")], "input[1]"],
+  ])("refuses a result %s", (_, input, param) => {
+    expect(refusal(() => readInput(input, true))).toMatchObject({
+      status: 400,
+      code: "invalid_request",
+      param,
+    });
+  });
+
+  it.each<[string, Record<string, unknown>[]]>([
+    // What the loop of an agent SDK sends when it is not told to continue a response.
+    ["its call", [user, CALL, output("c1")]],
+    ["the assistant's last message", [{ role: "assistant", content: "Hi" }, output("c1"), user]],
+    ["nothing", [output("c1")]],
+  ])("sends a result that follows %s to `previous_response_id`", (_, input) => {
+    const { status, param, message } = refusal(() => readInput(input, false));
+    expect({ status, param }).toEqual({
+      status: 400,
+      param: `input[${input.findIndex(({ type }) => type === "function_call_output")}]`,
+    });
+    expect(message).toContain("with `previous_response_id`");
   });
 });

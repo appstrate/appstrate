@@ -37,11 +37,30 @@ const mcpCallItemSchema = z.strictObject({
 });
 export type McpCallItem = z.infer<typeof mcpCallItemSchema>;
 
+const functionCallItemSchema = z.strictObject({
+  type: z.literal("function_call"),
+  id: z.string(),
+  call_id: z.string().describe("The id a `function_call_output` answers the call by."),
+  name: z.string(),
+  arguments: z.string().describe("The arguments, as JSON text."),
+  status: z.enum(["in_progress", "completed"]),
+});
+export type FunctionCallItem = z.infer<typeof functionCallItemSchema>;
+
 export const outputItemSchema = z.discriminatedUnion("type", [
   messageItemSchema,
   mcpCallItemSchema,
+  functionCallItemSchema,
 ]);
 export type OutputItem = z.infer<typeof outputItemSchema>;
+
+const functionToolSchema = z.strictObject({
+  type: z.literal("function"),
+  name: z.string(),
+  description: z.string().nullable(),
+  parameters: z.record(z.string(), z.unknown()),
+  strict: z.boolean().nullable(),
+});
 
 /** A response: the run of the agent that answers, its id included. */
 export const responseObjectSchema = z.strictObject({
@@ -75,7 +94,9 @@ export const responseObjectSchema = z.strictObject({
   temperature: z.null(),
   text: z.strictObject({ format: z.strictObject({ type: z.literal("text") }) }),
   tool_choice: z.literal("auto"),
-  tools: z.array(z.never()),
+  tools: z
+    .array(functionToolSchema)
+    .describe("The tools the application sent with the request; the agent's own are not listed."),
   top_p: z.null(),
   truncation: z.literal("auto"),
 });
@@ -112,6 +133,8 @@ const OUTPUT_EVENTS = {
     text: z.string(),
     logprobs: z.array(z.never()),
   }),
+  "response.function_call_arguments.delta": z.object({ ...itemPlace, delta: z.string() }),
+  "response.function_call_arguments.done": z.object({ ...itemPlace, arguments: z.string() }),
   "response.mcp_call_arguments.delta": z.object({ ...itemPlace, delta: z.string() }),
   "response.mcp_call_arguments.done": z.object({ ...itemPlace, arguments: z.string() }),
   "response.mcp_call.in_progress": z.object(itemPlace),

@@ -10,6 +10,8 @@ import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
 import type { LoadedPackage } from "../../types/index.ts";
+import type { ClientToolResult } from "../client-tool-results.ts";
+import { functionToolsSchema } from "./tools.ts";
 
 /**
  * What the platform does with a parameter it does not honour: it always behaves as one value of it
@@ -25,6 +27,7 @@ const HONOURED_PARAMETERS = {
   previous_response_id: z.string().min(1).nullish(),
   stream: z.boolean().nullish(),
   background: z.boolean().nullish(),
+  tools: functionToolsSchema.nullish(),
 };
 
 /** Every other parameter of the format. Accepted at the values its rule allows, it changes nothing. */
@@ -59,10 +62,14 @@ export const IGNORED_PARAMETERS = {
   reasoning: { instead: "the agent's settings hold it" },
   safety_identifier: { instead: "name the end user in the `Appstrate-User` header" },
   temperature: { instead: "the agent's settings hold it" },
-  tools: { instead: "the agent holds its tools" },
   top_p: { instead: "the agent's settings hold it" },
   user: { instead: "name the end user in the `Appstrate-User` header" },
 } satisfies Record<string, ParameterRule>;
+
+/** What is said of `tools` that hold another type than the application's own functions. */
+const OTHER_TOOLS = {
+  instead: "only tools of type `function`, which the application executes; the agent holds its own",
+};
 
 /** Every parameter of a retrieve request, as its query string gives it. */
 export const RETRIEVE_PARAMETERS = {
@@ -113,15 +120,26 @@ export const createResponseBodySchema = z.strictObject({
   ) as Record<keyof typeof IGNORED_PARAMETERS, z.ZodOptional<z.ZodUnknown>>),
 });
 
+const holdsOtherTools = (tools: unknown): boolean =>
+  Array.isArray(tools) &&
+  tools.some(
+    (tool) => isPlainObject(tool) && typeof tool.type === "string" && tool.type !== "function",
+  );
+
 /** Read a create request, what it may not hold being refused by name first. */
 export function parseCreateRequest(
   given: Record<string, unknown>,
 ): z.output<typeof createResponseBodySchema> {
   const others = Object.entries(given).filter(
-    ([name]) => !Object.hasOwn(HONOURED_PARAMETERS, name),
+    ([name, value]) =>
+      !Object.hasOwn(HONOURED_PARAMETERS, name) || (name === "tools" && holdsOtherTools(value)),
   );
-  assertSupportedParameters(Object.fromEntries(others), IGNORED_PARAMETERS);
-  return parseBody(createResponseBodySchema, given);
+  assertSupportedParameters(Object.fromEntries(others), {
+    ...IGNORED_PARAMETERS,
+    tools: OTHER_TOOLS,
+  });
+  const { tools, ...rest } = given;
+  return parseBody(createResponseBodySchema, asksNothing(tools) ? rest : given);
 }
 
 /** `model` names an agent, and its version when one is given: `@scope/name[@version]`. */
@@ -142,8 +160,10 @@ interface Message {
 }
 
 export interface ConversationInput {
-  /** What the caller says now: the messages that end `input`. */
-  message: string;
+  /** The application's results of the calls the continued response handed over to it. */
+  results: ClientToolResult[];
+  /** What the caller says now: the messages that end `input`. Absent beside results alone. */
+  message?: string;
   /** What was said before it. */
   earlier: Message[];
 }
@@ -196,8 +216,55 @@ function messageText(content: unknown, param: string): string {
     .join("");
 }
 
-/** Split `input` into what the caller says now and what was said before; tool calls are dropped. */
-export function readInput(input: string | Record<string, unknown>[]): ConversationInput {
+/** Of the {@link DROPPED_ITEMS}, those that answer the model; it wrote the others. */
+const answersModel = (type: string) => type.endsWith("_output") || type === "mcp_approval_response";
+
+/** The results `input` brings to the response it `continues`; without one, none may wait for an answer. */
+function readResults(input: Record<string, unknown>[], continues: boolean): ClientToolResult[] {
+  const isResult = ({ type }: Record<string, unknown>) => type === "function_call_output";
+  if (!continues) {
+    const lastWritten = input.findLastIndex(({ type = "message", role }) =>
+      type === "message"
+        ? role === "assistant"
+        : typeof type === "string" && DROPPED_ITEMS.has(type) && !answersModel(type),
+    );
+    const waiting = input.findIndex((item, position) => position > lastWritten && isResult(item));
+    if (waiting === -1) return [];
+    const param = `input[${waiting}]`;
+    throw invalidRequest(
+      `\`${param}\`: send a \`function_call_output\` with \`previous_response_id\`, the id of the response that made the call, and in \`input\` only what is new since that response`,
+      param,
+    );
+  }
+  const firstMessage = input.findIndex(({ type = "message" }) => type === "message");
+  return input.flatMap((item, position) => {
+    if (!isResult(item)) return [];
+    const param = `input[${position}]`;
+    if (firstMessage !== -1 && position > firstMessage) {
+      throw invalidRequest(
+        `\`${param}\`: with \`previous_response_id\`, \`input\` holds only what is new, each \`function_call_output\` before the message`,
+        param,
+      );
+    }
+    if (typeof item.call_id !== "string" || !item.call_id) {
+      throw invalidRequest(
+        `\`${param}.call_id\` must be the \`call_id\` of the call it answers`,
+        `${param}.call_id`,
+      );
+    }
+    return [{ callId: item.call_id, output: messageText(item.output, `${param}.output`) }];
+  });
+}
+
+/**
+ * Split `input` into the results it brings to the response it `continues`, what the caller says now
+ * and what was said before; other tool calls are dropped.
+ */
+export function readInput(
+  input: string | Record<string, unknown>[],
+  continues: boolean,
+): ConversationInput {
+  const results = typeof input === "string" ? [] : readResults(input, continues);
   const messages: Message[] =
     typeof input === "string"
       ? [{ role: "user", text: input }]
@@ -221,16 +288,19 @@ export function readInput(input: string | Record<string, unknown>[]): Conversati
         });
   const lastAnswer = messages.findLastIndex(({ role }) => role === "assistant");
   const said = messages.slice(lastAnswer + 1);
+  const earlier = messages.slice(0, lastAnswer + 1);
+  if (results.length > 0 && said.length === 0) return { results, earlier };
   const message = said.map(({ text }) => text).join("\n\n");
   if (!message.trim()) throw invalidRequest("`input` must end with a message of the user", "input");
-  return { message, earlier: messages.slice(0, lastAnswer + 1) };
+  return { results, message, earlier };
 }
 
-/** The input of `agent` for a conversation, whose schema judges it as at any launch. */
+/** The input of `agent` for a conversation, whose schema judges it as at any launch; none without a message. */
 export function toAgentInput(
   agent: LoadedPackage,
   { message, earlier }: ConversationInput,
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
+  if (message === undefined) return undefined;
   const fields = agent.manifest.input?.schema.properties ?? {};
   if (!Object.hasOwn(fields, "message")) {
     throw new ApiError({

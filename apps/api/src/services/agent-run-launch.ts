@@ -85,8 +85,8 @@ interface AgentRunLaunch {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
   };
-  /** The input, for a route that writes it from what the launched version takes. */
-  inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
+  /** The input, for a route that writes it from what the launched version takes; none for results alone. */
+  inputFor?: (agent: LoadedPackage) => Record<string, unknown> | undefined;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
   /**

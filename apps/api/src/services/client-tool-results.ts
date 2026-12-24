@@ -8,6 +8,8 @@ import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
+import type { RunStatus } from "@appstrate/core/run-status";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { invalidRequest } from "../lib/errors.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import type { RunContinuation } from "./run-continuation.ts";
@@ -18,17 +20,24 @@ export interface ClientToolResult {
   output: string;
 }
 
+/** A call only the application can answer, as the model made it. */
+export interface PendingCall {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
 /** The refusals read as OpenAI's own: its clients meet them on `input`. */
 const refused = (detail: string) => invalidRequest(detail, "input");
 
-/** The client calls of `lastCalls` that nothing answers: each id, with its tool. */
-function pendingCalls(lastCalls: readonly TranscriptEntryBody[]): Map<string, string> {
-  const pending = new Map<string, string>();
+/** The client calls of `lastCalls` that nothing answers, by id. */
+function pendingCalls(lastCalls: readonly TranscriptEntryBody[]): Map<string, PendingCall> {
+  const pending = new Map<string, PendingCall>();
   for (const entry of lastCalls) {
     if (entry.kind !== "message") continue;
     if (entry.role === "assistant") {
       for (const part of entry.parts) {
-        if (part.type === "tool_call" && part.client) pending.set(part.id, part.name);
+        if (part.type === "tool_call" && part.client) pending.set(part.id, part);
       }
     } else if (entry.role === "tool") {
       for (const part of entry.parts) pending.delete(part.id);
@@ -53,7 +62,7 @@ export function answerPendingCalls(
     }
     outputs.set(callId, output);
   }
-  return [...pending].map(([id, name]) => {
+  return [...pending.values()].map(({ id, name }) => {
     const output = outputs.get(id);
     if (output === undefined) throw refused(`No tool output found for function call ${id}.`);
     const entry = toPgSafe<TranscriptEntryBody>({
@@ -79,17 +88,26 @@ export function answerPendingCalls(
   });
 }
 
-/**
- * {@link answerPendingCalls} for a launch that continues `continuation`, if any. Only a run that
- * succeeded handed its calls over: any other owes no result, and takes none.
- */
+/** Only a run that succeeded handed its calls over: any other owes no result, and takes none. */
+const lastCallsOf = async (scope: OrgScope, runId: string, status: RunStatus) =>
+  status === "success" ? listLastCalls(scope, runId) : [];
+
+/** The calls `run` handed over to the application, in order, as they are stored: whole. */
+export async function handedOverCalls(
+  scope: OrgScope,
+  run: Pick<EnrichedRun, "id" | "status" | "client_tools">,
+): Promise<PendingCall[]> {
+  if (!run.client_tools?.length) return [];
+  return [...pendingCalls(await lastCallsOf(scope, run.id, run.status)).values()];
+}
+
+/** {@link answerPendingCalls} for a launch that continues `continuation`, if any. */
 export async function openingResults(
   scope: OrgScope,
   continuation: RunContinuation | undefined,
   results: readonly ClientToolResult[],
 ): Promise<TranscriptEntryBody[]> {
   const previous = continuation?.turns.at(-1);
-  const lastCalls =
-    previous?.status === "success" ? await listLastCalls(scope, previous.runId) : [];
+  const lastCalls = previous ? await lastCallsOf(scope, previous.runId, previous.status) : [];
   return answerPendingCalls(lastCalls, results);
 }

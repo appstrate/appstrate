@@ -3,7 +3,7 @@
 /**
  * An agent given tools by the application that calls it: a run hands a call over, the next opens on
  * the application's result. The loops run in this process, and what they send is read as the model
- * receives it. No route passes the application's side yet, so the test mounts one.
+ * receives it. The test mounts a door that passes the application's side as it is given.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";

@@ -38,6 +38,7 @@ import { ApiError, conflict, notFound, type ResolutionFieldError } from "../../l
 import { logger } from "../../lib/logger.ts";
 import { isProxyRefusal, proxyProblem } from "../../lib/proxy-status.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { MAX_TOOL_DECLARATIONS_BYTES } from "../../lib/tool-limits.ts";
 import { trackAudit } from "../audit.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import {
@@ -94,8 +95,6 @@ export function listingDeadline(resolving: boolean): AbortSignal {
 }
 
 const CATALOG_TTL_MS = 5 * 60 * 1000;
-/** A sanitised descriptor weighs up to ~10 KiB: 500 could be 5 MiB. Past this, `truncated`. */
-const MAX_CATALOG_BYTES = 512 * 1024;
 /** Per replica, at most 64 MiB of catalogs; one evicted is listed again on its next use. */
 const MAX_CACHED_CATALOGS = 128;
 
@@ -393,7 +392,9 @@ function boundedCatalog(tools: SanitisedTool[], truncated: boolean): ReadCatalog
   let bytes = 0;
   for (const [index, { tool, mirrored }] of tools.entries()) {
     bytes += encoder.encode(JSON.stringify([tool, mirrored])).byteLength;
-    if (bytes > MAX_CATALOG_BYTES) return { tools: tools.slice(0, index), truncated: true };
+    // A sanitised descriptor weighs up to ~10 KiB: 500 could be 5 MiB.
+    if (bytes > MAX_TOOL_DECLARATIONS_BYTES)
+      return { tools: tools.slice(0, index), truncated: true };
   }
   return { tools, truncated };
 }
