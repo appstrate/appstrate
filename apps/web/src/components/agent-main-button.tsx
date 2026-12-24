@@ -22,7 +22,7 @@ export function AgentMainButton({
   const { t } = useTranslation("agents");
   const discuss = useAgentDiscuss({
     packageId: run.packageId,
-    displayName: run.displayName ?? run.packageId,
+    agentName: run.displayName ?? run.packageId,
     ownerSpaceId: run.ownerSpaceId,
     interactionMode,
     published,

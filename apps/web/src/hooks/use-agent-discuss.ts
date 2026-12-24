@@ -17,10 +17,10 @@ import { useHereSpaceId } from "./use-spans-spaces";
  */
 export function useAgentDiscuss({
   packageId,
-  displayName,
+  agentName,
   ownerSpaceId,
   ...talk
-}: AgentTalk & { packageId: string; displayName: string; ownerSpaceId?: string | null }) {
+}: AgentTalk & { packageId: string; agentName: string; ownerSpaceId?: string | null }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
   const chat = useChatPath()();
@@ -30,7 +30,7 @@ export function useAgentDiscuss({
   const among = discussSpaces(talk, { chatReachable, hereSpaceId, spaces });
   const action = useSpaceAction({ permission: "agents:run" }, among, {
     step: {
-      title: t("discussStep.title", { name: displayName }),
+      title: t("discussStep.title", { name: agentName }),
       confirm: t("discussStep.confirm"),
       preselect: ownerSpaceId ? "owner" : "personal",
       ownerSpaceId,

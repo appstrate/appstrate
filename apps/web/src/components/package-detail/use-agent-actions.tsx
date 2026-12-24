@@ -103,7 +103,7 @@ export function useAgentActions(packageId: string) {
   const discussed = useAgentDiscuss({
     ...(detail && agentTalk(detail)),
     packageId,
-    displayName: agentName,
+    agentName,
   }).offered;
   const plainRun = useAgentRun(useAgentPageLaunch(packageId));
   const schedule = useScheduleCreation(packageId, detail);
