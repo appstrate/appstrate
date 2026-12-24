@@ -192,14 +192,14 @@ export function RunResultsContent({
   }
 
   if (!hasProduction && !isLoading) {
-    const reason = isRunning ? "Pending" : handedOver ? "HandedOver" : "Empty";
+    const [message, hint] = isRunning
+      ? [t("run.resultsPending"), t("run.resultsPendingHint")]
+      : handedOver
+        ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
+        : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
       <div className="p-6">
-        <EmptyState
-          icon={isRunning ? LoaderCircle : FileOutput}
-          message={t(`run.results${reason}`)}
-          hint={t(`run.results${reason}Hint`)}
-        />
+        <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />
       </div>
     );
   }
