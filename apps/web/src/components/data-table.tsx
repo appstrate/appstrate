@@ -116,7 +116,7 @@ interface DataTableProps<T> extends CollectionState {
   rowState?: (row: T) => unknown;
   /** The row belongs to the one above it: it takes a ground of its own. */
   rowMuted?: (row: T) => boolean;
-  rowBelow?: (row: T) => RowBelow | readonly RowBelow[] | undefined;
+  rowBelow?: (row: T) => readonly RowBelow[] | undefined;
   /** Pinned above the first row, inside the frame (e.g. a scheduled next run). */
   banner?: ReactNode;
   /** Names the table for screen readers (never drawn). */
@@ -454,7 +454,6 @@ export function DataTable<T>({
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
-                const below = [rowBelow?.(row) ?? []].flat();
                 return (
                   <Fragment key={rowKey(row)}>
                     <TableRow
@@ -523,7 +522,7 @@ export function DataTable<T>({
                         );
                       })}
                     </TableRow>
-                    {below.map((each, i) => (
+                    {rowBelow?.(row)?.map((each, i) => (
                       <Fragment key={i}>{rowsBelow(each)}</Fragment>
                     ))}
                   </Fragment>

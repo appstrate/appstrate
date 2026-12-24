@@ -280,6 +280,22 @@ describe("the agent index across spaces", () => {
     expect(html).toContain("1 élément");
   });
 
+  it("keeps the agents of the mark the address names, and offers the dimension", () => {
+    const { html } = renderIn(
+      true,
+      <PackageIndexPage type="agent" />,
+      "/agents?interaction=conversation",
+      (qc) =>
+        qc.setQueryData(
+          ["agents", "org_1", "across-spaces"],
+          [...AGENTS, { ...AGENTS[0]!, id: "@acme/talks", interaction_mode: "conversation" }],
+        ),
+    );
+    expect(rowsOf(html)).toHaveLength(1);
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/talks"');
+    expect(html).toContain("Type d'agent");
+  });
+
   it("offers a row's run where one of the row's spaces grants it, whatever any page space", () => {
     const run = (spaces: typeof SPACES) =>
       /aria-label="Lancer"/.test(

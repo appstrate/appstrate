@@ -15,7 +15,7 @@ import {
   userEntry,
   type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
-import { conversationOf, stubRunTree } from "../../helpers/run-tree.ts";
+import { stubRunTree } from "../../helpers/run-tree.ts";
 
 /**
  * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
@@ -97,7 +97,14 @@ test("a conversation held with runs is one line, which unfolds its other message
   const agent_name = "Assistant de rédaction des comptes rendus de réunion internes";
   const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
   const alone = runs.find(({ id }) => id === "brouillon")!;
-  const conversation = conversationOf(3, 1, 0.06);
+  const conversation = {
+    total: 3,
+    active: 0,
+    failed: 1,
+    unread: false,
+    cost: 0.06,
+    cost_pricing_status: "priced" as const,
+  };
   const turn = { ...alone, agent_name, conversation, packageId: "@acme/assistant" };
   // Newest first, as the API lists them.
   runs.push(

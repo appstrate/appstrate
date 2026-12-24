@@ -68,22 +68,15 @@ export function RunsTable({
       line,
       ...subRuns.rows.map((row) => ({ kind: "sub" as const, ...row })),
     ];
-    // The two kinds hang from different rows once the sub-runs are read, from the line until then.
-    const hang = (row: RunTableRow, below: RowBelow[]) =>
-      rowsBelow.set(row, [...(rowsBelow.get(row) ?? []), ...below]);
-    hang(
-      line,
-      awaited(subRuns, t("runs.subRunsError"), {
+    rowsBelow.set(above[above.length - 1]!, [
+      ...awaited(subRuns, t("runs.subRunsError"), {
         lead: <UnfoldLead level={1} />,
         cells: { run: <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />, trigger: null },
       }),
-    );
-    hang(
-      above[above.length - 1]!,
-      awaited(messages, t("runs.messagesError"), {
+      ...awaited(messages, t("runs.messagesError"), {
         lead: <UnfoldLead level={1} mark={MessageSquare} />,
       }),
-    );
+    ]);
     return [
       ...above,
       ...messages.rows.map((message) => ({ kind: "message" as const, run: message })),

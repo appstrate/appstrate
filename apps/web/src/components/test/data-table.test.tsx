@@ -305,14 +305,14 @@ describe("rows under a row", () => {
 
   it("holds placeholders, or says one message, right under the row", () => {
     const loading = rowsOf(
-      table({ rowBelow: (row) => (row.id === "a" ? { placeholders: 2 } : undefined) }),
+      table({ rowBelow: (row) => (row.id === "a" ? [{ placeholders: 2 }] : undefined) }),
     );
     expect(loading).toHaveLength(5);
     expect(loading[2]).toContain('aria-hidden="true"');
     expect(loading[4]).toContain("Beta");
 
     const failed = rowsOf(
-      table({ rowBelow: (row) => (row.id === "a" ? { message: "Raté" } : undefined) }),
+      table({ rowBelow: (row) => (row.id === "a" ? [{ message: "Raté" }] : undefined) }),
     );
     expect(failed[2]).toContain(`colSpan="${COLUMNS.length}"`);
     expect(failed[2]).toContain("Raté");

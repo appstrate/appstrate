@@ -155,7 +155,7 @@ export interface ChatPageProps {
   initialComposerDraft?: string;
   /**
    * The agent a brand-new conversation opens on, put in its composer as the chip the `/` menu
-   * inserts, once per conversation; nothing is sent. Pass a stable object.
+   * inserts; nothing is sent. Pass a stable object.
    */
   initialComposerAgent?: InitialAgent;
   /**

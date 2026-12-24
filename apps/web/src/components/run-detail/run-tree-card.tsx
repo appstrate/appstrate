@@ -278,10 +278,10 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
   const runHref = useRunPageLink();
   const rows: Row[] = [{ run, level: 0 }, ...(below?.rows ?? [])];
   const cells = useRunCells(run, rows);
-  const waiting: RowBelow | undefined = below?.failure
-    ? { message: <RunsReadError message={t("runs.subRunsError")} {...below.failure} /> }
+  const waiting: RowBelow[] | undefined = below?.failure
+    ? [{ message: <RunsReadError message={t("runs.subRunsError")} {...below.failure} /> }]
     : below && below.loading > 0
-      ? { placeholders: below.loading, lead: <LevelIndent level={1} /> }
+      ? [{ placeholders: below.loading, lead: <LevelIndent level={1} /> }]
       : undefined;
 
   return (

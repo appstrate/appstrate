@@ -64,7 +64,7 @@ import {
   useChatTranslate,
 } from "./use-chat-runtime";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useChatHandoff } from "./use-chat-handoff";
+import { readChatHandoff } from "../../lib/creation-handoff";
 import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
@@ -89,7 +89,7 @@ export function ChatModulePage() {
     INITIAL_CONVERSATION_SIDEBAR_STATE,
   );
   // `location.key` is unique per history entry. The chat mints a fresh
-  // conversation id whenever it changes (`useChatHandoff`; a new-chat navigation: "+", the nav
+  // conversation id whenever it changes (a new-chat navigation: "+", the nav
   // link, or deleting the active one), so a brand-new conversation is created
   // lazily on its first message (ChatGPT-style) without ever resurfacing the
   // previous one on a bare `…/chat`.
@@ -121,7 +121,7 @@ export function ChatModulePage() {
     [],
   );
   const contextViews = useConversationContextViews(selectContextTab);
-  const handoff = useChatHandoff(conversationId);
+  const handoff = useMemo(() => readChatHandoff(location.state), [location.state]);
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
@@ -298,7 +298,7 @@ export function ChatModulePage() {
           <ChatPage
             transport={transport}
             conversationId={conversationId ?? null}
-            newChatKey={handoff.newChatKey}
+            newChatKey={location.key}
             initialComposerDraft={handoff.draft}
             initialComposerAgent={handoff.agent}
             onConversationChange={onConversationChange}

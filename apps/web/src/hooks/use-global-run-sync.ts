@@ -380,7 +380,7 @@ export function handleSSEMessage(
       ["get", "/api/orgs/{orgId}/files"],
     ]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
-    if (evt.conversationId ?? evt.previousResponseId) {
+    if (evt.conversationId) {
       // It has read the messages before it, which any schedule of the space may have launched.
       for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
       broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));

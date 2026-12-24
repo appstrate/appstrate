@@ -137,7 +137,6 @@ describe("handleSSEMessage", () => {
     // The run that opened the conversation was deleted, or the one before.
     expect(refreshed({ previousResponseId: "run_0", conversationId: "run_0" })).toEqual(schedules);
     expect(refreshed({ conversationId: "run_0" })).toEqual(schedules);
-    expect(refreshed({ previousResponseId: "run_0" })).toEqual(schedules);
     expect(refreshed({})).toEqual([]);
     expect(refreshed({ previousResponseId: "run_0", status: "running" })).toEqual([]);
     // The prefix reaches the page of any schedule of the space.

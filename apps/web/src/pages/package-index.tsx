@@ -32,10 +32,6 @@ import { CreationHandoffModal } from "../components/creation-handoff-modal";
 import { useIntegrationDetail } from "../hooks/use-integrations";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
-import {
-  INTERACTION_PARAM,
-  useAgentInteractionFilter,
-} from "../hooks/use-agent-interaction-filter";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 
 type IndexType = Extract<PackageType, "agent" | "skill">;
@@ -116,7 +112,7 @@ function PackageIndexBody({
     integrationId: string | null;
     spaceId: string;
   } | null>(null);
-  const list = useListParams(["origin", "activity", "space", INTERACTION_PARAM]);
+  const list = useListParams(["origin", "activity", "space", "interaction"]);
   const [view, setView] = useListView(type);
   const { columns, menu } = useColumnVisibility(
     `packages-${type}`,
@@ -124,11 +120,9 @@ function PackageIndexBody({
     type === "agent" ? AGENT_HIDDEN_COLUMNS : undefined,
   );
   const space = useSpaceFilter(type === "agent" ? "agents" : "skills", spanning);
-  const interaction = useAgentInteractionFilter(list);
-  // The collection's own filters stay on the whole list; these narrow the rows before them.
+  // The collection's own filters stay on the whole list; this one narrows the rows before them.
   const narrowed = items && space.narrow(items, (item) => item.spaceIds);
-  const shownItems =
-    type === "agent" && narrowed ? interaction.narrow(narrowed.rows) : narrowed?.rows;
+  const shownItems = narrowed?.rows;
   const words = presentation(type, t);
   const {
     canCreate,
@@ -166,10 +160,7 @@ function PackageIndexBody({
         columnMenu={menu}
         tableId={`packages-${type}`}
         items={shownItems}
-        extraFilters={[
-          ...(type === "agent" ? [interaction.filter] : []),
-          ...(space.filter ? [space.filter] : []),
-        ]}
+        extraFilters={space.filter ? [space.filter] : undefined}
         spaceNarrowing={
           space.mode === "team"
             ? {

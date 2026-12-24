@@ -81,7 +81,6 @@
   "list.badgeAutoInstalled": "Auto",
   "list.badgeConversation": "Conversation",
   "list.filter.interaction": "Agent type",
-  "list.filter.interactionAll": "All",
   "list.filter.interactionOther": "Other",
   "list.filter.origin": "Origin",
   "list.filter.local": "Custom",

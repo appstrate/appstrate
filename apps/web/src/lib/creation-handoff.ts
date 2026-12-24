@@ -34,16 +34,13 @@ export interface ChatHandoffAgent {
 export interface ChatHandoff {
   draft?: string;
   agent?: ChatHandoffAgent;
-  /** The new conversation an entry still stands for, once its agent was taken from it (`useChatHandoff`). */
-  newChatKey?: string;
 }
 
 /** The navigation state that carries `handoff` to the chat; {@link readChatHandoff} reads it. */
-export function chatHandoffState({ draft, agent, newChatKey }: ChatHandoff): object {
+export function chatHandoffState({ draft, agent }: ChatHandoff): object {
   return {
     ...(draft && { composerDraft: draft }),
     ...(agent && { composerAgent: agent }),
-    ...(newChatKey && { newChatKey }),
   };
 }
 
@@ -53,11 +50,10 @@ const chatHandoffAgentSchema = z.object({
 });
 
 export function readChatHandoff(state: unknown): ChatHandoff {
-  const { composerDraft, composerAgent, newChatKey } = asRecord(state);
+  const { composerDraft, composerAgent } = asRecord(state);
   return {
     draft: typeof composerDraft === "string" && composerDraft.trim() ? composerDraft : undefined,
     agent: chatHandoffAgentSchema.safeParse(composerAgent).data,
-    newChatKey: typeof newChatKey === "string" ? newChatKey : undefined,
   };
 }
 

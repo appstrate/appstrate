@@ -874,8 +874,7 @@ picks a model uses this component.
   a radio list in the same menu, where a pick replaces the previous value and closes the menu.
   Picked again, the value empties the dimension, or stays when the dimension has a default (« Niveau
   »): it then always holds one, and the one that narrows nothing (« Tous », `everything`) is not
-  counted on « Filtres ». With `everything` and no default, « Tous » is the dimension left empty: it
-  is ticked in the menu and the address carries nothing (`useAgentInteractionFilter`). A dimension of two values the endpoint reads as "one, or both" (the runs'
+  counted on « Filtres ». A dimension of two values the endpoint reads as "one, or both" (the runs'
   kind) stays a checkbox list, both ticked meaning no filter. A dimension named after what it
   filters on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY` adjusts the view

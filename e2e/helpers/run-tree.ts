@@ -47,17 +47,6 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
   tool_call_count: total * 2,
 });
 
-/** The conversation a row belongs to: its messages, whichever is read. */
-export const conversationOf = (total: number, failed: number, cost: number) =>
-  ({
-    total,
-    active: 0,
-    failed,
-    unread: false,
-    cost,
-    cost_pricing_status: "priced",
-  }) satisfies RunRow["conversation"];
-
 const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
 
 /**

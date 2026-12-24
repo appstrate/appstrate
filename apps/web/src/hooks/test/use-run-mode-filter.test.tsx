@@ -35,6 +35,7 @@ describe("the mode of a run list", () => {
     for (const search of ["", "mode=form"]) {
       const { inConversation, filter } = at(search);
       expect(inConversation).toBeUndefined();
+      expect(filter.values).toEqual(["all"]);
       expect(readerFiltered([filter])).toBe(false);
     }
   });
