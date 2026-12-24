@@ -7,6 +7,7 @@ import {
   brokenLinks,
   Endpoints,
   errorCodeProblems,
+  mislabelledLinks,
   missingPaths,
   sitePageProblems,
   unknownEndpoints,
@@ -143,6 +144,24 @@ describe("variablesLostToCurl", () => {
       "VERSION is set on curl, not on the script: write curl … | VERSION=… bash",
       "ORG is set on curl, not on the script: write curl … | ORG=… bash",
     ]);
+  });
+});
+
+describe("mislabelledLinks", () => {
+  const titles = new Map([
+    ["/features/tools", "tools"],
+    ["/features/child-runs", "child runs"],
+  ]);
+  const check = (mdx: string) => messages(mislabelledLinks("docs/site/a.mdx", mdx, titles));
+
+  it("refuses the title of one page on a link to another, whatever the anchor", () => {
+    expect(check("[Child runs](/features/tools#child-runs)")).toEqual([
+      "link with the title of another page: [Child runs](/features/tools)",
+    ]);
+  });
+
+  it("accepts the title of the page it leads to, and words that are no title", () => {
+    expect(check("[Child runs](/features/child-runs) [its tools](/features/tools)")).toEqual([]);
   });
 });
 

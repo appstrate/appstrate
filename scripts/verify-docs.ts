@@ -8,7 +8,8 @@
  *   2. an endpoint (`GET /api/runs/{id}`, or a path in code font) is in the OpenAPI spec;
  *   3. a `bun run <script>` names a script of a `package.json`;
  *   4. a page of `docs/site` follows the rules of `docs/site/README.md`: frontmatter, its
- *      folder's `meta.json`, no dash as punctuation, no paragraph above `MAX_PARAGRAPH_WORDS`;
+ *      folder's `meta.json`, no dash as punctuation, no paragraph above `MAX_PARAGRAPH_WORDS`,
+ *      no link that bears the title of one page and leads to another;
  *   5. a variable set for `curl … | bash` is set on the shell that reads it, not on `curl`;
  *   6. every refusal code the platform emits is on `docs/site/api/errors.mdx`, and that page names
  *      no code the platform does not emit.
@@ -21,6 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
+import { linesOf, MAX_PARAGRAPH_WORDS, overlongParagraphs, proseOf } from "./lib/markdown.ts";
 import { collectModuleOpenApi } from "./lib/module-openapi.ts";
 import { EMITTED_OUT_OF_SIGHT, FORWARDED, literalCodes } from "./lib/refusal-codes.ts";
 import { trackedFiles, trackedIndexFiles } from "./lib/tracked-files.ts";
@@ -28,7 +30,6 @@ import { CODE_TO_SPEC_ALLOWLIST } from "./lib/undocumented-endpoints.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SITE = "docs/site/";
-const MAX_PARAGRAPH_WORDS = 120;
 
 /** Files that quote the past, or the API of someone else (an integration's `INTEGRATION.md`). */
 const NOT_OURS_TO_CHECK = /(^|\/)CHANGELOG\.md$|^scripts\/system-packages\//;
@@ -37,24 +38,6 @@ export interface Finding {
   file: string;
   line: number;
   message: string;
-}
-
-/** One line of Markdown with its number, and whether a code fence holds it. */
-interface Line {
-  text: string;
-  number: number;
-  fenced: boolean;
-}
-
-export function linesOf(markdown: string): Line[] {
-  let fence: string | null = null;
-  return markdown.split("\n").map((text, index) => {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(text)?.[1];
-    const line = { text, number: index + 1, fenced: fence !== null || marker !== undefined };
-    if (marker && fence === null) fence = marker;
-    else if (marker && fence !== null && marker.startsWith(fence)) fence = null;
-    return line;
-  });
 }
 
 const codeSpans = (text: string): string[] =>
@@ -281,25 +264,42 @@ export function sitePageProblems(file: string, mdx: string, listed: boolean): Fi
       add(1, `frontmatter without ${field}`);
   }
   if (!listed) add(1, "page missing from its folder's meta.json");
-  let words = 0;
+  const body = linesOf(mdx).slice(head);
+  for (const line of body) {
+    if (/—|\s--\s/.test(proseOf(line))) add(line.number, "dash used as punctuation");
+  }
+  for (const line of overlongParagraphs(body)) {
+    add(line, `paragraph of more than ${MAX_PARAGRAPH_WORDS} words: split it, or make it a list`);
+  }
+  return findings;
+}
+
+/** The address of a page of the site: `docs/site/features/index.mdx` is `/features`. */
+const siteRoute = (file: string): string =>
+  file.slice(SITE.length - 1).replace(/(?:\/index)?\.mdx$/, "") || "/";
+
+const titleOf = (mdx: string): string =>
+  /^title: *"?(.*?)"? *$/m.exec(mdx)?.[1]?.toLowerCase() ?? "";
+
+/** Links that bear the title of one page of the site and lead to another (`titles`: by address). */
+export function mislabelledLinks(
+  file: string,
+  mdx: string,
+  titles: ReadonlyMap<string, string>,
+): Finding[] {
+  const findings: Finding[] = [];
+  const named = new Set(titles.values());
   for (const { text, number, fenced } of linesOf(mdx)) {
-    const prose =
-      fenced || number <= head
-        ? ""
-        : text.replace(/(`+)(.+?)\1/g, "code").replace(/\]\([^)]*\)/g, "]");
-    if (/—|\s--\s/.test(prose)) add(number, "dash used as punctuation");
-    // A table row, a heading or a blank line ends a paragraph; a list item starts its own.
-    if (/^\s*$|^\s*\||^#|^\s*<\/?[A-Z]/.test(prose)) words = 0;
-    else {
-      if (/^\s*(?:[-*]|\d+\.)\s/.test(prose)) words = 0;
-      const before = words;
-      words += prose.trim().split(/\s+/).length;
-      if (before <= MAX_PARAGRAPH_WORDS && words > MAX_PARAGRAPH_WORDS) {
-        add(
-          number,
-          `paragraph of more than ${MAX_PARAGRAPH_WORDS} words: split it, or make it a list`,
-        );
-      }
+    if (fenced) continue;
+    for (const [, label, route] of text.matchAll(/\[([^\][]+)\]\((\/[^)\s#]*)[^)]*\)/g)) {
+      const title = titles.get(route!);
+      const bears = label!.toLowerCase();
+      if (title === undefined || title === bears || !named.has(bears)) continue;
+      findings.push({
+        file,
+        line: number,
+        message: `link with the title of another page: [${label}](${route})`,
+      });
     }
   }
   return findings;
@@ -316,6 +316,13 @@ export const NOT_ON_ERRORS_PAGE = new Set<string>([
   "ambiguous_agent_name",
   "attached_file_not_sent",
   "no_run_to_continue",
+  // Reasons of `checkCompanionFiles`: a response carries `missing_content` or `invalid_bundle`.
+  "agent_empty_prompt",
+  "agent_missing_prompt",
+  "local_server_missing_entry_point",
+  "skill_missing_skill_md",
+  // Between `testModelConnection` and its route, which answers a plain 404.
+  "model_not_found",
 ]);
 
 /**
@@ -403,6 +410,10 @@ export async function verifyDocs(
       Object.keys((JSON.parse(repo.read(manifest)) as { scripts?: object }).scripts ?? {}),
     ),
   );
+  const isPage = (file: string) => file.startsWith(SITE) && file.endsWith(".mdx");
+  const titles = new Map(
+    files.filter(isPage).map((file) => [siteRoute(file), titleOf(repo.read(file))]),
+  );
   const found = files.flatMap((file) => {
     const markdown = repo.read(file);
     return [
@@ -411,8 +422,11 @@ export async function verifyDocs(
       ...unknownEndpoints(file, markdown, endpoints),
       ...unknownScripts(file, markdown, scripts),
       ...variablesLostToCurl(file, markdown),
-      ...(file.startsWith(SITE) && file.endsWith(".mdx")
-        ? sitePageProblems(file, markdown, isListed(file, repo))
+      ...(isPage(file)
+        ? [
+            ...sitePageProblems(file, markdown, isListed(file, repo)),
+            ...mislabelledLinks(file, markdown, titles),
+          ]
         : []),
     ];
   });
@@ -440,4 +454,6 @@ if (import.meta.main) {
     process.exit(1);
   }
   console.log(`✓ verify-docs: ${files} Markdown files, no problem.`);
+  // The modules loaded for their OpenAPI paths keep the process open.
+  process.exit(0);
 }
