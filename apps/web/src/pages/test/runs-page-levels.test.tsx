@@ -134,13 +134,17 @@ describe("the runs page", () => {
     expect(html).toContain("Les afficher");
   });
 
-  it("counts the hidden runs of personal spaces on the level the list shows", () => {
-    const hidden = (search: string) =>
-      show(<RunsPage />, search, undefined, { spanning: true })
-        .asked.filter(({ spaceKind, limit }) => spaceKind === "personal" && limit === 1)
-        .map(({ level }) => level);
-    expect(hidden("")).toEqual(["root"]);
-    expect(hidden("?level=all")).toEqual([undefined]);
+  it("lists the runs of every space in « Tous les espaces », the team's alone on demand", () => {
+    const across = (search: string) => show(<RunsPage />, search, undefined, { spanning: true });
+    const { html, asked } = across("");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.spaceKind).toBeUndefined();
+    expect(html).not.toContain("Réinitialiser");
+
+    const team = across("?space=team");
+    expect(team.asked[0]).toMatchObject({ level: "root", limit: 25, spaceKind: "team" });
+    expect(team.html).toContain("Espaces d'équipe");
+    expect(team.html).toContain("Réinitialiser");
   });
 
   it("says nothing when none matches", () => {

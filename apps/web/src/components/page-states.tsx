@@ -128,35 +128,17 @@ export function EmptyState({
 }
 
 /** A search or filter that matched nothing, with a way back to the whole list when filters can reset. */
-export function NoMatchState({
-  message,
-  onReset,
-  resetLabel,
-}: {
-  message: string;
-  onReset?: () => void;
-  /** The button's words; « Tout effacer » unless the way out is not a filter reset. */
-  resetLabel?: string;
-}) {
+export function NoMatchState({ message, onReset }: { message: string; onReset?: () => void }) {
   const { t } = useTranslation("common");
   return (
     <EmptyState message={message} icon={SearchX} compact>
       {onReset && (
         <Button variant="outline" size="sm" onClick={onReset}>
-          {resetLabel ?? t("toolbar.clearAll")}
+          {t("toolbar.clearAll")}
         </Button>
       )}
     </EmptyState>
   );
-}
-
-/**
- * An empty list the space filter alone narrowed: the way out is every space, not a filter reset.
- * `message` is the list's own sentence.
- */
-export function SpaceFilterEmpty({ message, showAll }: { message: string; showAll: () => void }) {
-  const { t } = useTranslation("common");
-  return <NoMatchState message={message} onReset={showAll} resetLabel={t("spaceFilter.showAll")} />;
 }
 
 /**
