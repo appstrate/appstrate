@@ -1,40 +1,80 @@
 # @appstrate/module-codex
 
-Appstrate module that contributes an OAuth model provider for **ChatGPT Plus / Pro / Business** via the Codex client_id. Opt-in.
+This module lets users connect a **ChatGPT Plus, Pro or Business** subscription and run agents and
+chat with it. It adds one OAuth model provider, `codex`, which uses the Codex client id. It is
+opt-in.
 
-## Why a separate module
+## Enable it
 
-Codex sits in a ToS grey zone — OpenAI's consumer Terms of Use lack an explicit Anthropic-style ban on third-party OAuth tools, but the public client_id allowlist and the reverse-engineered `chatgpt.com/backend-api` wire format are policy-fragile. Self-hosters opt in deliberately rather than getting it by default.
-
-The platform core has zero knowledge of Codex — provider id, OAuth client, wire format quirks, and JWT identity claims all live here. Removing `@appstrate/module-codex` from `MODULES` leaves no `codex` providerId in the registry, no UI surface, no traffic.
-
-## Enabling
-
-Append the specifier to your `MODULES` env var:
+Append the specifier to `MODULES`:
 
 ```
 MODULES=oidc,webhooks,mcp,core-providers,@appstrate/module-chat,@appstrate/module-codex
 ```
 
-The platform resolves it via dynamic import — workspace resolution finds it locally during development; in production it must be installed (it ships as a workspace package and is bundled by the build).
+The module is a workspace package, so there is nothing else to install. Nothing else is configured on
+the platform side.
+
+Without it, the platform has no `codex` provider: no screen and no traffic. The provider id, the
+OAuth client, the wire format and the token claims all live in this package.
+
+## Why it is a separate module
+
+Codex is in a grey zone of OpenAI's terms. Their consumer Terms of Use do not ban third-party OAuth
+tools outright, but the allowlisted public client id and the reverse-engineered
+`chatgpt.com/backend-api` format can change or be restricted at any time. An operator therefore
+enables it deliberately. See
+[`docs/architecture/SUBSCRIPTION_COMPLIANCE.md`](../../docs/architecture/SUBSCRIPTION_COMPLIANCE.md).
 
 ## What it contributes
 
-- `modelProviders()` → one `ModelProviderDefinition` with `providerId: "codex"`, `apiShape: "openai-codex-responses"`, OAuth metadata pointing at `auth.openai.com`, and the chatgpt.com Codex backend URL. It contributes **no** `oauthWireFormat` (nothing is forged) — Pi's SDK emits the codex-responses request shape natively. There is no per-provider execution-engine binding: codex agent runs execute on the single Pi engine like any other subscription provider (see Execution status below).
-- Provider `hooks` — `extractTokenIdentity` decodes the access JWT to surface `chatgpt_account_id` / `email`; `validateCredential` validates a credential **offline** (no network) by decoding the access JWT and confirming it carries `chatgpt_account_id` and is unexpired. Defining that hook is what makes validation offline, so the platform issues **zero** Codex API calls to test a credential or discover models — discovery neither probes nor writes: the served list is the provider's offer — Pi's `openai-codex` model records — resolved on every read, so a Pi bump corrects existing connections instead of leaving them on a stale snapshot. Real per-model availability is validated at the first agent run (on the Pi engine).
+One `ModelProviderDefinition`: `providerId: "codex"`, `apiShape: "openai-codex-responses"`, the
+token refresh URL on `auth.openai.com` and the Codex backend on `chatgpt.com`. It has no database
+tables, routes or workers. The credential is stored in the core `model_provider_credentials` table.
 
-No DB tables, no routes, no workers — the unified `model_provider_credentials` table in core holds the OAuth blob.
+**The platform never calls Codex to test a credential or to list models.**
 
-## Client-side helper
+- `validateCredential` decodes the access token offline. It must carry `chatgpt_account_id` and be
+  unexpired.
+- `extractTokenIdentity` reads `chatgpt_account_id` and `email` from the same token. A token without
+  an account id is not saved.
+- The models offered are Pi's `openai-codex` records, resolved on every read. A Pi upgrade therefore
+  updates existing connections.
 
-The OAuth dance must run on the user's machine — OpenAI's authorize endpoint only allowlists loopback redirect URIs. Appstrate ships [`@appstrate/connect-helper`](https://www.npmjs.com/package/@appstrate/connect-helper) for this purpose; the dashboard mints a pairing token and surfaces `npx @appstrate/connect-helper@<range> <token>`, pinned to the helper range the platform speaks (`CONNECT_HELPER_PACKAGE`, `apps/api/src/lib/connect-helper.ts`). The helper binds `127.0.0.1:1455`, completes the PKCE flow, and POSTs the resulting credentials back to the platform.
+Whether your plan serves a model is only known at the first run. Some models need a Pro plan
+(`PRO_PLAN_MODEL_IDS` in `src/index.ts`). They are offered, but never selected automatically.
 
-The helper's source lives in a separate private repo (`appstrate/connect-helper`) — the published npm package is public so `npx` works without auth. No setup is required from the operator beyond enabling this module on the platform side.
+## Runs and chat
 
-## Authoring follow-on OAuth providers
+Codex runs on the same Pi engine as any other subscription provider. Pi's SDK
+(`@earendil-works/pi-ai`) builds the Codex request itself, so the platform forges nothing.
 
-This module is a canonical example. Copy the shape: declare a `ModelProviderDefinition` with `authMode: "oauth2"` and provide `hooks` if the access token needs to be decoded for an identity claim or a credential-validation probe is required. The client-side helper (`@appstrate/connect-helper`) registers each provider by canonical `providerId` in its own `MODEL_PROVIDERS` table — extending it requires a coordinated bump.
+The run's loop, in the platform process, sends the real subscription token to the provider. The token
+is never handed to a tool or to a run's sandbox.
 
-> **Execution status.** Codex agent runs are **executable**. They run on the single Pi engine (`@earendil-works/pi-coding-agent`) like any other subscription provider — there is no separate "official binary" path and no per-provider execution-engine binding. Pi's SDK (`@earendil-works/pi-ai`) natively emits the codex-responses OAuth request shape (`chatgpt-account-id`, the codex user-agent), so the platform forges nothing: the run's Pi loop, in the platform process, reads the real subscription token there and calls the provider with it; the token is never handed to a tool or to a run's sandbox. This remains an operator opt-in grey-zone choice — see [`docs/architecture/SUBSCRIPTION_COMPLIANCE.md`](../../docs/architecture/SUBSCRIPTION_COMPLIANCE.md). Append `@appstrate/module-codex` to `MODULES` to enable it.
->
-> **Chat:** Codex is **chat-usable.** `openai-codex-responses` is in `CHAT_USABLE_FAMILIES`, so a connected Codex subscription appears in the chat model picker and is driven by the same generic in-process Pi chat engine as claude-code (`@appstrate/module-chat`, `src/pi-chat/`).
+The chat also offers it: `openai-codex-responses` is in `CHAT_USABLE_FAMILIES`, and the same Pi chat
+engine drives it (`@appstrate/module-chat`, `src/pi-chat/`).
+
+## Connecting a subscription
+
+The sign-in must run on the user's machine, because OpenAI only redirects to a loopback address. The
+dashboard gives a command to paste:
+
+```
+npx @appstrate/connect-helper@<range> <token>
+```
+
+The helper listens on `127.0.0.1:1455`, completes the PKCE flow and sends the credential to the
+platform. The range is the one this platform speaks (`CONNECT_HELPER_PACKAGE` in
+`apps/api/src/lib/connect-helper.ts`).
+
+[`@appstrate/connect-helper`](https://www.npmjs.com/package/@appstrate/connect-helper) is a public
+npm package. Its source is in a separate private repository, `appstrate/connect-helper`.
+
+## Writing another OAuth provider
+
+Use this module as the example. Declare a `ModelProviderDefinition` with `authMode: "oauth2"`. Add
+`hooks` when you need to read an identity claim from the token or check the credential.
+
+The helper lists each provider by `providerId` in its `MODEL_PROVIDERS` table. A new provider needs
+an entry there and a helper release.

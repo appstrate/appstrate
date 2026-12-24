@@ -20,7 +20,7 @@ deploys it to Cloudflare Pages. Read `site/README.md` before adding a page.
 - [**ENV.md**](./ENV.md): every environment variable, with its default and notes. The `@appstrate/env` Zod schema is the source of truth.
 - [**CASING_CONVENTIONS.md**](./CASING_CONVENTIONS.md): snake_case on the wire, camelCase inside, and the documented carve-outs.
 - [**NO_TRANSITIONAL_CODE.md**](./NO_TRANSITIONAL_CODE.md): why no alias, fallback or dual reader stays in the tree, and how an old form is retired.
-- [**QUALITY_GATE.md**](./QUALITY_GATE.md): the false signals of `bun run check` and of Codecov, with what was measured about each.
+- [**QUALITY_GATE.md**](./QUALITY_GATE.md): the false reds of knip (`verify:dead-code`) and of `codecov/patch`, with what was measured.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ data, model providers, platform posture. Its README is the index.
 
 ## Guides
 
-- [**guides/configuring-run-sizes.md**](./guides/configuring-run-sizes.md): choose a run size (memory and CPU) per agent and space, and bound it for the instance.
+- [**guides/configuring-run-sizes.md**](./guides/configuring-run-sizes.md): choose an agent's run size (memory and CPU), per space or for the organization, and bound it for the instance.
 - [**guides/writing-an-integration-with-connect.md**](./guides/writing-an-integration-with-connect.md): build an AFPS integration that authenticates through Connect.
 - [**guides/connecting-mcp-clients.md**](./guides/connecting-mcp-clients.md): point an external MCP client (Claude Code, Cursor, …) at an Appstrate instance.
 

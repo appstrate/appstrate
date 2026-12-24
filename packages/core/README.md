@@ -3,10 +3,9 @@
 Shared library of [Appstrate](https://github.com/appstrate/appstrate) — the
 open-source platform for running autonomous AI agents in sandboxed containers.
 
-This package is what you build **against**, not the platform itself. It carries
-the contracts that the platform, its modules and its satellite services all have
-to agree on: the AFPS manifest schemas, the module interface, the RBAC catalog,
-the storage abstraction and the naming/versioning rules.
+This package is what you build **against**, not the platform itself. It holds the contracts that the
+platform, its modules and outside tools must agree on: AFPS manifest schemas, the module interface,
+the permission catalog, the storage interface, and the naming and version rules.
 
 ```sh
 npm install @appstrate/core
@@ -17,8 +16,8 @@ compiled bundle, so Node cannot import it directly.
 
 ## No barrel export
 
-Every module is imported by subpath. This is deliberate — it keeps consumers from
-pulling the whole surface (and its Zod/AJV/pino dependencies) to use one helper.
+Import every module by its subpath. Using one helper then does not load the whole package and its
+Zod, AJV and pino dependencies.
 
 ```ts
 import { createLogger } from "@appstrate/core/logger";
@@ -67,7 +66,9 @@ import type { AppstrateModule } from "@appstrate/core/module";
 | `./telemetry`                                                              | OpenTelemetry façade — a no-op unless an observability module is loaded.                                  |
 | `./env` · `./errors` · `./api-errors` · `./safe-json` · `./sse` · `./html` | Environment access, error taxonomy, JSON/SSE/HTML helpers.                                                |
 | `./ssrf`                                                                   | SSRF guards (re-exported from `@appstrate/afps-shared`).                                                  |
-| `./jwt` · `./pairing-token`                                                | Token minting, device pairing.                                                                            |
+| `./jwt`                                                                    | Reads the claims of a provider token. It does not check the signature.                                    |
+| `./pairing-token`                                                          | The token that tells the connect helper where to send a credential.                                       |
+| `./api-errors` · `./request-body` · `./list-query` · `./pagination-link`   | Problem responses, JSON body reading and list pagination for routes.                                      |
 
 The full list lives in the `exports` map of `package.json`.
 

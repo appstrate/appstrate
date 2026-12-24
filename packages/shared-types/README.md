@@ -1,24 +1,34 @@
 # @appstrate/shared-types
 
-Shared TypeScript type definitions used by both frontend (`apps/web`) and backend (`apps/api`).
+TypeScript types that the web app (`apps/web`) and the API (`apps/api`) share, so that both read the
+same shapes on the wire.
 
-## What it provides
+## Contents
 
-- **DB model re-exports**: `UserProfile`
-- **Enums**: `RunStatus`, `OrgRole`
-- **Wire DTOs**: `RunWireDto` (+ `EnrichedRun`), `ScheduleWireDto` (+ `EnrichedSchedule`), `ListEnvelope<T>`
-- **API response types**: `AgentListItem`, `AgentDetail`, `OrgPackageItem`, `AppConfig`, `AppConfigFeatures`
-- **Integration types**: `IntegrationSummary`, `IntegrationConnection`, `IntegrationCandidate`, `IntegrationPin`
-- **Headless types**: `SpaceInfo`, `EndUserInfo`, `ApiKeyInfo`
-- **Policy helpers**: `assignableRolesForMember()`, `canRemoveMember()`, `canLeaveOrg()`. `ASSIGNABLE_ORG_ROLES` (guest/member/admin) is what an invitation or OIDC `signupRole` may grant; a role change may target every role of `ORG_ROLES` (`@appstrate/core/permissions`), `owner` included — only an owner assigns, demotes or removes an owner, and nobody manages themselves
+| Group       | Examples                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| Database    | `UserProfile`, re-exported from the Drizzle schema                                                    |
+| Wire shapes | `RunWireDto` and `EnrichedRun`, `ScheduleWireDto` and `EnrichedSchedule`, `ListEnvelope<T>`           |
+| Responses   | `AgentListItem`, `AgentDetail`, `OrgPackageItem`, `AppConfig`, `AppConfigFeatures`                    |
+| Integration | `IntegrationSummary`, `IntegrationConnection`, `IntegrationCandidate`, `IntegrationPin`               |
+| Headless    | `SpaceInfo`, `EndUserInfo`, `ApiKeyInfo`                                                              |
+| Members     | `OrgRole`, `ASSIGNABLE_ORG_ROLES`, `assignableRolesForMember()`, `canRemoveMember()`, `canLeaveOrg()` |
+
+## Member management rules
+
+- An invitation or an OIDC `signupRole` may grant `guest`, `member` or `admin`, never `owner`.
+- A role change by an owner may target any role, `owner` included.
+- Only an owner changes or removes an owner. An admin manages guests and members.
+- Nobody manages themselves.
+- The last owner cannot leave the organization.
 
 ## Usage
 
 ```typescript
-import type { AgentDetail, RunStatus } from "@appstrate/shared-types";
+import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 ```
 
 ## Dependencies
 
-- `@appstrate/db` — Schema type imports (Drizzle `InferSelectModel`)
-- `@appstrate/core` — Validation types (`PackageType`, `IntegrationManifest`)
+- `@appstrate/db`: types from the Drizzle schema.
+- `@appstrate/core`: shared types and the role list.

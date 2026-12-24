@@ -4,19 +4,21 @@ You are an AI coding agent (Claude Code, Cursor, Codex, Gemini CLI, …) and a h
 
 ## Mental model
 
-Appstrate is a platform for running autonomous AI agents in sandboxed containers. Its REST API is the single source of truth, fully documented in OpenAPI 3.1 (never quote an endpoint count — ask the instance: `appstrate openapi list --json | jq length`). The `appstrate` CLI is a thin, authenticated wrapper around that API:
+Appstrate is a platform for running autonomous AI agents, with a sandbox for the ones that execute code. Its REST API is the single source of truth, fully documented in OpenAPI 3.1 (never quote an endpoint count — ask the instance: `appstrate openapi list --json | jq length`). The `appstrate` CLI is a thin, authenticated wrapper around that API:
 
 - **`appstrate api`** — `curl`-compatible HTTP passthrough. Replace `curl https://app/api/x` with `appstrate api /api/runs`. The CLI injects `Authorization: Bearer <jwt>` + `X-Org-Id` + `X-Space-Id` from the OS keyring; you never see the bearer. Headless alternative: when `APPSTRATE_API_KEY` (+ `APPSTRATE_INSTANCE`) is set, that `apst_…` key is the bearer instead, no profile is needed, and the key's own org and space apply — no `X-Org-Id` / `X-Space-Id` is injected.
 - **`appstrate openapi`** — schema explorer. `list` + `show` + `export` let you discover the available endpoints without dumping the whole spec into your context window.
 - **`appstrate org`** — pin which organization the profile targets (`X-Org-Id`).
 - **`appstrate space`** — pin which space the profile targets (`X-Space-Id`). Required for space-scoped routes (agents, runs, schedules, …).
 - **`appstrate login` / `logout` / `whoami` / `token`** — session management.
+- **`appstrate run`** — launch an agent and follow it to its end.
+- **`appstrate packages`** — pull a package into a folder, edit it, push and publish it.
 
-Everything else the user asks for — creating an agent, triggering a run, uploading a package, managing webhooks — is expressed as `appstrate api <METHOD> <path>` plus a JSON body. The CLI never hides endpoints from you.
+Everything else the user asks for, such as managing webhooks or schedules, is `appstrate api <METHOD> <path>` plus a JSON body. The CLI never hides endpoints from you. All commands: [`README.md`](./README.md#commands).
 
 ## First call — from zero to a triggered run
 
-Run these commands in order. Each one is idempotent; re-running is safe.
+Run these commands in order. Steps 1 to 6 are safe to repeat. Step 7 starts a new run each time.
 
 ```sh
 # 1. Is the CLI authenticated? (exits non-zero if not)
@@ -31,8 +33,9 @@ appstrate login --instance https://app.example.com
 appstrate org current
 
 # 3b. Confirm which space is pinned (X-Space-Id sent on every call).
-#     Space-scoped routes (agents, runs, schedules, api-keys, notifications,
-#     packages, integrations, end-users, uploads, files) require this.
+#     Space-scoped routes (agents, runs, responses, schedules, api-keys,
+#     notifications, packages, integrations, connection-requests, end-users,
+#     uploads, files) require this.
 #     Not webhooks: `/api/webhooks` carries its own `spaceId` field and is
 #     absent from SPACE_SCOPED_PREFIXES.
 #     `login` cascades into the default space
@@ -118,8 +121,8 @@ curl -fsSL https://get.appstrate.dev | bash    # drops CLI on PATH + runs instal
 **Trigger an inline run (ephemeral agent, no persistent package):**
 
 ```sh
-appstrate openapi show POST /api/runs/inline --json    # required fields
-appstrate api POST /api/runs/inline -d @manifest.json
+appstrate openapi show POST /api/runs/inline --json    # the body: manifest and prompt are required
+appstrate api POST /api/runs/inline -d @run.json
 ```
 
 **Name the connection a run uses (answer to `409 missing_integration_connection` / `must_choose_connection`):**
@@ -223,7 +226,7 @@ If you hit any of the following, stop and surface the issue to the human instead
 - `400 Space context required` — the profile has no `spaceId` pinned. Run `appstrate space current` to check, then `appstrate space switch` (or surface the error — the cascade at login should have handled this).
 - `404 Space '<id>' not found in this organization` — stale space pin from a previous org. Run `appstrate space switch` under the current org.
 - `404 not found` on an operationId that `openapi list` shows — the instance version is older than the CLI. Ask the human to upgrade.
-- `This CLI is not registered on the target instance` — version incompatibility; do not patch around it.
+- `This CLI is not registered on the target instance` — the instance has no CLI OAuth client: it does not load the `oidc` module, or its version differs. Tell the human; do not patch around it.
 - `400 runner_protocol_mismatch` from `appstrate run` — the CLI reports runs in another protocol version than the instance. Ask the human to run `appstrate self-update`; if the CLI is already current, the instance is older than the CLI and must be upgraded.
 
 ## Pointers

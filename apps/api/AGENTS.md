@@ -1,52 +1,328 @@
 # Backend (`@appstrate/api`)
 
 Conventions for `apps/api`. Root guide: `../../AGENTS.md`. Module authoring: `src/modules/README.md`.
+Permissions and package rights: `../../docs/architecture/RBAC_PERMISSIONS_SPEC.md` (the "RBAC spec"
+below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.md`.
 
-- **Multi-tenant**: DB queries filter by `orgId`, and space-scoped resources (agents, runs, schedules, end-users, api-keys, notifications, packages, files, uploads) additionally by `spaceId`. Org roles are `owner`/`admin`/`member`/`guest`; inside a space the caller holds a space role (preset `admin`/`builder`/`operator`/`runner`/`viewer`, or an org-defined `space_roles` bundle) resolved from `space_members`. Three documented exceptions: `integration_connections` has `org_id` NOT NULL but a nullable `space_id`, where `space_id IS NULL` is an org-scoped row, and where it binds is the `services/connection-reach.ts` predicate (its minting client's reach included), never a bare `space_id` filter; `integration_oauth_clients` has no home of its own: it reaches its integration's home (`packages.home_space_id`) plus the team axis and chosen spaces (`services/oauth-client-reach.ts`), so a space's clients are read with `clientReachesSpaceSql`, never a space column (see `docs/architecture/SPACES.md` → Connections); offers, clients and connections answer "does X reach space S" with the one rule of `services/space-reach.ts`, and a connection's `all_team_spaces` is computed from it at read time (`sharedInto`), never copied into one share row per team space, and the covered spaces are written out as shares only when the platform itself takes the axis off an owner who lost the right to hold it (`materializeTeamAxis`, `services/connection-reach.ts`): each subject's whole access is one `PUT …/access` (OAuth clients have no item door at all), and the team axis stands alone, as in GitHub's `all|selected` visibility: `all_team_spaces: true` with a non-empty `space_ids` is `400 validation_failed` on `space_ids` (`lib/reach-axes.ts`), turning the axis on clears the chosen spaces in the same transaction, and the item add AND remove of a team space it covers (`POST`/`DELETE …/shares` of a package, `PUT`/`DELETE …/shares/{spaceId}` of a connection and its `/api/me` twins) are `409 space_covered_by_axis`; the three setters read and write the one `ReachAccess` shape (`access`, never a spread of axes) and a default OAuth client is resolved at read time (below); a space's default OAuth client is never stored for it by a writer: it is resolved when read (`resolveSpaceDefault`, `services/oauth-client-defaults.ts`) as the space's own choice (`PUT …/default-client`, `client_ref: null` always succeeds and drops it), else the org default reaching the space, else the single client reaching it, else `409 oauth_client_default_missing`, and the client list envelope carries `automatic` (what the space resolves to without its own choice); while the organization enforces its default (`default_enforced` on that row, `PUT /api/org-integrations/…/default-client/enforcement`), the same function answers the org default before any choice, and a space's choice, another `client_ref` on a connect (re-checked at the OAuth callback) and a client registered short of every team space are `409 oauth_client_enforced`, the flag following the default and falling with it; the organization's list names the spaces holding a choice as `overrides`, the shape of every organization setting (`overridesAmong`), and `POST …/default-client/reset` drops the named ones (`resetSpaceDefaultClients`); narrowing a client out of a space deletes that space's choice of it (`clearChoicesNaming`; widening it back restores none), and narrowing a client or a connection out of a space disables every schedule there naming the connection, the owner's included, and drops it from the owner's pins there (`forgetConnectionsInSpaces`), while deleting a space touches no client (a space homing a package is refused, chosen-space rows cascade) and moving an integration's home carries its clients; the three `PUT …/access` doors share one audit recorder (`<prefix>.access_changed` under the home, a client's under its integration's home, `<prefix>.space_entered` / `<prefix>.space_left` in each space; the item doors (a package's `…/shares`, a connection's `…/shares/{spaceId}`) record the same pair; only the platform's own withdrawals of a connection share (a deleted space, a lost access) still write `integration.connection.share_removed`, with a `reason`); `webhooks` is polymorphic across levels — see below and `SECURITY.md` → Layer 6.
-- **Service layer**: function-based (no classes). `services/state/` (runs, notifications, package-persistence) is the central data-access layer. Drizzle via `import { db } from "@appstrate/db/client"` + schema from `@appstrate/db/schema`.
-- **Request pipeline** (`index.ts`): error handler → Request-Id → client-IP (`TRUST_PROXY`) → CORS → bodyLimit → health (`/`) → OpenAPI docs → `/llms.txt` → shutdown gate → `/api/auth/bootstrap` → `Origin` of a cookie request to `/api/mcp/o/*` (`middleware/mcp-origin.ts`) → Better Auth (`/api/auth/*`) → auth middleware (custom strategies → API key `apst_` → cookie → `Appstrate-User`) → **view-as transport guard** (`viewAsTransportGuard`, `lib/view-as.ts` — `X-View-As` is a 400 `view_as_unsupported` on anything but a session or a `deferOrgResolution` token, and the `X-View-As-Active` marker is set on the way out) → **realm guard** (`requirePlatformRealm` — rejects OIDC end-user sessions on platform routes) → org context (`X-Org-Id`) → permission resolution (`resolveViewAs` first: every `permissions` write reads the persona) → space context (`X-Space-Id`, required for space-scoped routes) → API version (`Appstrate-Version`) → `idempotencyGuard()` → route handler (per-route `rateLimit()`/`idempotency()`) → module routers (one per loaded module). The `/api/orgs/:orgId*` family carries the org in the PATH and is exempt from `requireOrgContext`, so `ORG_PATH_MIDDLEWARE` (`middleware/org-path-context.ts` — `apiKeyOrgScopeGuard` then `orgPathContext`) is mounted at `/api/orgs/:orgId/*` ahead of the orgs router AND of every module router, and is where those routes get their org role, ceiling and principal grants.
-- **Platform config**: `buildAppConfig()` computed once at boot, serialized as `window.__APP_CONFIG__`, injected into `index.html` at serve time. `googleAuth`/`githubAuth`/`microsoftAuth`/`smtp` derived from env presence; `localIntegrations` is derived from a sandbox backend being configured (`SANDBOX_ADAPTER`): a local-source integration, `@appstrate/sandbox` included, needs a sandbox. The SPA labels local-source integrations « indisponible ici » with it; the launch refuses a run that needs a sandbox on an instance with none.
-- **External modules**: appended npm specifiers to `MODULES`. Declared-but-not-installed = boot crash.
-- **Cost tracking**: `runs.cost` (doublePrecision) = sum of `llm_usage` ledger via `computeRunSpend(runId, orgId)` (`services/state/runs.ts`, single read path). Ingestion paths + precision trade-off: `docs/architecture/RUN_COST.md`.
-- **Caching**: one primitive, `createCache` from `@appstrate/core/cache` — read-through `get(key, loader)` with request coalescing, TTL + entry cap, `invalidate`/`clear` broadcast to every replica over Postgres NOTIFY (`lib/cache-bus.ts`, channel `cache_invalidate`, initialised in `lib/boot.ts`). No shared L2 store by design: cached values are single-row reads (a Redis hop costs the same) and some carry decrypted credentials. Never a hand-rolled `Map` with an expiry; never cache a security gate (the oidc SSO flag reads fresh — only the `api_version` pin is cached, `services/org-settings-cache.ts`). Tests: `setCacheClock()` to advance every TTL, `clearAllCachesLocally()` runs in `truncateAll()`.
-- **Hono context** (`c.get`): `user`, `orgId`, `orgRole`, `orgSlug`, `orgPermissions`, `scopeCeiling`, `permissions`, `authMethod`, `credential` (what the signals that end a stream name, `services/realtime.ts`), `apiKeyId`, `spaceId`, `space`, `spaceRole`, `viewAs`, `endUser`, `apiVersion`, `package` (set by `requireAgent` / `requireAgentOrInlineRun` — NOT `agent`), `run`, `requestId`, `sessionRealm`.
-- **Route guards** (`middleware/guards.ts`): `requireAgent()` (reads `:scope`/`:name`, or the id its argument gives: the Responses API names its agent in the body; loads the package by the PLACEMENT rule `isPackageReadableInSpace` (system ∨ home ∨ a `space_packages` row here), sets `c.set("package")`; mounted by EVERY agent route except the persistence READ (`GET …/persistence`), which mounts `requireAgentOrInlineRun()` — the same rule, widened to an inline run's ephemeral shadow when the caller may read a run of it here (`runVisibilityFilter`) — and it raises ONE refusal, the opaque `404 agent_not_found` for an agent this space cannot read). `requireActiveAgent()` (the second, narrower question — the EXECUTABLE verdict `agentExecutionBlock` from `lib/package-access.ts`: PLACED here **and** ACTIVE here. `404 agent_not_active_in_space` on the activation half, naming the space and `POST /api/spaces/{id}/packages`; the placement half behind `requireAgent()` can only mean the placement was withdrawn between the two reads, so it answers the opaque `agent_not_found`. Mounted BEHIND `requireAgent()` by the FOUR agent execution doors and by nothing else: `POST /api/agents/{scope}/{name}/run` — a rerun is `rerun_from` in that body, not a route — `POST /api/responses`, `POST …/schedules` and `GET …/bundle`. `POST /api/runs/remote` is the FIFTH execution door and reads the same verdict inline (`services/registry-run-resolver.ts`), rendering `not_placed` as the byte-identical 404 of a nonexistent id since it takes a package id straight from the caller; the launch of a named child run (`start_run` in a hosted run, `services/run-tree-launch.ts`) and the scheduler tick read it too, with no route in front of them. It carries a handler marker, `isActiveAgentGate`, so a conformance test reads that list off the Hono route table. Every other agent route is a READ or a per-space CONFIGURE and answers 200 with the switch off — `model`, `persistence`, `runs`, `schedules`, `connection-readiness`, and the writes beside them — carrying the verdict in the payload instead (the package detail carries it as `AgentDetail.active` for the request's space) — the index carries none, it lists the ACTIVE set; readiness reports it as a blocking error `{ field: "agent", code: "agent_not_active" }`, first in `errors`, with `blocks_run: true`), `requirePackageInOrg()` (package mutation, delegating to `assertPackageMutationAccess` in `lib/package-access.ts`: a package outside the caller's org never loads, so it is a 404, and a system package is a 403; the type's `write`/`delete` permission is then required in the package's **home space** — `packages.home_space_id`, the one authority over a draft and its versions, whatever other space it is placed in. An organization package ALWAYS has one, enforced by the CHECK `packages_org_package_has_home` (drizzle `0067`); the org's DEFAULT space homes the packages that belong to no team, and the only rows with no home are a SYSTEM package (`org_id IS NULL`) and an inline run's `ephemeral` shadow. A caller who cannot even READ the package gets a 404, one who can see it but does not govern it gets a 403. It is the WHOLE authorization of such a route: no `requirePermission(resource, "write")` sits beside it, because a second check against the current space would re-impose the conjunction the home rule replaced — only routes acting on the placement (activate/deactivate/configure/per-space settings) keep one. `PUT /api/packages/{scope}/{name}/home` moves the home, requiring that permission on both ends and, for an integration, `integrations:configure` in both homes, its clients moving with it), `apiKeyOrgScopeGuard()`/`pinnedSpaceScopeGuard()` (stop an API key escaping its org, and any space-pinned credential escaping its space, via path params). RBAC is `requirePermission(resource, action)` (`middleware/require-permission.ts`) — there is **no** `requireAdmin()`/`requireOwner()`/`requireOrgRole()`. `requireSpaceContext()` (`middleware/space-context.ts`) validates `X-Space-Id` (or the API key's own `spaceId`) + space∈org, then resolves the caller's role IN that space and rewrites `permissions` to `ceiling(orgPermissions ∪ spacePermissions)` — 403 `not_a_space_member` (404 for a `private` space) when there is none. Every permission string is org-level OR space-level (`CORE_RESOURCE_LEVELS`, `@appstrate/core/permissions`), so a space-level guard is unsatisfiable on a route that never entered a space; a router outside `SPACE_SCOPED_PREFIXES` that needs one calls the exported `applySpacePermissions(c, space)` (core seam for modules: `enterSpaceContext`). Under API-key auth the principal whose membership is resolved is the key's **creator**, with the key's `scopes` as the ceiling. Three kinds of package door (RBAC spec §6.8): a CONTENT door (type detail, versions, files, download, fork source, org-level settings) mounts `requirePackageContentRead` (`requireForkSourceRead` for a fork; marker `isPackageContentRead`, `middleware/guards.ts`): `<type>:read` in a space where the package is placed (`assertPackageContentRead`, `lib/package-access.ts`; the agent detail at sight level, `agents:run` opening its summary), behind a ceiling-only guard (`requireCeiling` / `requireAnyCeiling`, any package read on the routes whose path names no type), the request's space choosing only the per-space projection and a fork's destination; a PLACEMENT door (`requireAgent()`, the space-package, library and served-skill routes, `GET /api/integrations/{packageId}`) acts on the placement in the request's space; an EXECUTION door adds `requireActiveAgent()`. `docs/architecture/RBAC_PERMISSIONS_SPEC.md` is the reference.
-- **One rule per resource, whatever the door**: every REST operation of the MCP module's catalog is also reachable through its `invoke_operation`, dispatched in-process, with every kind of credential: a session, the CLI and MCP instance tokens, the chat's loopback bearers, API keys, third-party OAuth clients, end-user tokens. The catalog leaves out a handful of paths (`isExcludedOperation`, `modules/mcp/catalog.ts`); the credential proxy is one, and its own MCP tool, `call_integration_tool`, re-enters the same route. A dedicated MCP tool, a chat tool or a route is therefore never a boundary on its own: a refusal placed on one door leaves the same rows open through the next. Before designing access to a resource, read `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §7 (which `principalKind` each credential declares, which one carries a `scopeCeiling` or is bound to one org: an MCP instance token is the `user` principal, not a delegate), list the doors × credentials that reach the resource, and put the rule in the service, computed from the caller, so that every door calls the same function and none restates it. Test it with the chat's loopback token AND a real minted MCP instance token, not only a session. Worked example: the credential proxy, `services/credential-proxy/access.ts` (`authorizeProxyCall` for a run, `reachOutsideRun` outside one), called by the route that both the REST door and `call_integration_tool` enter.
-- **Model credentials**: who pays a model call is `requestPayerUserId(c)` (`services/model-providers/credential-chain.ts`; `null` = nobody pays with a personal credential), computed once per request at each door and passed down; never derive it again below the door. A run served by its payer's own connection records them as `runs.payer_user_id` at launch, and every later door compares against that. The rules (who pays, the chain, what a run keeps) live in `docs/architecture/MODEL_ALIASES.md`, "Who pays".
-- **Rate limiting**: Redis-backed `rate-limiter-flexible`. Keyed `method:path:identity` (`userId` / `apikey:{id}`), IP-based for public routes. IETF `RateLimit` headers. Key limits: run 20/min (`rateLimitAgentLaunch`, one count per agent for `POST …/run` and `POST /api/responses`), import 10/min, schedule-create 10/min, run transcript 120/min.
-- **Package versioning**: semver across `package-versions.ts`, `package-version-deps.ts`, `package-storage.ts`. Tables: `packageVersions`, `packageDistTags`, `packageVersionDependencies`. Enforcement via `@appstrate/core/version-policy` (`validateForwardVersion` — forward-only). Resolution: exact → dist-tag → semver range (`resolveVersionFromCatalog`). Integrity: SHA256 SRI via `@appstrate/core/integrity`.
-- **Package types**: `agent`, `skill`, `integration` (a local MCP server is not a package type: it is declared inline on its integration, `source.server`, and its payload ships in the integration archive). `output` and `publish_file` are harness tools registered by `PiRunner` (`packages/runner-pi/src/harness-tools.ts`): `output` exists exactly when the agent declares an `output.schema` (`readDeclaredOutputSchema`, `@appstrate/afps-shared/output-schema`), `publish_file` on every run (text by `content`, and a workspace `path` only when the run has a workspace; `services/run-loop/run-file-publisher.ts`). `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`, `start_run`, `cancel_run` are tools of the `@appstrate/platform` system integration, which an agent declares like any other, served by the run MCP server (`services/run-tools-mcp.ts`); `start_run`/`cancel_run` (child runs, `services/run-tree*.ts`; a child's end reaches its parent's loop through the `childRuns` port of `PiRunner`, `packages/runner-pi/src/child-runs.ts`) only on a loop this platform hosts, never over a remote run's MCP endpoint. Outbound third-party API access flows exclusively through **integrations**.
-- **System agents**: all agents (system + local) live in DB. System agents loaded from `system-packages/` ZIPs at boot and synced with `orgId: null` (`lib/boot.ts` `syncSystemPackagesToDb()`).
-- **Graceful shutdown**: `lib/shutdown.ts` — the shutdown gate starts draining (`middleware/shutdown-gate.ts`: a mutating request is refused `503 shutting_down`, except on the run-scoped surfaces of `isRunScopedPath`: `/internal/*`, where a hosted loop reaches the LLM proxy and a sandbox's sidecar reports, and a remote run's sink routes; each authenticates per run on its own) → the run gate closes, every periodic job is told to stop (`lib/periodic-job.ts`: one declaration, one registry boot fills and shutdown empties) and the scheduler stops → one 30 s window for what is in flight: the runs, then the open LLM-proxy streams and their usage rows (`drainProxyMetering`, `services/llm-proxy/metering.ts`), and beside them the jobs' passes → finalise every run this process still hosts or queues as `failed` with `PLATFORM_STOPPED_RUN_ERROR`, then stop the sandbox backend (`finalizeHostedRunsOnStop`, `services/run-loop/platform-stop.ts`, 10 s cap) → the gate closes on every mutating request → the usage retry worker → drain tracked audit inserts (`services/audit.ts` `trackAudit`/`drainAudits`, 5 s cap — the MCP router does not await them on the response path) → modules → DB → exit. **Boot** binds the port after `bootCritical()`, then `bootServing()` opens the boot gate (`markServerReady`); run launches stay refused with `503 run_capacity_starting` until `bootRunCapacity()` (orphan pass + first runtime `initialize()` attempt) calls `markRunCapacityReady()`. The refusal is `assertRunCapacityReady()` in the services, not a route guard, so it covers the doors that start a workload: agent run, inline run, child run (`services/run-tree-launch.ts`), connect-login sidecar and the scheduler (MCP `start_run` and chat re-enter those routes). `POST /api/runs/remote` is deliberately not gated: it starts no server workload, and a fresh run row's `last_heartbeat_at = now()` keeps it out of the orphan pass. It means "boot pass done", not "runtime healthy". The `/health` handler's rollup is unchanged, but during the run-capacity window it answers 200 `degraded`.
-- **Validation (Zod)**: read every JSON body with `readJsonBody(c, schema)` from `@appstrate/core/request-body` — NOT a bare `c.req.json()` + cast, which turns malformed JSON and wrong-shape bodies into 500s. It catches the parse error as a 400 and then runs `parseBody(schema, body)` (`.safeParse()` → throws `invalidRequest()` with RFC-9457 `errors[]`). Pass `{ allowEmpty: true }` only when an empty body genuinely means "no changes". **Body schemas are `.strict()`**: an unknown field is a 400, never a silently dropped value. Naming `{concept}Schema` / `{Concept}` (`z.infer`). JSONB reads use safe narrowing (null/typeof/Array.isArray), not raw `as`. List `limit` / `offset`: `parseListPagination(c, { defaultLimit, maxLimit? })` (keyset lists: `parseListLimit`) from `@appstrate/core/list-query` — absent → the default, invalid → a 400 naming the parameter, never a silent fallback; modules import the same helpers (and `listResponse`) from core. **Zod 4** — `z.url()` NOT `z.string().url()`, `z.uuid()`. Reference: `routes/models.ts`, `modules/webhooks/routes.ts`, `routes/organizations.ts`.
-- **PUT replaces, PATCH merges** (RFC 9110 §9.3.4): a `PUT` body is the COMPLETE writable state of its target — every field it sets is required, or its absence has one fixed meaning that does not depend on what is stored (`PUT /api/agents/{scope}/{name}/input-settings`, `PUT /api/billing/managers`, `PUT …/home`). A body whose absent field means "leave it as stored" is a partial update and is served on `PATCH` with merge semantics: absent = unchanged, `null` = clear, and `null` is accepted only on a nullable field. Never serve one shape on both verbs.
-- **Optimistic concurrency = `ETag` + `If-Match`** (RFC 9110 §13.1.1), the ONE client-facing mechanism — no version field in a body. `lib/conditional-request.ts`: `setEtag(c, version)` stamps a strong tag minted from the draft's version on the GET and the write's response, `assertIfMatch(c, current, { required? })` answers `412 precondition_failed` (carrying the current `ETag`) on a stale tag and `428 precondition_required` when a mandatory header is absent. The package draft save REQUIRES it and evaluates it inside the draft lock (`mutatePackageDraftFiles`'s `assertVersion`), so check and write are one step; the draft's version is `packages.lock_version`, which never leaves the server. Publish and restore take it optionally. The one server-side form: `PATCH /api/schedules/{id}` judges the patch (actor, connection reach, readiness) against the row it read at the start of the request, then writes it as a compare-and-set on that read's `updated_at` (`updateSchedule`, `services/scheduler.ts` — not a held lock, which PGlite's single connection would deadlock); every write of a schedule's governed state bumps `updated_at` (a fire's `last_run_at`/`next_run_at` bookkeeping does not), so such a write landing in between answers `409 schedule_modified_concurrently` and writes nothing. Every write leaving the schedule armed also re-checks, in its transaction behind `lockIntegrationGovernance`, the admin pin, org default and actor's member pin of each integration its judgment read a layer for or its `connection_overrides` names (`readScheduleGovernance` → `assertScheduleGovernanceUnchanged`, `services/schedule-connections.ts`), and answers `409 schedule_governance_changed` when one moved: a layer removal takes the same lock and resolves and disables both the schedules narrowing a floor and those it leaves unnamed in its own transaction (`removeNamingLayer`; connection/client deletes do the same when emptying a member pin). The package and integration readers accept a `DbOrTx` executor so this also works on PGlite without an out-of-transaction read or post-commit reconciliation. It also takes the ordinary client-facing form, optionally: `GET`/`POST`/`PATCH` stamp an `ETag` minted from `updated_at`, and a `PATCH` carrying `If-Match` is refused with `412` when the row moved since the client read it (a client that sends none reloads and retries on the 409). A fire disabling its own schedule (`disableScheduleAtFire`) compares the same stamp against the row it read, and leaves a schedule written since as that write stored it. Every other resource is last-write-wins.
-- **Validation (AJV)**: `validateAgainstSchema()`/`validateInput()`/`validateOutput()` for **dynamic** manifest schemas only. One AJV instance, `coerceTypes: true`, extra fields allowed.
+## Tenancy and reach
+
+- **Multi-tenant**: every DB query filters by `orgId`; space-scoped resources (agents, runs,
+  schedules, end-users, api-keys, notifications, packages, files, uploads) also by `spaceId`.
+  Org roles are `owner`/`admin`/`member`/`guest`. In a space the caller holds a space role from
+  `space_members`: a preset `admin`/`builder`/`operator`/`runner`/`viewer`, or an org-defined
+  `space_roles` bundle.
+- **Three rows do not follow the `spaceId` rule**:
+  - `integration_connections`: `org_id` NOT NULL, `space_id` nullable (NULL = org-scoped). Where a
+    row binds is the predicate of `services/connection-reach.ts`, never a bare `space_id` filter.
+  - `integration_oauth_clients`: no home of its own. It reaches its integration's home, plus its
+    team axis or chosen spaces. Read a space's clients with `clientReachesSpaceSql`
+    (`services/oauth-client-reach.ts`), never a space column.
+  - `webhooks`: org-level or space-level (see Webhooks below; `../../SECURITY.md`, Layer 6).
+- **"Does X reach space S" has one rule**, `services/space-reach.ts`, shared by package offers,
+  OAuth clients and connections (SPACES "Connections", RBAC spec §6.10).
+  - `all_team_spaces` is computed at read time (`sharedInto`), never copied into share rows.
+    `materializeTeamAxis` writes them only when the platform takes the axis off an owner who lost
+    the right to hold it.
+  - Each subject's whole access is one `PUT …/access` (OAuth clients have no item door). The three
+    setters read and write one `ReachAccess` shape (`access`, never spread axes), each under its own
+    lock order.
+  - The team axis stands alone: `all_team_spaces: true` with a non-empty `space_ids` is a 400 on
+    `space_ids` (`lib/reach-axes.ts`), and turning it on clears the chosen spaces in the same
+    transaction.
+  - Adding or removing a team space the axis covers, one item at a time, is
+    `409 space_covered_by_axis`.
+  - The three doors share one audit recorder: `<prefix>.access_changed` under the home (a client's
+    under its integration's home), then `<prefix>.space_entered` / `space_left` in each space; item
+    doors record the same pair. Only the platform's own withdrawals of a connection share write
+    `integration.connection.share_removed`, with a `reason`.
+- **A space's default OAuth client is resolved at read time** (`resolveSpaceDefault`,
+  `services/oauth-client-defaults.ts`), never stored for it by a writer. Chain and enforcement:
+  SPACES "Connections".
+- **Narrowing reach has side effects** (`forgetConnectionsInSpaces`): in a space a client or a
+  connection leaves, other actors' schedules naming an affected connection are disabled. Where its
+  owner loses it there too (always, for a client), so are the owner's, and it leaves their pins.
+  Widening back restores none of that.
+- **One lock order** for every writer of packages, clients, governance, spaces and connections,
+  stated in the header of `services/oauth-clients.ts`. Read it before adding a writer.
+
+## Code conventions
+
+- **Service layer**: functions, no classes. `services/state/` (runs, notifications,
+  package-persistence) is the central data-access layer. Drizzle via
+  `import { db } from "@appstrate/db/client"` plus `@appstrate/db/schema`.
+- **Request pipeline** (`index.ts`, `lib/auth-pipeline.ts`), in order:
+  1. error handler, Request-Id, telemetry, access log, client IP (`TRUST_PROXY`), CORS, body limit
+  2. boot gate, `/health`, OpenAPI docs, `/llms.txt`, file preview, shutdown gate
+  3. `/api/auth/bootstrap`, the `Origin` check of a cookie request to `/api/mcp/o/*`
+     (`middleware/mcp-origin.ts`), Better Auth (`/api/auth/*`)
+  4. authentication: module strategies, API key `apst_`, cookie; `Appstrate-User` under an API
+     key only
+  5. **view-as transport guard** (`viewAsTransportGuard`, `lib/view-as.ts`): `X-View-As` on
+     anything but a session or a `deferOrgResolution` token is `400 view_as_unsupported`
+  6. **realm guard** (`requirePlatformRealm`): rejects OIDC end-user sessions on platform routes
+  7. resource audience, confinement of the space-pinned MCP endpoint, org context (`X-Org-Id`)
+  8. permission resolution (`resolveViewAs` first: every `permissions` write reads the persona)
+  9. space context (`X-Space-Id`), API version (`Appstrate-Version`), `idempotencyGuard()`
+  10. core routers (per-route `rateLimit()` / `idempotency()`), then one router per module
+
+  `/api/orgs/:orgId/*` carries the org in the path and skips `requireOrgContext`.
+  `ORG_PATH_MIDDLEWARE` (`middleware/org-path-context.ts`) gives those routes their org role,
+  ceiling and principal grants, ahead of the orgs router and of every module router.
+
+- **Platform config**: `buildAppConfig()` runs once at boot and is injected into `index.html` as
+  `window.__APP_CONFIG__`. `googleAuth`/`githubAuth`/`microsoftAuth`/`smtp` derive from env
+  presence; `localIntegrations` from a configured sandbox backend (`SANDBOX_ADAPTER`). A
+  local-source integration, `@appstrate/sandbox` included, needs a sandbox: without one the SPA
+  labels it « indisponible ici » and the launch refuses the run.
+- **External modules**: npm specifiers appended to `MODULES`. Declared but not installed = boot
+  crash.
+- **Cost tracking**: `runs.cost` is the sum of the `llm_usage` ledger, read through
+  `computeRunSpend` only (`services/state/runs.ts`). See `../../docs/architecture/RUN_COST.md`.
+- **Caching**: one primitive, `createCache` (`@appstrate/core/cache`): read-through
+  `get(key, loader)` with request coalescing, TTL and entry cap; `invalidate`/`clear` reach every
+  replica over Postgres NOTIFY (`lib/cache-bus.ts`).
+  - No shared L2 store: values are single-row reads, and some carry decrypted credentials.
+  - Never a hand-rolled `Map` with an expiry. Never cache a security gate: the oidc SSO flag reads
+    fresh, only the `api_version` pin is cached (`services/org-settings-cache.ts`).
+  - Tests: `setCacheClock()` advances every TTL; `truncateAll()` runs `clearAllCachesLocally()`.
+- **Hono context** (`c.get`): `user`, `endUser`, `orgId`, `orgSlug`, `orgRole`, `orgPermissions`,
+  `scopeCeiling`, `permissions`, `principalKind`, `authMethod`, `credential` (what the signals that
+  end a stream name), `apiKeyId`, `credentialSpaceId` / `credentialSpaceIds` (a space-bound
+  credential), `spaceId`, `space`, `spaceRole`, `viewAs`, `apiVersion`, `package` (NOT `agent`;
+  set by `requireAgent` / `requireAgentOrInlineRun`), `run`, `requestId`, `sessionRealm`.
+
+## Guards and permissions
+
+- **RBAC is `requirePermission(resource, action)`** (`middleware/require-permission.ts`). There is
+  **no** `requireAdmin()` / `requireOwner()` / `requireOrgRole()`.
+- **Levels**: every permission is org-level OR space-level (`CORE_RESOURCE_LEVELS`,
+  `@appstrate/core/permissions`), so a space-level guard never passes on a route that entered no
+  space.
+  - `requireSpaceContext()` (`middleware/space-context.ts`) takes `X-Space-Id` or the API key's
+    space, checks it belongs to the org, resolves the caller's role there and rewrites `permissions` to
+    `ceiling(orgPermissions ∪ spacePermissions)`. No role: `403 not_a_space_member`, or 404 for a
+    `private` space.
+  - A router outside `SPACE_SCOPED_PREFIXES` that needs a space calls `applySpacePermissions`
+    (modules: `enterSpaceContext`).
+  - Under API-key auth the principal is the key's **creator**, with the key's `scopes` as ceiling.
+- **Package guards** (`middleware/guards.ts`):
+  - `requireAgent()`: loads the package by the placement rule (`isPackageReadableInSpace`) from
+    `:scope`/`:name`, or from the id its argument gives (the Responses API names it in the body).
+    One refusal: the opaque `404 agent_not_found`. Every agent route mounts it except the
+    persistence read, which mounts `requireAgentOrInlineRun()` (also admits an inline run's shadow
+    when the caller may read a run of it here).
+  - `requireActiveAgent()`: placed AND active here; switched off is
+    `404 agent_not_active_in_space`, not placed the same `agent_not_found`. Mounted behind
+    `requireAgent()` by the four agent execution doors only: `POST …/run` (a rerun is
+    `rerun_from` in its body), `POST /api/responses`, `POST …/schedules`, `GET …/bundle`. A
+    conformance test reads that list from its `isActiveAgentGate` marker.
+  - `requirePackageInOrg()`: the WHOLE authorization of a package mutation
+    (`assertPackageMutationAccess`, `lib/package-access.ts`): the type's `write`/`delete` in the
+    package's home space. Add no `requirePermission(resource, "write")` beside it. Only routes that
+    act on a placement keep one.
+  - `apiKeyOrgScopeGuard` / `pinnedSpaceScopeGuard`: stop an API key leaving its org, and a
+    space-pinned credential leaving its space, through path params.
+- **Three kinds of package door** (RBAC spec §6.8, §6.9):
+  - CONTENT (detail, versions, files, download, fork source, org-level settings):
+    `requirePackageContentRead` or `requireForkSourceRead`, behind `requireCeiling` /
+    `requireAnyCeiling`. It asks `<type>:read` where the package is placed, not in the request's
+    space.
+  - PLACEMENT (`requireAgent()`, space-package, library and served-skill routes,
+    `GET /api/integrations/{packageId}`): acts on the placement in the request's space.
+  - EXECUTION: adds `requireActiveAgent()`. `POST /api/runs/remote`, a child run (`start_run`) and
+    the scheduler tick ask the same verdict (`agentExecutionBlock`) with no middleware.
+- **One rule per resource, whatever the door**. Every operation of the MCP catalog is also
+  reachable through `invoke_operation`, dispatched in-process, with every kind of credential:
+  session, CLI and MCP instance tokens, chat loopback bearers, API keys, third-party OAuth clients,
+  end-user tokens. A few paths are left out (`isExcludedOperation`, `modules/mcp/catalog.ts`); the
+  credential proxy is one, and `call_integration_tool` re-enters it. So:
+  - A dedicated tool or route is never a boundary on its own.
+  - Before designing access, read RBAC spec §7 (`principalKind`, `scopeCeiling`, org binding per
+    credential; an MCP instance token is the `user` principal, not a delegate).
+  - List the doors × credentials that reach the resource, and put the rule in the service,
+    computed from the caller, so every door calls one function and none restates it.
+  - Test with the chat's loopback token AND a real minted MCP instance token, not only a session.
+  - Worked example: `services/credential-proxy/access.ts` (`authorizeProxyCall` for a run,
+    `reachOutsideRun` outside one).
+- **Model credentials**: who pays a model call is `requestPayerUserId(c)`
+  (`services/model-providers/credential-chain.ts`; `null` = no personal credential pays), computed
+  once at each door and passed down. A run served by its payer's own connection records them as
+  `runs.payer_user_id` at launch, and later doors compare against that. Rules:
+  `../../docs/architecture/MODEL_ALIASES.md`, "Who pays".
+
+## Requests and responses
+
+- **Validation (Zod)**: Zod 4 (`z.url()`, not `z.string().url()`; `z.uuid()`).
+  - Read every JSON body with `readJsonBody(c, schema)` (`@appstrate/core/request-body`), never
+    `c.req.json()` plus a cast, which turns bad bodies into 500s. Refusals are 400 with RFC 9457
+    `errors[]`. Pass `{ allowEmpty: true }` only when an empty body means "no changes".
+  - Body schemas are `.strict()`: an unknown field is a 400. Name them `{concept}Schema` /
+    `{Concept}`.
+  - Read JSONB with safe narrowing (`null` / `typeof` / `Array.isArray`), not `as`.
+  - Lists: `parseListPagination(c, { defaultLimit, maxLimit? })`, keyset `parseListLimit`
+    (`@appstrate/core/list-query`): absent = default, invalid = 400 naming the parameter.
+  - Reference: `routes/models.ts`, `modules/webhooks/routes.ts`, `routes/organizations.ts`.
+- **Validation (AJV)**: `validateAgainstSchema()` / `validateInput()` / `validateOutput()` for
+  dynamic manifest schemas only. One instance, `coerceTypes: true`, extra fields allowed.
+- **PUT replaces, PATCH merges** (RFC 9110 §9.3.4). A `PUT` body is the complete writable state:
+  an absent field has one fixed meaning, whatever is stored. A body where absent means "leave as
+  stored" goes on `PATCH`: absent = unchanged, `null` = clear (nullable fields only). Never serve
+  one shape on both verbs.
+- **Optimistic concurrency is `ETag` + `If-Match`** (`lib/conditional-request.ts`), the only
+  client-facing mechanism: no version field in a body. `setEtag` stamps the tag;
+  `assertIfMatch(c, current, { required? })` answers `412 precondition_failed` with the current
+  `ETag`, or `428 precondition_required` when a mandatory header is absent.
+  - Package draft save REQUIRES it and checks inside the draft lock (`mutatePackageDraftFiles`'s
+    `assertVersion`). The version is `packages.lock_version`, never on the wire. Publish and
+    restore take it optionally.
+  - Schedules: `GET`/`POST`/`PATCH` stamp an `ETag` from `updated_at`, and `If-Match` on `PATCH`
+    is optional. The server also compare-and-sets on the `updated_at` it read
+    (`updateSchedule`, `services/scheduler.ts`): `409 schedule_modified_concurrently`. No held
+    lock: PGlite's single connection would deadlock.
+  - A write leaving a schedule armed re-checks the pins and defaults it judged, under
+    `lockIntegrationGovernance`: `409 schedule_governance_changed`
+    (`services/schedule-connections.ts`). Readers take a `DbOrTx` so this works on PGlite. A removed
+    pin, default or connection disables what it leaves unnamed in its own transaction
+    (`../../docs/architecture/INTEGRATIONS_RUNTIME.md`).
+  - Every write of a schedule's governed state bumps `updated_at`; a fire's `last_run_at` /
+    `next_run_at` does not. A fire disabling its own schedule compares the same stamp.
+  - Every other resource is last-write-wins.
+- **Rate limiting**: Redis-backed `rate-limiter-flexible`, keyed `method:path:identity` (user id or
+  `apikey:{id}`), by IP on public routes; IETF `RateLimit` headers. Run launch 20/min per agent,
+  shared by `POST …/run` and `POST /api/responses` (`rateLimitAgentLaunch`); package import 10/min;
+  schedule creation 10/min; run transcript 120/min.
+- **Error handling**: RFC 9457 `application/problem+json`, except where a protocol fixes the shape:
+  Better Auth (`/api/auth/*`), MCP transport errors (JSON-RPC), the LLM proxy (the provider's
+  shape), `/api/responses*` (OpenAI's `{ error }` envelope with the platform's code, rendered by
+  `errorHandler` for middleware refusals too, `../../docs/architecture/RESPONSES_API.md`), the OIDC
+  and `/activate` HTML pages, and the `/health` 503. `ApiError` factories: `invalidRequest`, `unauthorized`, `forbidden`, `notFound`,
+  `conflict`, `gone`, `internalError`, `systemEntityForbidden`. `Request-Id` (`req_`) on all
+  responses.
+- **SSE + API key**: SSE endpoints accept `?token=apst_…` (`EventSource` cannot send headers);
+  cookies still work.
+
+## Packages and runs
+
+- **Package versioning**: semver (`package-versions.ts`, `package-version-deps.ts`,
+  `package-storage.ts`; tables `packageVersions`, `packageDistTags`, `packageVersionDependencies`).
+  Forward-only (`validateForwardVersion`, `@appstrate/core/version-policy`). Resolution: exact,
+  dist-tag, semver range (`resolveVersionFromCatalog`). Integrity: SHA256 SRI
+  (`@appstrate/core/integrity`).
+- **Package types**: `agent`, `skill`, `integration`. A local MCP server is not a type: its
+  integration declares it inline (`source.server`) and ships it in its archive.
+  - `output` and `publish_file` are harness tools of `PiRunner`
+    (`packages/runner-pi/src/harness-tools.ts`). `output` exists when the agent declares an
+    `output.schema`; `publish_file` on every run, with a workspace `path` only when there is a
+    workspace (`services/run-loop/run-file-publisher.ts`).
+  - `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`, `start_run`, `cancel_run` are
+    tools of the `@appstrate/platform` system integration, declared like any other
+    (`services/run-tools-mcp.ts`). `start_run` / `cancel_run` work only on a loop this platform
+    hosts; a child's end reaches its parent's loop through `PiRunner`'s `childRuns` port
+    (`packages/runner-pi/src/child-runs.ts`, `../../docs/architecture/RUN_TREES.md`).
+  - Outbound third-party API access goes through integrations only.
+- **System agents**: system and local agents all live in the DB. System ones are loaded from the
+  `system-packages/` archives at boot with `orgId: null` (`syncSystemPackagesToDb`).
+- **Space packages** (`space_packages`). ONE row = the package is placed in that space, and its
+  `enabled` (NOT NULL, no default) is the space's switch. The row also holds the per-space
+  `input_settings` (written only by `PUT /api/agents/{scope}/{name}/input-settings`), model,
+  generation and run size (each inheriting the organization's level, SPACES "Model") and
+  `shared_by`. Full model: RBAC spec §6.8 to §6.10.
+  - **Placed here** = system, or home here, or an offer reaches here, or an own row here that is not
+    `placed_by_offer` (`placedSql` / `placementRowJoin`, `services/package-activation.ts`).
+  - **Active here** = the row's `enabled`; with no row, the deployment default or a reaching offer.
+    It is stated twice only: `activeHereSql()` (queries) and `isActiveHere(pkg, row)` (rows).
+    `agentExecutionBlock` (`lib/package-access.ts`) adds the placement. Never restate either.
+  - **Rights come from spaces**: the role where placed decides use, the role in the home decides
+    edit. A placement never grants edit.
+  - **One writer creates a row outside the home**: `placePackage` (`services/space-packages.ts`).
+  - **One function deletes rows**: `withdrawPlacementPairs` (`services/package-placement.ts`),
+    which also disables the package's schedules there (`package_removed`).
+  - **Activation** is `POST` / `DELETE /api/spaces/{id}/packages…`; the placement `PATCH` takes
+    `modelId` / `generation` / `run_size` and never activates.
+  - **Access** to all team spaces or chosen ones is `PUT /api/packages/{scope}/{name}/access`. A
+    personal space takes no share and no offer: its reach is derived at read time.
+  - An **index** lists what is active in a space; the **library** lists what is placed there.
+  - Outside its home a package runs its latest published version; `version=draft` needs
+    `<type>:write` (`403 draft_not_writable`).
+
+## Process lifecycle
+
+- **Boot** (`lib/boot.ts`): the port binds after `bootCritical()`; `bootServing()` then opens the
+  boot gate (`markServerReady`). Run launches answer `503 run_capacity_starting` until
+  `bootRunCapacity()` (orphan pass, first runtime `initialize()`) calls `markRunCapacityReady()`.
+  - The refusal is `assertRunCapacityReady()` in the services, not a route guard, so it covers
+    every door that starts a workload: agent run, inline run, child run, connect-login sidecar,
+    scheduler.
+  - `POST /api/runs/remote` is not gated: it starts no server workload, and its fresh heartbeat
+    keeps it out of the orphan pass.
+  - "Ready" means the boot pass is done, not that the runtime is healthy: meanwhile `/health`
+    answers 200 `degraded`.
+- **Graceful shutdown** (`lib/shutdown.ts`):
+  1. The shutdown gate drains: a mutating request gets `503 shutting_down`, except on run-scoped
+     paths (`isRunScopedPath`: `/internal/*` and a remote run's sink routes), each of which
+     authenticates its run itself.
+  2. The run gate closes; periodic jobs (`lib/periodic-job.ts`: one declaration, one registry) and
+     the scheduler stop.
+  3. One 30 s window for what is in flight: runs, then open LLM-proxy streams and their usage rows
+     (`drainProxyMetering`), and the jobs' passes.
+  4. Every run this process still hosts or queues is finalised `failed`
+     (`PLATFORM_STOPPED_RUN_ERROR`), then the sandbox backend stops (`finalizeHostedRunsOnStop`,
+     10 s cap).
+  5. The gate closes on every mutating request, then the usage retry worker, pending audit inserts
+     (`trackAudit` / `drainAudits`, 5 s cap: the MCP router does not await them), modules, DB, exit.
 
 ## Headless Developer Platform
 
 Headless API for embedding agents. Patterns mirror Stripe.
 
-- **Spaces** (`spaces`, prefix `spc_`): each org has a default (`isDefault: true`). API keys scoped to a space. Routes `/api/spaces` (CRUD, admin).
-- **End-users** (`end_users`, prefix `eu_`): external users via API, belong to a space. Not Better Auth users. Routes `/api/end-users` (CRUD, admin). Fields: `externalId` (unique/space), `metadata` (JSONB ≤50 keys), `email`, `name`.
-- **`Appstrate-User` header**: impersonation (`eu_` ID). API key auth only — `400` on cookie. Validates end-user belongs to the key's space. Full audit log per impersonation.
-- **Webhooks** (`webhooks` prefix `wh_`, `webhook_deliveries`): scoped at **either** level — `spaceId` is nullable and a CHECK ties it to the discriminator, `(level='org' AND space_id IS NULL) OR (level='space' AND space_id IS NOT NULL)` (`packages/db/src/schema/webhooks.ts:66`). `/api/webhooks` is deliberately NOT in `SPACE_SCOPED_PREFIXES` (`middleware/space-context.ts:32`): the module validates an explicit `spaceId` body/query field against the caller's org itself (`assertSpaceBelongsToOrg`, `src/modules/webhooks/routes.ts`) instead of taking `X-Space-Id` from the space-context middleware. Standard Webhooks spec (HMAC-SHA256). BullMQ delivery, 8-attempt backoff — except a DNS miss (final from attempt 3) and the test ping (`test.ping`, one attempt, a real signed delivery). Events: `run.started`/`success`/`failed`/`timeout`/`cancelled`/`connection_missing` (a blocking refusal only: a run that starts without a non-required integration emits none, its launch answers a `warnings[]` item), `credential.needs_reconnection` (payload and routing: `docs/site/features/webhooks.mdx`). SSRF protection on URLs. Routes `/api/webhooks` (CRUD + test/ping + rotate + deliveries, admin).
-- **Space packages** (`space_packages`): ONE row = the package is PLACED in that space, and its `enabled` (NOT NULL, no DEFAULT — every insert states it) is the space's switch. It also carries the agent's stored input settings (`input_settings` jsonb — `{ values, locked }`, written only by `PUT /api/agents/{scope}/{name}/input-settings`; each value inheriting the organization's level, `PATCH /api/org-packages/{scope}/{name}/settings`, see `docs/architecture/SPACES.md`), the model overrides (inheriting it the same way), and `shared_by` (who placed it outside its home, `ON DELETE SET NULL`). All of it is per-space (not per-org). **Placed here** = system ∨ `home_space_id` = here ∨ reaches here ∨ an own row here that is not `placed_by_offer` (`placedSql(spaceId)` / `placementRowJoin`, `services/package-activation.ts`); **active here** = the row's `enabled`, or with no row the deployment's default (`source = 'system'`, and for an integration only the runtime-bound ones: `SYSTEM_INTEGRATIONS` activates nothing, it offers OAuth clients an administrator adopts with `POST …/auths/{authKey}/oauth-clients` `{ system_client_ref }`) or an offer that reaches the space (written by `PUT /api/packages/{scope}/{name}/access` `{ all_team_spaces, space_ids }`, `200` with the same body; org owner/admin changes the axis (`callerMayOffer`, which includes the credential's `<type>:share` ceiling), `<type>:share` in the home changes `space_ids`; the body is the whole access, so a package active by default takes no axis, an offer with the axis false is no row, and an identical body writes and audits nothing, `package.access_changed`; the library entry and the availability carry the same body as `access` (`ReachAccess`); `packageReachesSpaceSql(spaceId)` over the ONE reach rule of `services/space-reach.ts` (`reachesSpaceSql`, always joined on the subject's org, shared with OAuth clients and connections, reading a role only to derive a personal space; an org offer row reaches every team space, a personal space is reached by derivation, from its owner's `agents:run` in the team and, for a package, their `<type>:read` there) (`services/package-activation.ts`) and its one in-memory loader `reachesHereFor(packageIds, spaceIds)` (one query, Map spaceId → Set packageId, `services/package-placement.ts`), while `reachesByAxis(axes, spaceRow)` in `services/space-reach.ts` answers whether the team axis alone reaches a space row; `normalizeAccess` / `keepUnnameable` / `sameAccess` / `reachDiff` in `services/space-reach.ts` are the pure steps the three setters share, each keeping its own lock order). `space_ids` are the team spaces chosen one by one, each a placement through `placePackage`, and empty while the team axis is on: turning the axis on turns every explicit team row into an offer row (`placed_by_offer`, `enabled`, settings and schedules kept), and `POST …/shares` / `DELETE …/shares/{spaceId}` of a team space the axis covers are `409 space_covered_by_axis`. There is no keep logic: a team space keeps the package after the team axis goes off only if `space_ids` names it, and keeps running it there if the axis ran it, while turning the team axis off removes the package from the team spaces outside the reach (the private `retractOffers`, through `withdrawPlacementPairs`). A published version is required whenever the offer is created or widened; a system package given `space_ids` is a `400`, and its rows are the deployment's, never an audience. Whether a row stands on the offer (`placed_by_offer`) is decided when it is written (`offerOnlyRow`, `services/space-packages.ts`) and retraction deletes exactly those rows; `withdrawPlacement` (the reach-aware set form) takes the organization row before reading the reach; the reach writers (access change, team-space creation, a connection's all-team-spaces flag) take it `FOR NO KEY UPDATE`, and a transaction holding it shared never asks for the exclusive mode. A personal space takes no share and no offer: what it reaches is DERIVED at read time from its owner's team memberships (`services/space-reach.ts`; the rule: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §6.10). `services/package-activation.ts` states the second exactly twice — `activeHereSql()` for the queries (correlated, no join: an `EXISTS` on the row matched by `placementRowJoin`) and `isActiveHere(pkg, row)` for the callers holding the rows — and the run gate, the caller-context hints, `AgentDetail.active`, the library's `state` and the type INDEX pages all read those. A row switched off is excluded by every executable reader through that one definition and `agentExecutionBlock`, which is why there is no second "shared but not accepted" table: a placement nobody switched on and one switched off are the same state. Two pages, two questions: an INDEX lists what is ACTIVE in this space (not what it can launch: each agent row names its `inactive_required_integrations`, which refuse the launch, and connections are judged at launch), the LIBRARY lists what is PLACED here with its `state` and the switch. **Rights come from spaces**: the role in the placed space decides use (activate, configure, run, schedule), the role in the home decides edit (§6.9 of `docs/architecture/RBAC_PERMISSIONS_SPEC.md`); a placement never grants edit, and co-editing is membership of the home (or `PUT …/home`). Activation is the row's own pair of doors — `POST /api/spaces/{id}/packages` (201 when it switched the package on, 200 when it already was) and `DELETE /api/spaces/{id}/packages/{scope}/{name}` (`enabled = false`, 204, row and settings kept, schedules left armed to fail visibly) — for all three package types, integrations included; `PATCH` carries `modelId`/`generation`/`run_size` and nothing else, and creates the row, with the default's `enabled`, only where the package reaches the space without one. **One writer creates a row outside the home: `placePackage`** (`services/space-packages.ts`), which `PUT …/access` calls for each added space. `placePackage` sits behind `POST /api/packages/{scope}/{name}/shares`, the activation door when the caller holds `<type>:share` in the home (`placeAs`), and bundle import. It re-asks share authority on the `packages` row it reads `FOR SHARE`, then refuses `409 share_target_is_home` and `409 package_has_no_version`, and inserts; on conflict a row that stood on the offer (`placed_by_offer`) becomes the space's own placement (`shared_by` set, `enabled`, settings and schedules kept, so it survives the offer's narrowing), any other row is left untouched; a share lands ON when the sharer may activate in the target, OFF otherwise (the caller decides `enabled`: no reach covers a share target, so no package runs there without a row), and a personal target is refused (`400 validation_failed` on `spaceId`, coded `personal_space`; a share targets a team space only). Without share authority the activation door outside the home is UPDATE-only (no row → 404). The other creators stay inside the placement rule: `activatePackageWithin` at home or for a system package, `deactivatePackage` for the sticky opt-out of a default-on package, `updateSpacePackage` only where the package is placed without a row and with the default's `enabled` (configuring never activates); and `PATCH /api/integrations/{id}/settings` through `activatePackageWithin`. **One function deletes `space_packages` rows: `withdrawPlacementPairs`** (`services/package-placement.ts`, over `(package, space)` pairs; `withdrawPlacement` is the reach-aware set form: where an offer still reaches a space, the row becomes an offer row instead of being deleted) — it also disables every enabled schedule of the package in that space (`disabled_reason: package_removed`, jobs removed after commit) — called through `withdrawPlacement` (which reads the reach under the organization row lock) by `PUT …/access` for each team space dropped from `space_ids` and by `reconcilePlacementsAfterRehome` for the home a move leaves (with `keep_in_previous_home: true` the row is kept as it is only in a team space the offer does not reach); directly by `revokePackageShare` (`DELETE …/shares/{spaceId}`, home `<type>:share` OR the target team space's deactivation grant; a personal space holds no share), which starts with `loadPlaceablePackage` and whose reach check, `assertNotCoveredByAxis` (shared with `placePackage`), has already refused a team space the offer covers (`409 space_covered_by_axis`), so no offer reaches the row it deletes; and directly by the offer's retraction (`retractOffers`). Lock order: one for every writer touching these rows (placement and offer writers, OAuth client and connection writers, space deletion and conversion), stated once in the header of `services/oauth-clients.ts`. A system package is switchable per space like any other, and the scheduler tick re-asks at every fire through the SAME executable predicate the four execution doors use (`agentExecutionBlock`, `lib/package-access.ts` — placed ∧ active, returning `"not_placed" | "not_active" | null` so each caller words its own refusal). `isPackageActiveHere` carries the org boundary in its own query. The row selects no VERSION: outside its home space a package runs its latest published version, and `version=draft` requires `<type>:write` on the package (`403 draft_not_writable`).
-- **API versioning**: date-based. Header `Appstrate-Version` (request override + response). Org pinning via `settings.api_version`. One supported version today, and it gates no behaviour: no `Deprecation` or `Sunset` header is emitted (preconditions for a second version are in `lib/api-versions.ts`). `middleware/api-version.ts`.
-- **Idempotency**: `Idempotency-Key` on POST routes. Redis-backed, 24h TTL, SHA-256 body hash. Keyed to the caller (`idempotencyPrincipal`: auth method, API key id or OAuth client id, actor) — another principal reusing a key is a fresh request. `409` concurrent, `422` body mismatch, `Idempotent-Replayed: true` on cached replay. Only a 2xx is stored: a refusal (4xx) or failure (5xx) releases the key, so a retry is judged again. One route relays the key instead: on `/api/credential-proxy/proxy` it is the upstream's, sent on with the caller's other headers, and the platform de-duplicates nothing (`relayIdempotencyKey`). `middleware/idempotency.ts`.
-- **Error handling**: RFC 9457 `application/problem+json`, except where another protocol fixes the shape: Better Auth routes (`/api/auth/*`, `{ error }` or `{ code, message }`), MCP transport errors (JSON-RPC), the LLM proxy (the provider's error shape), the Responses API (`/api/responses*`, OpenAI's `{ error }` envelope with the platform's code: `errorHandler` renders it for every refusal on these paths, those of the middlewares ahead of the route included; `docs/architecture/RESPONSES_API.md`), the server-rendered OIDC and `/activate` pages (HTML) and the `/health` 503. `ApiError` factories (`invalidRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `gone`, `internalError`, `systemEntityForbidden`). `Request-Id` (`req_`) on all responses.
-- **SSE + API key**: SSE endpoints accept `?token=apst_...` query param (EventSource can't send headers). Cookie fallback preserved.
+- **Spaces** (`spaces`, prefix `spc_`): each org has a default (`isDefault: true`). API keys are
+  scoped to one space. Routes `/api/spaces`.
+- **End-users** (`end_users`, prefix `eu_`): external users of a space, not Better Auth users.
+  Routes `/api/end-users`. Fields: `externalId` (unique per space), `metadata` (JSONB, 50 keys at
+  most), `email`, `name`.
+- **`Appstrate-User` header**: impersonates an `eu_` end-user. API-key auth only (400 on cookie);
+  the end-user must belong to the key's space. Each impersonation is logged.
+- **Webhooks** (`webhooks`, prefix `wh_`; `webhook_deliveries`):
+  - Org-level or space-level: a CHECK ties `space_id` to `level`
+    (`packages/db/src/schema/webhooks.ts`).
+  - `/api/webhooks` is deliberately not in `SPACE_SCOPED_PREFIXES`: the module checks an explicit
+    `spaceId` against the org itself (`assertSpaceBelongsToOrg`).
+  - Standard Webhooks signature (HMAC-SHA256), BullMQ delivery, 8 attempts with backoff; a DNS miss
+    is final from attempt 3; `test.ping` is one real signed attempt. SSRF protection on URLs.
+  - Events `run.started`/`success`/`failed`/`timeout`/`cancelled`/`connection_missing` (a blocking
+    refusal only) and `credential.needs_reconnection`: `../../docs/site/features/webhooks.mdx`.
+- **API versioning**: header `Appstrate-Version` (request override, echoed back), org pin
+  `settings.api_version`. One version exists and it gates no behaviour; what a second one needs is
+  in `lib/api-versions.ts`.
+- **Idempotency** (`middleware/idempotency.ts`): `Idempotency-Key` on the `POST` routes that mount
+  `idempotency()`; any other mutating route refuses the header.
+  - Redis, 24 h, SHA-256 body hash, keyed to the caller (auth method, API key or OAuth client,
+    actor): another principal reusing a key is a fresh request.
+  - `409` while in progress, `422` on a different request, `Idempotent-Replayed: true` on replay.
+    Only a 2xx is stored; a refusal or failure releases the key.
+  - `/api/credential-proxy/proxy` relays the header upstream and de-duplicates nothing
+    (`relayIdempotencyKey`).
 
 ## API Reference
 
-**OpenAPI 3.1 spec is the single source of truth for all API endpoints** (request/response schemas, auth, errors, SSE formats).
+**The OpenAPI 3.1 spec is the single source of truth for every endpoint** (schemas, auth, errors,
+SSE formats). When working on a route, read its file in `src/openapi/paths/`.
 
-- **Source**: `src/openapi/` — modular TS files assembled at build time. Module endpoints contribute via `AppstrateModule.openApiPaths()`.
-- **Live spec**: `GET /api/openapi.json` (public). **Docs**: `GET /api/docs` (Swagger UI, public).
-- **Validation**: `bun run verify:openapi` — coverage, structural, lint, Zod↔spec bodies, Code ⊆ Spec static analysis. The rule it enforces is "OpenAPI is the source of truth": every code-registered endpoint must be documented and vice versa. (There is no ADR directory in this repo — `scripts/verify-openapi.ts` is the authority.)
-
-- **Extensible code lists**: a response value set meant to grow — a warning or diagnostic code, a verdict status — is declared with `extensibleEnum()` (`src/openapi/extensible-enum.ts`, `x-extensible-enum`), never `enum`, so `detect:breaking` reads a new value as an addition; a request enum, a discriminator or a lifecycle state (run `status`) stays a closed `enum`. `verify:openapi` §6c refuses a closed `enum` on a response list item's `code`. The SPA's generated types still render the listed values as a closed union (`scripts/generate-api-types.ts`), and the test response validator checks them as closed.
-- **Refusals of the context are added centrally**: `buildOpenApiSpec` (`withContextResponses`) declares, on every operation that declares none itself, `401` when its `security` is not `[]`, the `400` and `403` of the organization context when it takes `X-Org-Id`, and the `404` of the space context when it takes `X-Space-Id`. An operation open to anonymous callers declares `security: []`. The refusals raised before any operation (`src/openapi/request-level-problems.ts`) are listed once, in the description of the API.
-- **Statuses are held twice**: `verify:openapi` §5c reads the guards, helpers and throws of each route's registration (`STATUS_SIGNALS`) and fails a documented operation that omits a status they answer; the test app fails a test whose exchange leaves the contract (`test/helpers/response-validation.ts`): an undeclared status, media type or query parameter, a response body or an accepted request body that does not match its schema.
-
-When working on routes, consult the corresponding file in `src/openapi/paths/`.
+- **Source**: `src/openapi/`, assembled at build time. Modules contribute through
+  `AppstrateModule.openApiPaths()`.
+- **Live**: `GET /api/openapi.json`, `GET /api/docs` (Swagger UI), both public.
+- **Validation**: `bun run verify:openapi` (coverage, structure, lint, Zod↔spec bodies, Code ⊆
+  Spec): every registered endpoint is documented and the reverse. There is no ADR directory;
+  `scripts/verify-openapi.ts` is the authority.
+- **Extensible code lists**: a response value set meant to grow (a warning code, a verdict status)
+  uses `extensibleEnum()` (`src/openapi/extensible-enum.ts`), so `detect:breaking` reads a new value
+  as an addition. A request enum, a discriminator or a lifecycle state stays a closed `enum`.
+  `verify:openapi` §6c refuses a closed `enum` on a response list item's `code`. The SPA types and
+  the test response validator still treat the listed values as closed.
+- **Context refusals are added centrally** (`withContextResponses`): every operation that declares
+  none gets `401` unless `security: []`, the org-context `400` and `403` if it takes `X-Org-Id`,
+  and the space-context `404` if it takes `X-Space-Id`. Refusals raised before any operation are in
+  `src/openapi/request-level-problems.ts`.
+- **Statuses are held twice**: `verify:openapi` §5c reads each route's guards, helpers and throws
+  (`STATUS_SIGNALS`), and the test app fails an exchange that leaves the contract
+  (`test/helpers/response-validation.ts`).

@@ -2,7 +2,7 @@
 
 A run whose loop the platform hosts launches child runs with the `start_run` tool of
 `@appstrate/platform` and cancels them with `cancel_run`. The user-facing contract is
-`docs/site/features/tools.mdx` § "Child runs"; this note is where each rule lives in the code.
+`docs/site/features/child-runs.mdx`; this note is where each rule lives in the code.
 
 ## Membership
 
