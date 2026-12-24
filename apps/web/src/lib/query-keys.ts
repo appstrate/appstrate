@@ -82,6 +82,7 @@ interface RunListFilters {
   level?: "root" | "sub";
   inConversation?: boolean;
   fold?: "conversation";
+  fields?: string;
   search?: string;
 }
 
@@ -108,6 +109,7 @@ export const paginatedRunsKeys = {
       level,
       inConversation,
       fold,
+      fields,
       search,
       limit,
     }: RunListFilters,
@@ -128,6 +130,7 @@ export const paginatedRunsKeys = {
         level,
         inConversation,
         fold,
+        fields,
         search,
         limit,
       },

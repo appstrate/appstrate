@@ -72,6 +72,7 @@ const DETAIL: Versioned<AgentDetail> = {
   scope: "@acme",
   version: "1.0.0",
   definition: "draft",
+  published: false,
   home_space_id: "spc_home",
   home_writable: true,
   home_deletable: false,

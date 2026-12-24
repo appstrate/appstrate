@@ -908,10 +908,10 @@ picks a model uses this component.
     the sub-runs of its own run; a message there keeps its pill and unfolds nothing. « Mode »
     (« Tâches », « Conversations ») is another filter than « Type » (agent, inline).
   - `SubRunsPill` says how many runs are below one, how many failed or still go. Beside a
-    `MessagesPill`, which keeps its counts, its own leave a line under 20rem; both share their
-    drawing (`RunCountPill`). An inline run has a name and no number. Déclencheur names what
-    launched it, the parent run first (linked), then who, and a dash when nothing is recorded; only
-    a sub-run unfolded under its parent leaves it blank.
+    `MessagesPill`, whose counts are words from 24rem, its own leave a line under 20rem and are words
+    from 32rem; both share their drawing (`RunCountPill`). An inline run has a name and no number.
+    Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
+    nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
   - The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`, drawn with `RunLine`,
     `components/run-line.tsx`, the one line that ties a run to another), is a second line there,
     unless the row carries a `MessagesPill`, a link of its own over the row's; in the tree it stands

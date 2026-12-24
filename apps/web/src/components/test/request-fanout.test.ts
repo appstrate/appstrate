@@ -100,9 +100,9 @@ describe("dashboard reuses its own runs", () => {
     expect(DASHBOARD_CONTENT).toContain("runs.slice(0, 7)");
   });
 
-  it("requests only the recent feed and the independent running count", () => {
-    // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of both keys.
-    expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(2);
+  it("requests only the recent feed, the cards' figures and the independent running count", () => {
+    // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of the three keys.
+    expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(3);
   });
 
   it("keeps the table free of queries, and the fetching list exported", () => {

@@ -67,6 +67,12 @@ describe("a read of the runs", () => {
     }
   });
 
+  it("asks for the fields a read names, and keys it apart from the whole rows", async () => {
+    const { key, query } = await readOf(() => useFirstRunsPage({ fields: ["status", "cost"] }));
+    expect([key.fields, query.fields]).toEqual(["status,cost", "status,cost"]);
+    expect((await readOf(() => useRuns({}))).key.fields).toBeUndefined();
+  });
+
   it("names a side of the mode only when one is picked", async () => {
     for (const inConversation of [undefined, true, false]) {
       const { key, query } = await readOf(() => useRuns({ inConversation }));

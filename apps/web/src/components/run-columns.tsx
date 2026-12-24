@@ -18,7 +18,7 @@ import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import type { MessageRun } from "../hooks/use-run-conversation";
 import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { conversationKey, heldConversation, isLineUnread } from "../lib/run-conversation";
+import { heldConversation, isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
@@ -80,7 +80,7 @@ export function useRunColumns({
       row.kind === "line" ? holds(row.run) : { subRuns: !!row.run.sub_runs, messages: false };
     if (!subRuns && !messages) return undefined;
     const run = runReference(agentName(row.run), row.run);
-    const key = row.kind === "line" ? conversationKey(row.run) : row.run.id;
+    const key = runRowKey(row);
     let label = t("runs.subRunsOf", { run });
     if (messages) {
       label = subRuns ? t("runs.subRunsAndMessagesOf", { run }) : t("runs.messagesOf", { run });

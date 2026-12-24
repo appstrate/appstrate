@@ -135,16 +135,18 @@ function RunDetailBody() {
 
   // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
   // refetched on its terminal frame, which brings `unread`. The write also reads the messages before
-  // this one: it is owed while its conversation has an unread one.
-  const unread = run?.unread || run?.conversation?.unread;
+  // this one: it is owed while its conversation has an unread one. It alone reads the notice of a
+  // failure: a later message read the run without it.
+  const failedMessage = !!run?.conversation && (status === "failed" || status === "timeout");
+  const readOwed =
+    !!status && !isRunning && (run?.unread || run?.conversation?.unread || failedMessage);
   useEffect(() => {
-    const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
-    if (run && runId && terminal && unread) {
+    if (run && runId && readOwed) {
       markRead.mutate({
         params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
     }
-  }, [status, runId, unread]); // oxlint-disable-line react/exhaustive-deps
+  }, [runId, readOwed]); // oxlint-disable-line react/exhaustive-deps
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);

@@ -8462,6 +8462,8 @@ export interface components {
              * @enum {string}
              */
             definition: "draft" | "published";
+            /** @description True when the agent has a published version other than a prerelease (or is a system agent) — run it via `runAgent` with `version` omitted. False means a draft or prereleases only: omitting `version` answers 404 `no_published_version`. */
+            published: boolean;
             /** @description Full manifest object (user agents only) */
             manifest?: {
                 [key: string]: unknown;
@@ -8597,7 +8599,7 @@ export interface components {
             scope: string | null;
             /** @description Version from manifest */
             version: string | null;
-            /** @description True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`. */
+            /** @description True when the agent has a published version other than a prerelease (or is a system agent) — run it via `runAgent` with `version` omitted. False means a draft or prereleases only: omitting `version` answers 404 `no_published_version`. */
             published: boolean;
             /**
              * @description Package type from manifest
@@ -12880,7 +12882,11 @@ export interface components {
         RunInConversation: boolean;
         /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
         RunConversationId: string;
-        /** @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`. */
+        /**
+         * @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.
+         *
+         *     A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.
+         */
         RunFold: "conversation";
         /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
         RunFields: string;
@@ -14711,7 +14717,11 @@ export interface operations {
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
-                /** @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`. */
+                /**
+                 * @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.
+                 *
+                 *     A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.
+                 */
                 fold?: components["parameters"]["RunFold"];
                 /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
@@ -34717,7 +34727,11 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`. */
+                /**
+                 * @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.
+                 *
+                 *     A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.
+                 */
                 fold?: components["parameters"]["RunFold"];
                 /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
@@ -39196,7 +39210,11 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`. */
+                /**
+                 * @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.
+                 *
+                 *     A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.
+                 */
                 fold?: components["parameters"]["RunFold"];
                 /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
@@ -41051,7 +41069,11 @@ export interface operations {
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
-                /** @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`. */
+                /**
+                 * @description `conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.
+                 *
+                 *     A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.
+                 */
                 fold?: components["parameters"]["RunFold"];
                 /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];

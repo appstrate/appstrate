@@ -34,7 +34,8 @@ describe("MessagesPill", () => {
     const { html, spoken } = pill({ total: 40, failed: 2 }, true);
     expect(html).toContain('<span class="@xs:hidden">40</span>');
     expect(html).toContain('<span class="hidden @xs:inline">40 messages</span>');
-    expect(html).toContain('<span class="@lg:hidden"> · 2</span>');
+    expect(html).toContain('<span class="@sm:hidden"> · 2</span>');
+    expect(html).toContain('<span class="hidden @sm:inline"> · 2 échecs</span>');
     expect(spoken).toBe("40 messages, 2 échecs");
   });
 

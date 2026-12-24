@@ -540,7 +540,7 @@ describe("the dashboard across spaces", () => {
     queryClient.setQueryData(["schedules", "org_1", "across-spaces"], []);
   };
 
-  it("requests the recent runs and filtered active count across the organization", () => {
+  it("requests the recent runs, their figures and the filtered active count across the organization", () => {
     const { asked } = renderIn(true, <DashboardPage />, "/", seed);
     expect(asked("agents")).toEqual([["agents", "org_1", "across-spaces"]]);
     expect(asked("schedules")).toEqual([["schedules", "org_1", "across-spaces"]]);
@@ -555,9 +555,39 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
+        { endpoint: "/runs", level: "root", fold: undefined, fields: "status", limit: 15 },
+      ],
+      [
+        "paginated-runs",
+        "org_1",
+        "across-spaces",
         { endpoint: "/runs", level: "root", status: "running", fold: undefined, limit: 1 },
       ],
     ]);
+  });
+
+  it("keeps the page while its figures load, and when they could not be read", () => {
+    const figures = paginatedRunsKeys.list("org_1", "across-spaces", {
+      endpoint: "/runs",
+      level: "root",
+      fields: "status",
+      limit: 15,
+    });
+    const cards = (state?: "failed") => {
+      const { html } = renderIn(true, <DashboardPage />, "/", (queryClient) => {
+        seed(queryClient);
+        if (!state) return;
+        queryClient.setQueryDefaults(figures, { retryOnMount: false });
+        queryClient
+          .getQueryCache()
+          .build(queryClient, { queryKey: figures })
+          .setState({ status: "error", fetchStatus: "idle", error: new Error("boom") });
+      });
+      expect(html).toContain("/runs/run_b");
+      return html.includes("Réussite des derniers runs");
+    };
+    expect(cards()).toBe(true);
+    expect(cards("failed")).toBe(false);
   });
 
   it("draws an agent of two spaces once, and each run linking into its space", () => {

@@ -14,7 +14,7 @@ import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
 import type { RunsAwaited } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { conversationKey, describeMessages, heldConversation } from "../lib/run-conversation";
+import { describeMessages, heldConversation, runRowKey } from "../lib/run-conversation";
 import { shownRunNumber } from "../lib/run-title";
 import { describeSubRuns } from "../lib/sub-runs";
 
@@ -62,7 +62,7 @@ export function RunsTable({
   const rowsBelow = new Map<RunTableRow, RowBelow[]>();
   const rows = runs.flatMap((run): RunTableRow[] => {
     const line: RunTableRow = { kind: "line", run };
-    if (!unfolding?.isUnfolded(conversationKey(run))) return [line];
+    if (!unfolding?.isUnfolded(runRowKey(line))) return [line];
     const { subRuns, messages } = unfolding.below(run);
     const above: RunTableRow[] = [
       line,
@@ -120,8 +120,7 @@ export function RunsTable({
       error={error}
       empty={empty}
       banner={banner}
-      // A run may be both a sub-run of the line's and one of its messages.
-      rowKey={({ kind, run }) => (kind === "line" ? conversationKey(run) : `${kind}:${run.id}`)}
+      rowKey={runRowKey}
       // A run whose page would 404 (a deleted agent's) stays static rather than leading nowhere.
       rowHref={({ run }) => runHref(run)}
       rowLabel={rowLabel}

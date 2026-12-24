@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { ledByAgent } from "./agent-prompt-part.ts";
@@ -17,33 +17,44 @@ export interface InitialAgent {
 
 /**
  * Puts the agent handed to a new conversation at the head of what its composer holds, once
- * (`seededRef`), as soon as the commands list names it. Meanwhile the composer is the person's: what
- * they typed stays, and an agent they chose themselves is kept instead. Draws why nothing came: the
- * list does not offer the agent, or could not be read.
+ * (`seeded`), as soon as the commands list names it. Meanwhile the composer is the person's: what
+ * they typed stays, and an agent they chose themselves is kept instead. Until then, draws why
+ * nothing came: the list does not offer the agent, or could not be read. A list held since before
+ * says neither: the agent may have been published since, so it is read once more first.
  */
 export function InitialComposerAgent({
   agent,
-  seededRef,
+  seeded,
+  onSeeded,
 }: {
   agent: InitialAgent;
-  seededRef: RefObject<boolean>;
+  seeded: boolean;
+  onSeeded: () => void;
 }) {
   const { t } = useChatHost();
   const aui = useAui();
   const commands = useChatCommands(true);
+  const { isFetching, isFetchedAfterMount, refetch } = commands;
   const known = useKnownAgent(agent);
   const editing = useAuiState((s) => s.composer.isEditing);
   const unread = commands.data?.unavailable?.includes("agents") ?? false;
+  const awaited = !seeded && !known;
+  const outdated = awaited && commands.isEnabled && !!commands.data && !isFetchedAfterMount;
   // Final: a later read that names the agent must not write into a message being composed.
   const [absent, setAbsent] = useState(false);
-  if (!absent && !known && commands.isSuccess && !commands.isFetching && !unread) setAbsent(true);
+  const lacking = awaited && commands.isSuccess && isFetchedAfterMount && !isFetching && !unread;
+  if (!absent && lacking) setAbsent(true);
 
   useEffect(() => {
-    if (!known || absent || !editing || seededRef.current) return;
-    seededRef.current = true;
+    if (outdated && !isFetching) void refetch();
+  }, [outdated, isFetching, refetch]);
+
+  useEffect(() => {
+    if (!known || absent || !editing || seeded) return;
     const { text } = aui.composer.getState();
     if (!namesAgent(text)) aui.composer.setText(ledByAgent(text, known), { origin: "user" });
-  }, [aui, known, absent, editing, seededRef]);
+    onSeeded();
+  }, [aui, known, absent, editing, seeded, onSeeded]);
 
   return (
     <>
@@ -54,12 +65,12 @@ export function InitialComposerAgent({
           </Alert>
         ) : null}
       </div>
-      {!known && !absent && (
+      {awaited && !absent && isFetchedAfterMount && (
         <CatalogueReadNotice
           sources={unread ? ["agents"] : undefined}
           failed={commands.isError}
-          retry={() => void commands.refetch()}
-          busy={commands.isFetching}
+          retry={() => void refetch()}
+          busy={isFetching}
         />
       )}
     </>

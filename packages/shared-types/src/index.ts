@@ -874,6 +874,8 @@ export interface AgentDetail {
    * disables Launch instead of offering a button that cannot work.
    */
   definition: "draft" | "published";
+  /** As in the agents list: a system agent, or one with a `latest` version (a prerelease is none). */
+  published: boolean;
   manifest?: Record<string, unknown>; // Raw manifest from DB (user agents only)
 
   callback_url?: string;

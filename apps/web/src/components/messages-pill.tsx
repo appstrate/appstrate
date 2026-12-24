@@ -12,7 +12,7 @@ export function MessagesPill({
   compact = false,
 }: {
   conversation: ConversationSummary | null;
-  /** Its number alone until its container reaches 20rem, its words whole from 32rem. */
+  /** Its number alone until its container reaches 20rem, its words whole from 24rem. */
   compact?: boolean;
 }) {
   const { t } = useTranslation("agents");

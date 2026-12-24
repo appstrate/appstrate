@@ -99,16 +99,8 @@ test("a conversation held with runs is one line, which unfolds its other message
   const alone = runs.find(({ id }) => id === "brouillon")!;
   const conversation = conversationOf(3, 1, 0.06);
   const turn = { ...alone, agent_name, conversation, packageId: "@acme/assistant" };
+  // Newest first, as the API lists them.
   runs.push(
-    { ...turn, id: "premier", runNumber: 51, status: "success" },
-    {
-      ...turn,
-      id: "deuxieme",
-      runNumber: 52,
-      conversation_id: "premier",
-      previous_response_id: "premier",
-      started_at: "2026-10-16T11:00:00.000Z",
-    },
     {
       ...turn,
       id: "troisieme",
@@ -118,6 +110,15 @@ test("a conversation held with runs is one line, which unfolds its other message
       previous_response_id: "deuxieme",
       started_at: "2026-10-16T12:00:00.000Z",
     },
+    {
+      ...turn,
+      id: "deuxieme",
+      runNumber: 52,
+      conversation_id: "premier",
+      previous_response_id: "premier",
+      started_at: "2026-10-16T11:00:00.000Z",
+    },
+    { ...turn, id: "premier", runNumber: 51, status: "success" },
   );
   await page.goto(addressesOf(browserCtx.org).studio("runs"));
 

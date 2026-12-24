@@ -118,7 +118,13 @@ export function RunList({
     rootsOnly &&
     (inConversation !== undefined ||
       Boolean(querySearch || status?.length || agent || kind || period));
-  const matching = useFirstRunsPage({ ...request, level: "sub", limit: 1, enabled: asksSubRuns });
+  const matching = useFirstRunsPage({
+    ...request,
+    level: "sub",
+    everyRun: true,
+    limit: 1,
+    enabled: asksSubRuns,
+  });
   const matchingSubRuns = asksSubRuns ? (matching.data?.total ?? (matching.isError ? null : 0)) : 0;
 
   // An unfolded sub-run is another agent's, whatever the list is of.

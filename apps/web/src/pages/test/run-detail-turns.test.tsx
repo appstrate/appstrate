@@ -105,7 +105,7 @@ async function page(
     if (path.endsWith("/runs/{id}")) read.push(params.path!.id!);
     return {
       data: path.endsWith("/runs/{id}")
-        ? runs.find(({ id }) => id === params.path?.id)
+        ? structuredClone(runs.find(({ id }) => id === params.path?.id))
         : path === "/api/packages/agents/{scope}/{name}"
           ? { ...AGENT, ...agent }
           : path === "/api/runs/{id}/transcript"
@@ -238,26 +238,43 @@ describe("the results of a run that called an external tool", () => {
 });
 
 describe("opening a run", () => {
-  it("reads it, and the messages before it that are not", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({
-      data: {},
-      response: new Response(),
+  let put: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    put = spyOn(client, "PUT");
+  });
+  afterEach(() => put.mockRestore());
+
+  /** The writes opening the run sends; each one reads the run, and leaves `after` of it. */
+  const reads = async (over: Partial<EnrichedRun>, after: Partial<EnrichedRun> = {}) => {
+    const shown = run({ ...TURN, ...over });
+    put.mockClear().mockImplementation(async () => {
+      Object.assign(shown, after);
+      return { data: {}, response: new Response() };
     });
-    const reads = async (over: Partial<EnrichedRun>) => {
-      put.mockClear();
-      await page(run({ ...TURN, ...over }));
-      return (put.mock.calls as unknown as [string][]).map(([path]) => path);
-    };
-    try {
-      const conversation = makeConversation({ unread: true });
-      expect(await reads({ unread: true })).toEqual(["/api/runs/{id}/read"]);
-      // The answer leaves a later message unread: it is not written again.
-      expect(await reads({ unread: false, conversation })).toEqual(["/api/runs/{id}/read"]);
-      expect(await reads({ unread: false, conversation: makeConversation() })).toEqual([]);
-      expect(await reads({ status: "running", unread: true, conversation })).toEqual([]);
-    } finally {
-      put.mockRestore();
+    await page(shown);
+    return (put.mock.calls as unknown as [string][]).map(([path]) => path);
+  };
+  const WRITE = "/api/runs/{id}/read";
+
+  it("reads it, and the messages before it that are not", async () => {
+    const conversation = makeConversation({ unread: true });
+    expect(await reads({ unread: true })).toEqual([WRITE]);
+    // The answer leaves a later message unread: it is not written again.
+    expect(await reads({ unread: false, conversation })).toEqual([WRITE]);
+    expect(await reads({ unread: false, conversation: makeConversation() })).toEqual([]);
+    expect(await reads({ status: "running", unread: true, conversation })).toEqual([]);
+  });
+
+  it("reads the notice of a failed message that a later one read, once", async () => {
+    const read = { unread: false, conversation: makeConversation() };
+    for (const status of ["failed", "timeout"] as const) {
+      expect(await reads({ status, ...read })).toEqual([WRITE]);
+      const unread = { unread: true, conversation: makeConversation({ unread: true }) };
+      expect(await reads({ status, ...unread }, read)).toEqual([WRITE]);
+      // A task's notice is read with it.
+      expect(await reads({ status, unread: false, conversation: null })).toEqual([]);
     }
+    expect(await reads({ status: "cancelled", ...read })).toEqual([]);
   });
 });
 

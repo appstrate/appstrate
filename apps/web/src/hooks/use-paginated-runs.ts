@@ -15,7 +15,7 @@ import { periodStartDate, type RunPeriod } from "../lib/run-period";
 
 export type RunKindFilter = "all" | "package" | "inline";
 
-interface UseRunsOptions {
+interface UseRunsOptions<Field extends keyof EnrichedRun = keyof EnrichedRun> {
   packageId?: string;
   scheduleId?: string;
   user?: "me";
@@ -44,6 +44,8 @@ interface UseRunsOptions {
    * runs, or asks whether one exists, and draws no line.
    */
   everyRun?: boolean;
+  /** What each row carries beside its id; the whole row when absent. */
+  fields?: readonly Field[];
   enabled?: boolean;
   limit?: number;
 }
@@ -51,7 +53,7 @@ interface UseRunsOptions {
 const RUNS_PAGE_SIZE = 25;
 
 /** One page of runs, newest first. */
-export type RunsPage = ListEnvelope<EnrichedRun> & { total: number };
+export type RunsPage<Row = EnrichedRun> = ListEnvelope<Row> & { total: number };
 
 /** Keep previous rows only when every criterion except the search is unchanged. */
 export function keepsRunRows(
@@ -63,7 +65,7 @@ export function keepsRunRows(
 }
 
 /** The runs list, paged with `fetchNextPage`. */
-export function useRuns({
+export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
   packageId,
   scheduleId,
   user,
@@ -77,15 +79,17 @@ export function useRuns({
   level,
   inConversation,
   everyRun = false,
+  fields,
   enabled = true,
   limit = RUNS_PAGE_SIZE,
-}: UseRunsOptions) {
+}: UseRunsOptions<Field>) {
   const { can } = usePermissions();
   const canRead = canReadRuns(can) && (!scheduleId || can("schedules:read"));
   const acrossSpaces = !scheduleId && !!spanning;
   const scope = useListScope(acrossSpaces, canRead);
   const { orgId, keySpace } = scope;
   const fold = everyRun ? undefined : "conversation";
+  const fieldsQuery = fields?.join(",");
 
   const statusKey = status && status.length > 0 ? status.join(",") : undefined;
   const statusQuery = status && status.length > 0 ? status : undefined;
@@ -112,6 +116,7 @@ export function useRuns({
     level: scheduleId ? undefined : level,
     inConversation,
     fold,
+    fields: fieldsQuery,
     search,
     limit,
   });
@@ -119,7 +124,7 @@ export function useRuns({
   return useInfiniteQuery({
     queryKey: currentKey,
     queryFn: ({ pageParam, signal }) =>
-      fetchRunPage(
+      fetchRunPage<Pick<EnrichedRun, Field | "id">>(
         {
           packageId,
           scheduleId,
@@ -135,6 +140,7 @@ export function useRuns({
           level,
           inConversation,
           fold,
+          fields: fieldsQuery,
           limit,
           startingAfter: pageParam,
         },
@@ -148,7 +154,9 @@ export function useRuns({
 }
 
 /** The first page only; the same cache entry as the list of the same options. */
-export function useFirstRunsPage(options: UseRunsOptions) {
+export function useFirstRunsPage<Field extends keyof EnrichedRun = keyof EnrichedRun>(
+  options: UseRunsOptions<Field>,
+) {
   const query = useRuns(options);
   return { ...query, data: query.data?.pages[0] };
 }
@@ -184,22 +192,22 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
 }
 
 /** The org when it spans its spaces, else the space it is read in, named on the request. */
-type RunPageRequest = Omit<UseRunsOptions, "spanning" | "everyRun" | "enabled"> & {
+type RunPageRequest = Omit<UseRunsOptions, "spanning" | "everyRun" | "fields" | "enabled"> & {
   fold?: "conversation";
+  fields?: string;
   limit: number;
   startingAfter?: string;
   acrossOrgId: string | null;
   spaceId?: string | null;
 };
 
-/** The list schema types a row as optional-keyed (`?fields=`); this page never sends `fields`, so rows are whole. */
-const wholeRows = (page: Omit<RunsPage, "data"> & { data: Partial<EnrichedRun>[] }): RunsPage => ({
-  ...page,
-  data: page.data as EnrichedRun[],
-});
+/** The list schema types a row as optional-keyed (`?fields=`); every field `Row` holds is asked for. */
+const askedRows = <Row extends Partial<EnrichedRun>>(
+  page: RunsPage<Partial<EnrichedRun>>,
+): RunsPage<Row> => ({ ...page, data: page.data as Row[] });
 
 /** One page: a schedule's runs, else the current space's runs, or the org's with `acrossOrgId`. Exported for its test. */
-export async function fetchRunPage(
+export async function fetchRunPage<Row extends Partial<EnrichedRun> = EnrichedRun>(
   {
     packageId,
     scheduleId,
@@ -215,11 +223,12 @@ export async function fetchRunPage(
     level,
     inConversation,
     fold,
+    fields,
     limit,
     startingAfter,
   }: RunPageRequest,
   signal?: AbortSignal,
-): Promise<RunsPage> {
+): Promise<RunsPage<Row>> {
   const everyList = {
     limit,
     startingAfter,
@@ -227,6 +236,7 @@ export async function fetchRunPage(
     q: search || undefined,
     in_conversation: inConversation,
     fold,
+    fields,
   };
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {
@@ -237,7 +247,7 @@ export async function fetchRunPage(
       },
       signal,
     });
-    return wholeRows(data!);
+    return askedRows(data!);
   }
   const query = {
     ...everyList,
@@ -258,11 +268,11 @@ export async function fetchRunPage(
       },
       signal,
     });
-    return wholeRows(data!);
+    return askedRows(data!);
   }
   const { data } = await client.GET("/api/runs", {
     params: { query, header: scopeHeader({ spaceId }) },
     signal,
   });
-  return wholeRows(data!);
+  return askedRows(data!);
 }

@@ -6,8 +6,8 @@ import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 
 /**
- * Above a list of roots: the filters also match `count` lines of sub-runs (`null`: they could not be
- * counted), which only the flat list shows.
+ * Above a list of roots: the filters also match `count` sub-runs (`null`: they could not be counted),
+ * which only the flat list shows.
  */
 export function MatchingSubRuns({ count, onShow }: { count: number | null; onShow: () => void }) {
   const { t } = useTranslation("agents");

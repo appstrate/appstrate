@@ -153,10 +153,32 @@ describe("an unfolded root", () => {
   });
 
   it("unfolds a second level from the same read, an inline run by its name alone", () => {
-    const { labels, reads } = table({ unfolded: ["root", "Rapport"], seed: loaded(TREE) });
+    const { labels, reads } = table({ unfolded: ["root", "sub:Rapport"], seed: loaded(TREE) });
     expect(labels[2]).toBe("Fiche, sous-run de niveau 2");
     expect(labels).toHaveLength(5);
     expect(reads).toBe(1);
+  });
+
+  it("unfolds apart from the line of a conversation that continues it, whose key is its id", () => {
+    const line = makeRun({
+      id: "next",
+      agent_name: "Suite",
+      ...continuing({ id: "Rapport", runNumber: 7 }),
+      conversation_id: "Rapport",
+      conversation: makeConversation({ total: 2 }),
+    });
+    const buttons = (sub: string[]) =>
+      table({ runs: [ROOT, line], unfolded: ["root", ...sub], seed: loaded(TREE) }).buttons.slice(
+        1,
+      );
+    expect(buttons(["Rapport"])).toEqual([
+      "Sous-runs de Rapport #7: false",
+      "Autres messages de la conversation de Suite #42: true",
+    ]);
+    expect(buttons(["sub:Rapport"])).toEqual([
+      "Sous-runs de Rapport #7: true",
+      "Autres messages de la conversation de Suite #42: false",
+    ]);
   });
 
   it("leaves a sub-run's trigger empty, and names its agent inside one agent", () => {

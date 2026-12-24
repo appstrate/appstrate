@@ -143,7 +143,7 @@ export function Thread({
 }) {
   useQueueFlush(messageQueue);
   const seededDraft = React.useRef(false);
-  const seededAgent = React.useRef(false);
+  const [agentSeeded, setAgentSeeded] = React.useState(false);
   const { t } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
@@ -180,7 +180,11 @@ export function Thread({
               // The new conversation's composer alone: once a message is sent, the hand-off is over.
               composerNotice={
                 initialComposerAgent && (
-                  <InitialComposerAgent agent={initialComposerAgent} seededRef={seededAgent} />
+                  <InitialComposerAgent
+                    agent={initialComposerAgent}
+                    seeded={agentSeeded}
+                    onSeeded={() => setAgentSeeded(true)}
+                  />
                 )
               }
             />

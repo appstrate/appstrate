@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { act, useRef } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useAui } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -36,6 +36,7 @@ const LISTED: ChatCommands = {
   skills: [],
   agents: [entry("spc_a", "run-reporter"), entry("spc_b", "run-b-reporter")],
 };
+const WITHOUT: ChatCommands = { skills: [], agents: [entry("spc_a", "run-reporter")] };
 const chip = (id: string) => serializeDirective({ type: AGENT_DIRECTIVE, label: "Rapporteur", id });
 const CHIP = `${chip("run-b-reporter")} `;
 
@@ -45,37 +46,50 @@ afterEach(async () => {
   root = undefined;
 });
 
-/** A new conversation opened on the agent of spc_b; `answer` settles the list's read in flight. */
-async function open(cached?: ChatCommands) {
+/**
+ * A new conversation opened on the agent of spc_b; `answer` settles the list's read in flight.
+ * `cached` and `cachedOfA`: the lists held since before, of every space and of spc_a alone.
+ */
+async function open(cached?: ChatCommands, cachedOfA?: ChatCommands) {
   const waiting: ((response: Response | Error) => void)[] = [];
+  const asked: string[] = [];
   const transport = transportOver(
-    () =>
-      new Promise((resolve, reject) =>
-        waiting.push((r) => (r instanceof Error ? reject(r) : resolve(r))),
-      ),
+    (path) =>
+      new Promise((resolve, reject) => {
+        asked.push(path);
+        waiting.push((r) => (r instanceof Error ? reject(r) : resolve(r)));
+      }),
   );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (cached) queryClient.setQueryData(["packages", "chat-commands", "org_1", null], cached);
+  const listOf = (spaceId: string | null) => ["packages", "chat-commands", "org_1", spaceId];
+  if (cached) queryClient.setQueryData(listOf(null), cached);
+  if (cachedOfA) queryClient.setQueryData(listOf("spc_a"), cachedOfA);
   let aui!: ReturnType<typeof useAui>;
   function Composer({ shown }: { shown: boolean }) {
     aui = useAui();
-    const seededRef = useRef(false);
+    const [seeded, setSeeded] = useState(false);
     return shown ? (
       <InitialComposerAgent
         agent={{ packageId: "@acme/reporter", spaceId: "spc_b" }}
-        seededRef={seededRef}
+        seeded={seeded}
+        onSeeded={() => setSeeded(true)}
       />
     ) : null;
   }
   const at = container();
   root = createRoot(at);
-  const show = (shown: boolean) =>
+  const show = (shown: boolean, limitedTo: string | null = null) =>
     act(async () => {
       root!.render(
         <QueryClientProvider client={queryClient}>
           <ChatHostProvider value={testHost({ actingSpaceIds: ["spc_a", "spc_b"] })}>
             <ChatTransportProvider value={transport}>
-              <ConversationScopeProvider value={conversationScope()}>
+              <ConversationScopeProvider
+                value={conversationScope({
+                  originSpaceId: limitedTo,
+                  restricted: limitedTo !== null,
+                })}
+              >
                 <ThreadRuntime messages={[]}>
                   <Composer shown={shown} />
                 </ThreadRuntime>
@@ -89,6 +103,7 @@ async function open(cached?: ChatCommands) {
   await show(true);
   return {
     show,
+    asked,
     text: () => aui.composer.getState().text,
     type: (text: string) => act(async () => aui.composer.setText(text, { origin: "user" })),
     answer: (response: ChatCommands | Error) =>
@@ -136,7 +151,7 @@ describe("the agent handed to a new conversation", () => {
   it("leaves the box as it is when the list does not offer it, says so, and holds to it", async () => {
     const page = await open();
     await page.type("bonjour");
-    await page.answer({ skills: [], agents: [entry("spc_a", "run-reporter")] });
+    await page.answer(WITHOUT);
     expect(page.text()).toBe("bonjour");
     expect(page.notice()).toBe("composer.agentUnavailable");
     await page.refetch();
@@ -153,6 +168,45 @@ describe("the agent handed to a new conversation", () => {
     await page.answer(LISTED);
     expect(page.text()).toBe(CHIP);
     expect(page.notice()).toBe("");
+  });
+
+  it("reads once more a list held since before that lacks it, and concludes from that read", async () => {
+    const page = await open(WITHOUT);
+    expect(page.asked).toHaveLength(1);
+    expect(page.notice()).toBe("");
+    await page.answer(WITHOUT);
+    expect(page.notice()).toBe("composer.agentUnavailable");
+    expect(page.asked).toHaveLength(1);
+  });
+
+  it("comes with that read when the agent was published since", async () => {
+    const page = await open(WITHOUT);
+    await page.type("bonjour");
+    await page.answer(LISTED);
+    expect(page.text()).toBe(`${CHIP}bonjour`);
+    expect(page.notice()).toBe("");
+  });
+
+  it("does not blame the agent when that read fails", async () => {
+    const page = await open(WITHOUT);
+    await page.answer(new Error("network"));
+    expect(page.notice()).toContain("slash.error");
+    expect(page.notice()).not.toContain("composer.agentUnavailable");
+    expect(page.asked).toHaveLength(1);
+  });
+
+  it("asks nothing of its own when the held list names it", async () => {
+    expect((await open(LISTED)).asked).toEqual([]);
+  });
+
+  it("is never called unavailable once in the box, limited to a space without it or not", async () => {
+    const page = await open(LISTED, WITHOUT);
+    await page.show(true, "spc_a");
+    expect(page.notice()).toBe("");
+    expect(page.asked).toEqual([]);
+    await page.show(true);
+    expect(page.notice()).toBe("");
+    expect(page.text()).toBe(CHIP);
   });
 
   it("does not come back once removed, nor when the composer is mounted again", async () => {

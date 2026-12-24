@@ -44,14 +44,11 @@ export function discussSpaces(
     .map((space) => space.id);
 }
 
-/** {@link AgentTalk} of an agent's detail: its author reads the draft, whose versions say it is published. */
+/** {@link AgentTalk} of an agent's detail. */
 export function agentTalk(detail: AgentDetail): AgentTalk {
   return {
     interactionMode: detail.interaction_mode,
-    published:
-      detail.source === "system" ||
-      detail.definition === "published" ||
-      (detail.version_count ?? 0) > 0,
+    published: detail.published,
     spaceIds: detail.space_ids,
   };
 }

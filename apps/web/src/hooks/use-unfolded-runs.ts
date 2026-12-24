@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { conversationKey, heldConversation } from "../lib/run-conversation";
+import { conversationKey, heldConversation, runRowKey } from "../lib/run-conversation";
 import { toggleValue } from "../lib/toggle-value";
 import { useRunConversations, type MessageRun } from "./use-run-conversation";
 import {
@@ -23,7 +23,7 @@ export interface RunUnfolding {
   gutter: boolean;
   /** What a line has to unfold. */
   holds: (run: EnrichedRun) => { subRuns: boolean; messages: boolean };
-  /** By the run's id; a line by its `conversationKey`, which a new message leaves as it is. */
+  /** By the row's `runRowKey`. */
   isUnfolded: (key: string) => boolean;
   toggle: (key: string) => void;
   /** What an unfolded line shows: the sub-runs of its run, then the messages. */
@@ -44,7 +44,7 @@ export function useUnfoldedRuns(
     subRuns: roots && Boolean(run.sub_runs),
     messages: heldConversation(run) !== null,
   });
-  const open = runs.filter((run) => isUnfolded(conversationKey(run)));
+  const open = runs.filter((run) => isUnfolded(runRowKey({ kind: "line", run })));
   const launchers = open.filter((run) => holds(run).subRuns);
   const talks = open.filter((run) => holds(run).messages);
   const trees = useRunTrees(launchers.map((run) => run.id));
@@ -64,7 +64,7 @@ export function useUnfoldedRuns(
     below: (run) => ({
       subRuns: runsBelow(trees[launchers.indexOf(run)], run, {
         expected: run.sub_runs?.total ?? 0,
-        isUnfolded,
+        isUnfolded: (id) => isUnfolded(runRowKey({ kind: "sub", run: { id } })),
       }),
       messages: messagesBelow(run),
     }),

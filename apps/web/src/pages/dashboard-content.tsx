@@ -51,8 +51,13 @@ export interface DashboardData {
   /** « Tous les espaces »: the rows are every space's, each naming its space. */
   spanning: boolean;
   agents: AgentListItem[];
+  /** The latest lines, a conversation held with runs being one. */
   runs: EnrichedRun[];
-  runTotal: number;
+  /**
+   * What the cards count: how many runs there are, and the latest ones, every message included.
+   * Like `runningTotal`, `undefined` while it loads, `null` when it could not be read.
+   */
+  figures: { total: number; data: Pick<EnrichedRun, "status">[] } | null | undefined;
   runningTotal: number | null | undefined;
   /** Every schedule: the active ones are counted, the soonest listed. */
   schedules: EnrichedSchedule[];
@@ -193,16 +198,21 @@ function MetricCard({
   className,
 }: {
   label: string;
-  value: string | number;
-  detail: ReactNode;
+  /** Absent while the read behind it loads, as `detail`. */
+  value?: string | number;
+  detail?: ReactNode;
   className?: string;
 }) {
   return (
     <Card className={cn("flex min-h-32 flex-col justify-between p-4", className)}>
       <span className="text-muted-foreground text-xs font-medium">{label}</span>
       <div>
-        <p className="text-3xl font-semibold tabular-nums">{value}</p>
-        <p className="text-muted-foreground mt-1 text-xs">{detail}</p>
+        <p className="text-3xl font-semibold tabular-nums">
+          {value ?? <SkeletonLine className="w-12" />}
+        </p>
+        <p className="text-muted-foreground mt-1 text-xs">
+          {detail ?? <SkeletonLine className="w-32" />}
+        </p>
       </div>
     </Card>
   );
@@ -325,18 +335,29 @@ function UpcomingSchedules({
   );
 }
 
+function runFigures({ total, data }: NonNullable<DashboardData["figures"]>, t: TFunction) {
+  const running = data.filter((run) => run.status === "running").length;
+  const terminal = data.filter(
+    (run) => !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status),
+  );
+  const successful = terminal.filter((run) => run.status === "success").length;
+  return {
+    runs: { value: total, detail: t("dashboard.metric.runsDetail", { count: running }) },
+    success: {
+      // No finished run has no rate: « 0 % » would read as every run failing.
+      value: terminal.length ? formatPercent(successful / terminal.length) : "—",
+      detail: t("dashboard.metric.successDetail", { successful, count: terminal.length }),
+    },
+  };
+}
+
 function dashboardMetrics(
   data: DashboardData,
   sections: ReturnType<typeof dashboardSections>,
   t: TFunction,
 ) {
-  const running = data.runs.filter((run) => run.status === "running").length;
-  const terminal = data.runs.filter(
-    (run) => !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status),
-  );
-  const successful = terminal.filter((run) => run.status === "success").length;
-  // No finished run has no rate: « 0 % » would read as every run failing.
-  const successRate = terminal.length ? formatPercent(successful / terminal.length) : "—";
+  const figures = data.figures && runFigures(data.figures, t);
+  const countsRuns = sections.recentRuns && figures !== null;
   const activeSchedules = data.schedules.filter((schedule) => schedule.enabled);
   // The five that fire soonest; an active schedule with no next run is counted, not listed.
   const upcomingSchedules = data.schedules
@@ -350,13 +371,9 @@ function dashboardMetrics(
 
   return {
     upcomingSchedules,
-    // A card whose read is closed to the caller is dropped, not shown as 0.
+    // A card whose read is closed to the caller, or failed, is dropped, not shown as 0.
     cards: [
-      sections.recentRuns && {
-        label: t("common:nav.runs"),
-        value: data.runTotal,
-        detail: t("dashboard.metric.runsDetail", { count: running }),
-      },
+      countsRuns && { label: t("common:nav.runs"), ...figures?.runs },
       sections.recentAgents && {
         label: t("dashboard.metric.agents"),
         value: data.agents.length,
@@ -364,11 +381,7 @@ function dashboardMetrics(
           count: data.agents.filter((agent) => agent.running_runs).length,
         }),
       },
-      sections.recentRuns && {
-        label: t("dashboard.metric.success"),
-        value: successRate,
-        detail: t("dashboard.metric.successDetail", { successful, count: terminal.length }),
-      },
+      countsRuns && { label: t("dashboard.metric.success"), ...figures?.success },
       sections.schedules && {
         label: t("dashboard.metric.schedules"),
         value: activeSchedules.length,

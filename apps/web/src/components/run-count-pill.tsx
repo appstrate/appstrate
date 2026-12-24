@@ -6,12 +6,13 @@ import type { describeRunCounts, RunCounts } from "../lib/sub-runs";
 
 /**
  * When a pill beside a name gives its words up for figures, by the width of its container: the name
- * keeps its room. `short`: the total is a figure. `long`: it is words, whose counts need more room.
- * `second`: beside a `long` one, its counts are left out where the container is narrowest.
+ * keeps its room. `short`: the total is a figure, the counts are words from 20rem. `long`: the total
+ * is words from there, the counts from 24rem. `second`: beside a `long` one, its counts are left out
+ * under 20rem and are words from 32rem, where both have their room.
  */
 const COUNTS_IN = {
   short: { figure: "@xs:hidden", words: "hidden @xs:inline" },
-  long: { figure: "@lg:hidden", words: "hidden @lg:inline" },
+  long: { figure: "@sm:hidden", words: "hidden @sm:inline" },
   second: { figure: "hidden @xs:inline @lg:hidden", words: "hidden @lg:inline" },
 };
 

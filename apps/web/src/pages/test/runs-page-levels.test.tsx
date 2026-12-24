@@ -136,7 +136,7 @@ describe("the runs page", () => {
     expect(html).toContain("Les afficher");
   });
 
-  it("asks for one mode, and how many lines of sub-runs are of it too", () => {
+  it("asks for one mode, and how many sub-runs are of it too, a conversation of them not folded", () => {
     for (const [search, inConversation] of [
       ["?mode=conversation", true],
       ["?mode=task", false],
@@ -144,7 +144,7 @@ describe("the runs page", () => {
       const { asked, html } = show(<RunsPage />, search, 2);
       expect(asked).toMatchObject([
         { level: "root", limit: 25, inConversation, fold: "conversation" },
-        { level: "sub", limit: 1, inConversation, fold: "conversation" },
+        { level: "sub", limit: 1, inConversation, fold: undefined },
       ]);
       expect(html).toContain("2 sous-runs correspondent aussi.");
       expect(html).toContain("Aucun run ne correspond à ces filtres");
