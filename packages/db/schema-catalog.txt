@@ -781,7 +781,7 @@ column storage_deletion_jobs.reason text not null
 column storage_deletion_jobs.storage_key text not null
 column transcript_entries.chat_session_id text
 column transcript_entries.created_at timestamp with time zone not null default now()
-column transcript_entries.entry jsonb not null
+column transcript_entries.entry json not null
 column transcript_entries.id bigint not null default nextval('transcript_entries_id_seq'::regclass)
 column transcript_entries.kind text not null
 column transcript_entries.org_id uuid not null

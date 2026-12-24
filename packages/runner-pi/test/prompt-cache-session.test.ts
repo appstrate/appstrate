@@ -17,7 +17,7 @@ const echo: ExtensionFactory = (pi) => {
 };
 
 describe("a run's requests", () => {
-  it("carry a call's arguments in one key order, whatever the model wrote", async () => {
+  it("carry a call's arguments in the order the model wrote them", async () => {
     const { requests } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       respond: (request) =>
@@ -30,7 +30,7 @@ describe("a run's requests", () => {
       messages: Array<{ tool_calls?: Array<{ function: { arguments: string } }> }>;
     };
     const call = messages.flatMap((message) => message.tool_calls ?? [])[0];
-    expect(call?.function.arguments).toBe('{"alpha":3,"zeta":{"a":2,"b":1}}');
+    expect(call?.function.arguments).toBe('{"zeta":{"b":1,"a":2},"alpha":3}');
   });
 
   const firstRequest = async (api: Parameters<typeof stubGatewayModel>[0], sessionId?: string) => {

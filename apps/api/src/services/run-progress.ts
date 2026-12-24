@@ -145,13 +145,13 @@ function readActivity(ids: string[]) {
       at: newest.at,
       callingTool: sql<string | null>`(
         SELECT call.part ->> 'name'
-        FROM jsonb_array_elements(${said.entry} -> 'parts') WITH ORDINALITY AS call(part, position)
+        FROM json_array_elements(${said.entry} -> 'parts') WITH ORDINALITY AS call(part, position)
         WHERE call.part ->> 'type' = 'tool_call'
           AND coalesce(${said.entry} ->> 'finish_reason', '') NOT IN ('error', 'cancelled')
           AND NOT EXISTS (
           SELECT 1 FROM ${transcriptEntries} answer
           WHERE answer.run_id = ${runs.id} AND answer.id > ${said.id}
-            AND answer.entry @> jsonb_build_object('parts', jsonb_build_array(
+            AND answer.entry::jsonb @> jsonb_build_object('parts', jsonb_build_array(
               jsonb_build_object('type', 'tool_call_response', 'id', call.part -> 'id'))))
         ORDER BY call.position LIMIT 1)`,
     })
