@@ -6,6 +6,12 @@ import { setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv } from "../../src/types/index.ts";
 import { requestId } from "../../src/middleware/request-id.ts";
 import { errorHandler } from "../../src/middleware/error-handler.ts";
+import { bodyLimit } from "../../src/middleware/body-limit.ts";
+import {
+  _resetShutdownGateForTesting,
+  beginShutdownDrain,
+  shutdownGate,
+} from "../../src/middleware/shutdown-gate.ts";
 import type { Logger } from "@appstrate/core/logger";
 import { z } from "zod";
 import {
@@ -517,5 +523,99 @@ describe("errorHandler cause chain", () => {
     expect(lines.find((l) => l.msg === "Unhandled error")!.data.error).toBe(
       "cycle-b: cycle-a: [circular cause]",
     );
+  });
+});
+
+describe("on the paths of the Responses API", () => {
+  /** The app behind the middlewares that refuse a request ahead of every route. */
+  function createResponsesApp(path: string, handler: () => never) {
+    const app = createApp();
+    app.use("*", bodyLimit(100));
+    app.use("*", shutdownGate());
+    app.post(path, handler);
+    return (body = "{}") =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Content-Length": String(body.length) },
+        body,
+      });
+  }
+
+  it("answers OpenAI's error body, with the platform's code", async () => {
+    const send = createResponsesApp("/api/responses", () => {
+      throw conflict("previous_run_not_finished", "The run has not finished");
+    });
+    const res = await send();
+    expect(res.status).toBe(409);
+    expect(res.headers.get("Content-Type")).toBe("application/json");
+    expect(res.headers.get("Request-Id")).toStartWith("req_");
+    expect(await res.json()).toEqual({
+      error: {
+        message: "The run has not finished",
+        type: "invalid_request_error",
+        param: null,
+        code: "previous_run_not_finished",
+      },
+    });
+  });
+
+  it("says each field that failed", async () => {
+    const send = createResponsesApp("/api/responses", () => {
+      throw validationFailed([
+        { field: "input", code: "invalid_type", title: "Invalid", message: "Expected a text" },
+        { field: "stream", code: "invalid_type", title: "Invalid", message: "Expected a boolean" },
+      ]);
+    });
+    const { error } = (await (await send()).json()) as {
+      error: { message: string; param: string };
+    };
+    expect(error.param).toBe("input");
+    expect(error.message).toContain("input: Expected a text; stream: Expected a boolean");
+  });
+
+  it("covers the refusals raised ahead of the routes, and leaves the retry to those that pass", async () => {
+    const send = createResponsesApp("/api/responses/run_1/cancel", () => {
+      throw new Error("a secret");
+    });
+    const tooLarge = await send("x".repeat(200));
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.headers.get("x-should-retry")).toBe("false");
+    expect(await tooLarge.json()).toMatchObject({ error: { type: "invalid_request_error" } });
+
+    beginShutdownDrain();
+    try {
+      const stopping = await send();
+      expect(stopping.status).toBe(503);
+      expect(stopping.headers.get("x-should-retry")).toBeNull();
+      expect(stopping.headers.get("Retry-After")).not.toBeNull();
+      expect(await stopping.json()).toMatchObject({
+        error: { type: "server_error", code: "shutting_down" },
+      });
+    } finally {
+      _resetShutdownGateForTesting();
+    }
+
+    const failed = await send();
+    expect(failed.status).toBe(500);
+    expect(failed.headers.get("x-should-retry")).toBeNull();
+    expect(await failed.text()).not.toContain("a secret");
+  });
+
+  it("has no client retry a create that failed inside: its run may have started", async () => {
+    const send = createResponsesApp("/api/responses", () => {
+      throw new Error("the read-back failed");
+    });
+    const res = await send();
+    expect(res.status).toBe(500);
+    expect(res.headers.get("x-should-retry")).toBe("false");
+  });
+
+  it("stops at those paths", async () => {
+    const send = createResponsesApp("/api/responses-archive", () => {
+      throw notFound("Nothing here");
+    });
+    const res = await send();
+    expect(res.headers.get("Content-Type")).toBe("application/problem+json");
+    expect(res.headers.get("x-should-retry")).toBeNull();
   });
 });

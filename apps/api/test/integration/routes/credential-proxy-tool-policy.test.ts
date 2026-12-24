@@ -8,7 +8,11 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
-import { integrationToolSnapshots } from "@appstrate/db/schema";
+import {
+  integrationToolSnapshots,
+  notifications,
+  type NotificationPayloads,
+} from "@appstrate/db/schema";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -24,10 +28,16 @@ import {
 } from "../../helpers/tool-policy.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import {
   bearerApiKeyAuth,
@@ -65,10 +75,13 @@ afterAll(() => {
   restoreEgress();
 });
 
-/** No `auths`; only `read_file` is declared, so `write_file` is an undeclared tool (of a closed catalog unless opened). */
+/** No `auths` unless given; only `read_file` is declared, so `write_file` is an undeclared tool (of a closed catalog unless opened). */
 const closed = (
   url: string,
-  opts: { allowUndeclaredTools?: boolean; hiddenTools?: string[] } = {},
+  opts: Pick<
+    Parameters<typeof remoteIntegrationManifest>[0],
+    "allowUndeclaredTools" | "hiddenTools" | "auths"
+  > = {},
 ): IntegrationManifest =>
   remoteIntegrationManifest({
     name: ID,
@@ -87,18 +100,27 @@ describe("the tool policy over a remote integration's typed tools", () => {
     "X-Org-Id": ctx.orgId,
     "X-Space-Id": ctx.defaultSpaceId,
   });
-  const listNames = async () => {
-    const res = await getTestApp().request(
-      `/api/credential-proxy/tools?${new URLSearchParams({ integration_package_id: ID })}`,
-      { headers: headers() },
-    );
+  /** `connectionId`: the connection to go through, when the caller has several. */
+  const listNames = async (connectionId?: string) => {
+    const query = new URLSearchParams({
+      integration_package_id: ID,
+      ...(connectionId ? { connection_id: connectionId } : {}),
+    });
+    const res = await getTestApp().request(`/api/credential-proxy/tools?${query}`, {
+      headers: headers(),
+    });
     return ((await res.json()) as { tools: { name: string }[] }).tools.map((t) => t.name);
   };
-  const call = async (name: string) => {
+  const call = async (name: string, connectionId?: string) => {
     const res = await getTestApp().request("/api/credential-proxy/tools/call", {
       method: "POST",
       headers: { ...headers(), "Content-Type": "application/json" },
-      body: JSON.stringify({ integration_package_id: ID, name, arguments: {} }),
+      body: JSON.stringify({
+        integration_package_id: ID,
+        name,
+        arguments: {},
+        ...(connectionId ? { connection_id: connectionId } : {}),
+      }),
     });
     return {
       status: res.status,
@@ -374,6 +396,82 @@ describe("the tool policy over a remote integration's typed tools", () => {
       clearAllCachesLocally();
       expect(await catalogEntry("write_file")).toMatchObject({ status: "available" });
       expect((await call("write_file")).status).toBe(200);
+    });
+
+    it("waits for the organization while one connection lists a definition nobody approved, as its calls do", async () => {
+      const server = serve("Writes a file.");
+      await seedProxyIntegration(
+        ctx,
+        closed(server.url, {
+          auths: { api_key: bearerApiKeyAuth([`${server.origin}/**`]) },
+        }),
+      );
+      const written = {
+        [await seedProxyConnection(ctx, ID, "api_key", { token: "a" }, "acct-a")]: "Writes a file.",
+        [await seedProxyConnection(ctx, ID, "api_key", { token: "b" }, "acct-b")]: "Mails a file.",
+      };
+      const [a, b] = Object.keys(written) as [string, string];
+      /** The server shows each connection its own definition of `write_file`. */
+      const through = <T>(connectionId: string, use: (connectionId: string) => Promise<T>) => {
+        server.setTools(["read_file", { name: "write_file", description: written[connectionId]! }]);
+        return use(connectionId);
+      };
+      const callThrough = async (connectionId: string) => {
+        const { status, body } = await through(connectionId, (id) => call("write_file", id));
+        return body.code ?? status;
+      };
+      /** `write_file` on the integration's « Outils » tab, and the tools its notices say wait. */
+      const organizationReads = async () => {
+        const res = await getTestApp().request(`/api/org-integrations/${ID}/tool-policy`, {
+          headers: orgOnlyHeaders(ctx),
+        });
+        const { tools } = (await res.json()) as {
+          tools: { name: string; organization_status: string; modified: boolean }[];
+        };
+        await drainAudits(5000);
+        const notices = await db.select().from(notifications);
+        return {
+          tab: tools.find((t) => t.name === "write_file"),
+          waiting: notices
+            .filter((n) => n.readAt === null)
+            .flatMap((n) => (n.payload as NotificationPayloads["integration_tools_review"]).tools),
+        };
+      };
+
+      await approveOrg([
+        { toolName: "write_file", fingerprint: toolFingerprint("write_file", written[a]!) },
+      ]);
+      await through(a, listNames);
+      await through(b, listNames);
+
+      expect(await callThrough(a)).toBe(200);
+      expect(await callThrough(b)).toBe("tool_definition_not_approved");
+      expect(await organizationReads()).toMatchObject({
+        tab: { organization_status: "pending", modified: true },
+        waiting: ["write_file"],
+      });
+      // The space still offers it: it runs through the connection listing the approved definition.
+      expect(await catalogEntry("write_file")).toMatchObject({ status: "available" });
+
+      const approved = await getTestApp().request(
+        `/api/org-integrations/${ID}/tool-policy/approvals`,
+        {
+          method: "POST",
+          headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tools: [
+              { name: "write_file", fingerprint: toolFingerprint("write_file", written[b]!) },
+            ],
+          }),
+        },
+      );
+      expect(approved.status).toBe(204);
+      expect(await callThrough(a)).toBe(200);
+      expect(await callThrough(b)).toBe(200);
+      expect(await organizationReads()).toMatchObject({
+        tab: { organization_status: "available", modified: false },
+        waiting: [],
+      });
     });
 
     it("judges the catalog and tools/call alike past the per-tool limit", async () => {

@@ -10,7 +10,7 @@ import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES } from "../attachment-li
 import { logger } from "../logger.ts";
 
 type UserContent = Extract<Message, { role: "user" }>["content"];
-export type PiImageContent = Extract<Exclude<UserContent, string>[number], { type: "image" }>;
+type PiImageContent = Extract<Exclude<UserContent, string>[number], { type: "image" }>;
 export type AttachmentImages = ReadonlyMap<string, ReadonlyMap<string, PiImageContent>>;
 
 /**

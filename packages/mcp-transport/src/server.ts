@@ -10,13 +10,15 @@ import { z } from "zod";
 import {
   createMcpHandler,
   isLegacyRequest,
-  Server,
+  McpServer,
   type CallToolResult,
   type Implementation,
+  type Server,
   type ServerCapabilities,
   type ServerContext,
   type ServerNotification,
 } from "@modelcontextprotocol/server";
+import { declaresTasksExtension, TasksExtension } from "@modelcontextprotocol/server/ext/tasks";
 import type { Logger } from "@appstrate/core/logger";
 import { serveAuthenticatedPost, withBody, type McpPost } from "./streamable-post.ts";
 import {
@@ -30,11 +32,17 @@ import {
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
 
-function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
+function requestExtra(
+  ctx: ServerContext,
+  tasks: TasksExtension | undefined,
+): AppstrateRequestExtra {
   return {
     signal: ctx.mcpReq.signal,
     _meta: ctx.mcpReq._meta,
     sendNotification: (notification: ServerNotification) => ctx.mcpReq.notify(notification),
+    ...(tasks && declaresTasksExtension(ctx)
+      ? { createTask: (context: Record<string, unknown>) => tasks.create(ctx, { context }) }
+      : {}),
   };
 }
 
@@ -50,9 +58,13 @@ export function createServer(
   options: McpServerOptions,
 ): Server {
   const surface = createMcpSurface(tools, options);
-  const server = new Server(serverInfo, {
+  // The store is the caller's own and applies their rights itself: no principal to bind a task to.
+  const tasks = options.tasks && new TasksExtension(options.tasks, { principal: () => undefined });
+  // An extension installs on an `McpServer` only; every method is registered on the server below it.
+  const { server } = new McpServer(serverInfo, {
     capabilities: surface.capabilities as ServerCapabilities,
     instructions: surface.instructions,
+    extensions: tasks ? [tasks] : [],
   });
 
   // The SDK parsed each handler's params; `methodEntries` erases their per-method types.
@@ -61,7 +73,8 @@ export function createServer(
     ...rest: unknown[]
   ) => void;
   for (const [method, handler] of methodEntries(surface)) {
-    const serve = (params: unknown, ctx: ServerContext) => handler(params, requestExtra(ctx));
+    const serve = (params: unknown, ctx: ServerContext) =>
+      handler(params, requestExtra(ctx, tasks));
     if (method === "skills/list" || method === "skills/get") {
       // Not the SDK's `SkillsExtension`, which serves skill files from a resource template of its
       // own. The SDK adds cache fields to spec results only; 2026-07-28 requires them of `skills/*`.
@@ -101,11 +114,30 @@ interface AuthenticatedPost {
   post: McpPost | null;
 }
 
+/**
+ * The Origin rule of the Streamable HTTP transport, for an endpoint to apply to every request ahead
+ * of its authentication: a present `Origin` outside `trustedOrigins` (`scheme://host[:port]`) is a
+ * 403, in a JSON-RPC error that has no `id`.
+ */
+export function untrustedOriginRefusal(
+  request: Request,
+  trustedOrigins: readonly string[],
+): Response | undefined {
+  // Not the SDK's `originValidationResponse`: it compares host names only, not scheme and port.
+  const origin = request.headers.get("origin");
+  if (origin === null || trustedOrigins.includes(origin)) return undefined;
+  return Response.json(
+    { jsonrpc: "2.0", error: { code: -32000, message: "Forbidden: untrusted Origin header" } },
+    { status: 403 },
+  );
+}
+
 /** One POST on 2026-07-28 alone (README, "serveModernPost / serveDualEraPost"). */
 export async function serveModernPost(
-  { tools, serverInfo, options, request, body, post }: AuthenticatedPost,
+  input: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
+  const { tools, serverInfo, options, request, body, post } = input;
   const server = createServer(tools, serverInfo, options);
   const report = (error: Error, status: number | undefined) =>
     status !== undefined && status >= 400 && status < 500
@@ -131,8 +163,10 @@ export async function serveDualEraPost(
   input: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
-  const { tools, serverInfo, options, request, body, post } = input;
+  const { tools, serverInfo, request, body, post } = input;
   if (post === null || (await isLegacyRequest(request, post.payload))) {
+    // The Tasks extension belongs to 2026-07-28: a 2025 client is neither offered nor served it.
+    const options = { ...input.options, tasks: undefined };
     return serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post);
   }
   return serveModernPost(input, logger);

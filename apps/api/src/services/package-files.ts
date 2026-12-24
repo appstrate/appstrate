@@ -16,6 +16,7 @@ import { downloadPackageFiles, uploadPackageFiles } from "./package-items/storag
 import { downloadVersionZip } from "./package-storage.ts";
 import { unzipPackageArchive } from "./package-archive.ts";
 import { getVersionForDownload, versionArtifactUnavailable } from "./package-versions.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { withPackageDraftLock } from "./package-locks.ts";
 import {
   CONFIG_BY_TYPE,
@@ -643,7 +644,7 @@ export async function mutatePackageDraftFiles(
 ): Promise<{ snapshot: PackageFileSnapshot; lockVersion: number }> {
   const label = CONFIG_BY_TYPE[target.type].labelSingular;
 
-  return withPackageDraftLock(target.id, async (tx) => {
+  const written = await withPackageDraftLock(target.id, async (tx) => {
     const [row] = await tx
       .select({
         draftManifest: packages.draftManifest,
@@ -738,4 +739,7 @@ export async function mutatePackageDraftFiles(
       lockVersion: updated.lockVersion,
     };
   });
+  // Until a version is published, the draft says which tools are declared.
+  if (target.type === "integration") await settleToolReviews({ packageId: target.id });
+  return written;
 }

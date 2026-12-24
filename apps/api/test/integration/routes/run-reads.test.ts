@@ -24,7 +24,8 @@ import { createAgentMessageNotifications } from "../../../src/services/state/not
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
-import { db, toRows } from "@appstrate/db/client";
+import { db } from "@appstrate/db/client";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
   chatSessions,
@@ -32,14 +33,15 @@ import {
   organizationMembers,
   runReads,
   runs,
+  type NotificationPayloads,
 } from "@appstrate/db/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 
 const app = getTestApp();
 
 // A run's read state is the per-recipient `run_reads` row. A run that failed or
-// timed out also writes a `run_failed` notification (the bell); opening the
-// run acknowledges it. The read state is read through the run surfaces
+// timed out also writes a `run_failed` notification (the bell), or counts in the
+// unread one its agent already has; opening the latest run acknowledges it. The read state is read through the run surfaces
 // (`GET /api/runs?unread=true`, the `unread` flag, `unread_count` on
 // `GET /api/agents`) and written through `PUT /api/runs/{id}/read` and
 // `PUT /api/runs/read-all`.
@@ -244,6 +246,215 @@ describe("Run read state (per-recipient)", () => {
       await Promise.all([recordRunFinished(scope(), run.id), recordRunFinished(scope(), run.id)]);
       // Exactly one of the two racers wins the insert; the other no-ops.
       expect(await rowsOf(run.id)).toHaveLength(1);
+    });
+  });
+
+  // ─── The failure notice: its cause and its count ─────────────
+
+  describe("the failure notice", () => {
+    type Finish = Omit<Partial<Parameters<typeof seedRun>[0]>, "packageId"> & { agent?: string };
+
+    /** A finished run of the caller, not recorded yet; `failed` unless told otherwise. */
+    async function seedEnded({ agent = "flaky", ...run }: Finish = {}) {
+      const packageId = `@notiforg/${agent}`;
+      await seedAgent({ id: packageId, orgId: ctx.orgId, createdBy: ctx.user.id }).catch(() => {});
+      return seedRun({
+        packageId,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        status: "failed",
+        userId: ctx.user.id,
+        ...run,
+      });
+    }
+
+    async function fail(opts: Finish = {}) {
+      const run = await seedEnded(opts);
+      await recordRunFinished({ orgId: run.orgId, spaceId: run.spaceId }, run.id);
+      return run;
+    }
+
+    /** Every `run_failed` row, oldest first. */
+    async function failureNotices() {
+      const rows = await db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.type, "run_failed"))
+        .orderBy(asc(notifications.createdAt));
+      return rows.map((r) => ({
+        ...r,
+        payload: r.payload as NotificationPayloads["run_failed"],
+      }));
+    }
+
+    it("carries the run's error and model error, as the feed serves them", async () => {
+      await fail({
+        error: "The agent stopped: 429 rate limited",
+        modelErrorCategory: "rate_limited",
+        modelErrorStatus: 429,
+        modelErrorMessage: "Slow down",
+      });
+
+      const res = await app.request("/api/notifications", { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: { payload: unknown; createdAt: string }[] };
+      expect(data).toHaveLength(1);
+      expect(data[0]!.payload).toEqual({
+        packageId: "@notiforg/flaky",
+        agent_name: null,
+        status: "failed",
+        error: "The agent stopped: 429 rate limited",
+        model_error: {
+          category: "rate_limited",
+          retryable: true,
+          status: 429,
+          message: "Slow down",
+        },
+        failures: 1,
+        first_failed_at: data[0]!.createdAt,
+      });
+    });
+
+    it("cuts both texts to 300 characters, never through one", async () => {
+      // 299 letters then emojis: a cut by UTF-16 unit would keep half of the first.
+      const long = "a".repeat(299) + "😀".repeat(400);
+      const cut = "a".repeat(299) + "😀";
+      await fail({ error: long, modelErrorCategory: "unknown", modelErrorMessage: long });
+
+      const [notice] = await failureNotices();
+      expect(notice!.payload.error).toBe(cut);
+      expect(notice!.payload.model_error?.message).toBe(cut);
+    });
+
+    it("says null for a cause the run does not have", async () => {
+      await fail({ status: "timeout" });
+      const [notice] = await failureNotices();
+      expect(notice!.payload).toMatchObject({ status: "timeout", error: null, model_error: null });
+    });
+
+    it("counts an agent's failures in one unread notice, the latest run's", async () => {
+      await fail({ error: "first" });
+      const [first] = await failureNotices();
+      // Dated apart from the failures to come.
+      const start = "2026-01-01T00:00:00.000Z";
+      await db.update(notifications).set({
+        createdAt: new Date(start),
+        payload: { ...first!.payload, first_failed_at: start },
+      });
+      await fail({ error: "second", status: "timeout" });
+      const third = await fail({ error: "third" });
+
+      const rows = await failureNotices();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: first!.id,
+        runId: third.id,
+        readAt: null,
+        payload: { status: "failed", error: "third", failures: 3, first_failed_at: start },
+      });
+      expect(rows[0]!.createdAt.getTime()).toBeGreaterThan(new Date(start).getTime());
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+      // Each run keeps its own read state.
+      expect(await unreadCount(authHeaders(ctx))).toBe(3);
+    });
+
+    it("counts two runs that finish together, for every recipient", async () => {
+      const admin = await createTestUser();
+      await addOrgMember(ctx.orgId, admin.id, "admin");
+      const runsEnded = await Promise.all([
+        seedEnded({ userId: null }),
+        seedEnded({ userId: null }),
+        seedEnded({ userId: null }),
+      ]);
+      await Promise.all(runsEnded.map((run) => recordRunFinished(scope(), run.id)));
+
+      const rows = await failureNotices();
+      expect(rows.map((r) => r.recipientId).sort()).toEqual([admin.id, ctx.user.id].sort());
+      expect(rows.map((r) => r.payload.failures)).toEqual([3, 3]);
+    });
+
+    it("keeps agents, spaces and recipients apart", async () => {
+      const other = await createTestUser();
+      await addOrgMember(ctx.orgId, other.id, "member");
+      const spaceB = await seedSpace({ orgId: ctx.orgId, name: "Space B" });
+      await fail();
+      await fail({ agent: "other-agent" });
+      await fail({ spaceId: spaceB.id });
+      await fail({ userId: other.id });
+
+      expect((await failureNotices()).map((r) => r.payload.failures)).toEqual([1, 1, 1, 1]);
+    });
+
+    it("groups no run without an agent", async () => {
+      for (let i = 0; i < 2; i++) {
+        const run = await seedEnded();
+        await db.update(runs).set({ packageId: null }).where(eq(runs.id, run.id));
+        await recordRunFinished(scope(), run.id);
+      }
+      expect((await failureNotices()).map((r) => r.payload.failures)).toEqual([1, 1]);
+    });
+
+    it("starts a new notice once the last one is read", async () => {
+      const first = await fail();
+      await markRead(authHeaders(ctx), first.id);
+      const second = await fail();
+
+      const rows = await failureNotices();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.runId === first.id)!.payload.failures).toBe(1);
+      expect(rows.find((r) => r.runId === second.id)).toMatchObject({
+        readAt: null,
+        payload: { failures: 1 },
+      });
+    });
+
+    it("leaves the unread notices written without a count as they are", async () => {
+      const legacy = { packageId: "@notiforg/flaky", agent_name: null, status: "failed" as const };
+      const before = await seedEnded();
+      await db.insert(notifications).values({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        recipientType: "user",
+        recipientId: ctx.user.id,
+        type: "run_failed",
+        runId: before.id,
+        payload: legacy,
+      });
+      const run = await fail();
+
+      const rows = await failureNotices();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.runId === before.id)!.payload).toEqual(legacy);
+      expect(rows.find((r) => r.runId === run.id)!.payload.failures).toBe(1);
+    });
+
+    it("counts a run once, its notice unread, moved to a later run or read", async () => {
+      const first = await fail();
+      await recordRunFinished(scope(), first.id);
+      expect((await failureNotices()).map((r) => r.payload.failures)).toEqual([1]);
+
+      const second = await fail();
+      await recordRunFinished(scope(), first.id);
+      expect(await failureNotices()).toMatchObject([
+        { runId: second.id, payload: { failures: 2 } },
+      ]);
+
+      await markRead(authHeaders(ctx), second.id);
+      await recordRunFinished(scope(), first.id);
+      await recordRunFinished(scope(), second.id);
+      expect(await failureNotices()).toHaveLength(1);
+      expect(await bellCount(authHeaders(ctx))).toBe(0);
+    });
+
+    it("is read by opening the latest run, not an older one", async () => {
+      const older = await fail();
+      const latest = await fail();
+
+      expect(await markRead(authHeaders(ctx), older.id)).toBe(204);
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+
+      expect(await markRead(authHeaders(ctx), latest.id)).toBe(204);
+      expect(await bellCount(authHeaders(ctx))).toBe(0);
     });
   });
 
@@ -508,7 +719,8 @@ describe("Run read state (per-recipient)", () => {
 
   describe("PUT /api/runs/read-all", () => {
     describeRequiresPostgres("concurrent finalization", () => {
-      it("leaves both the new run and its failure notice unread", async () => {
+      /** `late` finishes while a read-all, its snapshot taken, waits on the row of `existing`. */
+      async function readAllWhileAnotherRunFails(lateAgentName: string) {
         const opts = { actor: { userId: ctx.user.id }, status: "failed" } as const;
         const existing = await seedFinishedRun({ ...opts, agentName: "existing" });
         let pending: Promise<Response> | undefined;
@@ -517,22 +729,21 @@ describe("Run read state (per-recipient)", () => {
             sql`SELECT 1 FROM ${runReads} WHERE ${runReads.runId} = ${existing.id} FOR UPDATE`,
           );
           pending = readAll(authHeaders(ctx));
-          const deadline = Date.now() + 5000;
-          while (true) {
-            const [row] = toRows<{ waiting: boolean }>(
-              await tx.execute(sql`
-              SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`),
-            );
-            if (row!.waiting) break;
-            if (Date.now() >= deadline) throw new Error("read-all did not reach the locked run");
-            await Bun.sleep(10);
-          }
-          return seedFinishedRun({ ...opts, agentName: "late" });
+          await waitsOn(await backendPid(tx));
+          return seedFinishedRun({ ...opts, agentName: lateAgentName });
         });
         expect((await pending)?.status).toBe(200);
         expect((await rowsOf(existing.id))[0]!.readAt).not.toBeNull();
         expect((await rowsOf(late.id))[0]!.readAt).toBeNull();
         expect((await notificationsOf(late.id))[0]!.readAt).toBeNull();
+      }
+
+      it("leaves both the new run and its failure notice unread", async () => {
+        await readAllWhileAnotherRunFails("late");
+      });
+
+      it("leaves the notice unread when the new failure is the same agent's", async () => {
+        await readAllWhileAnotherRunFails("existing");
       });
     });
 

@@ -2,8 +2,8 @@
 
 /**
  * One tree of four levels, read as a caller reads it (#2774): the `level` and `root_run_id`
- * filters, the `origin_run` and the `sub_runs` figures of a row, and the runs, their summary and the
- * files of the conversation that launched it.
+ * filters, the `origin_run`, `previous_run` and `sub_runs` of a row, and the runs, their summary and
+ * the files of the conversation that launched it.
  *
  *     root (launched by the conversation)
  *     ├─ middle
@@ -17,7 +17,7 @@
  *     └╌ viaMcp       — launched through the MCP server: a root of its own
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, fileLinks, files, packages, runs } from "@appstrate/db/schema";
@@ -612,7 +612,99 @@ describe("run tree reads", () => {
     });
   });
 
-  it("says both in a schedule's history", async () => {
+  describe("previous_run", () => {
+    const previousOf = (row: Row) => [row.previous_response_id, row.previous_run];
+    const rowOf = (page: Page, id: string) => page.data.find((row) => row.id === id)!;
+    const continuing = (previousRunId: string, row: Partial<typeof runs.$inferInsert> = {}) =>
+      db
+        .update(runs)
+        .set({ previousRunId, conversationId: previousRunId, ...row })
+        .where(eq(runs.id, ids.alone));
+
+    it("names the run a run continues, on every read, beside the one that launched it", async () => {
+      await db
+        .update(runs)
+        .set({ runNumber: 41, agentName: "Root agent" })
+        .where(eq(runs.id, ids.root));
+      await continuing(ids.root, { originRunId: ids.middle });
+      const previous = {
+        id: ids.root,
+        runNumber: 41,
+        spaceId: owner.defaultSpaceId,
+        packageId: agentId,
+        agent_name: "Root agent",
+        package_ephemeral: false,
+      };
+      for (const path of [...bothLists(""), AGENT_RUNS]) {
+        const page = await list(launcher, path);
+        const row = rowOf(page, ids.alone);
+        expect(previousOf(row)).toEqual([ids.root, previous]);
+        expect(row.origin_run).toMatchObject({ id: ids.middle });
+        expect(previousOf(rowOf(page, ids.root))).toEqual([null, null]);
+        // Launched by a run is not continuing it.
+        expect(previousOf(rowOf(page, ids.middle))).toEqual([null, null]);
+      }
+      for (const prefix of bothLists("")) {
+        expect(previousOf(await detail(launcher, prefix, ids.alone))).toEqual([ids.root, previous]);
+      }
+    });
+
+    it("is null for a run the caller may not read, whose id stays", async () => {
+      const foreign = await seedRun({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        userId: owner.user.id,
+        runNumber: 9,
+      });
+      await continuing(foreign.id);
+      for (const path of bothLists("")) {
+        for (const [ctx, named] of [
+          [launcher, null],
+          [owner, expect.objectContaining({ id: foreign.id, runNumber: 9 })],
+        ] as const) {
+          for (const row of [
+            rowOf(await list(ctx, path), ids.alone),
+            await detail(ctx, path, ids.alone),
+          ]) {
+            expect(previousOf(row)).toEqual([foreign.id, named]);
+          }
+        }
+      }
+    });
+
+    it("is null with its id once that run is deleted, the conversation still told", async () => {
+      await continuing(ids.viaMcp);
+      await db.delete(runs).where(eq(runs.id, ids.viaMcp));
+      const row = rowOf(await list(owner, "/api/runs"), ids.alone);
+      expect(previousOf(row)).toEqual([null, null]);
+      expect(row.conversation_id).toBe(ids.viaMcp);
+    });
+
+    it("costs a page no read more than `origin_run`, however many rows continue one", async () => {
+      const reads = async (query: string) => {
+        const selects = spyOn(db, "select");
+        try {
+          await list(owner, `/api/runs?${query}`);
+          return selects.mock.calls.length;
+        } finally {
+          selects.mockRestore();
+        }
+      };
+      // The first read of all also fills the caches of the caller.
+      await reads("fields=status");
+      const none = await reads("fields=status");
+      await db
+        .update(runs)
+        .set({ previousRunId: ids.root })
+        .where(inArray(runs.id, [ids.alone, ids.viaMcp, ids.failed]));
+      expect(await reads("fields=status")).toBe(none);
+      expect(await reads("fields=previous_run")).toBe(none + 1);
+      expect(await reads("fields=origin_run,previous_run")).toBe(none + 1);
+    });
+  });
+
+  it("says them in a schedule's history", async () => {
     const schedule = await seedSchedule({
       packageId: agentId,
       orgId: owner.orgId,
@@ -623,10 +715,16 @@ describe("run tree reads", () => {
       .update(runs)
       .set({ scheduleId: schedule.id })
       .where(inArray(runs.id, [ids.root, ids.viaMcp]));
+    await db.update(runs).set({ previousRunId: ids.root }).where(eq(runs.id, ids.viaMcp));
     const history = await list(launcher, `/api/schedules/${schedule.id}/runs`);
     expect(history.data).toMatchObject([
-      { id: ids.viaMcp, origin_run: { id: ids.root }, sub_runs: null },
-      { id: ids.root, origin_run: null, sub_runs: BELOW_ROOT },
+      {
+        id: ids.viaMcp,
+        origin_run: { id: ids.root },
+        previous_run: { id: ids.root },
+        sub_runs: null,
+      },
+      { id: ids.root, origin_run: null, previous_run: null, sub_runs: BELOW_ROOT },
     ]);
   });
 
@@ -640,6 +738,11 @@ describe("run tree reads", () => {
     });
     expect(await only("fields=origin_run", ids.failed)).toMatchObject({
       origin_run: { id: ids.middle },
+    });
+    await db.update(runs).set({ previousRunId: ids.root }).where(eq(runs.id, ids.failed));
+    expect(await only("fields=previous_run", ids.failed)).toEqual({
+      id: ids.failed,
+      previous_run: expect.objectContaining({ id: ids.root }),
     });
     expect(await only("fields=origin_run_id", ids.failed)).toEqual({
       id: ids.failed,

@@ -32,7 +32,7 @@ const AGENT_LOOKUP = Symbol.for("appstrate.agentLookup");
 
 /** Stamped on {@link requireActiveAgent}, so a conformance test can read off
  *  the route table WHICH routes ask the activation question — the list is the
- *  contract, and it is three. */
+ *  contract, and it is four. */
 const ACTIVE_AGENT_GATE = Symbol.for("appstrate.activeAgentGate");
 
 /** True when `handler` is a middleware produced by {@link requireAgent} or
@@ -84,7 +84,8 @@ export function requireForkSourceRead() {
 }
 
 /**
- * Middleware: load an agent by route param and set it on context, or 404.
+ * Middleware: load an agent and set it on context, or 404. `agentId` reads its id from a request that
+ * does not carry it in its path.
  *
  * The rule is PLACEMENT — the agent is homed in this space, placed in it, or
  * shipped with the deployment ({@link getPlacedPackage}) — and nothing
@@ -97,12 +98,14 @@ export function requireForkSourceRead() {
  * it is 404 rather than 403 on purpose: a space that holds no placement learns
  * nothing about the agent from it.
  *
- * Whether the agent may RUN is a second, narrower question, and the three doors
+ * Whether the agent may RUN is a second, narrower question, and the four doors
  * that ask it mount {@link requireActiveAgent} behind this one.
  */
-export function requireAgent() {
+export function requireAgent(
+  agentId: (c: Context<AppEnv>) => string = (c) => `${c.req.param("scope")}/${c.req.param("name")}`,
+) {
   return markHandler(async (c: Context<AppEnv>, next: Next) => {
-    const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
+    const packageId = agentId(c);
     const agent = await getPlacedPackage(packageId, c.get("orgId"), c.get("spaceId"));
     if (!agent) throw agentNotFound(packageId);
     c.set("package", agent);
@@ -150,9 +153,9 @@ export function requireAgentOrInlineRun() {
 /**
  * Middleware: refuse an agent that may not EXECUTE here.
  *
- * Mounted behind {@link requireAgent} by the three doors that make an agent
+ * Mounted behind {@link requireAgent} by the four doors that make an agent
  * run — `POST …/run` (a rerun included, it is the same route), `POST
- * …/schedules` and `GET …/bundle` — and by nothing else. "Switched off" is a
+ * /api/responses`, `POST …/schedules` and `GET …/bundle` — and by nothing else. "Switched off" is a
  * statement about EXECUTION (RBAC spec §6.9); attaching it to the reads would
  * answer the execution question to callers who only asked what the agent is.
  *

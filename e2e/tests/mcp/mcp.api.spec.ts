@@ -253,7 +253,8 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
         response_type: "code",
         client_id: clientId,
         redirect_uri: REDIRECT,
-        scope: "openid profile email offline_access",
+        // The scopes the 401 challenge names, plus a refresh token.
+        scope: "openid mcp:read mcp:invoke offline_access",
         state: base64url(crypto.getRandomValues(new Uint8Array(16))),
         code_challenge: challenge,
         code_challenge_method: "S256",

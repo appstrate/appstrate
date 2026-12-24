@@ -429,6 +429,8 @@ describe("realtime SSE routes (integration)", () => {
         status: "success",
         package_id: agentPkg.id,
         root_run_id: "run_tree_root",
+        previous_response_id: "run_before",
+        conversation_id: "run_opening",
         started_at: "2026-01-01T00:00:00.000Z",
         duration: 1234,
       });
@@ -451,11 +453,13 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.startedAt).toBe("2026-01-01T00:00:00.000Z");
       expect(data.duration).toBe(1234);
       expect(data.rootRunId).toBe("run_tree_root");
+      expect(data.previousResponseId).toBe("run_before");
+      expect(data.conversationId).toBe("run_opening");
       expect(data.scheduleId).toBeNull();
       expect(data.error).toBeNull();
     });
 
-    it("opens on a snapshot that names the root of the run's tree", async () => {
+    it("opens on a snapshot that names the root of the run's tree and its conversation", async () => {
       const child = await seedRun({
         packageId: agentPkg.id,
         orgId: ctx.orgId,
@@ -463,6 +467,8 @@ describe("realtime SSE routes (integration)", () => {
         userId: ctx.user.id,
         originRunId: run.id,
         rootRunId: run.id,
+        previousRunId: run.id,
+        conversationId: "run_opening",
       });
       // The frame of its creation is delivered before the stream opens: only the snapshot is read.
       await wait();
@@ -473,7 +479,12 @@ describe("realtime SSE routes (integration)", () => {
         ignoreEvents: ["ping"],
       });
       expect(snapshot!.event).toBe("run_update");
-      expect(JSON.parse(snapshot!.data)).toMatchObject({ id: child.id, rootRunId: run.id });
+      expect(JSON.parse(snapshot!.data)).toMatchObject({
+        id: child.id,
+        rootRunId: run.id,
+        previousResponseId: run.id,
+        conversationId: "run_opening",
+      });
     });
 
     // `run_metric` is the live cost/token channel the run page reads. It was
@@ -1197,6 +1208,8 @@ describe("realtime SSE routes (integration)", () => {
           'space_id', ${ctx.defaultSpaceId}::text,
           'schedule_id', NULL,
           'root_run_id', NULL,
+          'previous_response_id', NULL,
+          'conversation_id', NULL,
           'error', NULL,
           'model_error', NULL,
           'started_at', NULL,
@@ -1240,6 +1253,8 @@ describe("realtime SSE routes (integration)", () => {
           'space_id', ${ctx.defaultSpaceId}::text,
           'schedule_id', NULL,
           'root_run_id', NULL,
+          'previous_response_id', NULL,
+          'conversation_id', NULL,
           'error', NULL,
           'model_error', NULL,
           'started_at', NULL,

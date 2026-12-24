@@ -12,6 +12,7 @@
  * it ends them all.
  */
 
+import { isLoopbackHost } from "@better-auth/core/utils/host";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import {
@@ -23,7 +24,11 @@ import {
   verification,
 } from "@appstrate/db/schema";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
-import { parseMcpResourceUri, type McpResourceBinding } from "../../../lib/audiences.ts";
+import {
+  parseMcpResourceUri,
+  type McpResourceBinding,
+  type McpScope,
+} from "../../../lib/audiences.ts";
 import type { DbOrTx } from "../../../lib/db-helpers.ts";
 import { logger } from "../../../lib/logger.ts";
 import {
@@ -239,6 +244,11 @@ export interface McpGrant {
   clientRegistration: ClientRegistration;
   /** Live authorizations (refresh-token chains) the grant holds. */
   sessionCount: number;
+  /**
+   * Whether no live authorization carries the scope to act. `null` when the grant holds no
+   * refresh token: the scopes of an access token issued alone are recorded nowhere.
+   */
+  readOnly: boolean | null;
   lastUsedAt: Date | null;
   lastUsedIp: string | null;
   createdAt: Date;
@@ -269,6 +279,7 @@ interface Candidate {
   resource: string;
   binding: McpResourceBinding;
   authorizations: Set<string>;
+  acts: boolean;
   createdAt: Date;
 }
 
@@ -297,6 +308,7 @@ async function listMcpGrants(scope: GrantScope, executor: DbOrTx = db): Promise<
       resource,
       binding,
       authorizations: new Set<string>(),
+      acts: false,
       createdAt: startedAt,
     };
     if (startedAt < candidate.createdAt) candidate.createdAt = startedAt;
@@ -313,6 +325,7 @@ async function listMcpGrants(scope: GrantScope, executor: DbOrTx = db): Promise<
       userId: oauthRefreshToken.userId,
       clientId: oauthRefreshToken.clientId,
       resources: oauthRefreshToken.resources,
+      scopes: oauthRefreshToken.scopes,
       authorizationCodeId: oauthRefreshToken.authorizationCodeId,
       createdAt: oauthRefreshToken.createdAt,
       revoked: oauthRefreshToken.revoked,
@@ -334,7 +347,10 @@ async function listMcpGrants(scope: GrantScope, executor: DbOrTx = db): Promise<
     if (row.revoked || (row.expiresAt && row.expiresAt <= now)) continue;
     const chain = row.authorizationCodeId ?? row.id;
     for (const resource of row.resources ?? []) {
-      add(row.userId, row.clientId, resource, chainStart.get(chain)!)?.authorizations.add(chain);
+      const candidate = add(row.userId, row.clientId, resource, chainStart.get(chain)!);
+      if (!candidate) continue;
+      candidate.authorizations.add(chain);
+      if (row.scopes.includes("mcp:invoke" satisfies McpScope)) candidate.acts = true;
     }
   }
 
@@ -409,6 +425,7 @@ async function listMcpGrants(scope: GrantScope, executor: DbOrTx = db): Promise<
       clientName: client?.name ?? null,
       ...describeClient(client, c.clientId),
       sessionCount: c.authorizations.size,
+      readOnly: c.authorizations.size > 0 ? !c.acts : null,
       lastUsedAt: state?.lastUsedAt ?? null,
       lastUsedIp: state?.lastUsedIp ?? null,
       createdAt: c.createdAt,
@@ -429,8 +446,6 @@ export function listMcpGrantsForOrg(scope: {
   return listMcpGrants(scope);
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 function describeClient(
   client:
     | {
@@ -448,7 +463,7 @@ function describeClient(
   if (!client || client.selfService) {
     const origin = (client?.redirectUris ?? [])
       .map(hostOf)
-      .find((host) => host !== null && !LOOPBACK_HOSTS.has(host.replace(/:\d+$/, "")));
+      .find((host) => host !== null && !isLoopbackHost(host));
     return { clientOrigin: origin ?? null, clientRegistration: "dynamic" };
   }
   return { clientOrigin: client.uri ? hostOf(client.uri) : null, clientRegistration: "managed" };

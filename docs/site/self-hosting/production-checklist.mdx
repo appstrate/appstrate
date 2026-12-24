@@ -51,7 +51,7 @@ The full recipes and pitfalls are in [AUTH_MODES.md](https://github.com/appstrat
 
 ## Restrict CORS
 
-`TRUSTED_ORIGINS` is a comma-separated list of browser origins trusted beyond `APP_URL`'s own, which needs no entry. It is empty by default and adds no origin. Set it only for another origin that calls the API with cookies, or that a sign-in may redirect back to (a separate front end, for example).
+`TRUSTED_ORIGINS` is a comma-separated list of browser origins trusted beyond `APP_URL`'s own, which needs no entry. It is empty by default and adds no origin. Set it only for another origin that calls the API with cookies, whose pages call an [MCP endpoint](/using-appstrate/mcp-clients#from-a-web-page) (Preview), or that a sign-in may redirect back to (a separate front end, for example).
 
 ## Review the limits
 

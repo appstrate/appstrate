@@ -40,6 +40,24 @@ export const closedSet = <const T extends readonly [string, ...string[]]>(values
   z.preprocess((value) => (value === "" ? undefined : value), z.enum(values).optional());
 
 /**
+ * A closed-set filter taking one value or several (`?type=run_failed,agent_message`), on the terms
+ * of {@link closedSet}: an unknown member is a 400 for the whole list, a repeated one collapses.
+ */
+export function parseClosedSetFilter<T extends string>(
+  raw: string | undefined,
+  values: readonly T[],
+  param: string,
+): T[] | undefined {
+  if (!raw) return undefined;
+  const parts = [...new Set(raw.split(",").map((part) => part.trim()))];
+  const known = parts.filter((part): part is T => (values as readonly string[]).includes(part));
+  if (known.length < parts.length) {
+    throw invalidRequest(`${param} must be one of: ${values.join(", ")}`, param);
+  }
+  return known;
+}
+
+/**
  * A list filter taking one package id. An empty value reads as absent, as on
  * the closed sets.
  */

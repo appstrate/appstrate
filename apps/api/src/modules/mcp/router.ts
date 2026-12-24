@@ -18,7 +18,8 @@
  * authenticated (session cookie, API key, or OIDC Bearer), the audience check
  * confirms a Bearer token is bound to THIS endpoint's resource, and the org-context
  * middleware membership-checks and pins the org — all before any tool runs. An
- * unauthenticated request is rejected with the standard platform 401.
+ * unauthenticated request is rejected with the standard platform 401. Ahead of it all, a
+ * request that relies on the session cookie is refused from an untrusted origin (`mcpOriginGuard`).
  * `requireModulePermission("mcp", "read")` then gates access, and an org guard
  * asserts the resolved org equals `:org` (defence in depth, and the
  * authoritative check for API-key callers whose org comes from the key, not the
@@ -28,9 +29,9 @@
  * Also serves RFC 9728 Protected Resource Metadata PER ENDPOINT so spec-compliant
  * MCP clients can discover this instance's authorization server, and registers
  * a `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` challenge
- * (RFC 9728 §5.1) emitted on the 401 (no/invalid token) and the 403
- * (insufficient scope) via the generic auth-challenge registry — the trigger
- * that lets a tokenless client start the OAuth flow against the right resource.
+ * (RFC 9728 §5.1) emitted on the 401 (no/invalid token) via the generic
+ * auth-challenge registry — the trigger that lets a tokenless client start the
+ * OAuth flow against the right resource.
  */
 
 import { authorizeBundlePackages, heldPlacementAuthority } from "../../lib/package-access.ts";
@@ -64,7 +65,13 @@ import {
 } from "@appstrate/mcp-transport";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { requireModulePermission } from "@appstrate/core/permissions";
-import { forbidden, invalidRequest, methodNotAllowed, notFound } from "../../lib/errors.ts";
+import {
+  ApiError,
+  forbidden,
+  invalidRequest,
+  methodNotAllowed,
+  notFound,
+} from "../../lib/errors.ts";
 import { getActor, issuingChatSessionId } from "../../lib/actor.ts";
 import { bearerCaller, isBearerOnlyCaller } from "../../lib/bearer-only.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
@@ -83,13 +90,16 @@ import { followRunTranscript } from "../../services/realtime-access.ts";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   MCP_RESOURCE_PREFIX,
+  MCP_SCOPES,
   deriveMcpResourceUri,
   enclosingMcpResourceUris,
   getMcpOrgResourceUri,
   getMcpSpaceResourceUri,
+  mcpBindingFromAudiences,
   parseMcpResourceUri,
 } from "../../lib/audiences.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { READ_ONLY_TOKEN, REAUTHORIZE, scopesOfPost } from "./call-space.ts";
 import { ensureMcpResourceMintable } from "./oauth-resources.ts";
 import { buildAgentPromptProvider } from "./agent-prompts.ts";
 import {
@@ -108,6 +118,7 @@ import {
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
   WARNING_CODES_PHRASE,
 } from "../../lib/launch-warnings-text.ts";
+import { buildRunTaskStore } from "./run-tasks.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
 import { chatCallerKey } from "./result-bounds.ts";
@@ -143,8 +154,6 @@ const MCP_SPACE_PATH = `${MCP_PATH}/s/:space`;
 const PRM_PATH_PREFIX = "/.well-known/oauth-protected-resource";
 const PRM_PATH = `${PRM_PATH_PREFIX}${MCP_PATH}`;
 const PRM_SPACE_PATH = `${PRM_PATH_PREFIX}${MCP_SPACE_PATH}`;
-/** Scopes this resource accepts — advertised in PRM + the 401/403 challenge. */
-const MCP_SCOPES = ["mcp:read", "mcp:invoke"] as const;
 
 // GUID-shaped (8-4-4-4-12 hex), NOT strict RFC version/variant — the security
 // property is "no character that re-encodes" (rejects `/`, `.`, `%2F`, …), not
@@ -189,6 +198,7 @@ export function buildServerInstructions(
   surface: McpSurface,
   rendersCards = false,
   orgSpaces?: OrgWideSpaces,
+  readOnlyToken = false,
 ): string {
   // A missing act is taught by ABSENCE (see `McpSurface`).
   const { invokes, runs, composes: inline, authors, importsPackages, validatesPackages } = surface;
@@ -323,7 +333,7 @@ export function buildServerInstructions(
 - Codes \`auth_key_serves_no_selected_tool\` and \`auth_key_on_unauthenticated_integration\` on \`integrations.<id>\` are not connection problems at all: the agent's own \`auth_key\` (its \`required_auth_key\`) names an auth that exposes none of the agent's selected tools, or one of an integration that declares no auth method, so no connection, pick or override can clear it. Do not start a connect flow. ${inline ? "For an inline run you wrote that configuration: fix `auth_key` or `tools` for that integration in your manifest and retry; for a stored agent, do not retry — tell" : "Do not retry — tell"} the user the agent's configuration must change (its \`auth_key\` for that integration, or its tool selection).
 - Code \`required_integration_unbound\` on \`integrations.<id>\` is not a connect problem: the agent requires that integration and a pin, or a stored schedule's \`connection_overrides\`, binds it to none (\`[]\`). It clears by naming a connection in that layer, or in \`connection_overrides\` (a run override outranks a member pin, not an admin pin); tell the user which. In \`connection_overrides\`, \`[]\` runs without the integration, and for a required one answers \`required_integration_unbound\` unless an admin imposes a set; connections an admin imposes on the integration (an admin pin or an enforced org default) stay bound whatever you pass, so the override only adds to them (\`[]\` adds nothing) and a connection outside a set that allows no additions answers \`override_outranked\`.`
     : "";
-  return `Appstrate runs autonomous AI agents, with a sandboxed workspace for the ones that execute code. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find agents and integration tools, which it alone lists completely, and skills, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema. When a task needs several items of one kind (the integration tools you are about to call, a few operations), describe them in ONE call with \`ids\`, never one describe per item: each call is a round trip.${runIntro}
+  return `Appstrate runs autonomous AI agents, with a sandboxed workspace for the ones that execute code. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${readOnlyToken ? `${READ_ONLY_TOKEN} ` : ""}${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find agents and integration tools, which it alone lists completely, and skills, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema. When a task needs several items of one kind (the integration tools you are about to call, a few operations), describe them in ONE call with \`ids\`, never one describe per item: each call is a round trip.${runIntro}
 
 ## Core model
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
@@ -426,7 +436,19 @@ function forwardAuthHeaders(src: Headers): Headers {
   return out;
 }
 
-/** Set by the space-entry middleware: the parsed body and, org-wide, the spaces. */
+/** An error naming its own scopes keeps them in the challenge; a 401 names them all. */
+function bearerChallenge(error: Error, resource: string): string | undefined {
+  const challenge = createResourceServerChallenge(error, resource, { challengeScopes: MCP_SCOPES });
+  return new Headers(challenge?.headers).get("WWW-Authenticate") ?? undefined;
+}
+
+/** Whether the caller presents an OAuth access token bound to an MCP resource. */
+function isResourceToken(c: Context<AppEnv>): boolean {
+  const audiences = c.get("authExtra")?.tokenAudiences;
+  return Array.isArray(audiences) && mcpBindingFromAudiences(audiences) !== undefined;
+}
+
+/** Set by the middlewares below: the parsed body and, org-wide, the spaces. */
 type McpEnv = AppEnv & { Variables: { mcpPost?: McpPost | null; mcpOrgSpaces?: OrgWideSpaces } };
 
 /** A tool or act is offered when one reachable space grants it; the guard decides each call. */
@@ -542,34 +564,18 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   app.get(PRM_PATH, describeResource);
   app.get(PRM_SPACE_PATH, describeResource);
 
-  // RFC 9728 §5.1 challenge: on a 401 (no/invalid token) or 403 (insufficient
-  // scope) the generic responder attaches this so a spec-compliant client
-  // (Claude Code, …) discovers the PRM URL and starts/steps-up an OAuth flow.
-  // Registered for the family PREFIX so it fires on every org and space
-  // endpoint, while the resource is derived from the ACTUAL request path — the
-  // tokenless client is pointed at the requested endpoint's well-known and gets
-  // a token bound to that org or space. Anchored on the canonical APP_URL base
-  // for the same proxy-safety reason as the PRM `resource` above.
-  //
-  // `createResourceServerChallenge` owns the serialization: it inserts the
-  // well-known segment ahead of the resource path per RFC 9728 §3.1, quotes
-  // every auth-param per RFC 6750, and answers a DPoP failure with the RFC 9449
-  // `DPoP` challenge. The responder hands us a status, not the error the
-  // pipeline raised, so each status is expressed as the error upstream keys
-  // off: a bare 401 for "no or invalid token", and — because reaching this
-  // prefix at all is gated on `mcp:read` — an insufficient-scope error for the
-  // 403, which is the step-up signal an MCP client acts on.
-  registerAuthChallenge(MCP_RESOURCE_PREFIX, ({ status, path }) => {
+  // RFC 9728 §5.1: registered for the prefix of every org and space endpoint, it points at the
+  // metadata of the one requested, so the token a client then asks for is bound to it.
+  registerAuthChallenge(MCP_RESOURCE_PREFIX, ({ credentialPresented, path }) => {
     const resource = deriveMcpResourceUri(path);
     if (!resource) return undefined;
-    const error =
-      status === 403
-        ? createInsufficientScopeError(MCP_SCOPES)
-        : new APIError("UNAUTHORIZED", { message: "invalid access token" });
-    const challenge = createResourceServerChallenge(error, resource, {
-      challengeScopes: MCP_SCOPES,
-    });
-    return new Headers(challenge?.headers).get("WWW-Authenticate") ?? undefined;
+    return bearerChallenge(
+      new APIError("UNAUTHORIZED", {
+        message: "invalid access token",
+        ...(credentialPresented ? { error: "invalid_token" } : {}),
+      }),
+      resource,
+    );
   });
 
   // Rate-limit before the permission check so repeated probing (including by a
@@ -580,6 +586,28 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   for (const path of [MCP_PATH, MCP_SPACE_PATH]) {
     app.use(path, rateLimitMcp(MCP_RATE_LIMIT_PER_MIN));
   }
+
+  // Ahead of the space's entry: a role's refusal must not hide a missing scope, and a tool the
+  // token cannot call is not declared to it, so later the call would name an unknown tool.
+  const requireTokenScopes = async (c: Context<McpEnv>, next: () => Promise<void>) => {
+    // Hono caches the body: the handler serves this same parse.
+    const post = parseMcpPost(await c.req.arrayBuffer());
+    c.set("mcpPost", post);
+    const resource = deriveMcpResourceUri(c.req.path);
+    const ceiling = c.get("scopeCeiling");
+    if (!resource || !ceiling || !isResourceToken(c)) return next();
+    if (scopesOfPost(post?.payload).every((scope) => ceiling.has(scope))) return next();
+    // Every scope, as the 401 names them: a client asks for exactly what the challenge says, and
+    // `mcp:read` alone would leave it read-only.
+    const challenge = bearerChallenge(createInsufficientScopeError([...MCP_SCOPES]), resource);
+    throw new ApiError({
+      status: 403,
+      code: "insufficient_scope",
+      title: "Insufficient Scope",
+      detail: `The access token lacks a scope this request needs. To lift this, ${REAUTHORIZE}`,
+      ...(challenge ? { headers: { "WWW-Authenticate": challenge } } : {}),
+    });
+  };
 
   // `mcp` is a SPACE-level resource, and `/api/mcp` is not in
   // `SPACE_SCOPED_PREFIXES` — this endpoint pins an org, not a space. So it
@@ -603,9 +631,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     }
     const orgId = c.get("orgId");
     if (!orgId) return next();
-    // Hono caches the body: the handler serves this same parse.
-    const post = parseMcpPost(await c.req.arrayBuffer());
-    c.set("mcpPost", post);
     const pinned = pinnedSpaceIds(c);
     if (pinned.length > 0) {
       if (new Set(pinned).size > 1) {
@@ -638,7 +663,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
           ? (id: string) => Promise.resolve(beforeAct(id))
           : undefined,
     };
-    const requested = await requestedSpaceId(post?.payload, orgId, policy);
+    const requested = await requestedSpaceId(c.get("mcpPost")?.payload, orgId, policy);
     // Admission alone needs one live MCP role. Prefer one granting invoke so a truly
     // organization-wide invocation can recheck its own grant there after admission.
     const chosen =
@@ -670,6 +695,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     return next();
   };
   for (const path of [MCP_PATH, MCP_SPACE_PATH]) {
+    app.use(path, requireTokenScopes);
     app.use(path, enterSpace);
     app.use(path, requireModulePermission("mcp", "read"));
   }
@@ -801,6 +827,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       ),
       skillSpaces.some((space) => operationIdGranted("listSkills", space.permissions, ceiling)),
     );
+    const readOnlyToken = isResourceToken(c) && !ceilingAllows(c, "mcp:invoke");
     const toolCtx = {
       authorizeBundle: (bundle: Bundle) => authorizeBundlePackages(c, bundle),
       placeRootAs: (packageId: string, record?: (ids: readonly string[]) => Promise<boolean>) =>
@@ -820,6 +847,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       origin,
       permissions,
       ceiling,
+      readOnlyToken,
       authHeaders,
       dispatch,
       observe,
@@ -859,10 +887,9 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
-    // `/api/mcp/o/:org` requires platform auth (Bearer/API key, or a SameSite
-    // session cookie), so a cross-site page cannot drive it. Any audit insert
-    // the tool layer triggered is already tracked (see `observe` above) and
-    // flushed at shutdown, not here.
+    const tasks = surface.runs ? buildRunTaskStore(toolCtx, surface) : undefined;
+    // Any audit insert the tool layer triggered is already tracked (see
+    // `observe` above) and flushed at shutdown, not here.
     return serveDualEraPost(
       {
         tools,
@@ -874,10 +901,12 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             surface,
             rendersCards,
             orgSpaces,
+            readOnlyToken,
           ),
           resources,
           skills: skills.provider,
           prompts,
+          tasks,
         },
         request: c.req.raw,
         body: await c.req.arrayBuffer(),

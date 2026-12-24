@@ -82,6 +82,7 @@
         "@modelcontextprotocol/client": "^2.6.0",
         "@types/bun": "latest",
         "@types/nodemailer": "^8.0.2",
+        "openai": "7.59.0",
       },
     },
     "apps/cli": {

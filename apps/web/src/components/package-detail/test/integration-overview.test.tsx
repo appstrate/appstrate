@@ -11,6 +11,7 @@
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { libraryItem } from "../../../test/library-item.ts";
+import { integrationClient } from "../../../test/integration-client.ts";
 import type { LibraryPackageItem } from "../../../hooks/use-library.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -87,6 +88,8 @@ function renderOverview(
     detail = DETAIL,
     entry = {},
     permissions = ["integrations:read", "spaces:read"],
+    clients = {},
+    configures = false,
   }: {
     spanning?: boolean;
     spaceIds?: string[];
@@ -95,6 +98,10 @@ function renderOverview(
     entry?: Partial<Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">>;
     /** The reader's grants in the working space; `spaces:read` opens the package's sheet. */
     permissions?: string[];
+    /** The OAuth clients the working space lists, by auth key. */
+    clients?: Record<string, ReturnType<typeof integrationClient>[]>;
+    /** The reader may configure the integration's authentication. */
+    configures?: boolean;
   } = {},
 ): string {
   const queryClient = memberSpaceClient([
@@ -124,6 +131,21 @@ function renderOverview(
       },
     },
   );
+  for (const [authKey, data] of Object.entries(clients)) {
+    queryClient.setQueryData(
+      [
+        "get",
+        "/api/integrations/{packageId}/auths/{authKey}/clients",
+        {
+          params: {
+            path: { packageId: "@acme/gmail", authKey },
+            header: { "X-Org-Id": ORG_ID, "X-Space-Id": SPACE_ID },
+          },
+        },
+      ],
+      { object: "list", hasMore: false, data, default: null, automatic: null },
+    );
+  }
   queryClient.setQueryData(agentsKeys.list(ORG_ID, SPACE_ID), [
     { id: "@acme/here", display_name: "Ici" },
     { id: "@acme/unrelated", display_name: "Sans rapport" },
@@ -138,6 +160,7 @@ function renderOverview(
       spaceIds={spaceIds}
       dependentIds={dependentIds}
       onOpenConnections={() => {}}
+      onConfigureAuth={configures ? () => {} : undefined}
     />,
     {
       spanning,
@@ -209,6 +232,54 @@ describe("the integration overview", () => {
       expect(html).not.toContain(t("integration.summary.connections"));
       expect(html).not.toContain(t("integration.summary.reauthorize"));
     }
+  });
+
+  describe("an OAuth client whose server changed", () => {
+    const t = i18nModule.default.getFixedT("fr", "settings");
+    const oauth = {
+      ...DETAIL,
+      auths: [
+        {
+          auth_key: "oauth",
+          type: "oauth2",
+          connections: [],
+          has_oauth_client: true,
+          client_auto_provisioned: false,
+        },
+      ],
+    } as unknown as IntegrationDetailWire;
+    const listing = (serverChanged: boolean) => ({
+      detail: oauth,
+      clients: {
+        oauth: [
+          integrationClient("icl_a"),
+          integrationClient("icl_b", { server_changed: serverChanged }),
+        ],
+      },
+    });
+
+    it("is a point to check, fixed where its credentials are saved", () => {
+      const html = renderOverview([], { ...listing(true), configures: true });
+      expect(html).toContain(t("integration.health.title"));
+      expect(html).toContain("client OAuth à enregistrer à nouveau, son serveur a changé");
+      expect(html).toContain("Corriger");
+    });
+
+    it("names the space it was read in, from « Tous les espaces »", () => {
+      const html = renderOverview([], { ...listing(true), spanning: true, spaceIds: ["spc_a"] });
+      expect(html).toContain("à enregistrer à nouveau dans Studio, son serveur a changé");
+    });
+
+    it("tells a reader who cannot fix it that an administrator does", () => {
+      const html = renderOverview([], listing(true));
+      expect(html).toContain(t("integration.health.adminRequired"));
+      expect(html).not.toContain("Corriger");
+    });
+
+    it("CONTROL: nothing to check while every client serves the integration's server", () => {
+      const html = renderOverview([], listing(false));
+      expect(html).not.toContain(t("integration.health.title"));
+    });
   });
 
   describe("the availability card", () => {

@@ -16,7 +16,14 @@ import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
 
-const base = { unread: false, generating: false, updatedAt: "", spaceId: null, restricted: false };
+const base = {
+  unread: false,
+  generating: false,
+  active_runs: 0,
+  updatedAt: "",
+  spaceId: null,
+  restricted: false,
+};
 const sessions: SessionSummary[] = [
   { ...base, id: "chs_1", title: "In a space", space_ids: ["spc_a"] },
   { ...base, id: "chs_2", title: "Across", space_ids: ["spc_a", "spc_b"] },
@@ -60,6 +67,23 @@ const MODES = [
   ["in « Tous les espaces »", null],
   ["under a selected space", "spc_a"],
 ] as const;
+
+describe("a conversation row's status", () => {
+  const status = (over: Partial<SessionSummary>) => {
+    const html = render(null, { rows: [{ ...sessions[0]!, ...over }] });
+    return (["generating", "unread"] as const)
+      .filter((key) => html.includes(`aria-label="threads.${key}"`))
+      .map(String)
+      .concat(html.match(/data-testid="chat-session-agents".*?<\/svg>(\d+)/)?.[1] ?? []);
+  };
+
+  it("counts the agents that go once no turn does, beside an unread reply", () => {
+    expect(status({})).toEqual([]);
+    expect(status({ active_runs: 3 })).toEqual(["3"]);
+    expect(status({ active_runs: 3, unread: true })).toEqual(["unread", "3"]);
+    expect(status({ active_runs: 3, generating: true })).toEqual(["generating"]);
+  });
+});
 
 for (const [who, write] of [
   ["a writer's", true],

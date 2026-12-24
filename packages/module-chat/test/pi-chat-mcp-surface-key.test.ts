@@ -28,9 +28,10 @@ import {
 } from "../../../apps/api/test/helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../apps/api/src/lib/permissions.ts";
+import { buildRunTools } from "../../../apps/api/src/services/run-tools-mcp.ts";
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
-import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { buildPlatformMcpTools, connectPlatformMcp } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { platformMcpSurfaceKey } from "../src/pi-chat/mcp-surface-cache.ts";
 import { eq } from "drizzle-orm";
@@ -85,8 +86,8 @@ function searchKinds(tools: string): string[] {
   return parameters?.properties?.kinds?.items?.enum ?? [];
 }
 
-/** One chat turn's handshake against the real server, uncached: key + what it learned. */
-async function handshake(caller: Caller, permissions: readonly string[]) {
+/** The real server's endpoint as a turn of `caller` reaches it. */
+function connectionOf(caller: Caller, permissions: readonly string[]) {
   const url = platformMcpUrl(ORIGIN, caller.ctx.orgId);
   const token = mintMcpLoopbackToken({
     userId: caller.ctx.user.id,
@@ -99,13 +100,16 @@ async function handshake(caller: Caller, permissions: readonly string[]) {
     ...(caller.viewAs !== undefined ? { viewAs: caller.viewAs } : {}),
     ...(caller.injectedSkills ? { injectedSkills: caller.injectedSkills } : {}),
   });
+  return { url, headers: { Authorization: `Bearer ${token}`, "x-org-id": caller.ctx.orgId } };
+}
+
+/** One chat turn's handshake against the real server, uncached: key + what it learned. */
+async function handshake(caller: Caller, permissions: readonly string[]) {
+  const { url, headers } = connectionOf(caller, permissions);
   const built = await buildPlatformMcpTools({
     largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     url,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "x-org-id": caller.ctx.orgId,
-    },
+    headers,
     organization: inertTurnSpaces(caller.spaces),
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
@@ -253,5 +257,32 @@ describe("platform MCP surface key purity", () => {
     expect(searchKinds(opened.tools)).toContain("integration_tool");
     expect(searchKinds(shut.tools)).not.toContain("integration_tool");
     expect(shut.key).not.toBe(opened.key);
+  });
+});
+
+describe("the chat's own run tools", () => {
+  it("are declared by neither the MCP server nor a run", async () => {
+    const caller = {
+      ctx: ownerA,
+      orgRole: "owner",
+      spaces: reachOf(ownerA, "owner", grant),
+    } as const;
+    const client = await connectPlatformMcp({
+      ...connectionOf(caller, grant),
+      fetch: platformFetch,
+    });
+    const { tools: served } = await client.listTools().finally(() => client.close());
+    const run = { id: "run_1", orgId: "org_1", spaceId: "spc_1", packageId: "@acme/lead" };
+    const ofRun = buildRunTools({ ...run, userId: "user_1", endUserId: null }, { hosted: true });
+    for (const tools of [served, ofRun.map(({ descriptor }) => descriptor)]) {
+      const names = tools.map(({ name }) => name);
+      expect(names).toContain("start_run");
+      expect(names).not.toContain("continue_run");
+      expect(JSON.stringify(tools)).not.toContain("answer_to");
+    }
+    // The turn over that same server declares both.
+    const { tools } = await handshake(caller, grant);
+    expect(tools).toContain("continue_run");
+    expect(tools).toContain("answer_to");
   });
 });

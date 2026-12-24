@@ -272,6 +272,7 @@ describe("public OAuth client is declared, not inferred", () => {
         clientId: "cid",
         clientSecret: "",
         tokenEndpointAuthMethod: "none",
+        registeredAt: { issuer: null, tokenOrigin: "https://idp.example.com" },
       });
     });
 
@@ -297,6 +298,7 @@ describe("public OAuth client is declared, not inferred", () => {
         clientId: "cid",
         clientSecret: "shh",
         tokenEndpointAuthMethod: "client_secret_post",
+        registeredAt: { issuer: null, tokenOrigin: "https://idp.example.com" },
       });
     });
   });

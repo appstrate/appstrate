@@ -85,7 +85,8 @@ they start with `packages/` or `e2e/`.
   (`ShellHeader`, `components/shell-header.tsx`): the leading control is the shell's (the
   sidebar's opener in Work, the brand in Instance, « Retour » on a phone in a rail shell), then the
   trail, the page's slots (`components/shell-header-slots.tsx`) and, at the end, the notification
-  bell whenever the address names an organization. It needs no `SidebarProvider`; Work's
+  bell whenever the address names an organization (§ 7 « Notifications »: every space the reader
+  reaches, whatever the address). It needs no `SidebarProvider`; Work's
   `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
   shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
   shell or the header: a page publishes its trail and fills the slots.
@@ -107,21 +108,32 @@ they start with `packages/` or `e2e/`.
   each with the role offered and who sent it, joined or declined on a click
   (« Refuser » first and quieter, as on the onboarding screens), and a dot on
   the closed control says there is one. Products are tabs
-  (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
-  Navigation links are `SidebarMenuButton`s rendering a `Link`.
+  (`components/product-tabs.tsx`). Navigation links are `SidebarMenuButton`s rendering a `Link`.
+- **The foot holds no navigation**, in both products: the getting-started cards (desktop only), the
+  credit gauge when it matters, then the profile (`components/nav-user.tsx`). The gauge
+  (`components/sidebar-credits.tsx`) is drawn from `USAGE_WARN` (70 % of the quota,
+  `lib/usage-severity.ts`), for whoever can open the billing page it links to; nothing is drawn
+  below that, nor while billing loads.
+- **The profile's menu has a section headed by the organization's name**, before « Compte », in
+  both products (`hooks/use-organization-menu.ts`): Mon accès, Connecter une application,
+  Catalogue, Paramètres, each under its page's own access rule. It is the chat's way to these
+  pages. « Mes clés de modèles » stays in « Moi ici », the notifications behind the bell. The
+  Instance shell's `minimal` menu names no organization and has no such section.
 - The switcher's trigger shows the reader's role in the space after the space's name
   (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
-- **The sidebar's first two groups are split by what you do, not by object type**
+- **The Studio sidebar's three groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
-  Planifications (last: a schedule is a trigger you set up, like an agent). The order
-  is declared once there; the desktop sidebar, the phone sheet and the active state
-  all read it.
-  A third group, « Espace », holds the one entry to the space's settings
-  (`components/nav-space-settings.tsx`), headed like the two others: « Réglages » in a space
-  (its tooltip, menu title and accessible name « Réglages de l'espace », as a group's heading is
-  no part of its links' names), « Réglages d'un espace » under « Tous les espaces »; a group
-  whose entries are all closed to the caller is not drawn.
+  Planifications (a schedule is a trigger you set up, like an agent), then Catalogue, where a
+  package is looked for; it opens the organization's catalogue, under its own access rule and
+  never marked active, as it leaves the Work shell. Réglages holds « Espace »
+  (`components/nav-space-settings.tsx`, the grid icon), then « Organisation » (the building),
+  which opens the organization's settings. The order is declared once there; the desktop sidebar
+  and the phone sheet both read it. A group whose entries are all closed to the caller is not drawn.
+- **A label that leans on its group's heading has a full accessible name**, as the heading is no
+  part of its links' names; the tooltip says it too. « Espace » is « Réglages de l'espace » in a
+  space (a link, its pages under a « ⋯ ») and « Réglages d'un espace » under « Tous les espaces »
+  (a button opening the menu of the spaces); « Organisation » is « Paramètres de l'organisation ».
 - The sidebar collapses completely (shadcn `offcanvas`, Cmd+B); the header then
   carries the burger. On a phone it is a `Sheet`. Navigation
   state is not duplicated: the header's trail is not drawn by the page, a
@@ -154,13 +166,16 @@ they start with `packages/` or `e2e/`.
   under it, closed by its X or by a tap elsewhere while empty, then the recent conversations (one
   line each: the title, then the tiles of its spaces, two at most then « +N », named for a screen
   reader; the names are in the "…" panel). A row keeps its « … » on touch: a phone user can act on
-  a conversation without opening it. Then the footer every drawer has: Catalogue, Settings
-  and the account.
+  a conversation without opening it. Then the foot, the same in both products: the credit gauge
+  when it is due and the profile, whose menu rises as a panel with the organization's section.
 - **Getting-started cards** (`components/sidebar-tips.tsx`, rules in `lib/sidebar-tips.ts`): on a
-  desktop at least 760 px tall, a stack of small cards above Catalogue, one first step each (title,
-  two lines of text, a small visual, one outline button to its page). The next card peeks above the
-  top one; they turn every 6 s, hold still under the pointer or the focus, and stop once turned by
-  hand. A card leaves when its step is done (existing API only), on its own page, or dismissed.
+  desktop tall enough, a stack of small cards at the top of the foot, above the credit gauge and
+  the profile, one first step each (title, two lines of text, a small visual, one outline button to
+  its page). Tall enough is 880 px in the Studio, where the whole navigation stays in view above
+  the cards, and 760 px in the chat, whose list scrolls (`SHORT_WINDOW_CLASS`): an entry added to
+  the navigation raises the Studio's. The next card peeks above the top one; they turn every 6 s,
+  hold still under the pointer or the focus, and stop once turned by hand. A card leaves when its
+  step is done (existing API only), on its own page, or dismissed.
 - **A phone's menus rise from the bottom**, and no screen decides it: `DropdownMenu` and `Popover`
   (`packages/ui`) draw their content below `md` as a panel from the bottom (`SheetMenuContent`,
   `packages/ui/src/components/sheet-menu.tsx`, on the bottom `Sheet`), with the same open state and
@@ -198,8 +213,14 @@ they start with `packages/` or `e2e/`.
     « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
     owns across all their organizations, each row judged (its pins, its shares) in its own
     organization's space listing, the rows of one integration headed by organization when several
-    share it; its link into the Studio opens the organization the home would (the last one
-    opened, in its last scope).
+    share it. `?connection=<id>` (a connection's notices lead there) unfolds that connection's
+    integration once, brings its row into view, focused and ringed until the focus goes elsewhere in
+    the page; one the list no longer holds is said gone in a notice above it. A connection to
+    reconnect, or that a server asked more scopes of, has that one action on the row as a button, not
+    in its « … » menu. A « Reconnecter » the server refuses stays in the menu, greyed with the reason
+    (`accountRenewal`; the integration page's rows do the same, `reconnectBlockedKey`), and a dead
+    one also gets « Créer une connexion de remplacement » when a space takes it. The page's link
+    into the Studio opens the organization the home would (the last one opened, in its last scope).
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
     space, three layouts on one rail, the route picking one: the layout is declared on the tree
     (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
@@ -208,17 +229,17 @@ they start with `packages/` or `e2e/`.
     on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
     its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
     organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
-    « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
+    « Notifications » (`/o/<org>/me/notifications`) is the reader's own history, over every space they
+    reach. « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
     organization (its MCP clients) and, for an admin, every member's (absent when neither the oidc
     module, its lists, nor the mcp module, its instructions, loads); the CLI's and GitHub Action's
     sessions name no organization, so they stay in the Account shell (« Applications »,
     `/account/devices`), linked from the page.
   - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
-    (`…/chat[/<conversation>]`). A space's settings live here, reached from the Studio sidebar's
-    group « Espace » (`components/nav-space-settings.tsx`: « Réglages », its pages under a « ⋯ »;
-    « Réglages d'un espace » under « Tous les espaces »; absent in the chat and when no page is
-    reachable). No rail of its own
+    (`…/chat[/<conversation>]`). A space's settings live here, reached from the entry « Espace » of
+    the Studio sidebar's group « Réglages » (`components/nav-space-settings.tsx`; absent in the chat
+    and when no page is reachable). No rail of its own
     (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
     l'espace » with the space's pill beside it (`SpaceSettingsHeading`), its entries a row of tabs
     under the title, an entry's own tabs a lighter pill row under that one; the entry is named by
@@ -412,7 +433,10 @@ only the open tab's panel.
    or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
-   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
+   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`). One exception: the message
+   the run's agent sent the reader, which its notification opens (`?notification=<id>`), stands
+   there in full on every tab (`RunMessageNotice`, an `info` `Alert`), for its recipient alone: its
+   place is held while it is read, and a failed read says so with a retry (a 404 says nothing).
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
@@ -445,7 +469,10 @@ only the open tab's panel.
    through MCP stand under a heading of their own, out of the count and the total.
    A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
    to that one); a phone's header keeps the last segment alone, so « Lancé par » stands beside the
-   title there.
+   title there. The run it continues (« Poursuit le run #41 », `components/previous-turn-line.tsx`)
+   and the ones that continue it (« Poursuivi par le run #43 », `next-turn-links.tsx`) stand there at
+   every width. « Relancer » is refused before the press, with its reason, when the server is sure to
+   refuse the turn (`turnReplayRefusal`).
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -823,6 +850,10 @@ surface that picks a model uses this component.
   `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
   name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
   and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
+  The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`), is a second line there, a
+  link of its own over the row's; in the tree it stands under the name, on the dashboard before the
+  status, its icon alone under 32rem. Without a run to open it is words alone: « Poursuit un autre
+  run » for one the reader may not read, « Poursuit un run supprimé ».
 - **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a
@@ -882,7 +913,17 @@ surface that picks a model uses this component.
   recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
   request of the integration as `ConnectionRequestNotice` above the connections list, with
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
-  `lib/connect-request-params.ts`, the same address its notification leads to).
+  `lib/connect-request-params.ts`, the same address its notification leads to), which says a
+  request that no longer waits and stays usable.
+- **Notifications**: the bell (`components/notification-bell.tsx`) and the history
+  (`pages/me/notifications.tsx`, a heading per local day: `lib/day-groups.ts`) draw the same row,
+  `components/notification-item.tsx`; what each kind says and where it leads is `notificationRow`
+  (`lib/notification-row.ts`). A row is the tile of the package it is about (`NotificationTile`, a
+  neutral one for none) with the kind's glyph on its corner in the kind's tone, a short title, two
+  lines of detail, then the space and the name of what the row opens. The date ends the title's
+  line on a wide row and follows the space on a narrow one. An unread row has a dot and the
+  foreground colour, a read one `text-muted-foreground`; a screen reader hears the kind and « non
+  lue ». The whole row is one link; the history's « … » menu stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
@@ -893,7 +934,9 @@ surface that picks a model uses this component.
 - **A row has ONE way to act** (`TableRowActions`, `components/table-row-actions.tsx`):
   the « … » menu holds EVERY action of the row, and nothing else sits at the
   row's end. No pencil, download, reconnect or gear icon beside it, in any
-  table. Order, always: edit or rename first, the resource's own deeds next,
+  table. One exception, on a card row and not a table's: « Mes connexions » draws what repairs a
+  connection under its name, since a notification leads there for that alone. Order, always: edit
+  or rename first, the resource's own deeds next,
   delete last behind a separator. A click on the row opens what its main deed
   did: its detail through `rowHref` (a row link is never replaced), else its
   detail panel or its edit modal through `rowAction` (`rowActionable` leaves the rows it does not
@@ -1304,6 +1347,14 @@ the header, muted, on the column's edge: the run's files, as they are published 
 `file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
+Agents outlive the turn that launched them, so a conversation has two states that never share a
+sign: the assistant answers (the spark, in the thread) and agents go (primary, `active_runs` of the
+conversation, those it launched itself). The second shows wherever the reader is, the panel closed
+or not: a band stands on the composer (`running-agents-band.tsx`) with how many go and since when,
+« Détails » unfolding three of them, then a link to the Agents tab; the panel's closed toggle counts
+them; the conversation's row in the list counts them once no turn runs (its spinner is a turn's, its
+dot an unread reply's). Under the last reply a line says what the conversation waits for, while no
+turn runs. The composer sends all along.
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
 canvas and floats beside the thread as ONE block (`rounded-2xl shadow-xs`), whatever it shows, the
 one place a card takes a shadow outside what floats over the page. It has three tabs, each named by its text and

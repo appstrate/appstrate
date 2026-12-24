@@ -30,6 +30,7 @@ import { runsBelow, useRunTree, type TreeRun } from "../../hooks/use-run-tree";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { isInFlight } from "../../lib/run-timeline";
 import { runReference, shownRunNumber } from "../../lib/run-title";
+import { describePreviousTurn } from "../../lib/run-turns";
 import { describeSubRuns } from "../../lib/sub-runs";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { LARGE_LIST, PanelGroups, PanelListFooter, PanelListToolbar } from "./panel-list-toolbar";
@@ -66,17 +67,22 @@ const goes = (run: TreeRun) => isInFlight(run) || (run.sub_runs?.active ?? 0) > 
 /**
  * Where an agent stands: « 1 min 34 s · 0,0330 $ · 6 sous-agents » on its line, whose glyph says a
  * success, then the agent it is `inside`, for a list that names it. While its tree goes, how far it
- * is instead. The line cuts what does not fit: what matters least comes last. `onPage` says it all,
- * on as many lines as it takes: its status and its duration whatever they are, its own part of its
- * tree's cost, its space when `spaced`.
+ * is instead. The run it continues follows, and opens as an agent does. The line cuts what does not
+ * fit: what matters least comes last. `onPage` says it all, on as many lines as it takes: its status
+ * and its duration whatever they are, its own part of its tree's cost, its space when `spaced`.
  */
 export function AgentFacts({
   run,
+  name,
+  onOpen,
   onPage = false,
   inside,
   spaced = false,
 }: {
   run: TreeRun;
+  /** The agent and its number (`runReference`). */
+  name: string;
+  onOpen: AgentLines["onOpen"];
   onPage?: boolean;
   inside?: string | undefined;
   spaced?: boolean;
@@ -141,6 +147,27 @@ export function AgentFacts({
       parts.push(["below", t("transcript.run.subAgents", { count: below.total })]);
     }
   }
+  const turn = describePreviousTurn(run, t);
+  if (turn?.previous) {
+    const { words: follows, previous } = turn;
+    parts.push([
+      "previous",
+      <button
+        type="button"
+        aria-label={`${name} ${follows}`}
+        onClick={() => onOpen(previous)}
+        // Over the line's button. The line cuts what it holds: the outline stands inside.
+        className="focus-visible:outline-ring pointer-events-auto inline-block rounded-sm first-letter:lowercase hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
+        {follows}
+      </button>,
+    ]);
+  } else if (turn) {
+    parts.push([
+      "previous",
+      <span className="inline-block first-letter:lowercase">{turn.words}</span>,
+    ]);
+  }
   if (inside !== undefined) parts.push(["inside", t("context.agents.inside", { agent: inside })]);
   if (spaced) {
     parts.push([
@@ -177,7 +204,9 @@ export function AgentFacts({
 }
 
 /** What every line of a list of agents is drawn with. */
-type AgentLines = ReturnType<typeof useConversationAgentLines> & { onOpen: (run: TreeRun) => void };
+type AgentLines = ReturnType<typeof useConversationAgentLines> & {
+  onOpen: (run: Pick<TreeRun, "id">) => void;
+};
 
 /** An agent's tile: `size-8` leading its line, larger over its page. */
 export function AgentTile({
@@ -207,7 +236,7 @@ export function AgentTile({
  * One agent: the line opens its page, the chevron before it unfolds its sub-agents. Two controls
  * side by side, the first covering the line behind what it says.
  */
-function AgentLine({
+export function AgentLine({
   run,
   level = 0,
   gutter = false,
@@ -227,12 +256,13 @@ function AgentLine({
   const factsId = useId();
   const name = names.agentName(run);
   const number = shownRunNumber(run);
+  const reference = runReference(name, run);
   return (
     <div className={cn("relative isolate", LINE_CLASS, linePadding(gutter))}>
       <button
         type="button"
-        aria-label={runReference(name, run)}
-        title={runReference(name, run)}
+        aria-label={reference}
+        title={reference}
         aria-describedby={factsId}
         onClick={() => onOpen(run)}
         className="hover:bg-muted/50 focus-visible:ring-ring absolute inset-0 z-0 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
@@ -256,7 +286,7 @@ function AgentLine({
             className="text-muted-foreground flex min-h-4 min-w-0 items-center gap-1.5 text-xs leading-4"
           >
             <span className="truncate">
-              <AgentFacts run={run} inside={inside} />
+              <AgentFacts run={run} name={reference} onOpen={onOpen} inside={inside} />
             </span>
             {names.spanning ? <RowSpaceTile spaceId={run.spaceId} /> : null}
           </div>
@@ -435,7 +465,7 @@ export function AgentLineOf({
 }: {
   runId: string;
   active: boolean;
-  onOpen: () => void;
+  onOpen: AgentLines["onOpen"];
 }) {
   const { query, run } = useConversationAgent(runId, active);
   const names = useConversationAgentNames(active);

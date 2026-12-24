@@ -56,6 +56,7 @@ import { createResponseValidationMiddleware } from "./response-validation.ts";
 // Route imports
 import { createAgentsRouter } from "../../src/routes/agents.ts";
 import { createRunsRouter } from "../../src/routes/runs.ts";
+import { createResponsesRouter } from "../../src/routes/responses.ts";
 import { createRunsEventsRouter } from "../../src/routes/runs-events.ts";
 import { createRunsRemoteRouter } from "../../src/routes/runs-remote.ts";
 import { createSchedulesRouter } from "../../src/routes/schedules.ts";
@@ -337,6 +338,7 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   // `/runs/...` prefixes — same shape as production.
   app.route("/api", createRunsRemoteRouter());
   app.route("/api", runsRouter);
+  app.route("/api", createResponsesRouter());
   app.route("/api", schedulesRouter);
   app.route("/api/packages", createPackagesRouter());
   app.route("/api/end-users", createEndUsersRouter());

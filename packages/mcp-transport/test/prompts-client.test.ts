@@ -118,7 +118,7 @@ describe("AppstrateMcpClient prompts", () => {
     ],
     [
       "a listing that never ends within 64 pages",
-      () => ({ prompts: [PROMPT], nextCursor: `c${n++}` }),
+      () => ({ prompts: [{ ...PROMPT, name: `p${n}` }], nextCursor: `c${n++}` }),
       "did not end within 64 pages",
     ],
   ] as const)("refuses %s", async (_label, page, message) => {

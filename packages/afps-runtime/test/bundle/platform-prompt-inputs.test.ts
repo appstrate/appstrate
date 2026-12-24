@@ -158,11 +158,12 @@ describe("buildPlatformPromptInputs", () => {
       ),
     );
     expect(prompt).toContain("running on the Test platform");
-    expect(prompt).toContain("**Timeout**: You have 60 seconds");
     // local-server tools are advertised via MCP tools/list — not in the prompt.
     expect(prompt).not.toContain("### Tools");
     expect(prompt).toContain("## Output Format");
-    expect(task).toBe("Do the thing.");
+    expect(task).toBe(
+      "## Launch\n\nYou have 60 seconds to complete this run: work efficiently and output your result promptly.\n\n---\n\nDo the thing.",
+    );
   });
 
   it("omits section-driving fields when the bundle has none", () => {

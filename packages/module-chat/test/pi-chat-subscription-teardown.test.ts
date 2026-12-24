@@ -292,9 +292,7 @@ describe("pi chat turn teardown", () => {
           for (let call = 0; call < CHAT_TOOL_STEP_BUDGET; call += 1) {
             listener({ type: "message_start", message: { role: "assistant" } });
           }
-          await session.agent.finishTurn?.({
-            message: { stopReason: "toolUse", content: [{ type: "toolCall" }] },
-          });
+          await session.agent.finishTurn?.({ toolResults: [{ toolCallId: "call_1" }] });
         },
         subscribe: (fn: (event: unknown) => void) => {
           listener = fn;
@@ -337,7 +335,7 @@ describe("pi chat turn teardown", () => {
           },
           live: {
             delta: () => {},
-            endMessage: () => undefined,
+            endMessage: () => "live_1",
             settled: () => {},
             close: async () => {
               order.push("close");

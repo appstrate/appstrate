@@ -25,7 +25,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/core/mcp-result";
 import { listResponse } from "@appstrate/core/list-query";
-import { CHILD_RUN_CALL } from "@appstrate/core/start-run-client";
+import { CHILD_RUN_CALL, CONTINUE_RUN_RULE } from "@appstrate/core/start-run-client";
 import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import {
   isRuntimeBoundIntegration,
@@ -384,7 +384,7 @@ const RUN_TOOLS: RunTool[] = [
     name: "notify",
     title: "Send a notification",
     description:
-      "Send an in-app notification about this run — it appears in the notification bell and opens its own page, which links to the run. " +
+      "Send an in-app notification about this run — it appears in the notification bell and opens the run, with your message at its top. " +
       "It reaches the run's recipients: the member or end-user who triggered the run, or the " +
       "organization's owners and admins for an unattended run. Each recipient receives ONE notification per run: a " +
       "second call is refused, so send it once, for what deserves attention (a result to review, a decision to make). " +
@@ -461,6 +461,7 @@ const RUN_TOOLS: RunTool[] = [
         .optional()
         .describe('kind "agent": a published version; omitted, the latest'),
       input: z.record(z.string(), z.unknown()).optional().describe("The child run's input"),
+      previous_response_id: z.string().optional().describe(`kind "agent": ${CONTINUE_RUN_RULE}`),
       manifest: z
         .record(z.string(), z.unknown())
         .optional()

@@ -2,6 +2,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  Bell,
   Blocks,
   BrainCircuit,
   Building,
@@ -80,6 +81,7 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
     ["/o/:org/me/access", IdCard, "myAccess.tabTitle"],
     ["/o/:org/me/apps", Blocks, "orgSettings.tabApps"],
     ["/o/:org/me/models", KeyRound, "me.tabModels"],
+    ["/o/:org/me/notifications", Bell, "common:notifications.ariaLabel"],
   ],
   workspace: [
     ["/o/:org/s/:space/settings/general", Settings, "orgSettings.tabGeneral"],

@@ -6,6 +6,7 @@
  * tools.
  */
 
+import { isPlainObject } from "@appstrate/core/safe-json";
 import { assistantVisibleMcpResult, mirrorStructuredContent } from "@appstrate/core/mcp-result";
 import {
   readToolIntegration,
@@ -145,6 +146,104 @@ export interface McpToolForwardOptions {
   present?: ToolPresenter;
 }
 
+/** Keywords of a declared schema the loop checks as they are. */
+const CHECKED_KEYWORDS = [
+  "type",
+  "enum",
+  "const",
+  "required",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+];
+
+/** What each `$ref` followed stands for. */
+type References = ReadonlyMap<unknown, Record<string, unknown>>;
+
+/** How many references in a row are followed: past them, a value is left to the server. */
+const REFERENCE_DEPTH = 8;
+
+/**
+ * The part of a tool's input schema the loop decides. It accepts what the declared one accepts:
+ * the server validates the arguments (MCP: servers MUST validate all tool inputs).
+ */
+function checkedInput(inputSchema: AppstrateTool["inputSchema"]): Record<string, unknown> {
+  const { $id: _, ...schema } = inputSchema;
+  const definitions = ["$defs", "definitions"].flatMap((keyword) => {
+    const declared = schema[keyword];
+    if (!isPlainObject(declared)) return [];
+    return Object.entries(declared).flatMap(([name, definition]) =>
+      // A reference writes these characters escaped.
+      /[~/%]/.test(name) ? [] : [[`#/${keyword}/${name}`, definition] as const],
+    );
+  });
+  let references: References = new Map();
+  for (let depth = 0; depth < REFERENCE_DEPTH && definitions.length > 0; depth++) {
+    const followed = references;
+    references = new Map(
+      definitions.map(([ref, schema]) => [ref, checkedSchema(schema, followed)]),
+    );
+  }
+  return checkedSchema(schema, references);
+}
+
+function checkedSchema(declared: unknown, references: References): Record<string, unknown> {
+  // Below an `$id`, a `$ref` names a definition of that schema.
+  if (!isPlainObject(declared) || "$id" in declared) return {};
+  // Before 2020-12, a `$ref` replaces the keywords beside it.
+  if ("$ref" in declared) return references.get(declared.$ref) ?? {};
+  const { properties, items, additionalProperties: rest, allOf } = declared;
+  const checked: Record<string, unknown> = {};
+  if (isPlainObject(properties)) {
+    checked.properties = Object.fromEntries(
+      Object.entries(properties).map(([name, schema]) => [name, checkedSchema(schema, references)]),
+    );
+  }
+  // Beside `patternProperties`, `additionalProperties` describes only the keys they leave.
+  if (rest !== undefined && !("patternProperties" in declared)) {
+    checked.additionalProperties = rest === false ? false : checkedSchema(rest, references);
+  }
+  // Beside `prefixItems`, `items` describes only the items after it. Without a `type`, a value that is
+  // not a list is accepted, and the loop would make it one.
+  if (isPlainObject(items) && "type" in declared && !("prefixItems" in declared)) {
+    checked.items = checkedSchema(items, references);
+  }
+  // Each member of a value is read by one schema: its own, else the union's.
+  if (Object.keys(checked).length === 0) {
+    Object.assign(checked, checkedUnion(declared.anyOf ?? declared.oneOf, references));
+  }
+  for (const keyword of CHECKED_KEYWORDS) {
+    if (keyword in declared) checked[keyword] = declared[keyword];
+  }
+  // A reference beside a default is often written so.
+  if (Object.keys(checked).length === 0 && Array.isArray(allOf) && allOf.length === 1) {
+    return checkedSchema(allOf[0], references);
+  }
+  return checked;
+}
+
+/**
+ * What is checked of a union: its branches when one alone is not `null` (an optional value is often
+ * written so), else their types when each has one. Converting by every branch would multiply the work
+ * at each nested union.
+ */
+function checkedUnion(declared: unknown, references: References): Record<string, unknown> {
+  if (!Array.isArray(declared)) return {};
+  const branches = declared.map((branch) => checkedSchema(branch, references));
+  if (branches.filter(({ type }) => type !== "null").length === 1) {
+    return {
+      anyOf: branches.map((branch) => (branch.type === "null" ? { type: "null" } : branch)),
+    };
+  }
+  const types = branches.flatMap(({ type }) => type);
+  return types.includes(undefined) ? {} : { type: [...new Set(types)] };
+}
+
 /** A Pi tool forwarding each call to an MCP client. */
 export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFactory {
   const { mcp, tool } = opts;
@@ -156,7 +255,11 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
         name: tool.name,
         label: tool.name,
         description: tool.description ?? `Integration tool: ${tool.name}`,
-        parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
+        // Pi declares a tool by serialising its `parameters`: the model reads the server's schema.
+        parameters: unsafeSchema<Record<string, unknown>>({
+          ...checkedInput(tool.inputSchema),
+          toJSON: () => tool.inputSchema,
+        }),
         async execute(toolCallId, params, signal) {
           const args = (params as Record<string, unknown>) ?? {};
           const call: McpToolCallPlan = opts.plan ? await opts.plan(args, signal) : { args };

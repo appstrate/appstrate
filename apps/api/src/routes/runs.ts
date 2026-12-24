@@ -4,6 +4,7 @@ import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { Context } from "hono";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import {
   getRun,
@@ -13,13 +14,17 @@ import {
   listGlobalRuns,
   summarizeGlobalRuns,
 } from "../services/state/runs.ts";
-import { resolveAgentRunVersion, versionRefOf } from "../services/agent-version-resolver.ts";
-import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts";
-import { getPackageSettingsInForce } from "../services/package-settings.ts";
+import {
+  launchAgentRun,
+  readRunInRequestSpace,
+  recordFilesConsumed,
+  runTraceparent,
+} from "../services/agent-run-launch.ts";
+import { parseRequestInput } from "../services/input-parser.ts";
 import { deleteRunWorkspace } from "../services/run-workspace-storage.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { cancelRun } from "../services/run-cancel.ts";
-import { rateLimit } from "../middleware/rate-limit.ts";
+import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
 import {
@@ -32,19 +37,11 @@ import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/per
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
-import {
-  assertConnectionOverridesAllowed,
-  connectionOverridesSchema,
-} from "../lib/launch-schemas.ts";
+import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { prefixedId } from "@appstrate/db/ids";
-import { prepareAndExecuteRun, resolveRunPreflight } from "../services/run-pipeline.ts";
-import type { IntegrationManifestCache } from "../services/integration-service.ts";
-import { toLaunchOverrides } from "../services/integration-connection-resolver.ts";
-import { assertExplicitModelExists } from "../services/org-models.ts";
 import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
-import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getActor } from "../lib/actor.ts";
 import { markAllRunsRead, markRunRead } from "../services/state/run-reads.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
@@ -57,18 +54,12 @@ import {
   normalizeContextFileUris,
   triggerInlineRun,
 } from "../services/inline-run.ts";
-import {
-  agentReadIsSummary,
-  assertDraftSelectorAllowed,
-  assertDependencyDraftOverridesAllowed,
-  assertLaunchDependenciesAccessible,
-} from "../lib/package-access.ts";
+import { agentReadIsSummary, assertLaunchDependenciesAccessible } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
 import { activeSpacesForAgentVersion, launchSpacesLookup } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
-import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
-import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
+import { recordAuditFromContext } from "../services/audit.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   parseGlobalRunFilterQuery,
@@ -82,7 +73,7 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
-import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
+import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -95,7 +86,7 @@ import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/
  * bodies (`routes/schedules.ts`) are `.strict()` too: the four launch surfaces
  * agree.
  *
- * Deep semantics stay downstream in `parseRequestInput` (is this dependency
+ * Deep semantics stay downstream in `launchAgentRun` (is this dependency
  * spec resolvable, does the replayed run belong to this agent) — this schema
  * only settles which fields exist and of what type.
  */
@@ -104,10 +95,12 @@ export const runAgentBodySchema = z
     input: z.record(z.string(), z.unknown()).optional(),
     /**
      * Replay a prior run's persisted input. Emptiness and the mutual exclusion
-     * with `input` are checked in `parseRequestInput`, which owns the message
+     * with `input` are checked in `resolveReplayedRun`, which owns the message
      * naming the field — neither is a shape.
      */
     rerun_from: z.string().optional(),
+    /** The finished run of this agent the new one continues; judged by `resolveRunContinuation`. */
+    previous_response_id: z.string().min(1).optional(),
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     connection_overrides: connectionOverridesSchema.optional(),
@@ -168,23 +161,15 @@ const inlineRunBodySchema = z
     rerun_from: z
       .undefined({ error: "`rerun_from` is not supported for inline runs — pass `input` directly" })
       .optional(),
+    /** A rejection too: an inline run has no saved agent whose runs it could continue. */
+    previous_response_id: z
+      .undefined({
+        error:
+          "`previous_response_id` is not supported for inline runs — it continues a run of a saved agent",
+      })
+      .optional(),
   })
   .strict();
-
-/**
- * Resolve the traceparent to seed the run-execution trace tree with, honoring
- * the same anti-spoof gate as the SERVER span. When the telemetry provider
- * trusts inbound traces (the observability module's `OTEL_TRUST_INCOMING_TRACE`)
- * we adopt the caller-supplied inbound header; when off we never trust it
- * — we fall back to the in-process SERVER span (via `currentTraceparent()`) so
- * the run spans stay in THIS process's trace instead of the unverified inbound
- * one. Returns `undefined` when no telemetry provider is installed or no span
- * is active, which makes the run span a fresh root (a no-op when telemetry is
- * off).
- */
-export function runTraceparent(c: Context<AppEnv>): string | undefined {
-  return telemetryTrustsIncomingTrace() ? c.get("traceparent") : currentTraceparent();
-}
 
 // --- Router ---
 
@@ -195,29 +180,9 @@ function storedLaunchBody(body: Record<string, unknown>): Record<string, unknown
   return { ...body, warnings: withoutConnectOffers(warnings as ResolutionFieldError[]) };
 }
 
-const runLaunchIdempotency = () => idempotency({ replay: replayRun, storedBody: storedLaunchBody });
-
-/** One `file.consumed` per input file, attributed like `run.triggered`, in one insert. */
-function recordFilesConsumed(c: Context<AppEnv>, runId: string, parsed: ParsedInput) {
-  return recordAuditsFromContext(
-    c,
-    (parsed.consumedFiles ?? []).map((file) => ({
-      action: "file.consumed",
-      resourceType: "file",
-      resourceId: file.id,
-      after: { runId, fileSpaceId: file.spaceId },
-    })),
-  );
-}
-
-/** Read back a launch, replay or cancellation in the space that authorized it. */
-function readRunInRequestSpace(
-  c: Context<AppEnv>,
-  id: string,
-  visibility?: ReturnType<typeof runVisibilityFilter>,
-) {
-  return getRunFull(c.get("orgId"), [callerSpaceGrant(c)], id, getActor(c), visibility);
-}
+/** The idempotency of a route that launches a run and answers it with a 201. */
+export const runLaunchIdempotency = () =>
+  idempotency({ replay: replayRun, storedBody: storedLaunchBody });
 
 /** The stored 201 body with its run fields re-read; launch-time `warnings` are kept as stored. */
 async function replayRun(c: Context<AppEnv>, response: Response): Promise<Response> {
@@ -238,18 +203,25 @@ const scopedRunListQuery = z.strictObject({
   fields: z.string().optional(),
 });
 
+/** An agent's list also answers "which runs continue this one"; a schedule's continue none. */
+const agentRunListQuery = scopedRunListQuery.extend({
+  previous_response_id: z.string().optional(),
+});
+
 /** Agent and schedule histories read the same visible runs and expose the same pagination. */
 export async function respondScopedRunList(
   c: Context<AppEnv>,
   id: string,
   list: typeof listPackageRuns,
+  querySchema: z.ZodType<z.infer<typeof agentRunListQuery>> = scopedRunListQuery,
 ) {
-  const query = parseStrictQuery(c, scopedRunListQuery);
+  const query = parseStrictQuery(c, querySchema);
   const result = await list(getSpaceScope(c), id, {
     limit: parseListLimit(c, { defaultLimit: 20 }),
     ...parseRunListFilters(query),
     fields: parseRunListFields(c),
     startingAfter: query.startingAfter || undefined,
+    previousRunId: query.previous_response_id || undefined,
     actor: getActor(c),
     visibility: runVisibilityFilter(c),
     canReadAgentInput: !agentReadIsSummary(c),
@@ -327,6 +299,58 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   return c.json(fresh);
 }
 
+/**
+ * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
+ * for `runs:cancel`; which runs the caller may name is judged here.
+ */
+export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
+  const scope = getSpaceScope(c);
+
+  const run = await getRun(scope, runId);
+  if (!run) {
+    throw notFound("Run not found");
+  }
+
+  // `runs:cancel` gates the ACTION; visibility gates WHICH rows. A caller
+  // without `runs:read-all` — an end-user holding the OIDC-granted scope, an
+  // operator — cancels only what it may read, and a run it may not read 404s
+  // rather than 403s. Scope alone (org+space) is not enough here.
+  assertRunVisible(c, run);
+
+  // Verify cancellable
+  if (run.status !== "pending" && run.status !== "running") {
+    throw conflict("not_cancellable", "This run cannot be cancelled");
+  }
+
+  const closed = await cancelRun(runId, CANCELLED_BY_USER);
+  // The run's own terminal won the close before the cancellation took
+  // effect: it ended as it finished, and the stop is refused like any stop
+  // of a run that is no longer cancellable.
+  if (!closed) {
+    throw conflict("not_cancellable", "This run cannot be cancelled");
+  }
+
+  await recordAuditFromContext(c, {
+    action: "run.cancelled",
+    resourceType: "run",
+    resourceId: runId,
+    before: { status: run.status },
+    after: { status: "cancelled", packageId: run.packageId },
+  });
+
+  // Return the bare updated run resource — read AFTER synthesiseFinalize so
+  // the response reflects the terminal state (`status: "cancelled"`, cost,
+  // completed_at). Same DTO and serializer as GET /runs/:id.
+  const row = await readRunInRequestSpace(c, runId);
+  if (!row) {
+    // The run was readable above; a miss here means a concurrent delete
+    // raced the finalize. The resource is gone — surface the same 404 a
+    // fresh read would.
+    throw notFound("Run not found");
+  }
+  return row;
+}
+
 export function createRunsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -337,7 +361,7 @@ export function createRunsRouter() {
   // with `403 draft_not_writable`.
   router.post(
     `/agents/${SCOPED_PACKAGE_ROUTE}/run`,
-    rateLimit(20),
+    rateLimitAgentLaunch((c) => `${c.req.param("scope")}/${c.req.param("name")}`),
     requirePermission("agents", "run"),
     requireAgent(),
     // The execution gate, and only here: an agent placed in this space but
@@ -354,211 +378,24 @@ export function createRunsRouter() {
     }),
     runLaunchIdempotency(),
     async (c) => {
-      const agent = c.get("package");
-      const orgId = c.get("orgId");
-      const actor = getActor(c);
-
       // Body first: it is a property of the request, so a body this surface
       // cannot honour fails before any lookup. `allowEmpty` keeps the launch
       // contract "no body == no input" (a run whose input is entirely resolved
-      // from stored values needs no body at all) while MALFORMED JSON now 400s
+      // from stored values needs no body at all) while MALFORMED JSON 400s
       // instead of being swallowed into `{}` and launched as an input-less run.
       const body = await readJsonBody(c, runAgentBodySchema, { allowEmpty: true });
-
-      // Omitted ⇒ the latest PUBLISHED version. The working copy is
-      // opt-in via `version=draft`, and only for a caller who can WRITE the
-      // agent — the resolver honours the selector, this decides who may name it
-      // (plan decision 4).
-      const versionOverride = c.req.query("version");
-      await assertDraftSelectorAllowed(c, agent.id, versionOverride);
-      const { agent: effectiveAgent, overrideVersionLabel } = await resolveAgentRunVersion(
-        agent,
-        versionOverride,
-      );
-
-      // Single canonical prefix — `run_` — shared with inline + remote origins.
-      // Minted BEFORE input parsing so input files can be streamed straight
-      // into this run's workspace namespace during consume (no buffering them in
-      // API memory until the run row exists). The run row is still created later
-      // with this same id.
-      const runId = prefixedId("run");
-
-      // Flips true the instant the pipeline launches (run row inserted, workload
-      // dispatched). Past that point the run OWNS its workspace — a later failure
-      // (e.g. the read-back below) must NOT delete a live run's input files.
-      let launched = false;
-      try {
-        // The settings in force first: they carry the editor defaults and
-        // the locked-field list the input resolution needs, and the readiness
-        // preflight below reuses this same row (one read per trigger).
-        const packageSettings = await getPackageSettingsInForce(
-          { orgId, spaceId: c.get("spaceId") },
-          agent.id,
-        );
-
-        const inputResult = await parseRequestInput(
-          c,
-          body,
-          runId,
-          effectiveAgent.manifest.input?.schema
-            ? asJSONSchemaObject(effectiveAgent.manifest.input.schema)
-            : undefined,
-          {
-            // Same-agent gate for `rerun_from` — replaying another agent's run
-            // input is rejected with 409 `rerun_agent_mismatch`.
-            agentPackageId: agent.id,
-            editorDefaults: packageSettings.values,
-            lockedFields: packageSettings.locked,
-          },
-        );
-
-        const {
-          input: parsedInput,
-          uploadedFiles,
-          pendingFiles,
-          consumedFiles,
-          modelIdOverride,
-          generationConfigOverride,
-          connectionOverrides,
-          dependencyOverrides,
-        } = inputResult;
-
-        assertConnectionOverridesAllowed(
-          effectiveAgent.manifest as unknown as Record<string, unknown>,
-          connectionOverrides,
-        );
-        // A dependency opted into its working copy is the same act as
-        // `version=draft` on the agent, one package down: the authority that
-        // decides is the OVERRIDDEN package's, so ask it per entry — after the
-        // effective manifest has said the key names a dependency at all.
-        await assertDependencyDraftOverridesAllowed(
-          c,
-          dependencyOverrides,
-          effectiveAgent.manifest as unknown as Record<string, unknown>,
-        );
-
-        // An explicit per-run `modelId` override must reference a real model
-        // (system key or org-model UUID). Reject unknown/malformed values with a
-        // clean 404 rather than letting them silently fall through to the org
-        // default downstream (or crash the uuid cast — see loadModel).
-        await assertExplicitModelExists(orgId, modelIdOverride);
-
-        // Shared preflight: validate readiness. Threading the caller's
-        // `connection_overrides` here is what makes the
-        // MissingConnectionsModal retry actually work — readiness sees the
-        // caller's pick and skips the must_choose error on >1 candidates.
-        // One manifest memo for the whole trigger — readiness (preflight),
-        // the connection-snapshot pass, and the spawn resolver inside
-        // `prepareAndExecuteRun` all load the same integration manifests;
-        // sharing the Map collapses those repeats into one SELECT + Zod
-        // parse per integration. Request-scoped: dies with this handler.
-        // `resolveRunPreflight` seeds it with the PINNED manifests before it
-        // reads anything, so the advisory verdict and the kickoff's gates
-        // judge the same versions.
-        const manifestCache: IntegrationManifestCache = new Map();
-        const launchOverrides = toLaunchOverrides(connectionOverrides, "run_override");
-
-        const preflightWarnings = await resolveRunPreflight({
-          agent: effectiveAgent,
-          versionRef: versionRefOf(overrideVersionLabel),
-          spaceId: c.get("spaceId"),
-          orgId,
-          actor,
-          // Opt-in only: absent header ⇒ null ⇒ a 409 with no connect link.
-          connectOffers: connectOfferPolicyFromRequest(c),
-          launchSpaces: launchSpacesLookup(c, ["agents:run"], {
-            version: versionOverride,
-            dependencyOverrides,
-          }),
-          launchOverrides,
-          // Same overrides handed to `prepareAndExecuteRun` below, so the
-          // preflight seeds the manifests the kickoff will freeze.
-          dependencyOverrides: dependencyOverrides ?? null,
-          manifestCache,
-        });
-
-        const runner = await resolveRunnerContext(c);
-        const runWarnings = await prepareAndExecuteRun({
-          runId,
-          agent: effectiveAgent,
-          orgId,
-          actor,
-          payerUserId: requestPayerUserId(c),
-          // `parseRequestInput` collapses an effectively-empty input to
-          // `undefined`; map that to NULL so an input-less run persists
-          // `runs.input` as SQL NULL (one representation across all origins).
-          input: parsedInput ?? null,
-          // File metadata for prompt context — the file bytes were already
-          // streamed into the run workspace during consume.
-          files: uploadedFiles,
-          // Staged uploads to materialize into durable `files` rows after
-          // the run row exists (input already rewritten to `appfile://` ids).
-          pendingFiles,
-          // `appfile://` inputs to protect via `file_links` (chaining).
-          consumedFileIds: consumedFiles?.map((file) => file.id),
-          modelIds: [...(modelIdOverride ? [modelIdOverride] : []), ...packageSettings.modelIds],
-          generationConfig: packageSettings.generationConfig,
-          generationConfigOverride: generationConfigOverride ?? null,
-          runSize: packageSettings.runSize,
-          overrideVersionLabel,
-          dependencyOverrides: dependencyOverrides ?? null,
-          spaceId: c.get("spaceId"),
-          apiKeyId: c.get("apiKeyId") ?? undefined,
-          launchOrigin: dispatchOrigin(c),
-          launchOverrides,
-          traceparent: runTraceparent(c),
-          runnerName: runner.name,
-          runnerKind: runner.kind,
-          manifestCache,
-        });
-        // Pipeline launched — the run now owns its workspace teardown.
-        launched = true;
-
-        await recordAuditFromContext(c, {
-          action: "run.triggered",
-          resourceType: "run",
-          resourceId: runId,
-          after: {
-            packageId: agent.id,
-            versionLabel: overrideVersionLabel ?? null,
-            origin: "platform",
-          },
-        });
-        await recordFilesConsumed(c, runId, inputResult);
-
-        // 201 + the bare created run resource — same DTO and serializer as
-        // GET /runs/:id — so callers see the full launched state (resolved
-        // `model_label` / `model_source` for org-default drift detection,
-        // plus status, version_ref, agent_scope, …) without a follow-up
-        // GET. The run row exists once `prepareAndExecuteRun` resolves.
-        // No legacy `runId` alias: the run id is `id`.
-        const row = await readRunInRequestSpace(c, runId);
-        if (!row) {
-          // The run row was inserted by `prepareAndExecuteRun` above and is
-          // read back on the same scope, so a miss means it was deleted out
-          // from under us (a concurrent teardown raced creation) — the
-          // resource genuinely no longer exists. A 201 must carry the full
-          // `Run`; returning a partial body would lie to the typed client.
-          // This is a server-side anomaly, so surface a 500 rather than a
-          // half-resource. Effectively unreachable in normal operation.
-          throw internalError();
-        }
-        return c.json({ ...row, warnings: [...preflightWarnings, ...runWarnings] }, 201);
-      } catch (err) {
-        // Roll back any input files streamed into the run workspace before
-        // the run launched (size/MIME mismatch, failed preflight, …). Once
-        // `prepareAndExecuteRun` resolves the run owns its own teardown, so a
-        // post-launch failure (e.g. the read-back throwing) must NOT delete a
-        // live run's workspace. Best-effort + idempotent.
-        if (!launched) await deleteRunWorkspace(runId);
-        throw err;
-      }
+      const { run, warnings } = await launchAgentRun(c, {
+        agent: c.get("package"),
+        version: c.req.query("version"),
+        body,
+      });
+      return c.json({ ...run, warnings }, 201);
     },
   );
 
   // GET /api/agents/:scope/:name/runs — list runs for an agent
   router.get(`/agents/${SCOPED_PACKAGE_ROUTE}/runs`, requireRunsRead, requireAgent(), (c) =>
-    respondScopedRunList(c, c.get("package").id, listPackageRuns),
+    respondScopedRunList(c, c.get("package").id, listPackageRuns, agentRunListQuery),
   );
 
   // GET /api/runs — global run list across the space, keyset-paged on `startingAfter` (a run
@@ -588,8 +425,8 @@ export function createRunsRouter() {
   );
 
   // GET /api/runs/:id/transcript — one page of the run's transcript, as the API serves entries
-  // (no reasoning signature). `after` is the last entry id the caller holds; the CLI's remote tail
-  // polls with it.
+  // (`listServedEntries`, no provider state). `after` is the last entry id the caller holds; the
+  // CLI's remote tail polls with it.
   router.get("/runs/:id/transcript", requireRunsRead, rateLimit(120), async (c) => {
     const { tool_call_id } = parseStrictQuery(c, runTranscriptQuerySchema);
     const runId = c.req.param("id")!;
@@ -602,7 +439,7 @@ export function createRunsRouter() {
     // Empty reads as absent, as `after` does.
     const toolCallId = tool_call_id || undefined;
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
-      listTranscriptEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
+      listServedEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
     );
   });
 
@@ -625,54 +462,9 @@ export function createRunsRouter() {
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
-  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) => {
-    const runId = c.req.param("id")!;
-    const scope = getSpaceScope(c);
-
-    const run = await getRun(scope, runId);
-    if (!run) {
-      throw notFound("Run not found");
-    }
-
-    // `runs:cancel` gates the ACTION; visibility gates WHICH rows. A caller
-    // without `runs:read-all` — an end-user holding the OIDC-granted scope, an
-    // operator — cancels only what it may read, and a run it may not read 404s
-    // rather than 403s. Scope alone (org+space) is not enough here.
-    assertRunVisible(c, run);
-
-    // Verify cancellable
-    if (run.status !== "pending" && run.status !== "running") {
-      throw conflict("not_cancellable", "This run cannot be cancelled");
-    }
-
-    const closed = await cancelRun(runId, CANCELLED_BY_USER);
-    // The run's own terminal won the close before the cancellation took
-    // effect: it ended as it finished, and the stop is refused like any stop
-    // of a run that is no longer cancellable.
-    if (!closed) {
-      throw conflict("not_cancellable", "This run cannot be cancelled");
-    }
-
-    await recordAuditFromContext(c, {
-      action: "run.cancelled",
-      resourceType: "run",
-      resourceId: runId,
-      before: { status: run.status },
-      after: { status: "cancelled", packageId: run.packageId },
-    });
-
-    // Return the bare updated run resource — read AFTER synthesiseFinalize so
-    // the response reflects the terminal state (`status: "cancelled"`, cost,
-    // completed_at). Same DTO and serializer as GET /runs/:id.
-    const row = await readRunInRequestSpace(c, runId);
-    if (!row) {
-      // The run was readable above; a miss here means a concurrent delete
-      // raced the finalize. The resource is gone — surface the same 404 a
-      // fresh read would.
-      throw notFound("Run not found");
-    }
-    return c.json(row);
-  });
+  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
+    c.json(await cancelRequestedRun(c, c.req.param("id")!)),
+  );
 
   // POST /api/runs/inline — execute an inline (no persisted package) agent.
   // The manifest + prompt travel in the

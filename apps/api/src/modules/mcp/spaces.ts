@@ -15,6 +15,7 @@ import { toSpaceRoleReference } from "../../lib/space-role.ts";
 import type { DispatchPin } from "../../lib/internal-dispatch.ts";
 import type { Dispatch, McpSurface } from "./tools.ts";
 import { resolveCallSpace } from "./call-space.ts";
+import { parseRunTaskId, taskIdOf } from "./run-task-id.ts";
 import {
   describeSpace,
   spaceActs,
@@ -133,8 +134,9 @@ export async function listReachableSpaces(
 }
 
 /**
- * The space the body's first message names: a `tools/call`'s `space_id`, or
- * the space of the file a `resources/read` of an `appfile://` URI reads.
+ * The space the body's first message names: a `tools/call`'s `space_id`, the
+ * space of the file a `resources/read` of an `appfile://` URI reads, or the one a
+ * `tasks/*` request's task id carries.
  */
 export async function requestedSpaceId(
   message: unknown,
@@ -143,6 +145,8 @@ export async function requestedSpaceId(
 ): Promise<string | undefined> {
   const first: unknown = Array.isArray(message) ? message[0] : message;
   if (typeof first !== "object" || first === null) return undefined;
+  const task = taskIdOf(first);
+  if (task) return parseRunTaskId(task.taskId)?.spaceId;
   const { method, params } = first as { method?: unknown; params?: Record<string, unknown> };
   if (typeof params !== "object" || params === null) return undefined;
   let resourceUri = params.uri;

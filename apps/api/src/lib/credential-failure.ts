@@ -16,10 +16,11 @@ export const CREDENTIAL_FAILURE_SENTENCES: Record<CredentialFailureCause, string
   discovery_transient: "the token endpoint could not be discovered (transient)",
   connection_changed: "the connection was reconnected or changed while its token was refreshed",
   oauth_client_rejected:
-    "the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its " +
+    "the token endpoint rejected the OAuth client (invalid_client or unauthorized_client), or the " +
+    "client's credentials were saved for another authorization server and were not sent: its " +
     "registration must be fixed, a reconnect cannot, so the failure is never counted",
   oauth_request_misconfigured:
-    "the token endpoint rejected the refresh request itself (invalid_scope or " +
-    "unsupported_grant_type): the integration's manifest or the client's registration must be " +
-    "fixed, a reconnect cannot, so the failure is never counted",
+    "the token endpoint rejected the refresh request itself (its scope, resource or grant type, for " +
+    "example): the integration's manifest or the client's registration is to be checked, not the " +
+    "grant, so the failure is never counted",
 };

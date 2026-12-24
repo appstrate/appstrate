@@ -108,7 +108,7 @@ describe("platform prompt without a sandbox", () => {
     ]) {
       expect(prompt).not.toContain(absent);
     }
-    expect(prompt).toContain("You have 120 seconds to complete this task.");
+    expect(prompt).toContain("You have 120 seconds to complete this run");
   });
 
   it("lists input files by their URI, and a binary one as not readable", () => {

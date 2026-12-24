@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ModelGenerationSettings } from "../src/model-generation.ts";
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import {
   fetchRunFiles,
   runProducedFilesPath,
@@ -46,6 +46,8 @@ async function collectSteps(
 }
 
 describe("start_run client", () => {
+  afterEach(() => mock.restore());
+
   it("launches an agent run, yields the run id, then yields the terminal run", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const responses = [
@@ -363,13 +365,15 @@ describe("start_run client", () => {
       });
     });
 
-    await expect(
-      collectSteps(
-        fetchImpl,
-        { kind: "agent", scope: "@acme", name: "writer" },
-        { maxMs: 5, backoffMs: 0 },
-      ),
-    ).resolves.toEqual([
+    // The budget counts the launch: on a stopped clock it takes none of it, so the poll always starts.
+    spyOn(performance, "now").mockReturnValue(0);
+    // Not `.resolves`, which blocks past the test's own timeout on a poll nothing ends.
+    const steps = await collectSteps(
+      fetchImpl,
+      { kind: "agent", scope: "@acme", name: "writer" },
+      { maxMs: 5, backoffMs: 0 },
+    );
+    expect(steps).toEqual([
       { id: "run_1", packageId: "@acme/writer", status: "pending", done: false, warnings: [] },
       // `done` alone says the wait ended: no `error`, which only ever reports the run's failure.
       { id: "run_1", packageId: "@acme/writer", status: "pending", done: false, warnings: [] },
@@ -802,6 +806,20 @@ describe("launchStartRun launch body", () => {
     expect(shaped({ display_name: "Inline", ...own }).dependencies).toEqual(own.dependencies);
   });
 
+  it("kind:inline gives a run that answers in text no default `output`, and keeps one of its own", () => {
+    const manifestOf = (manifest: Record<string, unknown>) => {
+      const args = { kind: "inline", manifest, prompt: "do it" };
+      const result = shapeStartRun(args, { textAnswer: true });
+      if (!result.ok || result.request.kind !== "inline") throw new Error("expected a launch");
+      return result.request.manifest;
+    };
+    const bare = manifestOf({ display_name: "Inline" });
+    expect(bare).not.toHaveProperty("output");
+    expect(bare).toMatchObject({ dependencies: PLATFORM_DEPENDENCY });
+    const output = { schema: { type: "object", properties: { n: { type: "number" } } } };
+    expect(manifestOf({ display_name: "Inline", output })).toMatchObject({ output });
+  });
+
   it("an unknown argument is refused with the arguments of the caller's own tool", () => {
     const refused = shapeStartRun(
       { kind: "inline", files: [] },
@@ -1108,6 +1126,79 @@ describe("launchStartRun launch body", () => {
       String((result as { step: { payload: { error?: string } } }).step.payload.error),
     ).toMatch(/only supported for kind:'inline'/);
     // No run was launched.
+    expect(captured()).toBeUndefined();
+  });
+
+  it("kind:agent refuses what defines an inline run, and says where the message goes", async () => {
+    for (const [args, named] of [
+      [{ prompt: "I need two days off" }, ["prompt"]],
+      [{ manifest: { name: "tmp" } }, ["manifest"]],
+      [{ manifest: { name: "tmp" }, prompt: "Hi" }, ["manifest", "prompt"]],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+
+      const result = await launchStartRun(
+        { kind: "agent", scope: "@acme", name: "writer", ...args },
+        { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+      );
+
+      expect(result.ok).toBe(false);
+      const { payload } = (result as { step: { payload: Record<string, unknown> } }).step;
+      expect(payload).toMatchObject({ code: "invalid_argument", arguments: named });
+      expect(String(payload.error)).toContain("Pass what this run must work on in `input`");
+      expect(captured()).toBeUndefined();
+    }
+  });
+
+  it("kind:agent launches when a model fills the inline arguments with nothing", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const result = await launchStartRun(
+      { kind: "agent", scope: "@acme", name: "writer", input: { message: "Hi" }, prompt: "" },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    expect(captured()).toBeDefined();
+  });
+
+  it("kind:agent continues the run previous_response_id names", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const result = await launchStartRun(
+      {
+        kind: "agent",
+        scope: "@acme",
+        name: "writer",
+        input: { message: "Shorter" },
+        previous_response_id: "run_0",
+      },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    expect(captured()?.body).toEqual({
+      input: { message: "Shorter" },
+      previous_response_id: "run_0",
+    });
+  });
+
+  it("refuses a previous_response_id the launch could not honour, before dispatch", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const agent = { kind: "agent", scope: "@acme", name: "writer" };
+    const inline = { kind: "inline", manifest: { display_name: "Report" }, prompt: "do it" };
+    for (const args of [
+      { ...agent, previous_response_id: "" },
+      { ...agent, previous_response_id: null },
+      { ...agent, previous_response_id: ["run_0"] },
+      { ...inline, previous_response_id: "run_0" },
+    ]) {
+      const result = await launchStartRun(args, {
+        origin: "https://test.local",
+        headers: {},
+        fetch: fetchImpl,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        step: { payload: { code: "invalid_argument", arguments: ["previous_response_id"] } },
+      });
+    }
     expect(captured()).toBeUndefined();
   });
 

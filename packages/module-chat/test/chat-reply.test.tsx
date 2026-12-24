@@ -9,12 +9,18 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
+import type * as React from "react";
 import { renderToString } from "react-dom/server";
+import { ThreadPrimitive, useAui } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 
-import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
+import {
+  ChatHostProvider,
+  ChatTransportProvider,
+  type ChatHost,
+} from "../src/ui/runtime-context.ts";
 import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
@@ -24,6 +30,7 @@ import { testHost } from "./test-host.ts";
 import {
   ThreadRuntime,
   assistantEntry,
+  runResponse,
   stepEntry,
   threadOf,
   toolCallPart,
@@ -40,15 +47,25 @@ const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_1
 
 function render(
   entries: readonly PublicTranscriptEntry[],
-  { running = false, live = [] }: { running?: boolean; live?: LiveTranscriptMessage[] } = {},
+  {
+    running = false,
+    live = [],
+    chatHost = host,
+    thread,
+  }: {
+    running?: boolean;
+    live?: LiveTranscriptMessage[];
+    chatHost?: ChatHost;
+    thread?: Partial<React.ComponentProps<typeof Thread>>;
+  } = {},
 ) {
   const messages = threadOf([userEntry("e_user", "Bonjour"), ...entries], { running, live });
   return renderToString(
     <QueryClientProvider client={new QueryClient()}>
-      <ChatHostProvider value={host}>
+      <ChatHostProvider value={chatHost}>
         <ChatTransportProvider value={transport}>
           <ThreadRuntime messages={messages} isRunning={running}>
-            <Thread messageQueue={createMessageQueue()} />
+            <Thread messageQueue={createMessageQueue()} {...thread} />
           </ThreadRuntime>
         </ChatTransportProvider>
       </ChatHostProvider>
@@ -337,6 +354,272 @@ describe("a run the reply launched", () => {
   });
 });
 
+describe("an agent's answer shown to the person", () => {
+  const OPUS = { model_label: "Opus" };
+  const SIGNATURE = 'class="sr-only">model.answeredBy';
+  const naming = testHost({
+    t: (key, options) =>
+      options?.agent === undefined ? host.t(key, options) : `${key}:${options.agent}`,
+  });
+  const draw = (entries: PublicTranscriptEntry[], options: Parameters<typeof render>[1] = {}) =>
+    render(entries, { chatHost: naming, ...options });
+  const continueCall = (id: string, agent: string) =>
+    toolCallPart(id, "continue_run", { agent, answer_to: "user" });
+  const FRAME = 'aria-label="run.answerFrom:';
+  const digest = { id: "run_1", files: [{ id: "file_report1", name: "bilan.pdf" }] };
+  const answer = (shown = true, text = "Trois points **urgents**.") =>
+    toolEntry("e_r1", [toolResponsePart("c_1", runResponse(digest, { text, shown }))]);
+  const alone = [
+    assistantEntry("e_a", [continueCall("c_1", "digest")]),
+    answer(),
+    turnEndEntry("e_end", OPUS),
+  ];
+  /** What the copy button of each reply copies. */
+  function copied(entries: PublicTranscriptEntry[]) {
+    const Copied = () => <pre>{useAui().message().getCopyText()}</pre>;
+    return renderToString(
+      <ThreadRuntime messages={threadOf(entries)}>
+        <ThreadPrimitive.Messages
+          components={{ UserMessage: () => null, AssistantMessage: Copied }}
+        />
+      </ThreadRuntime>,
+    );
+  }
+
+  /** The parts of `html`, each found, in the order they are drawn. */
+  function expectInOrder(html: string, parts: string[]) {
+    const places = parts.map((part) => html.indexOf(part));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  }
+
+  it("stands under its run's line: the run's files, then its text as markdown", () => {
+    const html = draw(alone);
+    expect(count(html, FRAME)).toBe(1);
+    expectInOrder(html, [
+      'data-run-id="run_1"',
+      'aria-expanded="false"',
+      ">@acme/digest<",
+      "transcript.run.ended",
+      'href="/o/acme/s/all/agents/@acme/digest/runs/run_1"',
+      FRAME,
+      "bilan.pdf",
+      "Trois points <strong>urgents</strong>.",
+    ]);
+    // The line alone names the run, opens it and links to it.
+    expect(count(html, ">@acme/digest<")).toBe(1);
+    expect(count(html, 'aria-label="run.openPage"')).toBe(1);
+    expect(disclosures(html)).toBe(1);
+    // The files stand in the frame alone.
+    expect(count(html, ">bilan.pdf<")).toBe(1);
+    // The context panel finds it by its call.
+    expect(html).toContain('data-tool-call-id="c_1"');
+  });
+
+  it("is signed by no model, and is what the reply copies", () => {
+    const html = draw(alone);
+    expect(html).not.toContain("model.answeredBy");
+    expect(html).not.toContain("Opus");
+    // The user's message and the reply.
+    expect(count(html, 'aria-label="common:btn.copy"')).toBe(2);
+    expect(copied(alone)).toBe("<pre>Trois points **urgents**.</pre>");
+  });
+
+  it("leaves the assistant's own text its place, its signature and its share of the copy", () => {
+    const mixed = [
+      assistantEntry("e_a", [
+        { type: "text", content: "Je demande à Digest." },
+        continueCall("c_1", "digest"),
+      ]),
+      answer(),
+      assistantEntry("e_b", "Et voici la suite."),
+      turnEndEntry("e_end", OPUS),
+    ];
+    const html = draw(mixed);
+    expect(count(html, SIGNATURE)).toBe(1);
+    expectInOrder(html, ["Je demande à Digest.", FRAME, "Et voici la suite.", SIGNATURE]);
+    expect(copied(mixed)).toBe(
+      "<pre>Je demande à Digest.\n\nTrois points **urgents**.\n\nEt voici la suite.</pre>",
+    );
+  });
+
+  it("stands beside another's, each under its own run's line, both counted", () => {
+    const both = [
+      assistantEntry("e_a", [continueCall("c_1", "digest"), continueCall("c_2", "@acme/veille")]),
+      answer(),
+      toolEntry("e_r2", [
+        toolResponsePart(
+          "c_2",
+          runResponse(
+            { id: "run_2", packageId: "@acme/veille" },
+            { text: "Rien de neuf.", shown: true },
+          ),
+        ),
+      ]),
+      turnEndEntry("e_end", OPUS),
+    ];
+    const html = draw(both);
+    expectInOrder(html, [
+      'data-run-id="run_1"',
+      `${FRAME}@acme/digest"`,
+      "Trois points <strong>urgents</strong>.",
+      'data-run-id="run_2"',
+      `${FRAME}@acme/veille"`,
+      "Rien de neuf.",
+    ]);
+    expect(disclosures(html)).toBe(2);
+    expect(html).toContain("transcript.runs.finished:2");
+    expect(html).not.toContain("model.answeredBy");
+    expect(copied(both)).toBe("<pre>Trois points **urgents**.\n\nRien de neuf.</pre>");
+  });
+
+  it("stands beside a run the assistant reads, whose line stands alone", () => {
+    const html = draw([
+      assistantEntry("e_a", [continueCall("c_1", "digest"), runCall("c_2")]),
+      answer(),
+      toolEntry("e_r2", [
+        toolResponsePart("c_2", { id: "run_2", status: "failed", packageId: "@acme/digest" }),
+      ]),
+      assistantEntry("e_b", "Le second a échoué."),
+      turnEndEntry("e_end", OPUS),
+    ]);
+    expect(count(html, FRAME)).toBe(1);
+    expect(html).toContain("transcript.runs.finished:2");
+    expect(html).toContain("transcript.run.failures:1");
+    expect(html.slice(html.indexOf('data-tool-call-id="c_2"'))).toContain("aria-expanded");
+    expect(count(html, SIGNATURE)).toBe(1);
+  });
+
+  it("is the platform's to decide: without its word, the run's line stands alone", () => {
+    const html = draw([
+      assistantEntry("e_a", [continueCall("c_1", "digest")]),
+      answer(false),
+      assistantEntry("e_b", "Terminé."),
+      turnEndEntry("e_end", OPUS),
+    ]);
+    expect(html).not.toContain(FRAME);
+    expect(html).not.toContain("urgents");
+    expect(html).toContain("transcript.run.ended");
+    expect(count(html, SIGNATURE)).toBe(1);
+  });
+
+  it("is read past the note the platform ends a response with", () => {
+    const { content, ...rest } = runResponse(digest, { text: "Tout est prêt.", shown: true });
+    const note = { type: "text", text: "[turn budget: 2 min left]" };
+    const html = draw([
+      assistantEntry("e_a", [continueCall("c_1", "digest")]),
+      toolEntry("e_r1", [toolResponsePart("c_1", { ...rest, content: [...content, note] })]),
+      turnEndEntry("e_end", OPUS),
+    ]);
+    expect(count(html, FRAME)).toBe(1);
+    expect(html).toContain("Tout est prêt.");
+    expect(html).not.toContain("turn budget");
+  });
+
+  it("frames nothing it cannot read: the run's line stands alone, the reply keeps its signature", () => {
+    const { content } = runResponse(digest, { text: "Tout est prêt.", shown: true });
+    const cut = `${content[0]!.text.slice(0, -40)}…(truncated, 90000 bytes)`;
+    const html = draw([
+      assistantEntry("e_a", [continueCall("c_1", "digest")]),
+      stepEntry("e_l", "run_launched", {
+        tool_call_id: "c_1",
+        runId: "run_1",
+        spaceId: "spc_1",
+        packageId: "@acme/digest",
+      }),
+      toolEntry("e_r1", [
+        toolResponsePart("c_1", { content: [{ type: "text", text: cut }], shownToUser: true }),
+      ]),
+      turnEndEntry("e_end", OPUS),
+    ]);
+    expect(html).not.toContain(FRAME);
+    expect(html).toContain('data-run-id="run_1"');
+    expect(html).toContain(">@acme/digest<");
+    expect(count(html, SIGNATURE)).toBe(1);
+  });
+
+  it("is drawn whole as it arrives, without a loading line until the turn's end is stored", () => {
+    const html = draw(alone.slice(0, 2), { running: true });
+    expect(html).toContain("Trois points <strong>urgents</strong>.");
+    expect(statusRegions(html)).toBe(0);
+    expect(html).not.toContain("reasoning.running");
+  });
+
+  it("keeps the turn's status in view when another run of the step is the assistant's to tell", () => {
+    const html = draw(
+      [
+        assistantEntry("e_a", [continueCall("c_1", "digest"), runCall("c_2")]),
+        answer(),
+        toolEntry("e_r2", [toolResponsePart("c_2", { id: "run_2", status: "failed" })]),
+      ],
+      { running: true },
+    );
+    expect(statusRegions(html)).toBe(1);
+  });
+
+  it("does not take the footer of the reply before it, which names its model", () => {
+    const html = draw([
+      assistantEntry("e_0", "Je vous préviens."),
+      turnEndEntry("e_end0", OPUS),
+      stepEntry("e_wake", "reprompt", { reason: "runs_ended" }),
+      ...alone,
+    ]);
+    expect(count(html, SIGNATURE)).toBe(1);
+    expect(html.indexOf(SIGNATURE)).toBeLessThan(html.indexOf(FRAME));
+  });
+});
+
+describe("a run the reply continued", () => {
+  const continued = (agent: string) =>
+    assistantEntry("e_a", [toolCallPart("c_1", "continue_run", { agent, answer_to: "user" })]);
+
+  it("is a run from its first chunk, called by the name the assistant gave", () => {
+    const html = render([continued("digest")], { running: true });
+    expect(html).toContain("run.starting");
+    expect(html).toContain(">digest<");
+    expect(html).not.toContain("tool.actions");
+  });
+
+  it("is called by its package once the run names it", () => {
+    const html = render(
+      [
+        continued("digest"),
+        stepEntry("e_l", "run_launched", {
+          tool_call_id: "c_1",
+          runId: "run_1",
+          spaceId: "spc_1",
+          packageId: "@acme/digest",
+        }),
+      ],
+      { running: true },
+    );
+    expect(html).toContain("@acme/digest");
+    expect(html).not.toContain(">digest<");
+  });
+
+  it("says a refusal and a failure as a launched run does", () => {
+    const refusal = { code: "previous_run_not_finished", error: "The agent is still working." };
+    const refused = render([
+      continued("digest"),
+      toolEntry("e_r", [toolResponsePart("c_1", refusal)]),
+      turnEndEntry("e_end"),
+    ]);
+    expect(refused).toContain("run.launchFailed");
+    expect(refused).toContain(">digest<");
+    expect(refused).not.toContain("data-run-id=");
+
+    const failed = render([
+      continued("digest"),
+      toolEntry("e_r", [
+        toolResponsePart("c_1", { id: "run_1", status: "failed", packageId: "@acme/digest" }),
+      ]),
+      turnEndEntry("e_end"),
+    ]);
+    expect(failed).toContain('data-run-id="run_1"');
+    expect(failed).toContain("common:status.failed");
+  });
+});
+
 describe("the footer of replies in a row", () => {
   const OPUS = { model_label: "Opus", connection_label: "Team key" };
   const reply = (id: string, model?: Record<string, unknown>) => [
@@ -429,5 +712,26 @@ describe("a run's notice", () => {
     expect(html).toContain("turn.notice.run");
     expect(html).not.toContain("turn.notice.run.resume");
     expect(html).not.toContain("<ul");
+  });
+});
+
+describe("a conversation whose agents go", () => {
+  const LINE = "thread.awaitingAgents:2";
+  const reply = [assistantEntry("e_1", "C'est lancé."), turnEndEntry("e_2")];
+  const thread = { activeRuns: 2, composerBand: <i data-band="" /> };
+
+  it("says what it waits for once no turn runs, the host's band on the composer all along", () => {
+    const idle = render(reply, { thread });
+    expect(idle).toContain(LINE);
+    expect(idle).toContain("data-band");
+    const answering = render(reply, { thread, running: true });
+    expect(answering).not.toContain(LINE);
+    expect(answering).toContain("data-band");
+    expect(render(reply)).not.toContain("thread.awaitingAgents");
+  });
+
+  it("promises a reader no answer: the wake gives them none", () => {
+    const chatHost = { ...host, can: (permission: string) => permission !== "chat:write" };
+    expect(render(reply, { thread, chatHost })).not.toContain(LINE);
   });
 });

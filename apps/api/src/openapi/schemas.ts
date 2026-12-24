@@ -65,7 +65,7 @@ import {
   connectionAccessPropSchema,
   spaceIdSchema,
 } from "./paths/integrations.ts";
-import { sseEventSchemas } from "./sse-events.ts";
+import { responseSchemas, sseEventSchemas } from "./sse-events.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
 const MODEL_CONFIG_CONNECTION_STATES = [
@@ -251,6 +251,26 @@ export const CREDENTIAL_PROXY_OPEN_DESCRIPTION =
   "member who may launch an inline run from having an agent make the call inside that run; " +
   "that is governed by the inline-run permission of the member's role. Default `true`.";
 
+/** A model-call failure as a run and its failure notice carry it (`RunModelError`). */
+export const MODEL_ERROR_SCHEMA = {
+  oneOf: [
+    {
+      type: "object",
+      required: ["category", "retryable", "status", "message"],
+      properties: {
+        category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
+        reason: extensibleEnum(MODEL_ERROR_REASONS, {
+          description: "Known provider reason carried by the terminal refusal.",
+        }),
+        retryable: { type: "boolean" },
+        status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
+        message: { type: ["string", "null"] },
+      },
+    },
+    { type: "null" },
+  ],
+};
+
 /**
  * The visual identity of an agent, a space or an organization — one `icon`
  * and one `color`, both always present, both nullable. The one definition every
@@ -312,6 +332,25 @@ export const inForce = (value: object, description: string) =>
     description,
     properties: { value, source: IN_FORCE_SOURCE },
   }) as const;
+
+/** A run another run's row names (`RelatedRun`): `origin_run` and `previous_run`. */
+const RELATED_RUN_SHAPE = {
+  required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
+  properties: {
+    id: { type: "string" },
+    runNumber: { type: ["integer", "null"] },
+    spaceId: { type: "string" },
+    packageId: {
+      type: ["string", "null"],
+      description: "Its agent. Null when that agent has been deleted.",
+    },
+    agent_name: {
+      type: ["string", "null"],
+      description: "Its agent's name, copied at launch.",
+    },
+    package_ephemeral: { type: "boolean", description: "True for an inline run." },
+  },
+} as const;
 
 /** What a set of runs adds up to (`SubRunsSummary`): `sub_runs` and `GET /api/orgs/{orgId}/runs/summary`. */
 export const RUN_SUMS_PROPERTIES = {
@@ -1908,6 +1947,8 @@ export const schemas = {
       "origin_chat_session_id",
       "origin_tool_call_id",
       "root_run_id",
+      "previous_response_id",
+      "conversation_id",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -1922,6 +1963,7 @@ export const schemas = {
       "unread",
       "file_counts",
       "origin_run",
+      "previous_run",
       "sub_runs",
     ],
     properties: {
@@ -2001,22 +2043,7 @@ export const schemas = {
       model_error: {
         description:
           "What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and on a run finalized before the platform recorded it. A `cancelled` run is always a member's cancellation (`POST /api/runs/{id}/cancel`).",
-        oneOf: [
-          {
-            type: "object",
-            required: ["category", "retryable", "status", "message"],
-            properties: {
-              category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
-              reason: extensibleEnum(MODEL_ERROR_REASONS, {
-                description: "Known provider reason carried by the terminal refusal.",
-              }),
-              retryable: { type: "boolean" },
-              status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
-              message: { type: ["string", "null"] },
-            },
-          },
-          { type: "null" },
-        ],
+        ...MODEL_ERROR_SCHEMA,
       },
       token_usage: {
         description:
@@ -2233,6 +2260,16 @@ export const schemas = {
         description:
           "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller.",
       },
+      previous_response_id: {
+        type: ["string", "null"],
+        description:
+          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set.",
+      },
+      conversation_id: {
+        type: ["string", "null"],
+        description:
+          "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
+      },
       tool_call_count: {
         type: ["integer", "null"],
         minimum: 0,
@@ -2243,21 +2280,13 @@ export const schemas = {
         type: ["object", "null"],
         description:
           "The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set.",
-        required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
-        properties: {
-          id: { type: "string" },
-          runNumber: { type: ["integer", "null"] },
-          spaceId: { type: "string" },
-          packageId: {
-            type: ["string", "null"],
-            description: "Its agent. Null when that agent has been deleted.",
-          },
-          agent_name: {
-            type: ["string", "null"],
-            description: "Its agent's name, copied at launch.",
-          },
-          package_ephemeral: { type: "boolean", description: "True for an inline run." },
-        },
+        ...RELATED_RUN_SHAPE,
+      },
+      previous_run: {
+        type: ["object", "null"],
+        description:
+          "The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set).",
+        ...RELATED_RUN_SHAPE,
       },
       sub_runs: {
         type: ["object", "null"],
@@ -3958,6 +3987,7 @@ export const schemas = {
       },
     },
   },
+  ...responseSchemas,
   ...sseEventSchemas,
 } as const;
 

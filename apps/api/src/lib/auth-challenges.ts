@@ -3,18 +3,15 @@
 /**
  * Generic resource-server auth-challenge registry.
  *
- * The platform auth pipeline owns the `/api/*` 401 (missing/invalid
- * credential) and RBAC owns the 403 (insufficient scope). RFC 9728 §5.1 / the
- * MCP authorization spec want a protected resource to answer those with a
- * `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` challenge so a
- * tokenless or under-scoped client can discover the authorization server and
- * start (or step up) an OAuth flow.
+ * RFC 9728 §5.1 / the MCP authorization spec want a protected resource to
+ * answer a 401 with a `WWW-Authenticate: Bearer resource_metadata="…",
+ * scope="…"` challenge so a client can discover the authorization server and
+ * start an OAuth flow. A resource server registers that challenge for its path
+ * prefix here, and a single responder middleware attaches it.
  *
- * Rather than special-case one path inside the shared auth/permission code, a
- * resource server registers a challenge for its path prefix here, and a single
- * generic responder middleware attaches the header to any 401/403 it produces
- * on a matching path. Any future protected resource reuses this with one
- * `registerAuthChallenge` call — no edits to the auth pipeline.
+ * A 403 is never challenged here: `insufficient_scope` asks the user for a wider
+ * token, so only the code that found the token short of a scope may send it, as
+ * a header of its own error.
  *
  * Independently of the registry, the responder also guarantees the RFC 6750
  * §3 baseline: every 401 it sees carries at least a generic
@@ -25,6 +22,7 @@
  */
 
 import type { Context, MiddlewareHandler } from "hono";
+import { parseBearer } from "@appstrate/core/bearer";
 import type { AppEnv } from "../types/index.ts";
 import { getPublicAppOrigin } from "./public-url.ts";
 import { isRelayedResponse } from "./proxy-status.ts";
@@ -38,8 +36,8 @@ interface AuthChallengeArgs {
    * PRM URL) for the concrete resource that was requested, not just the prefix.
    */
   path: string;
-  /** The status the pipeline produced: 401 (no/invalid token) or 403 (insufficient scope). */
-  status: 401 | 403;
+  /** The challenge says `error="invalid_token"` when true, and no error otherwise. */
+  credentialPresented: boolean;
 }
 
 /**
@@ -96,10 +94,9 @@ export function resolveAuthChallenge(path: string): AuthChallengeBuilder | undef
 
 /**
  * Middleware that, after the downstream chain runs, attaches a
- * `WWW-Authenticate` challenge to a 401/403 response. Never overwrites a
- * challenge a handler already set. Mounted once, near the top of the
- * pipeline, so it wraps both the auth middleware (401) and route handlers
- * (403).
+ * `WWW-Authenticate` challenge to a 401 response. Never overwrites a challenge
+ * a handler already set. Mounted once, near the top of the pipeline, so it
+ * wraps the auth middleware.
  *
  * Precedence:
  *   0. A response a proxy relayed (`Proxy-Status: …; received-status=`) is the
@@ -109,25 +106,20 @@ export function resolveAuthChallenge(path: string): AuthChallengeBuilder | undef
  *      e.g. the MCP resource-metadata challenge — wins next.
  *   3. Otherwise — no builder matched, or the one that did declined — every
  *      401 falls back to the generic RFC 6750 §3 Bearer challenge:
- *      `Bearer error="invalid_token"` when the request carried an
- *      `Authorization` header that failed validation, bare `Bearer` when no
- *      credential was presented at all (§3.1 says the error code SHOULD be
- *      omitted in that case). 403s get no generic fallback — an
- *      `insufficient_scope` challenge needs scope knowledge only a
- *      registered resource has.
+ *      `Bearer error="invalid_token"` when the request carried a bearer
+ *      credential that failed validation, bare `Bearer` when it carried none
+ *      (§3.1 says the error code SHOULD be omitted in that case).
  */
 export function authChallengeResponder(): MiddlewareHandler<AppEnv> {
   return async (c: Context<AppEnv>, next) => {
     await next();
-    const status = c.res.status;
-    if (status !== 401 && status !== 403) return;
+    if (c.res.status !== 401) return;
     if (c.res.headers.has("WWW-Authenticate") || isRelayedResponse(c.res.headers)) return;
     const build = resolveAuthChallenge(c.req.path);
-    const generic = c.req.header("Authorization") ? 'Bearer error="invalid_token"' : "Bearer";
+    const credentialPresented = parseBearer(c.req.header("Authorization")) !== null;
     const challenge =
-      build?.({ origin: getPublicAppOrigin(), path: c.req.path, status }) ??
-      (status === 401 ? generic : undefined);
-    if (!challenge) return;
+      build?.({ origin: getPublicAppOrigin(), path: c.req.path, credentialPresented }) ??
+      (credentialPresented ? 'Bearer error="invalid_token"' : "Bearer");
 
     const headers = new Headers(c.res.headers);
     headers.set("WWW-Authenticate", challenge);

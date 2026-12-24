@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { MAX_STREAMS_PER_PRINCIPAL } from "../../lib/realtime-limits.ts";
+import { IGNORED_PARAMETERS } from "../../services/responses/request.ts";
+import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
+import { responseStreamSchema } from "../sse-events.ts";
+
+const RESPONSE = { $ref: "#/components/schemas/Response" };
+const ERROR = { $ref: "#/components/schemas/ResponseError" };
+/** The request's id again, where the official clients read it. */
+const CLIENT_REQUEST_ID = { "x-request-id": { $ref: "#/components/headers/RequestId" } };
+const ANSWER_HEADERS = { ...STD_RESPONSE_HEADERS, ...CLIENT_REQUEST_ID };
+
+function refusal(description: string) {
+  return {
+    description,
+    headers: {
+      ...REQUEST_ID_ONLY_HEADERS,
+      ...CLIENT_REQUEST_ID,
+      "x-should-retry": {
+        description:
+          "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
+        schema: { type: "string", enum: ["false"] },
+      },
+    },
+    content: { "application/json": { schema: ERROR } },
+  };
+}
+
+const retryLater = (description: string) => {
+  const { headers, ...rest } = refusal(description);
+  return {
+    ...rest,
+    headers: { ...headers, "Retry-After": { $ref: "#/components/headers/RetryAfter" } },
+  };
+};
+
+const UNAUTHORIZED = refusal("No valid credential.");
+const FAILED = refusal("Unexpected server error (`internal_error`).");
+
+/** The parameters accepted at one value only, as the description lists them. */
+const ONLY_VALUES = Object.entries(IGNORED_PARAMETERS)
+  .flatMap(([name, rule]) =>
+    "only" in rule ? [`\`${name}\`: \`${JSON.stringify(rule.only)}\``] : [],
+  )
+  .join(", ");
+
+/** The parameters that are accepted and change nothing, each with the values it is accepted at. */
+const IGNORED = Object.fromEntries(
+  Object.entries(IGNORED_PARAMETERS).map(([name, rule]) => {
+    const instead = "instead" in rule ? ` Instead: ${rule.instead}.` : "";
+    const description =
+      "only" in rule
+        ? `Changes nothing: accepted when it is \`${JSON.stringify(rule.only)}\`, what an agent does anyway, or null or empty.${instead}`
+        : `Not supported: accepted when it is null or empty, which changes nothing.${instead}`;
+    return [name, { description }];
+  }),
+);
+
+const responseId = {
+  name: "id",
+  in: "path" as const,
+  required: true,
+  schema: { type: "string" },
+  description: "The id of the response, which is the id of its run.",
+};
+
+const EXAMPLE = {
+  id: "run_cm1abc123def456",
+  object: "response",
+  created_at: 1768473000,
+  completed_at: 1768473004,
+  status: "completed",
+  model: "@acme/support@1.2.0",
+  output: [
+    {
+      type: "message",
+      id: "msg_run_cm1abc123def456_4821_0",
+      role: "assistant",
+      status: "completed",
+      content: [{ type: "output_text", text: "Your order left this morning.", annotations: [] }],
+    },
+  ],
+  previous_response_id: null,
+  background: false,
+  usage: {
+    input_tokens: 1210,
+    input_tokens_details: { cached_tokens: 1024, cache_write_tokens: 0 },
+    output_tokens: 18,
+    output_tokens_details: { reasoning_tokens: 0 },
+    total_tokens: 1228,
+  },
+  error: null,
+  access_programs: null,
+  incomplete_details: null,
+  instructions: null,
+  metadata: {},
+  parallel_tool_calls: true,
+  store: true,
+  temperature: null,
+  text: { format: { type: "text" } },
+  tool_choice: "auto",
+  tools: [],
+  top_p: null,
+  truncation: "auto",
+};
+
+export const responsesPaths = {
+  "/api/responses": {
+    post: {
+      operationId: "createResponse",
+      tags: ["Responses"],
+      summary: "Create a response with a saved agent",
+      description:
+        "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n" +
+        "**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n" +
+        "**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n" +
+        "**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n" +
+        `**Other parameters.** One that the platform does not honour is refused by name (\`400 unsupported_parameter\`) unless it is null, empty, or what an agent does anyway (${ONLY_VALUES}); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.`,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
+        { $ref: "#/components/parameters/IdempotencyKey" },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["model", "input"],
+              properties: {
+                model: {
+                  type: "string",
+                  description:
+                    "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`).",
+                },
+                input: {
+                  description:
+                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                  anyOf: [
+                    { type: "string" },
+                    { type: "array", items: { type: "object", additionalProperties: true } },
+                  ],
+                },
+                previous_response_id: {
+                  type: ["string", "null"],
+                  minLength: 1,
+                  description:
+                    "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone.",
+                },
+                stream: { type: ["boolean", "null"], description: "Answer with events." },
+                background: {
+                  type: ["boolean", "null"],
+                  description: "Let the run go on without the client.",
+                },
+                ...IGNORED,
+              },
+              additionalProperties: false,
+            },
+            example: { model: "@acme/support", input: "Where is my order?" },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description:
+            "The response, or its events with `stream: true`. One that has not ended and holds an `error`, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it.",
+          headers: {
+            ...ANSWER_HEADERS,
+            "Idempotent-Replayed": { $ref: "#/components/headers/IdempotentReplayed" },
+            RateLimit: { $ref: "#/components/headers/RateLimit" },
+            "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
+          },
+          content: {
+            "application/json": { schema: RESPONSE, example: EXAMPLE },
+            "text/event-stream": { schema: responseStreamSchema() },
+          },
+        },
+        "400": refusal(
+          "An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+        ),
+        "401": UNAUTHORIZED,
+        "402": refusal("Usage refused by a billing module, as on `runAgent`."),
+        "403": refusal("Insufficient permissions, as on `runAgent`, or no `runs:read`."),
+        "404": refusal(
+          "No such agent in the space, no such version, or no such response to continue: a run the caller cannot read is indistinguishable from a missing one.",
+        ),
+        "409": refusal(
+          "The conflicts of `runAgent`, among them those of `previous_response_id`. Only `idempotency_in_progress` passes by itself.",
+        ),
+        "410": refusal("As on `runAgent`."),
+        "413": refusal("The request body is too large."),
+        "422": refusal("The refusals of `runAgent` with this status."),
+        "429": retryLater(
+          `Rate limited, with the launches of \`runAgent\`; or \`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} realtime streams and followed responses on this server. No run was launched. A \`background\` request without \`stream\` is never refused for it.`,
+        ),
+        "500": refusal(
+          "Unexpected server error. The run may have been launched, so no client is asked to retry.",
+        ),
+        "503": retryLater("The platform is starting or stopping: no run was launched."),
+      },
+    },
+  },
+  "/api/responses/{id}": {
+    get: {
+      operationId: "getResponse",
+      tags: ["Responses"],
+      summary: "Retrieve a response",
+      description:
+        "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
+        responseId,
+      ],
+      responses: {
+        "200": {
+          description: "The response.",
+          headers: ANSWER_HEADERS,
+          content: { "application/json": { schema: RESPONSE, example: EXAMPLE } },
+        },
+        "400": refusal(
+          "An unsupported parameter: a response is retrieved whole, never as events (`stream`).",
+        ),
+        "401": UNAUTHORIZED,
+        "403": refusal("No `runs:read`."),
+        "404": refusal("No such run, or one the caller cannot read."),
+        "429": retryLater("Rate limited."),
+        "500": FAILED,
+      },
+    },
+  },
+  "/api/responses/{id}/cancel": {
+    post: {
+      operationId: "cancelResponse",
+      tags: ["Responses"],
+      summary: "Cancel a response",
+      description:
+        "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
+        responseId,
+      ],
+      responses: {
+        "200": {
+          description: "The response: cancelled, or as it had ended.",
+          headers: ANSWER_HEADERS,
+          content: {
+            "application/json": {
+              schema: RESPONSE,
+              example: { ...EXAMPLE, status: "cancelled", output: [], usage: null },
+            },
+          },
+        },
+        "400": refusal("The request names no space, or carries a header its credential may not."),
+        "401": UNAUTHORIZED,
+        "403": refusal("No `runs:cancel`."),
+        "404": refusal("No such run, or one the caller cannot read."),
+        "409": refusal(
+          "The run has already ended, and the caller may not read it (`not_cancellable`).",
+        ),
+        "500": FAILED,
+        "503": retryLater("The platform is stopping."),
+      },
+    },
+  },
+};

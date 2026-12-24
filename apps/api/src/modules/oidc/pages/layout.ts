@@ -7,9 +7,8 @@
  * forms are passed in via `bodyHtml` so each page only defines its own
  * body markup.
  *
- * The CSS is intentionally byte-identical to the pre-extract layout used
- * by login.ts and consent.ts — only the `maxWidth` is parameterised so
- * login keeps its 400px column and consent keeps its 440px column.
+ * Only the `maxWidth` is parameterised: login keeps its 400px column and
+ * consent its 440px column.
  */
 
 import { html, type RawHtml } from "./html.ts";
@@ -106,6 +105,28 @@ export function renderLayout(props: LayoutProps): RawHtml {
           .client {
             font-weight: 600;
             color: #111;
+            overflow-wrap: anywhere;
+          }
+          .identity {
+            margin: 16px 0;
+            font-size: 14px;
+          }
+          .identity dt {
+            color: #555;
+          }
+          .identity dd {
+            margin: 2px 0 10px;
+            font-family: ui-monospace, monospace;
+            font-weight: 600;
+            color: #111;
+            overflow-wrap: anywhere;
+          }
+          .warning {
+            font-size: 14px;
+            color: #92400e;
+            padding: 8px 12px;
+            background: #fffbeb;
+            border-radius: 6px;
           }
           ul.scopes {
             list-style: none;

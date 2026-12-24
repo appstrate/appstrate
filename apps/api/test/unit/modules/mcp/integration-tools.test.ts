@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, afterEach } from "bun:test";
-import type { AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import { TOOL_DESCRIPTOR_REDUCTIONS, type AppstrateRequestExtra } from "@appstrate/mcp-transport";
 import { withImpliedPermissions } from "@appstrate/core/permissions";
 import { readToolPresentation } from "@appstrate/core/mcp-presentation";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
@@ -1385,7 +1385,7 @@ describe("typed tools of a remote MCP integration", () => {
   });
 
   it("describes a tool whose schemas were reduced with the steps applied", async () => {
-    const reduced = ["output_schema", "schema_documentation", "input_schema"];
+    const reduced = [...TOOL_DESCRIPTOR_REDUCTIONS];
     const made = makeTools(CALL_OWN, undefined, true, {
       listing: listingOf([
         remoteTool({ input_schema: { type: "object" }, schema_reduced: reduced }),
@@ -1394,7 +1394,11 @@ describe("typed tools of a remote MCP integration", () => {
     const best = await describeTool(made, "acme_docs__search");
     expect(best!.schema_reduced).toEqual(reduced);
     expect(best!.input_schema).toEqual({ type: "object" });
-    expect(best!.usage).toContain("`schema_reduced`");
+    // The usage explains every step, in the order they are taken.
+    const [, explained] = (best!.usage as string).split("`schema_reduced`");
+    const at = reduced.map((step) => explained!.indexOf(`\`${step}\` (`));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 
   it("merges a tool listed in two spaces: both spaces, each connection's missing scopes", async () => {

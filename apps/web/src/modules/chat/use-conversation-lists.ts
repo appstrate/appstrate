@@ -106,6 +106,24 @@ export function useConversationRuns(
   };
 }
 
+/** The agents a conversation launched itself that go, the latest first; none until they are read. */
+export function useConversationGoingLaunches(conversationId: string): EnrichedRun[] {
+  const { path, enabled } = useRunsScope(conversationId, true);
+  const query = {
+    chat_session_id: conversationId,
+    status: [...activeRunStatusValues],
+    limit: RUNS_PAGE_SIZE,
+  };
+  const { data } = $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/runs",
+    { params: { path, query } },
+    { enabled },
+  );
+  // As above: this read sends no `fields`, so its rows are whole.
+  return (data?.data ?? []) as EnrichedRun[];
+}
+
 /**
  * What every agent of a conversation adds up to; with a `level`, the ones it launched itself
  * (`root`) or the ones below those (`sub`).

@@ -97,6 +97,7 @@ export const chatComponentSchemas = {
       "object",
       "id",
       "generating",
+      "active_runs",
       "unread",
       "skill_discovery",
       "pins",
@@ -113,6 +114,12 @@ export const chatComponentSchemas = {
       generating: {
         type: "boolean",
         description: "Whether a turn is currently generating in this conversation.",
+      },
+      active_runs: {
+        type: "integer",
+        minimum: 0,
+        description:
+          "How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the turn that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`.",
       },
       unread: {
         type: "boolean",
@@ -644,7 +651,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session's transcript",
       description:
-        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn\'s user message, then the assistant messages, tool messages and steps answering it, all carrying the turn\'s `turn_id`. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
+        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn\'s user message, then the assistant messages, tool messages and steps answering it, all carrying the turn\'s `turn_id`. A reasoning part carries no signature. Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call\'s arguments or a step\'s value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

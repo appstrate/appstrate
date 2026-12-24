@@ -146,6 +146,7 @@ describe("Enriched run projection", () => {
     expect(body.origin_tool_call_id).toBeNull();
     expect(body.tool_call_count).toBe(12);
     expect(body.origin_run).toBeNull();
+    expect(body.previous_run).toBeNull();
     expect(body.sub_runs).toBeNull();
     expect(body.started_at).toBeString();
     expect(body.orgId).toBe(ctx.orgId);
@@ -233,6 +234,13 @@ describe("Enriched run projection", () => {
       expect(await finalMessage()).toBe("Found 3 invoices.");
       await db.update(runs).set({ status: "failed", error: "x" }).where(eq(runs.id, runId));
       expect(await finalMessage()).toBe("Found 3 invoices.");
+    });
+
+    it("is served whole, as the transcript holds it", async () => {
+      await db.update(runs).set({ result: null }).where(eq(runs.id, runId));
+      const message = "a".repeat(100_000);
+      await say(message);
+      expect((await finalMessage()) === message).toBe(true);
     });
 
     it("is null when the run gave an output, and while it is in flight", async () => {

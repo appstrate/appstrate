@@ -1314,7 +1314,18 @@ describe("integration OAuth clients by reach", () => {
         isDefault: true,
         access: { allTeamSpaces: true, spaceIds: [] },
       });
-      expect((await create(orgOnly, [spaceB.spaceId])).access.spaceIds).toEqual([spaceB.spaceId]);
+      const chosen = await create(orgOnly, [spaceB.spaceId]);
+      expect(chosen.access.spaceIds).toEqual([spaceB.spaceId]);
+      // The platform, not an edit, moves a system integration's server: nothing is recorded.
+      const saved = await updateIntegrationOAuthClient(
+        ctx.orgId,
+        SYSTEM_INTEGRATION,
+        chosen.id,
+        { clientSecret: "s2" },
+        orgOnly,
+        seen,
+      );
+      expect([chosen.registeredAt, saved.client.registeredAt]).toEqual([null, null]);
     });
 
     it("a system integration's client must reach a space: an empty access is a 400 at create (adoption's too) and access change", async () => {

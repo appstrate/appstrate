@@ -12,6 +12,7 @@
  */
 
 import type * as jose from "jose";
+import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { getAuth } from "@appstrate/db/auth";
 
 interface SignInEmailArgs {
@@ -134,4 +135,13 @@ interface OidcAuthApi {
 export function getOidcAuthApi(): OidcAuthApi {
   const auth = getAuth() as unknown as { api: OidcAuthApi };
   return auth.api;
+}
+
+/**
+ * Whether `query` is an authorization request the provider validated and signed on its way to a
+ * hosted page, whole and unexpired: the consent endpoint's own check.
+ */
+export async function isSignedAuthorizationRequest(query: string): Promise<boolean> {
+  const { $context } = getAuth() as unknown as { $context: Promise<{ secret: string }> };
+  return verifyOAuthQueryParams(query, (await $context).secret);
 }

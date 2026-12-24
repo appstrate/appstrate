@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ClientServer } from "./client-server.ts";
+
 /** Actor identity — dashboard user or end-user (headless). Re-exported from `@appstrate/core/platform-types` to keep one canonical definition. */
 export type { Actor } from "@appstrate/core/platform-types";
 
@@ -81,6 +83,8 @@ export interface ResolvedOAuthClient {
   tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
   /** The server chosen per connection the client is bound to (AFPS §7.3). */
   issuer?: string;
+  /** The server these credentials were entered for; absent, not recorded. */
+  registeredAt?: ClientServer;
 }
 
 /** A `clientRef` → its current credentials within the state's space; `null` = gone. */

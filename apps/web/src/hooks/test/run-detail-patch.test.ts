@@ -31,6 +31,8 @@ const FRAME: RunUpdateEvent = {
   spaceId: SPACE,
   scheduleId: null,
   rootRunId: null,
+  previousResponseId: null,
+  conversationId: null,
   error: null,
   modelError: null,
   startedAt: "2026-09-07T10:00:00.000Z",

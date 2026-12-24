@@ -16,7 +16,7 @@ import { truncateAll, db } from "../../helpers/db.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage, seedSpace } from "../../helpers/seed.ts";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { buildIntegrationOAuthRefreshContext } from "../../../src/services/integration-token-refresh.ts";
 import { authorizationServerTag } from "../../../src/lib/integration-callback-url.ts";
@@ -640,6 +640,51 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     );
     expect(refused.status).toBe(400);
     expect(JSON.stringify(await refused.json())).toContain("authorization_server_mismatch");
+  });
+
+  it("names a changed server on the hosted form, which submits again once the credentials are saved", async () => {
+    // The variables choose no server: it is the manifest's, and its client is registered.
+    const fixed = (host: string) => {
+      const manifest = forgeManifest("@myorg/fixed", false);
+      const mcp_config = { command: "node", args: ["server/index.js"] };
+      const server = { type: "node", entry_point: "server/index.js", mcp_config };
+      Object.assign(manifest, { source: { kind: "local", server } });
+      Object.assign(manifest.auths!.oauth!, {
+        authorization_endpoint: `${host}/oauth/authorize`,
+        token_endpoint: `${host}/oauth/token`,
+        authorized_uris: [`${base}/api/v4/**`],
+      });
+      return manifest;
+    };
+    await seedIntegration(ctx.orgId, fixed(base));
+    const save = (path: string, method: string, body: Record<string, unknown>) =>
+      app.request(`/api/integrations/@myorg/fixed/${path}`, {
+        method,
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ token_endpoint_auth_method: "none", ...body }),
+      });
+    const registered = await save("auths/oauth/oauth-clients", "POST", { client_id: "manual" });
+    expect(registered.status).toBe(201);
+    const { id } = (await registered.json()) as { id: string };
+    await db
+      .update(packages)
+      .set({ draftManifest: fixed(otherBase) as unknown as Record<string, unknown> })
+      .where(eq(packages.id, "@myorg/fixed"));
+
+    const session = await openHosted(ctx, "@myorg/fixed", "oauth");
+    const submit = () => submitHosted(session, { variables: { base_url: base } });
+    const refused = await submit();
+    expect(refused.status).toBe(409);
+    const problem = (await refused.json()) as Record<string, unknown>;
+    expect(problem.code).toBe("oauth_client_server_changed");
+    expect(problem.connect_session_ended).toBeUndefined();
+    // The service's detail names the servers and the client row: it stays on the log.
+    for (const internal of [base, otherBase, id]) {
+      expect(problem.detail).not.toContain(internal);
+    }
+
+    expect((await save(`oauth-clients/${id}`, "PATCH", { client_secret: "" })).status).toBe(200);
+    expect((await submit()).status).toBe(200);
   });
 
   it("refuses a manual OAuth client for such an auth", async () => {

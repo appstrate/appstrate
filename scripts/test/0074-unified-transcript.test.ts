@@ -17,7 +17,6 @@ import {
 } from "@appstrate/db/schema";
 import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
-  TRANSCRIPT_PART_BYTE_LIMIT,
   transcriptEntryBodySchema,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
@@ -34,6 +33,7 @@ import {
   assertNoPendingDataScripts,
   PENDING_DATA_SCRIPTS,
 } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
+import { resolveSummaryCheckpoint } from "../../packages/runner-pi/src/transcript/history.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun, seedRunLog } from "../../apps/api/test/helpers/seed.ts";
@@ -43,15 +43,6 @@ import { seedPackage, seedRun, seedRunLog } from "../../apps/api/test/helpers/se
  * module graph needs the DOM lib, which the scripts' program (`scripts/tsconfig.json`) leaves out.
  */
 interface ChatReplay {
-  resolveSummaryCheckpoint(entries: readonly TranscriptEntry[]):
-    | {
-        startIndex: number;
-        stepIndex: number;
-        text: string;
-        tokensBefore: number;
-        tokensAfter: number;
-      }
-    | undefined;
   buildConversationHistory(
     entries: readonly TranscriptEntry[],
     model: { api: string; provider: string; model: string },
@@ -64,9 +55,7 @@ interface ChatReplay {
   };
 }
 const REPLAY_MODULE = "../../packages/module-chat/src/pi-chat/transcript-session.ts";
-const { buildConversationHistory, resolveSummaryCheckpoint } = (await import(
-  `${REPLAY_MODULE}`
-)) as ChatReplay;
+const { buildConversationHistory } = (await import(`${REPLAY_MODULE}`)) as ChatReplay;
 
 const ENTRY = PENDING_DATA_SCRIPTS.find(
   (e) => e.script === "scripts/migration/0074-unified-transcript.ts",
@@ -495,8 +484,8 @@ describe("convertConversation (0074)", () => {
     }
   });
 
-  it("counts the parts the transcript's part limit bounds", () => {
-    const big = "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT + 10);
+  it("counts the parts over 64 KiB, which it bounds", () => {
+    const big = "x".repeat(64 * 1024 + 10);
     const converted = convertConversation("chs_x", [
       m(1, "u1", text("user", "a")),
       m(2, "a1", {
@@ -889,7 +878,7 @@ describe("0074 — conversations converted, run logs kept", () => {
   });
 
   it("reports the truncated and dropped parts, and clears a conversation that yields nothing", async () => {
-    const big = "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT + 10);
+    const big = "x".repeat(64 * 1024 + 10);
     const lossy = await seedConversation([
       { messageId: "u1", content: text("user", "a") },
       {

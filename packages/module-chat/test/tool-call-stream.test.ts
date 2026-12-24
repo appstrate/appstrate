@@ -9,7 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
-import { TRANSCRIPT_PART_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
@@ -165,7 +165,7 @@ describe("a turn's tool calls, as the transcript stores them", () => {
     // The failed GitHub call keeps its integration on the card.
     expect(turn.responses[1]).toMatchObject({
       is_error: true,
-      response: "403 Resource not accessible",
+      response: { content: [{ type: "text", text: "403 Resource not accessible" }] },
       presentation: GITHUB_TOOL,
       duration_ms: 12,
     });
@@ -365,12 +365,12 @@ describe("a call_integration_tool call's outcome", () => {
   });
 });
 
-describe("a tool result over the transcript's part limit", () => {
+describe("a tool result over the transcript's entry limit", () => {
   it("keeps the head of its text, still a response, and the next turn replays it", () => {
     // CJK: three bytes a character, so a read_resource chunk of 100 000 characters is ~300 KB.
     const head = "漢字かな交じり文".repeat(1_000);
-    const big = head + "末尾".repeat(20_000);
-    expect(Buffer.byteLength(big)).toBeGreaterThan(TRANSCRIPT_PART_BYTE_LIMIT);
+    const big = head + "末尾".repeat(100_000);
+    expect(Buffer.byteLength(big)).toBeGreaterThan(TRANSCRIPT_ENTRY_BYTE_LIMIT);
     const note = turnBudgetNoteBlock("[turn budget] 9 min left");
     let listener: (event: unknown) => void = () => {};
     const entries: TranscriptEntryBody[] = [];
@@ -380,7 +380,7 @@ describe("a tool result over the transcript's part limit", () => {
       {
         onEntry: (entry) => void entries.push(entry),
         toolResponse: chatToolResponse,
-        toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
+        toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       },
     );
     listener({
@@ -402,13 +402,13 @@ describe("a tool result over the transcript's part limit", () => {
     const [, tool] = entries as [TranscriptEntryBody, TranscriptEntryBody];
     const part = (tool as Extract<TranscriptEntryBody, { role: "tool" }>).parts[0]!;
     const response = part.response as { content: Array<{ type: string; text: string }> };
-    expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThanOrEqual(
-      TRANSCRIPT_PART_BYTE_LIMIT,
+    expect(Buffer.byteLength(JSON.stringify(tool))).toBeLessThanOrEqual(
+      TRANSCRIPT_ENTRY_BYTE_LIMIT,
     );
-    // The text keeps all it can: far more than the 512-byte preview of a cut object.
+    // The text keeps nearly all it can: far more than the 512-byte preview of a cut object.
     expect(response.content[0]!.text.startsWith(head)).toBe(true);
     expect(Buffer.byteLength(response.content[0]!.text)).toBeGreaterThan(
-      TRANSCRIPT_PART_BYTE_LIMIT - 1_024,
+      TRANSCRIPT_ENTRY_BYTE_LIMIT - 32 * 1_024,
     );
     expect(response.content[1]).toEqual(note);
 

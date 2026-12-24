@@ -15,7 +15,12 @@
  * translation layer.
  */
 
-import { getModuleEndUserAllowedScopes, type OrgRole } from "@appstrate/core/permissions";
+import {
+  getModuleEndUserAllowedScopes,
+  ORG_ROLES,
+  type OrgRole,
+} from "@appstrate/core/permissions";
+import { MCP_SCOPES } from "../../../lib/audiences.ts";
 import { knownSpaceLevelPermissions, orgPermissions } from "../../../lib/permissions.ts";
 import { logger } from "../../../lib/logger.ts";
 import { OIDC_ALLOWED_SCOPES, OIDC_IDENTITY_SCOPE_SET } from "./scopes.ts";
@@ -117,4 +122,21 @@ export function scopesToPermissions(
     });
   }
   return granted;
+}
+
+/**
+ * The ceiling of an instance token bound to an MCP resource: every permission a role can carry,
+ * less the MCP scopes its claim does not name. `undefined` when it names them all: the token then
+ * is its user, and their roles alone decide. A missing claim names none.
+ */
+export function mcpTokenCeiling(scope: string | undefined): string[] | undefined {
+  const named = new Set(scope?.split(/\s+/));
+  const missing = MCP_SCOPES.filter((s) => !named.has(s));
+  if (missing.length === 0) return undefined;
+  const ceiling = new Set<string>([
+    ...ORG_ROLES.flatMap((role) => [...orgPermissions(role)]),
+    ...knownSpaceLevelPermissions(),
+  ]);
+  for (const s of missing) ceiling.delete(s);
+  return [...ceiling];
 }

@@ -11,6 +11,7 @@ import {
   ProtocolErrorCode,
   ResourceNotFoundError,
   serveDualEraPost,
+  untrustedOriginRefusal,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
@@ -384,6 +385,38 @@ describe("serveDualEraPost — modern wire", () => {
     controller.abort();
     await pending;
     expect(held.extra.signal.aborted).toBe(true);
+  });
+});
+
+describe("untrustedOriginRefusal", () => {
+  const TRUSTED = ["https://app.test"];
+  const refusal = (origin: string | undefined) =>
+    untrustedOriginRefusal(
+      new Request(URL_, { headers: origin === undefined ? {} : { origin } }),
+      TRUSTED,
+    );
+
+  it("lets a request without Origin and one of a trusted origin through", () => {
+    expect(refusal(undefined)).toBeUndefined();
+    expect(refusal("https://app.test")).toBeUndefined();
+  });
+
+  it("answers any other origin 403, in an error without id", async () => {
+    for (const origin of [
+      "https://elsewhere.test",
+      "null",
+      "",
+      "http://app.test",
+      "https://app.test:8443",
+      "https://app.test.elsewhere.test",
+    ]) {
+      const response = refusal(origin);
+      expect(response?.status).toBe(403);
+      expect(await response!.json()).toEqual({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: expect.any(String) },
+      });
+    }
   });
 });
 

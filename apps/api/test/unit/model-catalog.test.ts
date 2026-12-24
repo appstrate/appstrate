@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { classifyTokenPricing } from "@appstrate/afps-runtime/runner";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import type { Api, Model } from "@appstrate/runner-pi";
 import { getPiModel } from "@appstrate/runner-pi/pi-model";
@@ -193,6 +194,16 @@ describe("toCatalogEntry", () => {
     // zeros. Either reads as unpriced (negative rates: the synthetic case above).
     expect(auto.cost.input).toBeLessThanOrEqual(0);
     expect(toCatalogEntry(auto).cost).toBeNull();
+  });
+
+  it("leaves an unknown cache-read rate absent on a priced model", () => {
+    const paid = synthetic("vendor/model");
+    paid.cost = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+    const { cost } = toCatalogEntry(paid);
+    expect(cost).toEqual({ input: 1, output: 2, cacheWrite: 0 });
+    const cached = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 90 };
+    expect(classifyTokenPricing(cached, cost)).toBe("partial");
+    expect(classifyTokenPricing({ input_tokens: 10, output_tokens: 5 }, cost)).toBe("priced");
   });
 
   it("reads an all-zero price on a `:free` id as a real zero price", () => {

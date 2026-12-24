@@ -98,6 +98,11 @@ function render(
 }
 
 describe("platform prompt forms", () => {
+  const messages = (hostedWorkspace?: HostedWorkspace) => {
+    const { systemPrompt, task } = render(hostedWorkspace);
+    return { systemPrompt, task };
+  };
+
   describe("the communication contract", () => {
     const outputSchema = { type: "object", properties: { n: { type: "number" } } };
     /** The section's paragraphs, before the one on batching: who reads what, then how the run ends. */
@@ -140,16 +145,46 @@ describe("platform prompt forms", () => {
       );
     });
 
-    it("tells every other run that only its tools reach the user", () => {
+    it("tells a run an application called that its last message is the answer, the ones before it being received too", () => {
+      const { contract, ending } = communication({ launchedBy: "application" });
+      expect(contract).toBe(
+        "**Your last message is your answer to the application that called this agent, which decides " +
+          "what its user sees.** The application also receives what you write before it, outside a " +
+          "tool call, but does not take it for the answer.\n\n" +
+          "Every result, finding, question, or error that application needs MUST be in your last " +
+          "message. What the user must receive from this run itself, such as a file, goes through a " +
+          "tool that conveys it.",
+      );
+      expect(ending).toBe(
+        "**A turn without a tool call ends the run.** Once the work is done, end your turn with " +
+          "your result as text and no tool call: this run was launched by an application, and your " +
+          "last message is the result that application receives. Put in it everything that " +
+          "application needs. Never call a tool to say that you are finished.",
+      );
+    });
+
+    it("tells a run launched directly or by a schedule that the user reads its last message", () => {
       const { contract } = communication({});
+      expect(contract).toBe(
+        "**Your last message, and only that one, is the answer the user reads.** The platform may " +
+          "retain what you write before it, outside a tool call, as a debug execution trace for run " +
+          "operators, but it is delivered to no one.\n\n" +
+          "Every result, finding, question, or error the user needs MUST be in your last message. " +
+          "What the user must receive from this run itself, such as a file, goes through a tool that " +
+          "conveys it.",
+      );
+      expect(communication({ launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("tells a run that declares an output that only its tools reach the user", () => {
+      const { contract } = communication({ outputSchema });
       expect(contract).toContain("The only way to communicate with the user is by calling a tool.");
       for (const machine of [
-        { outputSchema },
-        { launchesRuns: true },
         { launchesRuns: true, outputSchema },
         { launchedBy: "run", outputSchema },
         { launchedBy: "run", launchesRuns: true, outputSchema },
         { launchedBy: "conversation", outputSchema },
+        { launchedBy: "application", outputSchema },
       ] as const) {
         expect(communication(machine).contract).toBe(contract);
       }
@@ -182,8 +217,8 @@ describe("platform prompt forms", () => {
       const endsOnceAlone =
         "**A turn without a tool call ends the run once no run you launched is still running.** ";
       const sentence =
-        "Once the work is done and everything the user needs went through a tool, end your turn " +
-        "with one short sentence and no tool call. ";
+        "Once the work is done, end your turn with your result as text and no tool call: your last " +
+        "message is the result the user reads. ";
       const result =
         "Once the work is done, end your turn with your result as text and no tool call: this run " +
         "was launched by another run, and your last message is the result that run receives. Put " +
@@ -214,15 +249,15 @@ describe("platform prompt forms", () => {
   });
 
   it("the loop on the user's machine", () => {
-    expect(render()).toMatchSnapshot();
+    expect(messages()).toMatchSnapshot();
   });
 
   it("the loop with no workspace", () => {
-    expect(render("none")).toMatchSnapshot();
+    expect(messages("none")).toMatchSnapshot();
   });
 
   it("the loop outside a sandbox's workspace", () => {
-    expect(render("sandbox")).toMatchSnapshot();
+    expect(messages("sandbox")).toMatchSnapshot();
   });
 
   it("the sandbox form reads skills by URI and runs their scripts from the workspace", () => {
@@ -251,22 +286,27 @@ describe("platform prompt forms", () => {
         hostedWorkspace: "sandbox",
         sharedWorkspaceRoot: ".runs/run_x/",
         ...placed,
-      }).systemPrompt;
+      }).task;
     expect(bullet({})).not.toContain("The files placed for you");
     expect(bullet({ uploads: [] })).not.toContain("The files placed for you");
     expect(
       bullet({ uploads: [{ name: "a.txt", path: ".runs/run_x/files/a.txt", size: 1 } as never] }),
-    ).toContain("The files placed for you are under `.runs/run_x/`.");
+    ).toContain("The files placed for you in the shared workspace are under `.runs/run_x/`.");
   });
 
   it("a shared workspace: whose it is, that nothing locks it, where this run's files are, and who publishes", () => {
-    const { systemPrompt } = render("sandbox", { sharedWorkspaceRoot: ".runs/run_x/" });
+    const { systemPrompt, task } = render("sandbox", { sharedWorkspaceRoot: ".runs/run_x/" });
     expect(systemPrompt).toContain("share with other runs");
     expect(systemPrompt).toContain("act on the workspace of the run that launched you");
     expect(systemPrompt).toContain("nothing locks a file");
-    expect(systemPrompt).toContain("The files placed for you are under `.runs/run_x/`.");
+    expect(task).toContain(
+      "The files placed for you in the shared workspace are under `.runs/run_x/`.",
+    );
+    expect(systemPrompt).not.toContain(".runs/");
     expect(systemPrompt).toContain("hand your work back by naming its paths in your result");
-    expect(systemPrompt).toContain("under `.runs/run_x/.pi/skills/` at the path");
+    expect(systemPrompt).toContain(
+      "under `.pi/skills/` in the folder of the files placed for you, at the path",
+    );
     expect(systemPrompt).toContain(
       "when the run that owns this shared workspace ends, not when yours does, except hidden files",
     );

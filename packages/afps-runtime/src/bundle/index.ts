@@ -91,6 +91,8 @@ export {
   type PlatformPromptSchema,
   type RunLauncher,
 } from "./platform-prompt.ts";
+export { readKnownContext } from "./carried-state.ts";
+export { readGivenFileNames, type LeftOutFile } from "./files-part.ts";
 export {
   buildPlatformPromptInputs,
   type BuildPlatformPromptInputsOverrides,

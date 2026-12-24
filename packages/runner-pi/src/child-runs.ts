@@ -9,6 +9,7 @@
 
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { TranscriptStepEntry } from "./transcript/driver.ts";
+import { deliveredText, type SteerableSession } from "./transcript/timing.ts";
 
 export interface ChildRunEnd {
   runId: string;
@@ -57,12 +58,9 @@ export interface ChildRunPort {
   next(signal: AbortSignal): Promise<ChildRunNews | null>;
 }
 
-export interface NoticeSession {
-  readonly isStreaming: boolean;
-  steer(text: string): Promise<unknown>;
+export interface NoticeSession extends SteerableSession {
   getSteeringMessages(): readonly string[];
   clearQueue(): { steering: string[] };
-  subscribe(listener: (event: unknown) => void): unknown;
 }
 
 export function childRunNoticeText(
@@ -157,18 +155,6 @@ function childRunAlertStep(alert: ChildRunAlert, text: string): TranscriptStepEn
   });
 }
 
-function userText(content: unknown): string | undefined {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return undefined;
-  return content
-    .map((part) =>
-      part && typeof part === "object" && (part as { type?: unknown }).type === "text"
-        ? String((part as { text?: unknown }).text ?? "")
-        : "",
-    )
-    .join("");
-}
-
 /** The ends told in one message to the model. */
 interface EndsNotice {
   text: string;
@@ -224,18 +210,19 @@ export function createChildRunNotices({
   };
 
   const unsubscribeSession = session.subscribe((event) => {
-    const e = event as { type?: unknown; message?: { role?: unknown; content?: unknown } };
+    const e = event as { type?: unknown; message?: { role?: unknown } };
     // Pi goes on with what is queued, a failed turn included: these ends wait for its next good
     // answer, which only a recovery of its own (retry, compaction) brings.
     if (e.type === "turn_end" && stop()) return reclaim();
     if (e.type === "message_end" && e.message?.role === "assistant") return steerEnds();
-    if (e.type !== "message_start" || e.message?.role !== "user") return;
-    const text = userText(e.message.content);
+    const text = deliveredText(event);
     const notice = text === undefined ? undefined : steered.get(text);
     if (!notice) return;
     steered.delete(notice.text);
     port.told(notice.ends);
-    void emitStep(notice.step).catch(() => {});
+    // Given in a message of its own, where a wake-up turn joins its notices into one prompt.
+    const step = { ...notice.step, data: { ...notice.step.data, steered: true } };
+    void emitStep(step).catch(() => {});
   });
 
   const steerEnds = (): void => {

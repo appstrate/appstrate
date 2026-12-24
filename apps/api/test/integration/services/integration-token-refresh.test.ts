@@ -686,6 +686,7 @@ describe("integration refresh-failure escalation", () => {
     ["invalid_client", 401, "oauth_client_rejected"],
     ["unauthorized_client", 401, "oauth_client_rejected"],
     ["invalid_scope", 400, "oauth_request_misconfigured"],
+    ["invalid_target", 400, "oauth_request_misconfigured"],
     ["unsupported_grant_type", 400, "oauth_request_misconfigured"],
   ] as const)(
     "a refused client or request (%s) answers retry without counting toward the streak",

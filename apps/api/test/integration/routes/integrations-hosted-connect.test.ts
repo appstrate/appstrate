@@ -634,30 +634,72 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     }
   });
 
-  it("names a PKCE-less server on a reusable link without inviting a reopen", async () => {
-    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
-    });
-    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
-      throw new ApiError({
-        status: 403,
-        code: "authorization_server_pkce_unsupported",
-        title: "Refused",
-        detail: "operator detail",
+  it.each([
+    ["not", 403, "authorization_server_pkce_unsupported", "does not advertise PKCE"],
+    ["and", 503, "authorization_server_unreachable", "is not answering right now"],
+  ] as const)(
+    "names the refusal of a reusable link, %s inviting a reopen (%i)",
+    async (...args) => {
+      const [invites, status, code, sentence] = args;
+      await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
       });
-    });
-    try {
-      const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
-      expect(res.status).toBe(403);
-      const html = await res.text();
-      expect(html).toContain("does not advertise PKCE");
-      expect(html).not.toContain("This link can be opened again.");
-      expect(html).not.toContain("This link is used up");
-    } finally {
-      begin.mockRestore();
+      const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+        throw new ApiError({ status, code, title: "Refused", detail: "operator detail" });
+      });
+      try {
+        const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
+        expect(res.status).toBe(status);
+        const html = await res.text();
+        expect(html).toContain(sentence);
+        expect(html.includes("open this link again")).toBe(invites === "and");
+        expect(html).not.toContain("This link is used up");
+      } finally {
+        begin.mockRestore();
+      }
+    },
+  );
+
+  it("names a changed authorization server, and the link works once the credentials are saved again", async () => {
+    const registered = await app.request(
+      "/api/integrations/@myorg/gsuite/auths/google/oauth-clients",
+      {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+      },
+    );
+    const clientId = ((await registered.json()) as { id: string }).id;
+    const moved = structuredClone(oauthManifest("@myorg/gsuite"));
+    (moved.auths!.google as Record<string, unknown>).token_endpoint =
+      "https://auth.example.com/token";
+    await db
+      .update(packages)
+      .set({ draftManifest: moved as unknown as Record<string, unknown> })
+      .where(eq(packages.id, "@myorg/gsuite"));
+
+    const token = await mintSession(ctx, "@myorg/gsuite", "google");
+    const res = await startConnect(token);
+    expect(res.status).toBe(409);
+    const html = await res.text();
+    expect(html).toContain("now uses another authorization server");
+    expect(html).toContain("An administrator must check the new server");
+    expect(html).toContain("You can then open this link again.");
+    expect(html).not.toContain("is not ready to be connected");
+    // The servers and the client row stay on the log.
+    for (const internal of ["auth.example.com", "oauth2.googleapis.com", clientId]) {
+      expect(html).not.toContain(internal);
     }
+
+    const saved = await app.request(`/api/integrations/@myorg/gsuite/oauth-clients/${clientId}`, {
+      method: "PATCH",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_secret: "shh" }),
+    });
+    expect(saved.status).toBe(200);
+    expect((await startConnect(token)).status).toBe(302);
   });
 
   it("never names the row or the env var when a client_secret cannot be decrypted", async () => {

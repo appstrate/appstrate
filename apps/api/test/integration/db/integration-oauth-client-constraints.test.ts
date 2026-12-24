@@ -5,7 +5,8 @@
  * only as a credential-less row: `ioc_system_xor_own` (an adopting row carries no client id, secret,
  * method, redirect nor auto-provisioning; any other row carries a client id) and
  * `idx_ioc_one_adoption` (one adoption of a ref per organization). A default or auto-provisioned
- * client reaches every team space, an authorization server holds one auto-provisioned client per
+ * client reaches every team space, only an administrator's own client records the server its
+ * credentials were entered for, an authorization server holds one auto-provisioned client per
  * organization, and a chosen space is of the client's organization.
  */
 
@@ -177,6 +178,21 @@ describe("integration OAuth client constraints", () => {
     });
     await insert({ ...auto, clientId: "auto-3", issuer: "https://as.example.com" });
     await insert({ ...auto, clientId: "auto-4", orgId: other.orgId });
+  });
+
+  it("records the server credentials were entered for on an administrator's own client alone, with its token origin", async () => {
+    const registeredTokenOrigin = "https://idp.example.com";
+    await insert({ ...own, registeredTokenOrigin });
+    for (const values of [
+      { registeredTokenOrigin },
+      { ...own, registeredIssuer: registeredTokenOrigin },
+      { ...auto, registeredTokenOrigin },
+    ]) {
+      expect(await violation(insert(values))).toEqual({
+        code: "23514",
+        name: "ioc_registered_server_is_manual",
+      });
+    }
   });
 
   it("refuses a chosen space of another organization, whichever organization the row names", async () => {

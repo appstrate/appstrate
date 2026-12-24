@@ -26,7 +26,7 @@ import { pricingStatusValues } from "@appstrate/db/pricing-status";
 import { runModelErrorWire, type RunWireDto } from "./index.ts";
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
 
-/** `run_update` — emitted by the `notify_run_change` trigger (15 fields). */
+/** `run_update` — emitted by the `notify_run_change` trigger (17 fields). */
 export const runUpdateEventSchema = z.object({
   operation: z.enum(["INSERT", "UPDATE"]),
   id: z.string(),
@@ -39,6 +39,9 @@ export const runUpdateEventSchema = z.object({
   scheduleId: z.string().nullable(),
   /** The root of the run tree the run belongs to (`RunWireDto.root_run_id`). */
   rootRunId: z.string().nullable(),
+  /** The run it continues, and the one that opened their conversation. */
+  previousResponseId: z.string().nullable(),
+  conversationId: z.string().nullable(),
   error: z.string().nullable(),
   // The `model_error_*` columns, when the run failed on a model call (`RunModelError`).
   modelError: z
@@ -230,6 +233,8 @@ export function runUpdateToRunPatch(evt: RunUpdateEvent): Partial<RunWireDto> {
     spaceId: evt.spaceId,
     scheduleId: evt.scheduleId,
     root_run_id: evt.rootRunId,
+    previous_response_id: evt.previousResponseId,
+    conversation_id: evt.conversationId,
     error: evt.error,
     model_error: runModelErrorWire({
       terminalError: evt.error,

@@ -20,6 +20,8 @@ import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
 import { bundleSkillFileUri, type BundleSkill, type BundleSkills } from "./bundle-resources.ts";
 import { PI_SKILLS_DIR } from "./workspace-layout.ts";
+import { promptPart, stateParts, type KnownContext } from "./carried-state.ts";
+import { filesPart, type LeftOutFile } from "./files-part.ts";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
@@ -45,12 +47,6 @@ const XML_ENTITIES: Record<string, string> = {
 
 function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => XML_ENTITIES[ch]!);
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 /**
@@ -95,7 +91,7 @@ export interface PlatformPromptOptions {
 
   /** Display name of the running platform. Default: `"Appstrate"`. */
   platformName?: string;
-  /** The timeout the run's host enforces, in seconds — surfaced in the `## System` section. */
+  /** The timeout the run's host enforces, in seconds: stated in the task, as a parent may cut it. */
   timeoutSeconds?: number;
   /**
    * Size cap (MB) of the RAM-backed workspace, when the runner backs it
@@ -178,7 +174,10 @@ export interface PlatformPromptOptions {
   /** The bundle's skills: those loaded whole, and those the agent reads when it needs them. */
   skills?: BundleSkills;
 
-  /** In the workspace of the run that launched this one: where its own files are, with a final `/`. */
+  /**
+   * In the workspace of the run that launched this one: where its own files are, with a final `/`.
+   * The path names the run: only the task states it.
+   */
   sharedWorkspaceRoot?: string;
 
   /** When the run was launched: stated in the task, never in the cached system prompt. */
@@ -189,11 +188,22 @@ export interface PlatformPromptOptions {
 
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
+
+  /** The conversation this run goes on from: its task states only what that one does not hold. */
+  continues?: {
+    known: KnownContext;
+    /** How the run before this one ended, when it did not succeed. */
+    previousEnd?: PreviousRunEnd;
+    /** The files of its runs this one is not given again. */
+    leftOutFiles?: readonly LeftOutFile[];
+  };
 }
+
+export type PreviousRunEnd = "cancelled" | "failed" | "timeout";
 
 export type HostedWorkspace = "sandbox" | "none";
 
-export type RunLauncher = "run" | "conversation";
+export type RunLauncher = "run" | "conversation" | "application";
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
 // prompts in three packages issue that instruction, and `module-chat` cannot
@@ -217,26 +227,41 @@ export interface PlatformPrompt {
   systemPrompt: string;
   /**
    * The run's first user message: the data of this run (input, files, the state
-   * left by previous runs), then the agent's template, strictly last.
+   * left by previous runs), then the agent's template, strictly last. A run that
+   * continues another leaves out what the conversation holds, the template first.
    */
   task: string;
+  /** {@link task} in parts, a blank line between two: what `readKnownContext` reads back. */
+  taskParts: readonly string[];
 }
 
-/** What the prompt calls the launcher that receives a run's last message. */
-const LAUNCHERS: Record<RunLauncher, { by: string; receiver: string }> = {
-  run: { by: "another run", receiver: "the run that launched this one" },
+const receivesLastMessageAlone = (receiver: string) =>
+  `**Your last message, and only that one, goes to ${receiver}.** ` +
+  "The user does not see anything you write as plain text — outside a tool call. The platform may " +
+  "retain it as a debug execution trace for run operators, but what you write before your " +
+  "last message is delivered to no one.\n";
+
+/** What the prompt calls a run's launcher, and what that launcher receives of the run's messages. */
+const LAUNCHERS: Record<RunLauncher, { by: string; receives: string }> = {
+  run: { by: "another run", receives: receivesLastMessageAlone("the run that launched this one") },
   conversation: {
     by: "a conversation",
-    receiver: "the conversation that launched this run, whose assistant answers the user from it",
+    receives: receivesLastMessageAlone(
+      "the conversation that launched this run, whose assistant answers the user from it",
+    ),
+  },
+  application: {
+    by: "an application",
+    receives:
+      "**Your last message is your answer to the application that called this agent, which decides " +
+      "what its user sees.** The application also receives what you write before it, outside a " +
+      "tool call, but does not take it for the answer.\n",
   },
 };
 
 /** How a run ends: one that is not told keeps calling tools to say that it is done. */
 function renderEnding(
-  opts: Pick<
-    PlatformPromptOptions,
-    "outputSchema" | "launchedBy" | "launchesRuns" | "hostedWorkspace"
-  >,
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "launchesRuns">,
 ): string {
   const ends = opts.launchesRuns
     ? "**A turn without a tool call ends the run once no run you launched is still running.**"
@@ -248,11 +273,8 @@ function renderEnding(
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
         `was launched by ${LAUNCHERS[opts.launchedBy].by}, and your last message is the result that ` +
         `${opts.launchedBy} receives. Put in it everything that ${opts.launchedBy} needs.`
-      : !opts.hostedWorkspace
-        ? "Once the work is done, end your turn with your result as text and no tool call: your " +
-          "last message is the result the user reads."
-        : "Once the work is done and everything the user needs went through a tool, end your turn " +
-          "with one short sentence and no tool call.";
+      : "Once the work is done, end your turn with your result as text and no tool call: your " +
+        "last message is the result the user reads.";
   const waiting = opts.launchesRuns
     ? "With nothing else to do while a run you launched is still running, end your turn with one " +
       "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
@@ -263,8 +285,9 @@ function renderEnding(
 }
 
 /**
- * Who reads what the agent writes: in a hosted run, the user its tool calls and the run's launcher
- * the last message; in the terminal of `appstrate run`, the user every message.
+ * Who reads what the agent writes: in a hosted run, whoever launched it the last message (an
+ * application all of them), or `output` alone when the agent declares one; in the terminal of
+ * `appstrate run`, the user every message.
  */
 function renderAudience(
   opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "hostedWorkspace">,
@@ -275,15 +298,16 @@ function renderAudience(
         "reply.** Tell them, as plain text, the findings and errors they need to know.\n",
     ];
   }
-  if (opts.launchedBy && !opts.outputSchema) {
+  if (!opts.outputSchema) {
     return [
-      `**Your last message, and only that one, goes to ${LAUNCHERS[opts.launchedBy].receiver}.** ` +
-        "The user does not see anything you write as plain text — outside a tool call. The platform may " +
-        "retain it as a debug execution trace for run operators, but what you write before your " +
-        "last message is delivered to no one.\n",
-      `Every result, finding, question, or error that ${opts.launchedBy} needs MUST be in your last message. ` +
-        "What the user must receive from this run itself, such as a file, goes through a tool that " +
-        "conveys it.\n",
+      opts.launchedBy
+        ? LAUNCHERS[opts.launchedBy].receives
+        : "**Your last message, and only that one, is the answer the user reads.** The platform may " +
+          "retain what you write before it, outside a tool call, as a debug execution trace for run " +
+          "operators, but it is delivered to no one.\n",
+      `Every result, finding, question, or error ${opts.launchedBy ? `that ${opts.launchedBy}` : "the user"} ` +
+        "needs MUST be in your last message. What the user must receive from this run itself, such " +
+        "as a file, goes through a tool that conveys it.\n",
     ];
   }
   return [
@@ -302,8 +326,8 @@ function renderAudience(
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
   /** The system prompt's sections. */
   const sections: string[] = [];
-  /** The task's sections, before the template: this run's data. */
-  const taskSections: string[] = [];
+  /** The task's parts: this run's data, then the template. */
+  const taskParts: string[] = [];
   const { context } = opts;
   const input = (context.input as Record<string, unknown>) ?? {};
   const platformName = opts.platformName ?? "Appstrate";
@@ -322,8 +346,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // each tool's MCP `description` (surfaced via `tools/list`), never in
   // the prompt.
   //
-  // That means the Checkpoint / Pinned Slots / Memory sections render
-  // their data block when data exists, with no tool-specific footers.
+  // That means the Checkpoint / Pinned Slots / Memory sections (`carried-state.ts`)
+  // render their data block when data exists, with no tool-specific footers.
   // If the `pin` tool isn't loaded, no `pin(...)` instructions appear
   // anywhere in the prompt — the absence of the tool from `tools/list`
   // is the gate. Conversely, when the tool ships, its MCP descriptor
@@ -335,11 +359,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
   const workspace = opts.hostedWorkspace;
   if (workspace === "none") {
-    renderNoSandboxEnvironment(sections, opts);
+    sections.push(
+      "You execute a specific task through your tools only: you have no file system, shell or network access of your own.\n",
+    );
   } else if (workspace === "sandbox") {
     renderRemoteSandboxEnvironment(sections, opts);
   } else {
-    renderLocalEnvironment(sections, opts);
+    renderLocalEnvironment(sections);
   }
   const readTool = (): string => {
     if (!opts.resourceReadTool) {
@@ -349,9 +375,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   };
 
   // --- Communication contract ---
-  // Weaker models default to "here are your results: …" free text, which no user of a hosted run
-  // reads: the section says who reads what. It names no tool that may be absent: each tool's
-  // description (`tools/list`) teaches its use.
+  // Weaker models default to "here are your results: …" free text, which nobody takes for the
+  // result of an agent that declares an `output`: the section says who reads what. It names no
+  // tool that may be absent: each tool's description (`tools/list`) teaches its use.
   sections.push("### Communication");
   sections.push(...renderAudience(opts), `${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,
@@ -386,7 +412,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
             readTool: readTool(),
             scripts:
               workspace === "sandbox"
-                ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${opts.sharedWorkspaceRoot ?? ""}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+                ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${PI_SKILLS_DIR}/\`${opts.sharedWorkspaceRoot ? " in the folder of the files placed for you," : ""} at the path that follows \`skill://\`.`
                 : "",
           }
         : {
@@ -441,12 +467,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     );
   }
 
-  if (opts.launchedAt) {
-    taskSections.push("## Launch\n");
-    taskSections.push(
-      `This run was launched at ${opts.launchedAt.toISOString().replace(/\.\d{3}Z$/, "Z")} (UTC).\n`,
-    );
-  }
+  // --- Launch ---
+  const launch = launchParagraphs(opts);
+  if (launch.length > 0) taskParts.push(["## Launch", ...launch].join("\n\n"));
 
   // --- User input ---
   const inputProps = opts.inputSchema?.properties;
@@ -457,7 +480,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   });
 
   if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
-    taskSections.push("## User Input\n");
+    const lines = ["## User Input\n"];
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {
         if (isFileField(prop)) continue;
@@ -467,96 +490,33 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
         const propRec = (prop as Record<string, unknown>) ?? {};
         const type = propRec.type;
         const description = typeof propRec.description === "string" ? propRec.description : "";
-        taskSections.push(
+        lines.push(
           `- **${key}** (${String(type ?? "unknown")}, ${req}): ${description}${valueStr}`,
         );
       }
     } else {
       for (const [key, value] of nonFileInputEntries) {
         if (value === undefined) continue;
-        taskSections.push(`- **${key}**: ${jsonText(value)}`);
+        lines.push(`- **${key}**: ${jsonText(value)}`);
       }
     }
-    taskSections.push("");
+    taskParts.push(lines.join("\n"));
   }
 
   // --- Input files ---
-  // Neutral wording on purpose: a file reaching a run is not necessarily an
-  // upload from a human — it can be a sibling run's deliverable mounted by
-  // reference (`context_files`). Saying "uploaded" would be wrong there.
-  if (opts.uploads && opts.uploads.length > 0) {
-    taskSections.push("## Files\n");
-    taskSections.push(
-      workspace === "none"
-        ? `The following files came with the run; read one with the ${readTool()} tool, by its URI:\n`
-        : "The following files are in your workspace:\n",
-    );
-    for (const file of opts.uploads) {
-      const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
-      taskSections.push(
-        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
-      );
-    }
-    taskSections.push(workspace === "none" ? "" : "\nPaths are relative to the workspace root.\n");
-  }
+  const uploads = opts.uploads ?? [];
+  const files = filesPart(
+    uploads,
+    opts.continues?.leftOutFiles ?? [],
+    workspace === "none" && uploads.length > 0 ? readTool() : undefined,
+  );
+  if (files) taskParts.push(files);
 
-  // --- Checkpoint ---
-  // Data-only section: renders the snapshot from the prior run when one
-  // exists. How to update it (or whether the agent can at all) is
-  // determined by which tools are loaded — the relevant tool's MCP
-  // descriptor `description` (e.g. `pin`, surfaced via `tools/list`)
-  // carries the call instructions. With no such tool the snapshot is
-  // implicit read-only carry-over.
-  if (context.checkpoint !== undefined && context.checkpoint !== null) {
-    taskSections.push("## Checkpoint\n");
-    taskSections.push(
-      "This agent supports stateful operation across runs. " +
-        "Your most recent run left the following checkpoint:\n",
-    );
-    taskSections.push("```json");
-    taskSections.push(JSON.stringify(context.checkpoint, null, 2));
-    taskSections.push("```\n");
-    taskSections.push(
-      "Use this checkpoint to resume work, avoid reprocessing data, or build on previous results.\n",
-    );
-  }
+  // --- Checkpoint, pinned slots, memories ---
+  taskParts.push(...stateParts(context, opts.continues?.known));
 
-  // --- Pinned Slots (named, non-checkpoint) ---
-  // Data-only section: dumps named pinned slots (any key other than
-  // "checkpoint") so they are visible on every run. Update instructions
-  // belong to the tool that owns the slot semantics (the `pin` tool's
-  // MCP descriptor `description`) and are surfaced via `tools/list`.
-  if (context.pinnedSlots && Object.keys(context.pinnedSlots).length > 0) {
-    taskSections.push("## Pinned Slots\n");
-    taskSections.push("Named pinned slots (always visible across runs):\n");
-    // Sort keys for deterministic output (snapshot-friendly).
-    for (const key of Object.keys(context.pinnedSlots).sort()) {
-      const value = context.pinnedSlots[key];
-      // Plain strings render as-is for readability; structured values get a
-      // fenced JSON block so the agent can parse them unambiguously.
-      if (typeof value === "string") {
-        taskSections.push(`### ${key}`, value, "");
-      } else {
-        taskSections.push(`### ${key}`, "```json", JSON.stringify(value, null, 2), "```", "");
-      }
-    }
-  }
-
-  // --- Memory ---
-  // Data-only section: dumps the agent's pinned memory list (working
-  // set, tier 1). The archive tier is reachable via tool calls — those
-  // instructions live in each tool's MCP descriptor `description` (the
-  // `@appstrate/platform` tools `note` for writes, `recall_memory` for
-  // searches, surfaced via `tools/list`). Section omitted when no
-  // memories are pinned.
-  if (context.memories && context.memories.length > 0) {
-    taskSections.push("## Memory\n");
-    taskSections.push("Pinned memories (always visible across runs):\n");
-    for (const mem of context.memories) {
-      const date = mem.createdAt ? ` (${new Date(mem.createdAt).toISOString()})` : "";
-      taskSections.push(`- ${mem.content}${date}`);
-    }
-    taskSections.push("");
+  if (!opts.continues || newInstructions(opts)) {
+    taskParts.push(taskParts.length > 0 ? promptPart(opts.template) : opts.template);
   }
 
   // --- Deliverables (platform-managed, opt-in) ---
@@ -629,13 +589,63 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     sections.push("```\n");
   }
 
-  return {
-    systemPrompt: sections.join("\n"),
-    task:
-      taskSections.length > 0
-        ? taskSections.join("\n") + "\n---\n\n" + opts.template
-        : opts.template,
-  };
+  return { systemPrompt: sections.join("\n"), task: taskParts.join("\n\n"), taskParts };
+}
+
+/** The conversation a run continues holds a prompt that is no longer the agent's: a draft changed. */
+function newInstructions({ continues, template }: PlatformPromptOptions): boolean {
+  const held = continues?.known.prompt;
+  return held !== undefined && held !== template;
+}
+
+const PREVIOUS_RUN_ENDED: Record<PreviousRunEnd, string> = {
+  cancelled: "was cancelled",
+  failed: "failed",
+  timeout: "ran out of time",
+};
+
+/** When the run starts, what it may spend, and, for one that continues another, from where. */
+function launchParagraphs(opts: PlatformPromptOptions): string[] {
+  const { launchedAt, timeoutSeconds, hostedWorkspace, sharedWorkspaceRoot, continues } = opts;
+  const paragraphs: string[] = [];
+  const terms = [
+    ...(launchedAt
+      ? [`This run was launched at ${launchedAt.toISOString().replace(/\.\d{3}Z$/, "Z")} (UTC).`]
+      : []),
+    ...(timeoutSeconds
+      ? [
+          `You have ${timeoutSeconds} seconds to complete this run: work efficiently and output your result promptly.`,
+        ]
+      : []),
+  ];
+  if (terms.length > 0) paragraphs.push(terms.join(" "));
+  if (sharedWorkspaceRoot && hasPlacedFiles(opts)) {
+    paragraphs.push(
+      `The files placed for you in the shared workspace are under \`${sharedWorkspaceRoot}\`.`,
+    );
+  }
+  if (continues) {
+    paragraphs.push(
+      (newInstructions(opts)
+        ? "This run continues the conversation above, under new instructions: follow those at the end of this message, no longer the earlier ones."
+        : "This run continues the conversation above: follow the instructions given there again, with what this message gives.") +
+        " What it does not state again has not changed.",
+    );
+    if (continues.previousEnd) {
+      paragraphs.push(
+        `The previous run ${PREVIOUS_RUN_ENDED[continues.previousEnd]} before it ended: its last actions may be incomplete. ` +
+          "Check what they did before you rely on it or do it again.",
+      );
+    }
+    if (hostedWorkspace === "sandbox") {
+      paragraphs.push(
+        sharedWorkspaceRoot
+          ? "What earlier runs of this conversation left in a workspace (drafts, downloads, installed packages) is here only if they worked in this shared one: check before you rely on it."
+          : "This run has a new workspace: the drafts, downloads, saved tool results, installed packages and running processes of the earlier runs are gone.",
+      );
+    }
+  }
+  return paragraphs;
 }
 
 /**
@@ -643,7 +653,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
  * (`appstrate run`): the agent's tools act with the user's rights, and only the
  * run's temporary working directory is removed when it ends.
  */
-function renderLocalEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+function renderLocalEnvironment(sections: string[]): void {
   sections.push(
     "You execute a specific task directly on the user's machine, with the user's rights. Nothing isolates you from it.\n",
   );
@@ -654,7 +664,6 @@ function renderLocalEnvironment(sections: string[], opts: PlatformPromptOptions)
       "Do NOT read, modify or delete the user's files beyond the workspace, nor change the system, unless the task asks for it.",
     OPEN_NETWORK_BULLET,
   );
-  if (opts.timeoutSeconds) sections.push(timeoutBullet(opts.timeoutSeconds));
   sections.push(
     "- **Workspace**: your current working directory is a temporary directory made for this run. " +
       "Do your work there. It is deleted when your run ends: do NOT rely on it for persistence.",
@@ -666,13 +675,6 @@ const OPEN_NETWORK_BULLET =
   "- **Network access**: Outbound HTTP/HTTPS is available. " +
   "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.";
 
-function timeoutBullet(seconds: number): string {
-  return (
-    `- **Timeout**: You have ${seconds} seconds to complete this task. ` +
-    "Work efficiently and output your result promptly."
-  );
-}
-
 /** Whether anything is written for the run in its workspace: its skills, its input files. */
 function hasPlacedFiles({ skills, uploads }: PlatformPromptOptions): boolean {
   return [skills?.loaded, skills?.announced, uploads].some((placed) => placed && placed.length > 0);
@@ -681,7 +683,7 @@ function hasPlacedFiles({ skills, uploads }: PlatformPromptOptions): boolean {
 /**
  * The `## System` lines after the identity, for a run whose workspace is a
  * sandbox reached through its tools: the facts of the sandbox's machine
- * (network, the tools the runtime image bakes, the timeout, disk cap, compute
+ * (network, the tools the runtime image bakes, disk cap, compute
  * allocation), each rendered only from the option that states it, and what the
  * workspace is and how paths name it.
  */
@@ -725,14 +727,11 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
         "You are not root: system packages cannot be added during the run.",
     );
   }
-  if (opts.timeoutSeconds) sections.push(timeoutBullet(opts.timeoutSeconds));
   sections.push(
     opts.sharedWorkspaceRoot
       ? "- **Workspace**: your file and terminal tools act on the workspace of the run that launched you; every path is relative to its root. " +
           "That run, and others it launched, may be working in it at the same time and nothing locks a file: write to paths of your own, and change another run's file only when your task says so. " +
-          (hasPlacedFiles(opts)
-            ? `The files placed for you are under \`${opts.sharedWorkspaceRoot}\`. `
-            : "") +
+          "Your task names the folder of the files placed for you, when there are some. " +
           "What you write stays there after your run ends: hand your work back by naming its paths in your result."
       : "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
           "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
@@ -834,18 +833,4 @@ function skillBlock({ packageId, version, content }: BundleSkill, access: SkillA
   const location = escapeXml(access.locate(packageId));
   const body = content.trim().replace(/<(?=\/?skill\b)/gi, "&lt;");
   return `<skill id="${escapeXml(packageId)}" ${access.attribute}="${location}" version="${escapeXml(version)}">\n${body}\n</skill>\n`;
-}
-
-/**
- * The `## System` lines after the identity, for a run without a sandbox: the timeout is the one
- * fact of its environment the agent can act on; everything else it reaches through its tools.
- */
-function renderNoSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
-  sections.push(
-    "You execute a specific task through your tools only: you have no file system, shell or network access of your own.\n",
-  );
-  if (opts.timeoutSeconds) {
-    sections.push("### Environment");
-    sections.push(timeoutBullet(opts.timeoutSeconds), "");
-  }
 }

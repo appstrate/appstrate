@@ -183,7 +183,7 @@ describe("AppstrateMcpClient.listSkills", () => {
 
   it("follows `nextCursor` to the last page, sending `meta` on each", async () => {
     const seen: unknown[] = [];
-    const second = { ...ENTRY, uri: ENTRY.uri.replace("tone", "other") };
+    const second = { ...ENTRY, uri: ENTRY.uri.replaceAll("refunds", "other") };
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
       fetch: pagedFetch((params) => {
         seen.push(params);
@@ -200,12 +200,27 @@ describe("AppstrateMcpClient.listSkills", () => {
     }
   });
 
-  it("refuses a server repeating its cursor, with no partial list", async () => {
+  it("ends at a page that brings nothing new", async () => {
     const client = await createMcpHttpClient("http://mcp.test/mcp", {
-      fetch: pagedFetch(() => ({ skills: [ENTRY], nextCursor: "again" })),
+      fetch: pagedFetch(() => ({ skills: [ENTRY], nextCursor: "" })),
     });
     try {
-      await expect(client.listSkills()).rejects.toThrow("skills/list repeated its cursor 'again'");
+      expect(await client.listSkills()).toEqual({ skills: [ENTRY] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a server still paginating past 64 pages, with no partial list", async () => {
+    let page = 0;
+    const client = await createMcpHttpClient("http://mcp.test/mcp", {
+      fetch: pagedFetch(() => ({
+        skills: [{ ...ENTRY, uri: ENTRY.uri.replaceAll("refunds", `refunds-${page++}`) }],
+        nextCursor: "again",
+      })),
+    });
+    try {
+      await expect(client.listSkills()).rejects.toThrow("skills/list did not end within 64 pages");
     } finally {
       await client.close();
     }

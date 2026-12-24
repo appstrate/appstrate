@@ -11,8 +11,8 @@
  * is still writing joins the reply left open.
  *
  * A reply is drawn by the shared transcript renderer, off its items ({@link replyItems}); its
- * assistant-ui content holds one part per item, in the same order, so a text item renders through
- * assistant-ui's part at the same index (markdown, copy).
+ * assistant-ui content holds one part per item, in the same order, so a text item, or an agent's
+ * answer shown as it is, renders through assistant-ui's part at the same index (markdown, copy).
  */
 
 import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
@@ -26,6 +26,7 @@ import {
   type UserPart,
 } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { shownAnswerOf } from "./run-events.ts";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
 export interface UserThreadMessage {
@@ -253,17 +254,30 @@ export function replyItems(message: AssistantThreadMessage): readonly Transcript
   return items;
 }
 
+/** What the item gives to read: the model's text, or an agent's answer shown as it is. */
+function itemText(item: TranscriptItem): string | null {
+  if (item.kind === "tool") return shownAnswerOf(item.response?.response);
+  if (item.kind !== "message") return null;
+  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+  return text.trim() ? text : null;
+}
+
 /**
  * One assistant-ui part per item: a text's for a text (what renders it and what copy reads), a
  * placeholder for the rest, and for a blank text, which assistant-ui would drop and so shift
  * every index after it.
  */
 function itemPart(item: TranscriptItem): LikePart {
-  if (item.kind === "message") {
-    const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
-    if (text.trim()) return { type: "text", text };
-  }
-  return { type: "data-item", data: { id: item.id } };
+  const text = itemText(item);
+  return text === null ? { type: "data-item", data: { id: item.id } } : { type: "text", text };
+}
+
+/** Whether agents alone speak in the reply behind `message`: the model wrote no text beside their answers. */
+export function agentsAloneAnswer(message: unknown): boolean {
+  const source = chatSourceOf(message);
+  if (source?.role !== "assistant") return false;
+  const said = replyItems(source).filter((item) => itemText(item) !== null);
+  return said.length > 0 && said.every((item) => item.kind === "tool");
 }
 
 function assistantContent(message: AssistantThreadMessage): LikePart[] {

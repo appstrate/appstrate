@@ -27,13 +27,17 @@ await i18n.changeLanguage("fr");
 /** The tips of a member of spc_a holding `permissions`, with no connection of their own. */
 function tips(
   permissions: string[],
-  { userId = "u_1", rest = "dashboard" }: { userId?: string; rest?: StudioRest } = {},
+  {
+    userId = "u_1",
+    rest = "dashboard",
+    product = "studio",
+  }: { userId?: string; rest?: StudioRest; product?: "studio" | "chat" } = {},
 ) {
   // The tips store follows the auth store: signing the user in binds their dismissed cards.
   authStore.setState({ user: { id: userId, email: "u@example.test", emailVerified: true } });
   const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   queryClient.setQueryData(["get", "/api/me/connections", {}], { object: "list", data: [] });
-  return renderInSpace(<SidebarTips />, {
+  return renderInSpace(<SidebarTips product={product} />, {
     spanning: false,
     queryClient,
     userId,
@@ -68,6 +72,17 @@ describe("SidebarTips", () => {
     // Only the card on top takes the focus and is read out.
     expect(html).toMatch(/inert="" data-tip="catalogue"/);
     expect(html).not.toMatch(/inert="" data-tip="connect"/);
+  });
+
+  it("waits in the Studio for a window its whole navigation fits in, taller than the chat's", () => {
+    const shownFrom = (product: "studio" | "chat") => {
+      const hiddenUpTo = tips(["spaces:read"], { product }).match(
+        /\[@media\(max-height:(\d+)px\)\]:hidden/,
+      )?.[1];
+      return Number(hiddenUpTo) + 1;
+    };
+    expect(shownFrom("chat")).toBe(760);
+    expect(shownFrom("studio")).toBe(880);
   });
 
   it("leaves out a card the person dismissed", () => {

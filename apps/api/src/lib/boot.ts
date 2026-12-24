@@ -53,6 +53,7 @@ import { finalizeOrphanRun } from "../services/run-loop/platform-stop.ts";
 import { initScheduleWorker } from "../services/scheduler.ts";
 import { inlineCompactionJob } from "../services/inline-compaction.ts";
 import { connectionCallsRetentionJob } from "../services/connection-calls-retention.ts";
+import { notificationsRetentionJob } from "../services/notifications-retention.ts";
 import { personalSpaceSweeperJob } from "../services/personal-space-sweeper.ts";
 import { credentialRefreshJob } from "../services/credential-refresh-sweep.ts";
 import { pairingCleanupJob } from "../services/model-providers/pairing-cleanup-worker.ts";
@@ -463,6 +464,7 @@ export async function bootHousekeeping(): Promise<void> {
   const jobs = [
     personalSpaceSweeperJob,
     connectionCallsRetentionJob,
+    notificationsRetentionJob,
     credentialRefreshJob,
     pairingCleanupJob,
     uploadGcJob,

@@ -10,8 +10,8 @@ import { Button } from "../components/button.tsx";
 import { Label } from "../components/label.tsx";
 import { cn } from "../cn.ts";
 import { isUploadUri } from "@appstrate/core/file-uri";
+import { fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
 import type { UploadFn } from "./upload-client.ts";
-import { fileMatchesAccept } from "./accept-match.ts";
 import type { SchemaFormContext } from "./context.ts";
 
 interface Attachment {
@@ -125,9 +125,7 @@ export function FileWidget(props: WidgetProps) {
   }
 
   const multiple = schema.type === "array" || (options?.multiple as boolean | undefined) === true;
-  const accept = (options?.accept as string | undefined) ?? undefined;
-  const maxSize = options?.maxSize as number | undefined;
-  const maxFiles = options?.maxFiles as number | undefined;
+  const { accept, maxSize, maxFiles } = (options ?? {}) as FileFieldLimits;
 
   const commit = useCallback(
     (next: Attachment[]) => {
@@ -149,12 +147,13 @@ export function FileWidget(props: WidgetProps) {
         return;
       }
       for (const f of incoming) {
-        if (accept && !fileMatchesAccept(f, accept)) {
-          setError(labels.extError(f.name, accept));
+        const refusal = fileRefusal(f, { accept, maxSize });
+        if (refusal === "type") {
+          setError(labels.extError(f.name, accept!));
           return;
         }
-        if (maxSize && f.size > maxSize) {
-          setError(labels.sizeError(f.name, labels.formatSize(maxSize)));
+        if (refusal === "size") {
+          setError(labels.sizeError(f.name, labels.formatSize(maxSize!)));
           return;
         }
       }

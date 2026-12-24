@@ -10,6 +10,9 @@ import { ECHO_HEADER } from "../middleware/request-done.ts";
  */
 export const CORS_EXPOSED_HEADERS: readonly string[] = [
   "Request-Id",
+  // OpenAI's clients read these two.
+  "x-request-id",
+  "x-should-retry",
   "Appstrate-Version",
   "Link",
   "Location",

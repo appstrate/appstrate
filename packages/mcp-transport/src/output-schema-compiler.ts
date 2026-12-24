@@ -7,7 +7,12 @@
  * another tool's schema.
  */
 
+import type { jsonSchemaValidator } from "@modelcontextprotocol/client";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
+
+export const outputSchemaValidator: jsonSchemaValidator = {
+  getValidator: (schema) => new AjvJsonSchemaValidator().getValidator(schema),
+};
 
 type OutputValidator = (value: unknown) => { valid: boolean; errorMessage?: string };
 
@@ -16,8 +21,8 @@ export type CompiledOutputSchema =
 
 export function compileOutputSchema(schema: Record<string, unknown>): CompiledOutputSchema {
   try {
-    const validate = new AjvJsonSchemaValidator().getValidator(
-      schema as Parameters<AjvJsonSchemaValidator["getValidator"]>[0],
+    const validate = outputSchemaValidator.getValidator(
+      schema as Parameters<jsonSchemaValidator["getValidator"]>[0],
     );
     return { ok: true, validate };
   } catch (err) {

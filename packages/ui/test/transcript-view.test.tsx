@@ -35,7 +35,7 @@ const entries: PublicTranscriptEntry[] = [
     role: "tool",
     parts: [{ type: "tool_call_response", id: "c1", response: "boom", is_error: true }],
   },
-  { id: "4", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  { id: "4", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },
   {
     id: "5",
     turn_id: "trn_1",
@@ -104,7 +104,7 @@ describe("TranscriptView", () => {
 
   it("draws what the agent told its user whole, as its text, outside any group", () => {
     const told: PublicTranscriptEntry[] = [
-      { id: "1", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+      { id: "1", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },
       {
         id: "2",
         turn_id: "trn_1",

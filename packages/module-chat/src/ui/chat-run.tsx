@@ -4,7 +4,8 @@
  * A run the conversation launched, as the thread draws it: the shared nested run
  * (`NestedRunBlock`) with what the chat adds to it: its row kept current (`useRunStatus`), which the
  * reply hands to the renderer (`useRunFacts`), its agent, link and files, and the turn's spark. A
- * live run the reader may not read says so rather than running forever.
+ * live run the reader may not read says so rather than running forever. An answer the platform shows
+ * the person as it is stands under the run's line, in a frame ({@link AgentAnswer}).
  */
 
 import * as React from "react";
@@ -60,13 +61,33 @@ function RunsBelow({
   return <NestedRunHostContext value={value}>{children}</NestedRunHostContext>;
 }
 
+/**
+ * What an agent answers the person, as it wrote it: its run's files, then its text. The run's line,
+ * above, names it and links to the run. A table wider than the frame scrolls inside it.
+ */
+function AgentAnswer({ title, children }: { title: string; children: React.ReactNode }) {
+  const { t } = useChatHost();
+  return (
+    <div
+      role="group"
+      aria-label={t("run.answerFrom", { agent: title })}
+      className="bg-primary/5 border-primary/25 mt-1 mb-2 rounded-lg border p-3 [&_table]:block [&_table]:overflow-x-auto"
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ChatRunBlock({
   props,
   waitedOn,
+  answer = null,
 }: {
   props: NestedRunBlockProps;
   /** The turn waits on it: its line holds the turn's status region. */
   waitedOn: boolean;
+  /** The agent's answer, drawn, when the person reads it as it is. */
+  answer?: React.ReactNode;
 }) {
   const { item, call } = props;
   const { t, runHref } = useChatHost();
@@ -76,7 +97,7 @@ export function ChatRunBlock({
   const result = item.response?.response;
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
-  const label = runCallLabel(item.arguments);
+  const label = runCallLabel(item.arguments, call.packageId);
   const host = React.useContext(NestedRunHostContext);
   const facts = runId ? host?.runs?.get(runId) : undefined;
   const live = useRunStatus(
@@ -111,6 +132,8 @@ export function ChatRunBlock({
         ? t("run.noAccess")
         : "";
 
+  const fileChips = <FileChips files={files} spaceId={spaceId} />;
+
   return (
     <NestedRunBlock
       {...props}
@@ -128,7 +151,14 @@ export function ChatRunBlock({
             <span role="status" className="sr-only">
               {announcement}
             </span>
-            <FileChips files={files} spaceId={spaceId} />
+            {answer ? (
+              <AgentAnswer title={title}>
+                {fileChips}
+                {answer}
+              </AgentAnswer>
+            ) : (
+              fileChips
+            )}
           </>
         ),
         around: runId

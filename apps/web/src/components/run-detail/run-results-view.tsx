@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BrainCircuit, Braces, FileOutput, LoaderCircle } from "lucide-react";
+import { BrainCircuit, Braces, FileOutput, LoaderCircle, MessageSquareText } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
@@ -19,6 +19,7 @@ import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
 import { SettingsHeading } from "../settings/settings-heading";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
+import { Markdown } from "../markdown";
 import { EmptyState } from "../page-states";
 import { RunResultsSkeleton } from "../loading-skeletons";
 import { MemoryPanel } from "../persistence/memory-panel";
@@ -26,7 +27,7 @@ import { RailButton } from "../settings/rail-link";
 import { featuredRunFile, producedRunFiles } from "../../lib/files";
 import { FileArtifact } from "../file-artifact";
 
-type ResultsSectionId = "production" | "structured" | "memory";
+type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
 interface RunResultsProps {
   run: EnrichedRun;
@@ -123,10 +124,12 @@ export function RunResultsContent({
   // `hasMore` describes the whole container, inputs included: the produced list
   // is unfinished only while fewer produced rows arrived than the run's own count.
   const producedUnfinished = hasMore && outputDocuments.length < run.file_counts.output;
-  const { hasStructuredOutput, shouldRenderDocuments, hasProduction, isPartial } =
+  const finalMessage = run.final_message ?? null;
+  const { hasStructuredOutput, hasFinalMessage, shouldRenderDocuments, hasProduction, isPartial } =
     classifyRunResults({
       status: run.status,
       output,
+      finalMessage,
       expectedDocumentCount: run.file_counts.output,
       loadedDocumentCount: outputDocuments.length,
       hasRunMemory,
@@ -142,6 +145,16 @@ export function RunResultsContent({
             icon: FileOutput,
             label: t("run.resultsProduction"),
             description: t("run.resultsProductionDescription"),
+          },
+        ]
+      : []),
+    ...(hasFinalMessage
+      ? [
+          {
+            id: "answer" as const,
+            icon: MessageSquareText,
+            label: t("run.resultsAnswer"),
+            description: t("run.resultsAnswerDescription"),
           },
         ]
       : []),
@@ -223,6 +236,9 @@ export function RunResultsContent({
           />
         </>
       );
+    }
+    if (activeSection.id === "answer") {
+      return finalMessage ? <Markdown noRemoteImages>{finalMessage}</Markdown> : null;
     }
     if (activeSection.id === "structured") {
       return output ? <StructuredOutputBody output={output} schema={outputSchema} /> : null;

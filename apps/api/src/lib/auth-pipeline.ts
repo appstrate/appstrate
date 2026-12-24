@@ -26,7 +26,11 @@ import { db } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { requireOrgContext } from "../middleware/org-context.ts";
+import { mcpOriginGuard } from "../middleware/mcp-origin.ts";
 import { requirePlatformRealm } from "../middleware/realm-guard.ts";
+import { beginAuthorization } from "../middleware/stream-authorization.ts";
+import { apiKeyCredential, sessionCredential } from "../services/realtime.ts";
+import { RESPONSES_PATH } from "../services/responses/error.ts";
 import { isEndUserInSpace } from "../services/end-users.ts";
 import { ApiError, unauthorized } from "./errors.ts";
 import {
@@ -37,7 +41,7 @@ import {
 } from "./auth-cookies.ts";
 import { authChallengeResponder } from "./auth-challenges.ts";
 import { enforceResourceAudience } from "./protected-resources.ts";
-import { mcpBindingOfPath } from "./audiences.ts";
+import { MCP_RESOURCE_PREFIX, mcpBindingOfPath } from "./audiences.ts";
 import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
@@ -120,10 +124,10 @@ function oauthRateLimitResponse(path: string, res: Response): Response {
 export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions): void {
   const { publicPaths, authStrategies } = opts;
 
-  // Resource-server auth-challenge responder: attaches a registered
-  // `WWW-Authenticate` to a 401/403 on a matching path (RFC 9728 §5.1 / MCP
-  // spec). Mounted first so it wraps both the auth 401 and route 403 below.
-  // Generic + no-op when nothing is registered.
+  // Not on `/api/runs/:id/mcp`: a run's signature authenticates it, never the session cookie.
+  app.use(`${MCP_RESOURCE_PREFIX}/*`, mcpOriginGuard());
+
+  // Ahead of auth, to add its `WWW-Authenticate` to the 401 auth answers.
   app.use("*", authChallengeResponder());
 
   // Mount Better Auth handler — handles signup, signin, session, etc.
@@ -145,6 +149,9 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     const res = await runWithSocialOverrideScope(() => getAuth().handler(req));
     return oauthRateLimitResponse(c.req.path, res);
   });
+
+  // A response is answered for as long as its run lasts.
+  app.on("POST", RESPONSES_PATH, beginAuthorization);
 
   // Auth middleware: module strategies → Bearer API key → session cookie.
   app.use("*", async (c, next) => {
@@ -226,6 +233,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
         // token (CLI as the full user) picks its org via `X-Org-Id` like a
         // cookie session. A strategy meaning "nothing" must not defer.
         c.set("authMethod", resolution.authMethod);
+        c.set("credential", { kind: "token", expiresAt: resolution.expiresAt ?? null });
         if (resolution.spaceId !== undefined) {
           c.set("spaceId", resolution.spaceId);
           c.set("credentialSpaceId", resolution.spaceId);
@@ -276,6 +284,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       c.set("authMethod", "api_key");
       c.set("principalKind", "delegate");
       c.set("apiKeyId", keyInfo.keyId);
+      c.set("credential", apiKeyCredential(keyInfo));
       c.set("spaceId", keyInfo.spaceId);
       c.set("credentialSpaceId", keyInfo.spaceId);
 
@@ -344,6 +353,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     });
     c.set("authMethod", "session");
     c.set("principalKind", "user");
+    c.set("credential", sessionCredential(session.session));
     // Resolve the user's realm so the realm guard middleware below can
     // reject cookie sessions minted for a non-platform audience (OIDC
     // end-users) from hitting platform routes. The realm is denormalized

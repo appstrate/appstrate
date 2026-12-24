@@ -23,6 +23,7 @@ const row: SessionSummary = {
   id: "chs_1",
   title: "T",
   generating: false,
+  active_runs: 0,
   unread: true,
   updatedAt: "2026-11-16T10:00:00.000Z",
   spaceId: "spc_b",
@@ -66,6 +67,7 @@ describe("the open conversation's server row", () => {
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc)).toMatchObject({
       generating: false,
+      active_runs: 0,
       unread: true,
       updatedAt: row.updatedAt,
     });

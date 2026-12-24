@@ -54,10 +54,18 @@ describe("auth-challenge registry", () => {
     registerAuthChallenge("/api", () => "broad");
     registerAuthChallenge("/api/mcp", () => "specific");
     expect(
-      resolveAuthChallenge("/api/mcp")!({ origin: "http://x", path: "/api/mcp", status: 401 }),
+      resolveAuthChallenge("/api/mcp")!({
+        origin: "http://x",
+        path: "/api/mcp",
+        credentialPresented: false,
+      }),
     ).toBe("specific");
     expect(
-      resolveAuthChallenge("/api/other")!({ origin: "http://x", path: "/api/other", status: 401 }),
+      resolveAuthChallenge("/api/other")!({
+        origin: "http://x",
+        path: "/api/other",
+        credentialPresented: false,
+      }),
     ).toBe("broad");
   });
 
@@ -65,7 +73,11 @@ describe("auth-challenge registry", () => {
     registerAuthChallenge("/api/mcp", () => "v1");
     registerAuthChallenge("/api/mcp", () => "v2");
     expect(
-      resolveAuthChallenge("/api/mcp")!({ origin: "http://x", path: "/api/mcp", status: 401 }),
+      resolveAuthChallenge("/api/mcp")!({
+        origin: "http://x",
+        path: "/api/mcp",
+        credentialPresented: false,
+      }),
     ).toBe("v2");
   });
 });
@@ -74,10 +86,10 @@ describe("auth-challenge responder", () => {
   beforeEach(() => resetAuthChallenges());
 
   it("attaches the challenge to a 401 on a matching path", async () => {
-    registerAuthChallenge("/api/mcp", ({ origin, status }) => `Bearer o=${origin} s=${status}`);
+    registerAuthChallenge("/api/mcp", ({ origin }) => `Bearer o=${origin}`);
     const res = await appWith(401).request("http://inst.test/api/mcp");
     expect(res.status).toBe(401);
-    expect(res.headers.get("WWW-Authenticate")).toBe("Bearer o=http://localhost:3000 s=401");
+    expect(res.headers.get("WWW-Authenticate")).toBe("Bearer o=http://localhost:3000");
   });
 
   it("forwards the request path to the builder (per-resource challenge under a prefix)", async () => {
@@ -88,12 +100,19 @@ describe("auth-challenge responder", () => {
     expect(res.headers.get("WWW-Authenticate")).toBe("Bearer p=/api/mcp/o/org-123");
   });
 
-  it("attaches the challenge to a 403 with the 403 status passed through", async () => {
-    registerAuthChallenge("/api/mcp", ({ status }) =>
-      status === 403 ? "Bearer step-up" : "Bearer plain",
+  it("tells the builder whether a bearer credential was presented", async () => {
+    registerAuthChallenge(
+      "/api/mcp",
+      ({ credentialPresented }) => `Bearer presented=${credentialPresented}`,
     );
-    const res = await appWith(403).request("http://inst.test/api/mcp");
-    expect(res.headers.get("WWW-Authenticate")).toBe("Bearer step-up");
+    const challengeOf = async (headers: Record<string, string>) =>
+      (await appWith(401).request("http://inst.test/api/mcp", { headers })).headers.get(
+        "WWW-Authenticate",
+      );
+    expect(await challengeOf({ Authorization: "Bearer refused" })).toBe("Bearer presented=true");
+    expect(await challengeOf({})).toBe("Bearer presented=false");
+    // Another scheme is no bearer credential (RFC 6750 §3.1).
+    expect(await challengeOf({ Authorization: "Basic eDp5" })).toBe("Bearer presented=false");
   });
 
   it("falls back to the generic challenge when the matched builder declines", async () => {
@@ -105,13 +124,19 @@ describe("auth-challenge responder", () => {
     expect(res.headers.get("WWW-Authenticate")).toBe("Bearer");
   });
 
-  it("leaves a 403 challenge-less when the matched builder declines", async () => {
-    registerAuthChallenge("/api/mcp", () => undefined);
+  it("adds nothing to a 403, whose status does not say a wider token would lift it", async () => {
+    registerAuthChallenge("/api/mcp", () => "Bearer x");
     const res = await appWith(403).request("http://inst.test/api/mcp");
     expect(res.headers.get("WWW-Authenticate")).toBeNull();
   });
 
-  it("does not touch non-401/403 responses", async () => {
+  it("keeps the challenge a handler set on its own 403", async () => {
+    registerAuthChallenge("/api/mcp", () => "Bearer x");
+    const res = await appWith(403, "Bearer step-up").request("http://inst.test/api/mcp");
+    expect(res.headers.get("WWW-Authenticate")).toBe("Bearer step-up");
+  });
+
+  it("does not touch other responses", async () => {
     registerAuthChallenge("/api/mcp", () => "Bearer x");
     const res = await appWith(200).request("http://inst.test/api/mcp");
     expect(res.headers.get("WWW-Authenticate")).toBeNull();
@@ -172,12 +197,5 @@ describe("auth-challenge responder", () => {
     });
     expect(res.headers.get("WWW-Authenticate")).toBe('Bearer error="invalid_token"');
     expect(res.headers.get("Proxy-Status")).toBe("appstrate; error=proxy_internal_response");
-  });
-
-  it("does not apply the generic fallback to a 403 on an unmatched path", async () => {
-    // insufficient_scope challenges need scope knowledge only a registered
-    // resource has — a generic 403 stays challenge-less.
-    const res = await appWith(403).request("http://inst.test/api/other");
-    expect(res.headers.get("WWW-Authenticate")).toBeNull();
   });
 });

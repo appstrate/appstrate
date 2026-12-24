@@ -35,7 +35,7 @@ const failed = (error: string | null, model_error: ReturnType<typeof modelError>
 describe("runErrorText", () => {
   it("words a cancelled run as a member's cancellation, whatever its text", () => {
     expect(runErrorText({ status: "cancelled", error: "Cancelled by user" }, t)).toBe(
-      "run.cancelledByUser",
+      "agents:run.cancelledByUser",
     );
     // The same text on a failed run is not a cancellation.
     expect(failed("Cancelled by user")).toBe("Cancelled by user");
@@ -43,24 +43,26 @@ describe("runErrorText", () => {
 
   it("tells who cancelled a child run: a member, or else its parent run", () => {
     const child = { status: "cancelled", root_run_id: "run_root" };
-    expect(runErrorText({ ...child, error: CANCELLED_BY_USER }, t)).toBe("run.cancelledByUser");
+    expect(runErrorText({ ...child, error: CANCELLED_BY_USER }, t)).toBe(
+      "agents:run.cancelledByUser",
+    );
     for (const error of ["Cancelled by its ancestor run run_root", null]) {
-      expect(runErrorText({ ...child, error }, t)).toBe("run.cancelledByParentRun");
+      expect(runErrorText({ ...child, error }, t)).toBe("agents:run.cancelledByParentRun");
     }
   });
 
   it("names a refused credential or a rate limit by its category", () => {
     expect(failed("401 …", modelError("credential_unavailable", 401, "invalid x-api-key"))).toBe(
-      "run.error.modelRefused",
+      "agents:run.error.modelRefused",
     );
     expect(failed("429 …", modelError("rate_limited", 429, "slow down"))).toBe(
-      "run.error.modelRateLimited",
+      "agents:run.error.modelRateLimited",
     );
   });
 
   it("carries the provider's own sentence with its status", () => {
     expect(failed("400 …", modelError("invalid_request", 400, "prompt is too long"))).toBe(
-      'run.error.model {"status":400,"message":"prompt is too long"}',
+      'agents:run.error.model {"status":400,"message":"prompt is too long"}',
     );
   });
 
@@ -83,11 +85,13 @@ describe("runErrorText", () => {
     const run = { status: "failed", error: "400 …", model_error: refusal };
     expect(
       runErrorText({ ...run, model_error: { ...refusal, reason: "runtime_version_too_old" } }, t),
-    ).toBe("run.error.runtimeVersionTooOld");
-    expect(runErrorText(run, t, "runtime_version_too_old")).toBe("run.error.runtimeVersionTooOld");
+    ).toBe("agents:run.error.runtimeVersionTooOld");
+    expect(runErrorText(run, t, "runtime_version_too_old")).toBe(
+      "agents:run.error.runtimeVersionTooOld",
+    );
     // A cancellation stays a cancellation, whatever the journal says.
     expect(runErrorText({ status: "cancelled", error: null }, t, "runtime_version_too_old")).toBe(
-      "run.cancelledByUser",
+      "agents:run.cancelledByUser",
     );
   });
 });
@@ -150,7 +154,7 @@ describe("findRunErrorReason", () => {
     };
     const reason = findRunErrorReason([errorStep({ reason: "something_else" })]);
     expect(runErrorText(run, t, reason)).toBe(
-      'run.error.model {"status":400,"message":"prompt is too long"}',
+      'agents:run.error.model {"status":400,"message":"prompt is too long"}',
     );
   });
 });

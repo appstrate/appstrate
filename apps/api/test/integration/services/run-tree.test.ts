@@ -55,6 +55,7 @@ import {
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
 import { hang } from "../../helpers/scripted-model.ts";
+import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -615,6 +616,141 @@ describe("run trees", () => {
       expect(given).toBeLessThanOrEqual(590);
       expect(given).toBeGreaterThan(560);
       expect(await timeoutOf({ ...untimed, timeout: 45 })).toBe(45);
+    });
+  });
+
+  describe("a child continuing an earlier run", () => {
+    const continuing = (previousResponseId: string, packageId = agentId) => ({
+      kind: "agent" as const,
+      packageId,
+      input: { message: "Et ensuite ?" },
+      previousResponseId,
+    });
+
+    it("joins the conversation of a run its parent's actor reads, whoever launched it", async () => {
+      const parent = await hostedParent();
+      const opening = await seedTurn(ctx, agentId);
+      const answered = await seedTurn(ctx, agentId, {
+        previous: opening,
+        originRunId: parent.id,
+        rootRunId: parent.id,
+      });
+      const { runId } = await launch(parent.id, continuing(answered.id));
+      expect(await rowOf(runId)).toMatchObject({
+        previousRunId: answered.id,
+        conversationId: opening.id,
+        originRunId: parent.id,
+        rootRunId: parent.id,
+      });
+    });
+
+    it("continues what its actor may, and the runs its parent launched", async () => {
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
+      const parent = await hostedParent({ userId: member.user.id });
+      const own = await seedTurn(ctx, agentId, { userId: member.user.id });
+      const launchedByParent = await seedTurn(ctx, agentId, { originRunId: parent.id });
+      for (const { id } of [own, launchedByParent]) {
+        const { runId } = await launch(parent.id, continuing(id));
+        expect((await rowOf(runId)).previousRunId).toBe(id);
+      }
+      const others = await seedTurn(ctx, agentId);
+      const refusal = async (id: string) => {
+        const refused = await launch(parent.id, continuing(id)).catch((err: unknown) => err);
+        const { status, code, message } = refused as Record<string, unknown>;
+        return { status, code, message };
+      };
+      const missing = await refusal("run_missing");
+      expect(missing).toMatchObject({ status: 404, code: "not_found" });
+      expect(await refusal(others.id)).toEqual(missing);
+      expect(await refusal("run_\u0000")).toEqual(missing);
+    });
+
+    it("asks of a member what the launch route asks, but not of the runs its parent launched", async () => {
+      const others = await seedTurn(ctx, agentId);
+      for (const [held, own, theirs] of [
+        [["agents:run", "agents:read"], false, false],
+        [["agents:run", "runs:read-all"], true, false],
+        [["agents:run", "agents:read", "runs:read-all"], true, true],
+      ] as const) {
+        const member = await memberHolding(ctx, [...held]);
+        const parent = await hostedParent({ userId: member.user.id });
+        const mine = await seedTurn(ctx, agentId, { userId: member.user.id });
+        const child = await seedTurn(ctx, agentId, { originRunId: parent.id });
+        for (const [run, allowed] of [
+          [mine, own],
+          [others, theirs],
+          [child, true],
+        ] as const) {
+          const launching = launch(parent.id, continuing(run.id));
+          if (allowed) await launching;
+          else expect(await refusalCode(launching)).toBe("not_found");
+        }
+      }
+    });
+
+    it("lets an end user launched without a key continue its own runs", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const parent = await hostedParent(by);
+      const own = await seedTurn(ctx, agentId, by);
+      const child = await seedTurn(ctx, agentId, { ...by, originRunId: parent.id });
+      for (const { id } of [own, child]) await launch(parent.id, continuing(id));
+      const theirs = await seedTurn(ctx, agentId, { userId: null, endUserId: other.id });
+      for (const { id } of [theirs, await seedTurn(ctx, agentId)]) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
+      }
+    });
+
+    it("is given back the files its parent may hand it, and no other", async () => {
+      // Holds no `files:read`: the parent hands on what its own tree published, and that alone.
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
+      const by = { userId: member.user.id, endUserId: null };
+      const parent = await hostedParent(by);
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      for (const [origin, given] of [
+        [{ originRunId: parent.id, rootRunId: parent.id }, true],
+        [{}, false],
+      ] as const) {
+        const turn = await seedTurn(ctx, agentId, { ...by, ...origin });
+        const { row } = await createFileFromStream(scope, turn.id, by, agentId, {
+          name: "report.txt",
+          mime: "text/plain",
+          body: new Blob(["report"]).stream(),
+        });
+        const { runId } = await launch(parent.id, continuing(turn.id));
+        const links = await db.select().from(fileLinks).where(eq(fileLinks.consumerRunId, runId));
+        expect(links.map(({ fileId }) => fileId)).toEqual(given ? [row.id] : []);
+        const consumed = await db
+          .select({ after: auditEvents.after })
+          .from(auditEvents)
+          .where(and(eq(auditEvents.action, "file.consumed"), eq(auditEvents.resourceId, row.id)));
+        expect(consumed).toEqual(
+          given ? [{ after: { runId, fileSpaceId: ctx.defaultSpaceId, givenBack: true } }] : [],
+        );
+      }
+    });
+
+    it("is refused as the launch route refuses it, before any row", async () => {
+      const parent = await hostedParent();
+      const otherAgent = `@${ctx.org.slug}/other`;
+      await seedAgent({ id: otherAgent, orgId: ctx.orgId, createdBy: ctx.user.id });
+      const refused: [string, string][] = [
+        [(await seedTurn(ctx, otherAgent)).id, "previous_run_agent_mismatch"],
+        [parent.id, "previous_run_not_finished"],
+        [
+          (await seedTurn(ctx, agentId, { versionRef: "0.9.0" })).id,
+          "previous_run_version_mismatch",
+        ],
+        [
+          (await seedTurn(ctx, agentId, { taskStored: false })).id,
+          "previous_run_context_unavailable",
+        ],
+      ];
+      for (const [id, code] of refused) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe(code);
+      }
+      expect(await childrenOf(parent.id)).toHaveLength(0);
     });
   });
 
@@ -1692,6 +1828,34 @@ describe("run trees", () => {
       expect(message).toContain(
         `\`read_resource\` with the uri \`appstrate://run-result/${child.id}\``,
       );
+    });
+
+    it("continues an earlier run of a named agent, and none for an inline child", async () => {
+      const parent = await hostedParent();
+      const { id: previous } = await seedTurn(ctx, agentId, { originRunId: parent.id });
+      const continuing = { previous_response_id: previous, wait: false };
+      const [scope, name] = agentId.split("/");
+      const result = await callStartRun(parent.id, { kind: "agent", scope, name, ...continuing });
+      expect(result.isError).toBeUndefined();
+      expect(await rowOf(result.structuredContent.id as string)).toMatchObject({
+        previousRunId: previous,
+        conversationId: previous,
+      });
+      const refused = await callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+        ...continuing,
+      });
+      expect(refused).toMatchObject({
+        isError: true,
+        structuredContent: {
+          code: "invalid_argument",
+          error: expect.stringContaining(
+            "`previous_response_id` is only supported for kind:'agent'",
+          ),
+        },
+      });
     });
 
     it("tells the parent when a child launched without waiting ends", async () => {

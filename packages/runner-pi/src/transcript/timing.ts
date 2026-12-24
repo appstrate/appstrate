@@ -3,7 +3,7 @@
 
 /**
  * Time and stop primitives of a Pi loop: a bounded wait, the race of a loop's work against its
- * stop signal, and the deadline nudges.
+ * stop signal, what Pi delivers of the messages steered in, and the deadline nudges.
  */
 
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -51,6 +51,42 @@ export function createAbortRace(
   return { race: (work) => Promise.race([work, aborted]), reason };
 }
 
+// ─── Messages steered in ─────────────────────────────────────────────
+
+/** The session surface a message is steered into while its loop works. */
+export interface SteerableSession {
+  readonly isStreaming: boolean;
+  /** Queues `text`, which Pi delivers at the next turn boundary, or never if the loop ends first. */
+  steer(text: string): Promise<unknown>;
+  subscribe(listener: (event: unknown) => void): unknown;
+}
+
+/**
+ * The text of the user message Pi gives the model with this session event; `undefined` for any
+ * other event. A steered message is recorded here, not as it is queued: the transcript holds what
+ * the model read.
+ */
+export function deliveredText(event: unknown): string | undefined {
+  const { type, message } = event as {
+    type?: unknown;
+    message?: { role?: unknown; content?: unknown };
+  };
+  if (type !== "message_start" || message?.role !== "user") return undefined;
+  return contentText(message.content);
+}
+
+export function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) =>
+      part && typeof part === "object" && (part as { type?: unknown }).type === "text"
+        ? String((part as { text?: unknown }).text ?? "")
+        : "",
+    )
+    .join("");
+}
+
 // ─── Deadline nudges ─────────────────────────────────────────────────
 
 /**
@@ -78,10 +114,10 @@ function nudgeText(remainingSeconds: number, timeoutSeconds: number, final: bool
 interface DeadlineNudgeDeps {
   /** The budget. `<= 0` or non-finite: no nudge. */
   timeoutSeconds: number;
-  /** Queues the nudge on the live session (`AgentSession.steer`, delivered at a turn boundary). */
-  steer: (text: string) => Promise<unknown>;
-  /** Records the nudge as a `deadline` step, before it is steered. */
-  emitStep?: (step: TranscriptStepEntry) => void | Promise<void>;
+  /** Where the nudge goes, while it works. */
+  session: SteerableSession;
+  /** Records the nudge as a `deadline` step, when Pi delivers it. */
+  emitStep: (step: TranscriptStepEntry) => void | Promise<void>;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
 }
@@ -97,13 +133,24 @@ function fireAndForget(call: () => unknown): void {
 
 /**
  * Arms the deadline nudges of a loop. Returns the cancel, which also turns a timer already
- * picked up by the event loop into a no-op: no nudge reaches a settled loop.
+ * picked up by the event loop into a no-op: no nudge is steered into a settled loop. One already
+ * queued may still be delivered, by the session's next prompt, and is then recorded.
  */
 export function scheduleDeadlineNudges(deps: DeadlineNudgeDeps): () => void {
-  const { timeoutSeconds, steer, emitStep } = deps;
+  const { timeoutSeconds, session, emitStep } = deps;
   const setTimer = deps.setTimer ?? setTimeout;
   const clearTimer = deps.clearTimer ?? clearTimeout;
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) return () => {};
+
+  /** The steps of the nudges Pi holds queued, by their text. */
+  const queued = new Map<string, TranscriptStepEntry>();
+  session.subscribe((event) => {
+    const text = deliveredText(event);
+    const step = text === undefined ? undefined : queued.get(text);
+    if (!text || !step) return;
+    queued.delete(text);
+    fireAndForget(() => emitStep(step));
+  });
 
   let cancelled = false;
   const timers = DEADLINE_NUDGE_FRACTIONS.map((fraction, index) => {
@@ -111,19 +158,17 @@ export function scheduleDeadlineNudges(deps: DeadlineNudgeDeps): () => void {
     const final = index === DEADLINE_NUDGE_FRACTIONS.length - 1;
     return setTimer(
       () => {
-        if (cancelled) return;
+        if (cancelled || !session.isStreaming) return;
         const text = nudgeText(remainingSeconds, timeoutSeconds, final);
-        // The steer is not downstream of the step: a failed write still leaves the agent warned.
-        fireAndForget(() =>
-          emitStep?.(
-            transcriptStep("deadline", "warn", {
-              message: text,
-              fraction,
-              remaining_seconds: remainingSeconds,
-            }),
-          ),
+        queued.set(
+          text,
+          transcriptStep("deadline", "warn", {
+            message: text,
+            fraction,
+            remaining_seconds: remainingSeconds,
+          }),
         );
-        fireAndForget(() => steer(text));
+        fireAndForget(() => session.steer(text));
       },
       timeoutSeconds * fraction * 1000,
     );

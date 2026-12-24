@@ -18,12 +18,12 @@
 
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { describe, expect, it } from "bun:test";
+import { mcpResultToPi } from "../src/pi-chat/mcp-tools.ts";
 import {
-  mcpResultToPi,
   toPiToolResult,
   withTurnBudgetNote,
   type PiTurnBudget,
-} from "../src/pi-chat/mcp-tools.ts";
+} from "../src/pi-chat/tool-result.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
 import { toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";

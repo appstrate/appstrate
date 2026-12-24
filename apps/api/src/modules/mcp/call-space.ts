@@ -4,24 +4,29 @@ import { defaultMcpSpaceId } from "@appstrate/core/mcp-spaces";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { asRecord } from "@appstrate/core/safe-json";
 import { personalDefaultApplies, type PersonalPrecedence } from "../../lib/operation-space.ts";
+import { MCP_SCOPES, type McpScope } from "../../lib/audiences.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
+import { taskIdOf } from "./run-task-id.ts";
 
-/** Each root tool declares both its admission grant and the source of its destination. */
+/**
+ * Each root tool declares its admission grant, the source of its destination, and the scope an
+ * access token bound to an MCP resource needs to call it.
+ */
 export const TOOL_SPACE_RULES = {
-  search: { kind: "search", grant: null },
-  describe: { kind: "describe", grant: null },
-  invoke_operation: { kind: "operation", grant: "invokes" },
-  start_run: { kind: "run", grant: "runs" },
-  list_files: { kind: "request", grant: "listsFiles" },
-  read: { kind: "read", grant: null },
+  search: { kind: "search", grant: null, scope: "mcp:read" },
+  describe: { kind: "describe", grant: null, scope: "mcp:read" },
+  invoke_operation: { kind: "operation", grant: "invokes", scope: "mcp:invoke" },
+  start_run: { kind: "run", grant: "runs", scope: "mcp:invoke" },
+  list_files: { kind: "request", grant: "listsFiles", scope: "mcp:read" },
+  read: { kind: "read", grant: null, scope: "mcp:read" },
   // The preflight judges conflicts in the space an import would land in: import's own.
-  validate_package_file: { kind: "personal", grant: "validatesPackages" },
-  import_package_file: { kind: "personal", grant: "importsPackages" },
-  call_integration_tool: { kind: "personal", grant: "proxies" },
-  get_me: { kind: "optional", grant: null },
-  get_runtime_capabilities: { kind: "none", grant: null },
+  validate_package_file: { kind: "personal", grant: "validatesPackages", scope: "mcp:invoke" },
+  import_package_file: { kind: "personal", grant: "importsPackages", scope: "mcp:invoke" },
+  call_integration_tool: { kind: "personal", grant: "proxies", scope: "mcp:invoke" },
+  get_me: { kind: "optional", grant: null, scope: "mcp:read" },
+  get_runtime_capabilities: { kind: "none", grant: null, scope: "mcp:invoke" },
 } as const satisfies Record<
   McpToolName,
   {
@@ -36,8 +41,40 @@ export const TOOL_SPACE_RULES = {
       | "read"
       | "personal";
     grant: keyof McpSurface | null;
+    scope: McpScope;
   }
 >;
+
+/**
+ * Every scope a POST needs: `mcp:read` to be served, plus those of the tools it calls. A task is a
+ * run `start_run` launched, read and cancelled as `invoke_operation` does: `tasks/*` needs theirs.
+ */
+export function scopesOfPost(payload: unknown): McpScope[] {
+  const needed = new Set<McpScope>(["mcp:read"]);
+  for (const message of Array.isArray(payload) ? payload : [payload]) {
+    if (taskIdOf(message)) needed.add(TOOL_SPACE_RULES.start_run.scope);
+    const { method, params } = asRecord(message);
+    const { name } = asRecord(params);
+    if (method !== "tools/call" || typeof name !== "string") continue;
+    if (Object.hasOwn(TOOL_SPACE_RULES, name)) {
+      needed.add(TOOL_SPACE_RULES[name as McpToolName].scope);
+    }
+  }
+  return [...needed];
+}
+
+/**
+ * How a person lifts a refusal for a missing scope. A client that only refreshes its token keeps
+ * the scopes it has, and may never open the consent page.
+ */
+export const REAUTHORIZE =
+  `authorize the client again with the scopes \`${MCP_SCOPES.join(" ")}\`; if it does not offer to, ` +
+  "remove this server from the client and add it back.";
+
+/** The acts absent from such a connection would otherwise look refused by the role. */
+export const READ_ONLY_TOKEN =
+  "This connection is read-only because of its access token, whatever your role: for it to act " +
+  `within your role, the user must ${REAUTHORIZE}`;
 
 /** Admission, the tool's guard, and its receipt use the same decision. An omitted id on a
  * space call means the caller must choose. A target can differ from the space a call enters. */

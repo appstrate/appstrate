@@ -39,8 +39,8 @@ export function OrgSettingsSpacesPage() {
   const { can } = usePermissions();
   const sweep = useSweepPersonalSpace();
 
-  // The space's settings index: the first entry its sidebar group lists for the caller (a
-  // personal space has no General page).
+  // The space's settings index: the first of its settings pages the caller reaches (a personal
+  // space has no General page).
   const handleSpaceClick = (spaceId: string) => {
     if (!isSpaceId(spaceId)) return;
     navigate(studioPath("settings", spaceId));

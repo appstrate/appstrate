@@ -33,6 +33,13 @@ import { SPACE_ID_RE } from "@appstrate/db/ids";
 /** Path prefix of every MCP resource: `<prefix>/<org>` and `<prefix>/<org>/s/<space>`. */
 export const MCP_RESOURCE_PREFIX = "/api/mcp/o";
 
+/**
+ * The scopes of an MCP resource. A token bound to one holds, of these, exactly what its `scope`
+ * claim names; anything else its holder may do is decided by their roles, not by the token.
+ */
+export const MCP_SCOPES = ["mcp:read", "mcp:invoke"] as const;
+export type McpScope = (typeof MCP_SCOPES)[number];
+
 /** What an MCP resource URI binds a token to. */
 export interface McpResourceBinding {
   orgId: string;

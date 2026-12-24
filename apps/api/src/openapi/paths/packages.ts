@@ -169,6 +169,20 @@ const AGENT_PROGRESS_TOOL_RULE =
   "to write its own progress entries, whatever the prompt asks: the journal of its runs shows only " +
   "its messages and tool calls. An import of such an agent answers a warning.";
 
+/**
+ * How an agent holds a conversation: nothing in the manifest's own schema says that a turn is a
+ * run, nor that `output` takes the place of the agent's reply.
+ */
+const AGENT_CONVERSATION_RULE =
+  " An agent people talk to, over several messages, answers one message per run: its " +
+  "`input.schema` requires a string `message`, what the user says, and it declares no `output`, so " +
+  "that the last message of the run, as text, is its reply. Each following message is a new run " +
+  "launched with `previous_response_id`, the id of the run before: it already holds the whole " +
+  "conversation, so neither the input nor the reply carries earlier answers or a progress state. " +
+  "To read documents given during the conversation, the agent declares, besides `message`, exactly " +
+  "one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take " +
+  "several at once.";
+
 /** `GET /packages/{type}/.../versions` → the standard list envelope of versions. */
 function versionListResponseSchema() {
   return {
@@ -1702,7 +1716,8 @@ export const packagesPaths = {
       summary: "Create a user agent",
       description:
         "Create a new user agent from manifest and content. Creates an initial version automatically." +
-        AGENT_PROGRESS_TOOL_RULE,
+        AGENT_PROGRESS_TOOL_RULE +
+        AGENT_CONVERSATION_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1817,6 +1832,7 @@ export const packagesPaths = {
       description:
         "Update manifest and content of a user agent, under its `If-Match`." +
         AGENT_PROGRESS_TOOL_RULE +
+        AGENT_CONVERSATION_RULE +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

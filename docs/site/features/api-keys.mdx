@@ -22,7 +22,7 @@ Only people holding `api-keys:create` in the space can mint keys: the `admin` sp
 
 ## Creating a key
 
-In the web app, select that space in the organization switcher, then open **Workspace › API Keys** in the Studio sidebar, and create a key with a name, scopes and an optional expiry. The key is shown **once**.
+In the web app, select that space in the organization switcher, then open **Space › API Keys** in the Studio sidebar, and create a key with a name, scopes and an optional expiry. The key is shown **once**.
 
 Through the API, in the space you are acting in:
 
@@ -68,6 +68,8 @@ curl https://your-instance/api/agents \
 | Space                      | `X-Space-Id` header                      | Pinned by the key                |
 | End-user impersonation     | Refused (`400 header_not_allowed`)       | `Appstrate-User`                 |
 | Role preview (`X-View-As`) | Owners and admins                        | Not supported                    |
+
+A key is also the API key of an OpenAI client that calls your agents through the [Responses API](/api/responses-api#first-call) (Preview): give it `agents:run` and `runs:read`, and `runs:cancel` to cancel a response by its id.
 
 ## Revoking a key
 

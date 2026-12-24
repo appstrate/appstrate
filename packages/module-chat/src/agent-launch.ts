@@ -15,6 +15,12 @@ import { logger } from "./logger.ts";
 
 const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
 
+/**
+ * Heads the instructions, whose `start_run` call is written for every MCP client: only the chat's
+ * takes `answer_to`, and it refuses the call copied without it.
+ */
+const CHAT_LAUNCH_NOTE = "Add `answer_to` to the `start_run` call below: this chat requires it.";
+
 /** Characters of earlier launch instructions replayed on a later turn, most recent first; older ones become a stub. */
 export const AGENT_LAUNCH_REPLAY_BUDGET_CHARS = 64_000;
 
@@ -70,7 +76,7 @@ export async function resolveAgentLaunch(
   }
   if (instructions === "")
     throw invalidRequest(`The agent "${name}" gave no launch instructions.`, "message");
-  return { name, title, instructions };
+  return { name, title, instructions: `${CHAT_LAUNCH_NOTE}\n\n${instructions}` };
 }
 
 /** What the model reads in place of a launch whose instructions fell out of the replay budget. */

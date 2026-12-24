@@ -19,7 +19,7 @@
 import type { ServerNotification } from "@modelcontextprotocol/server";
 import type { AppstrateRequestExtra } from "./surface.ts";
 
-export { serveDualEraPost, serveModernPost } from "./server.ts";
+export { serveDualEraPost, serveModernPost, untrustedOriginRefusal } from "./server.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
@@ -28,6 +28,7 @@ export type {
   AppstrateTool,
   AppstrateToolDefinition,
 } from "./surface.ts";
+export type { DetailedTask, Task, TaskStore } from "@modelcontextprotocol/server/ext/tasks";
 
 /** Fire-and-forget: a failed send (client gone) goes to `onError`, never fails the handler. */
 export function notifyDetached(
@@ -70,12 +71,13 @@ export {
   jsonRpcErrorOf,
   stoppedOutcome,
   toolCallEnd,
+  walkPages,
   wrapClient,
   type AppstrateMcpClient,
   type ListedSkillEntry,
   type ReceivedProgress,
 } from "./client.ts";
-export type { ExcludedTool } from "./tool-list.ts";
+export { headerParameters, type ExcludedTool } from "./tool-list.ts";
 
 export { parseMcpPost, type McpPost } from "./streamable-post.ts";
 
