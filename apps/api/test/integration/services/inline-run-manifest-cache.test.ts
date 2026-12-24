@@ -5,15 +5,13 @@
  *
  * `runInlinePreflight` seeds a manifest memo with the PINNED integration
  * manifests (`resolveRunIntegrationVersions`) and judges its selection checks
- * and its readiness pass against it. It returns that memo, and
- * `triggerInlineRun` hands it to `prepareAndExecuteRun` — the same one-Map
- * discipline the registered-agent route applies across `resolveRunPreflight`
- * and the kickoff (`routes/runs.ts`). Before that, the kickoff created a fresh
- * Map and every pin was resolved a second time.
+ * and its readiness pass against it. It returns that memo, and `launchRun`
+ * hands it to `prepareAndExecuteRun`: a fresh Map there would resolve every pin
+ * a second time.
  *
  * Threading is invisible in the run's VERDICT (Step 2a re-freezes the same
  * versions either way), so the assertion is on identity: the memo handed to
- * `triggerInlineRun` is the one the pipeline writes into. A recording Map makes
+ * `launchRun` is the one the pipeline writes into. A recording Map makes
  * that observable without touching the production call graph.
  */
 
@@ -29,8 +27,7 @@ import {
   seedConnectionTestIntegration,
   seedIntegrationConnection,
 } from "../../helpers/run-connection-fixtures.ts";
-import { runInlinePreflight } from "../../../src/services/inline-run-preflight.ts";
-import { triggerInlineRun } from "../../../src/services/inline-run.ts";
+import { inlineDefinition, launchRun } from "../../../src/services/run-launch.ts";
 import type { IntegrationManifestCache } from "../../../src/services/integration-service.ts";
 import type { IntegrationManifestLoadResult } from "../../../src/services/integration-service.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
@@ -56,18 +53,24 @@ describe("inline run — one manifest memo across preflight and kickoff", () => 
     await seedIntegrationConnection(ctx, INTEGRATION);
   });
 
-  async function preflight() {
-    return runInlinePreflight({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      actor: { type: "user", id: ctx.user.id },
-      body: { manifest: inlineAgentManifest([INTEGRATION]), prompt: "do the thing" },
-      authorizeDependencies: async () => {},
-    });
-  }
+  const caller = () => ({
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    actor: { type: "user" as const, id: ctx.user.id },
+  });
+
+  const definition = () =>
+    inlineDefinition(
+      {
+        ...caller(),
+        body: { manifest: inlineAgentManifest([INTEGRATION]), prompt: "do the thing" },
+        authorizeDependencies: async () => {},
+      },
+      { modelIds: [] },
+    );
 
   it("returns the memo it seeded with the pinned integration manifests", async () => {
-    const result = await preflight();
+    const result = await definition();
     // Seeded, not merely present: the pin `^1.0.0` resolved to the published
     // 1.0.0 and its manifest is what stages 1b and 3 judged.
     expect(result.manifestCache.has(INTEGRATION)).toBe(true);
@@ -76,7 +79,10 @@ describe("inline run — one manifest memo across preflight and kickoff", () => 
 
   it("hands that memo to the kickoff instead of letting it build its own", async () => {
     const recording = new RecordingCache();
-    const result = { ...(await preflight()), manifestCache: recording as IntegrationManifestCache };
+    const result = {
+      ...(await definition()),
+      manifestCache: recording as IntegrationManifestCache,
+    };
     expect(recording.written).toEqual([]);
 
     // The org has no LLM model, so the pipeline reaches Step 3 and stops there
@@ -85,15 +91,15 @@ describe("inline run — one manifest memo across preflight and kickoff", () => 
     // earlier failure would leave `written` empty and read as a regression.
     let code: string | undefined;
     try {
-      await triggerInlineRun({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        actor: { type: "user", id: ctx.user.id },
-        payerUserId: ctx.user.id,
-        runId: `run_${crypto.randomUUID()}`,
-        preflight: result,
-        parsed: {},
-      });
+      await launchRun(
+        {
+          caller: { ...caller(), resolveFiles: async () => [] },
+          payerUserId: ctx.user.id,
+          audit: async () => {},
+        },
+        result,
+        { input: undefined },
+      );
     } catch (err) {
       code = err instanceof ApiError ? err.code : String(err);
     }

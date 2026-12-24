@@ -66,7 +66,6 @@ import {
 } from "../lib/launch-schemas.ts";
 import {
   insertShadowPackage,
-  buildShadowLoadedPackage,
   deleteOrphanShadowPackage,
 } from "../services/inline-shadow-package.ts";
 import { createRun } from "../services/run-creation.ts";
@@ -169,9 +168,8 @@ export const CreateRemoteRunBodySchema = z
     input: z.record(z.string(), z.unknown()).optional().default({}),
     // Per-run dependency version overrides — run-level, applies to
     // both source shapes. `"draft"` opts a declared skill/integration into its
-    // working copy; any other value replaces the manifest pin. Mirrors the
-    // platform run route's value gate (`isValidDependencyOverride`); the KEY
-    // gate + pin resolution happen in `freezeRunSpawnDependencies`.
+    // working copy; any other value replaces the manifest pin. The KEY gate and
+    // pin resolution happen in `freezeRunSpawnDependencies`.
     dependency_overrides: dependencyOverridesSchema.optional(),
     // Run-level, both source shapes. The KEY gate needs the effective manifest:
     // each branch asks it below.
@@ -445,10 +443,15 @@ export function createRunsRemoteRouter() {
         });
 
         await assertSandboxEgressEnforceable(
-          preflight.manifest as unknown as Record<string, unknown>,
+          preflight.agent.manifest as unknown as Record<string, unknown>,
           preflight.manifestCache,
         );
-        agentForRun = await createShadowAgent(preflight);
+        agentForRun = preflight.agent;
+        await insertShadowPackage({
+          orgId,
+          createdBy: actor.type === "user" ? actor.id : null,
+          agent: agentForRun,
+        });
         attributionPath = "inline_shadow";
 
         effectiveInput = preflight.effectiveInput;
@@ -457,19 +460,6 @@ export function createRunsRemoteRouter() {
         // Already seeded with the PINNED integration manifests — `createRun`
         // reuses it instead of resolving every pin a second time.
         manifestCache = preflight.manifestCache;
-      }
-
-      async function createShadowAgent(
-        preflight: Awaited<ReturnType<typeof runInlinePreflight>>,
-      ): Promise<LoadedPackage> {
-        const createdBy = actor?.type === "user" ? actor.id : null;
-        const shadowId = await insertShadowPackage({
-          orgId,
-          createdBy,
-          manifest: preflight.manifest,
-          prompt: preflight.prompt,
-        });
-        return buildShadowLoadedPackage(shadowId, preflight.manifest, preflight.prompt);
       }
 
       // Reject platform-stored file inputs (upload:// / appfile://) that can

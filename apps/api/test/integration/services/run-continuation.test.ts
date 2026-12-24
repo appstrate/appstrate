@@ -30,8 +30,10 @@ describe("resolveRunContinuation", () => {
   const scope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
   const resolve = async (previousRunId: string) =>
     resolveRunContinuation(scope(), {
-      agent: (await getPlacedPackage(agentId, ctx.orgId, ctx.defaultSpaceId))!,
-      overrideVersionLabel: "1.0.0",
+      saved: {
+        agent: (await getPlacedPackage(agentId, ctx.orgId, ctx.defaultSpaceId))!,
+        overrideVersionLabel: "1.0.0",
+      },
       previousRunId,
       mayContinue: () => true,
     });

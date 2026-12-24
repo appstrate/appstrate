@@ -160,19 +160,30 @@ describe("MCP start_run with previous_response_id", () => {
     });
   }
 
-  it("refuses it on an inline run", async () => {
-    const own = await seedTurn(owner, agentId);
-    const { isError, payload } = await startRun(await mintMcpInstanceToken(app, owner), {
-      kind: "inline",
-      manifest: inlineAgentManifest(),
-      prompt: "Résume.",
-      previous_response_id: own.id,
+  it("continues an inline run with an inline run, and no saved agent's", async () => {
+    const bearer = await mintMcpInstanceToken(app, owner);
+    const inline = (previous?: string) =>
+      startRun(bearer, {
+        kind: "inline",
+        manifest: inlineAgentManifest(),
+        prompt: "Résume.",
+        ...(previous && { previous_response_id: previous }),
+      });
+    const first = await inline();
+    expect(first.isError, JSON.stringify(first.payload)).toBe(false);
+    const second = await inline(first.payload.id);
+    expect(second.isError, JSON.stringify(second.payload)).toBe(false);
+    const [row] = await db.select().from(runs).where(eq(runs.id, second.payload.id));
+    expect(row).toMatchObject({
+      previousRunId: first.payload.id,
+      conversationId: first.payload.id,
     });
-    expect(isError).toBe(true);
-    expect(payload).toMatchObject({
-      code: "invalid_argument",
-      arguments: ["previous_response_id"],
+
+    const saved = await seedTurn(owner, agentId);
+    expect(await inline(saved.id)).toMatchObject({
+      isError: true,
+      payload: { status: 409, body: { code: "previous_run_agent_mismatch" } },
     });
-    expect(await db.$count(runs)).toBe(1);
+    expect(await db.$count(runs)).toBe(3);
   });
 });

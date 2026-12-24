@@ -25,7 +25,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/core/mcp-result";
 import { listResponse } from "@appstrate/core/list-query";
-import { CHILD_RUN_CALL, CONTINUE_RUN_RULE } from "@appstrate/core/start-run-client";
+import { CHILD_RUN_CALL, continueRunRule } from "@appstrate/core/start-run-client";
 import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import {
   isRuntimeBoundIntegration,
@@ -461,7 +461,7 @@ const RUN_TOOLS: RunTool[] = [
         .optional()
         .describe('kind "agent": a published version; omitted, the latest'),
       input: z.record(z.string(), z.unknown()).optional().describe("The child run's input"),
-      previous_response_id: z.string().optional().describe(`kind "agent": ${CONTINUE_RUN_RULE}`),
+      previous_response_id: z.string().optional().describe(continueRunRule(true)),
       manifest: z
         .record(z.string(), z.unknown())
         .optional()

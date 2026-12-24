@@ -65,11 +65,7 @@ import { callerPermissions } from "../lib/permissions.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
-import { isValidRange } from "@appstrate/core/semver";
-import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { extensionForMime } from "@appstrate/core/naming";
-import { isValidDistTag, isProtectedTag } from "@appstrate/core/dist-tags";
 import { streamRunFile, writeRunFilesManifest, deleteRunFiles } from "./run-workspace-storage.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
 import { giveBackFiles } from "./conversation-files.ts";
@@ -82,31 +78,11 @@ import {
 } from "./run-input-files.ts";
 import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import { getEnv } from "@appstrate/env";
-import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
 export interface ParsedInput {
   input?: Record<string, unknown>;
   /** The files placed for the run: those of its input, then those it is given back. */
   uploadedFiles?: FileReference[];
-  /** Per-run model override (wire field `modelId` on the request body). */
-  modelIdOverride?: string;
-  /** Per-run sampling/reasoning override. */
-  generationConfigOverride?: ModelGenerationSettings;
-  /**
-   * Per-integration connection picks for THIS run.
-   * Wire field `connectionOverrides` on the request body; flows into the
-   * resolver's launch override and is persisted on `runs.connection_overrides`.
-   */
-  connectionOverrides?: ConnectionOverrides;
-  /**
-   * Per-run dependency version overrides. Wire field
-   * `dependency_overrides`; flows into `buildAgentPackage` and is persisted
-   * on `runs.dependency_overrides`. Flat shape:
-   * `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`. `"draft"` opts that
-   * dependency out of the published-only resolution (the skill edit loop);
-   * any other value replaces the manifest pin for that dependency.
-   */
-  dependencyOverrides?: Record<string, string>;
   /**
    * Staged uploads consumed by this run that must be materialized into durable
    * `files` rows once the run row exists (D1). The persisted `input`
@@ -131,48 +107,6 @@ export interface ParsedInput {
   givenBackFiles?: { id: string; spaceId: string }[];
   /** The files of earlier turns it goes without. Undefined when there is none. */
   leftOutFiles?: LeftOutFile[];
-}
-
-/**
- * The launch-body shape `parseRequestInput` reads.
- *
- * Structural on purpose, not the inferred type of one surface's schema: each
- * launch route owns the `.strict()` Zod schema for its OWN surface and hands
- * the parsed result here. `POST /runs/inline` passes a WIDER body (`manifest`,
- * `prompt`, `context_files` on top of these keys, and a nullable `modelId`), so
- * this type is the intersection the parser actually reads.
- *
- * Every field is therefore already shape-validated by the time the parser sees
- * it — no cast, no `c.req.json<T>()` lie. What remains below are the semantic
- * guards a shape check cannot express (is this dependency spec resolvable, does
- * this run belong to this agent).
- */
-export interface RunRequestBody {
-  input?: Record<string, unknown> | undefined;
-  /** Nullable on the inline surface only (`null` == "no override"). */
-  modelId?: string | null | undefined;
-  generation?: ModelGenerationSettings | undefined;
-  connection_overrides?: ConnectionOverrides | undefined;
-  dependency_overrides?: Record<string, string> | undefined;
-}
-
-/**
- * A run-scoped dependency override value is valid when it is the literal
- * `draft` selector OR a resolvable version spec (semver range / exact version
- * via `isValidRange`, or a dist-tag name). The other protected names
- * (`published`, `latest`) carry no per-dependency override meaning
- * (`isProtectedTag`): `published` names no tag at all, and `latest` is the
- * platform's own pointer — what a dependency resolves to when nothing pins it,
- * not something a pin says. Accepting either would let a value 400 should
- * reject sail through the gate and die later as a confusing 422. Reject them
- * syntactically so the caller gets a clean 400.
- * Deep "does this version exist" checks happen at resolution time (422
- * `dependency_unresolved`); this is the cheap syntactic gate.
- */
-export function isValidDependencyOverride(value: string): boolean {
-  if (value === VERSION_SELECTOR_DRAFT) return true;
-  if (isProtectedTag(value)) return false;
-  return isValidRange(value) || isValidDistTag(value);
 }
 
 /** Validate `input` against the manifest schema, throwing `validationFailed` (422). */
@@ -498,7 +432,7 @@ export interface RunInputCaller {
   resolveFiles(ids: readonly string[]): Promise<ResolvedFile[]>;
 }
 
-interface RunInputOptions {
+export interface RunInputOptions {
   /**
    * Server-synthesized input fields merged into the request's `input` before
    * any file ref is collected. The ONLY sanctioned way to add an input field
@@ -531,39 +465,17 @@ interface RunInputOptions {
   continuation?: RunContinuation | undefined;
 }
 
-/**
- * {@link resolveRunInput} for a launch request: its caller is the request's.
- *
- * `body` is the ALREADY-VALIDATED body of the calling surface (see
- * {@link RunRequestBody}). The parser does not read the request body itself:
- * the shape guard — which fields exist, of what type, and the refusal of any
- * field the surface does not honour — belongs to the route, because it is the
- * route that knows its own surface. `POST /runs/inline` legitimately carries
- * `manifest` / `prompt` / `context_files`, which the agent route must
- * refuse; a single schema owned here could only be right for one of them.
- */
-export async function parseRequestInput(
-  c: Context<AppEnv>,
-  body: RunRequestBody,
-  runId: string,
-  inputSchema?: JSONSchemaObject,
-  opts?: RunInputOptions,
-): Promise<ParsedInput> {
+/** The caller of a launch request: files are read under the request's grants. */
+export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
   const orgId = c.get("orgId");
   const actor = getActor(c);
-  return resolveRunInput(
-    {
-      orgId,
-      spaceId: c.get("spaceId"),
-      actor,
-      resolveFiles: async (ids) =>
-        resolveFilesAcrossSpaces(orgId, actor, ids, await requestFileAccess(c)),
-    },
-    body,
-    runId,
-    inputSchema,
-    opts,
-  );
+  return {
+    orgId,
+    spaceId: c.get("spaceId"),
+    actor,
+    resolveFiles: async (ids) =>
+      resolveFilesAcrossSpaces(orgId, actor, ids, await requestFileAccess(c)),
+  };
 }
 
 /**
@@ -573,7 +485,7 @@ export async function parseRequestInput(
  */
 export async function resolveRunInput(
   caller: RunInputCaller,
-  body: RunRequestBody,
+  body: { input?: Record<string, unknown> | undefined },
   runId: string,
   inputSchema?: JSONSchemaObject,
   opts?: RunInputOptions,
@@ -955,40 +867,6 @@ export async function resolveRunInput(
     throw err;
   }
 
-  // `dependency_overrides` VALUE guard. Flat map:
-  // packageId → "draft" | "<semver|dist-tag>". The map shape (object of
-  // strings) is already guaranteed by the calling surface's schema; what a
-  // shape check cannot express is whether each value is a resolvable
-  // run-scoped override, so a typo'd pin 400s here instead of silently doing
-  // nothing.
-  if (body.dependency_overrides !== undefined) {
-    for (const [depId, spec] of Object.entries(body.dependency_overrides)) {
-      if (!isValidDependencyOverride(spec)) {
-        throw invalidRequest(
-          `\`dependency_overrides["${depId}"]\` must be "draft" or a valid version spec (semver range or dist-tag)`,
-          `dependency_overrides.${depId}`,
-        );
-      }
-    }
-  }
-
-  // An empty `{}` carries no override — collapse it to `undefined` so it
-  // persists as NULL on `runs.dependency_overrides`. A non-null map on the run
-  // object signals "consumed an override (maybe draft) → not reproducible from
-  // version_ref alone"; an empty object would muddy that signal for free.
-  const dependencyOverrides =
-    body.dependency_overrides && Object.keys(body.dependency_overrides).length > 0
-      ? body.dependency_overrides
-      : undefined;
-
-  // `generation` is validated by the calling surface's schema (both launch
-  // surfaces parse it with `modelGenerationSettingsSchema`); an all-empty
-  // object carries no override and collapses to `undefined`.
-  const generationConfigOverride =
-    body.generation !== undefined && Object.keys(body.generation).length > 0
-      ? body.generation
-      : undefined;
-
   // An effectively-empty input (no fields, no files) carries no information —
   // collapse it to `undefined` so it persists as SQL NULL on `runs.input`,
   // keeping every trigger origin (agent route, inline run, schedule) on one
@@ -1007,11 +885,5 @@ export async function resolveRunInput(
     consumedFiles: consumedFiles.length > 0 ? consumedFiles : undefined,
     givenBackFiles: givenBack?.sources.length ? givenBack.sources : undefined,
     leftOutFiles: givenBack?.leftOut.length ? givenBack.leftOut : undefined,
-    // `?? undefined` normalises the inline surface's nullable form (`null` ==
-    // "no override") onto the one representation every consumer reads.
-    modelIdOverride: body.modelId ?? undefined,
-    generationConfigOverride,
-    connectionOverrides: body.connection_overrides,
-    dependencyOverrides,
   };
 }

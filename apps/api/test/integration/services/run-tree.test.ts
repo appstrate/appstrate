@@ -37,6 +37,7 @@ import {
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedInlineAgent,
   seedOrgModelProviderKey,
   seedPackage,
   seedPublishedVersion,
@@ -59,6 +60,7 @@ import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import type { AgentManifest } from "../../../src/types/index.ts";
 import { START_RUN_WARNINGS_PHRASE } from "../../../src/lib/launch-warnings-text.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -323,6 +325,28 @@ describe("run trees", () => {
       }
     });
 
+    it("returns what only the built child can tell, as the run routes do", async () => {
+      const skill = "@runtree/handbook";
+      await seedPackage({ id: skill, type: "skill", orgId: ctx.orgId, createdBy: ctx.user.id });
+      await seedPublishedVersion(skill, "1.0.0", {
+        content: `---\nname: handbook\ndescription: The handbook.\n---\n${"x".repeat(2_000_000)}`,
+      });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, skill);
+      const manifest = {
+        ...inlineAgentManifest(),
+        dependencies: { integrations: {}, skills: { [skill]: "^1.0.0" } },
+      };
+      const reader = `@${ctx.org.slug}/reader`;
+      await seedAgent({ id: reader, orgId: ctx.orgId, createdBy: ctx.user.id });
+      await seedPublishedVersion(reader, "1.0.0", { manifest: { ...manifest, name: reader } });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, reader);
+      const parent = await hostedParent({}, { skills: new Set([`${skill}@1.0.0`]) });
+      for (const request of [{ kind: "agent" as const, packageId: reader }, inline(manifest)]) {
+        const { warnings } = await launch(parent.id, request);
+        expect(warnings.map(({ code }) => code)).toEqual(["skills_fill_context"]);
+      }
+    });
+
     it("joins the root's tree from a child launching in turn (depth > 1)", async () => {
       const root = await seedLivingRun();
       const middle = await hostedParent({ originRunId: root.id, rootRunId: root.id });
@@ -375,7 +399,7 @@ describe("run trees", () => {
       const own = { runSize: "s" as const, generationConfig: { reasoning_level: "low" as const } };
       const parent = await hostedParent(own);
       const { runId } = await launch(parent.id, inline());
-      expect(await rowOf(runId)).toMatchObject(own);
+      expect(await rowOf(runId)).toMatchObject({ ...own, dependencyOverrides: null });
     });
 
     it("a child, named or inline, runs on the model and level its launch names", async () => {
@@ -1830,7 +1854,7 @@ describe("run trees", () => {
       );
     });
 
-    it("continues an earlier run of a named agent, and none for an inline child", async () => {
+    it("continues an earlier run of a named agent, and an inline run with an inline child", async () => {
       const parent = await hostedParent();
       const { id: previous } = await seedTurn(ctx, agentId, { originRunId: parent.id });
       const continuing = { previous_response_id: previous, wait: false };
@@ -1841,20 +1865,31 @@ describe("run trees", () => {
         previousRunId: previous,
         conversationId: previous,
       });
-      const refused = await callStartRun(parent.id, {
-        kind: "inline",
-        manifest: { display_name: "Child" },
-        prompt: "Résume.",
-        ...continuing,
-      });
-      expect(refused).toMatchObject({
+      const inline = (previousId: string) =>
+        callStartRun(parent.id, {
+          kind: "inline",
+          manifest: { display_name: "Child" },
+          prompt: "Résume.",
+          previous_response_id: previousId,
+          wait: false,
+        });
+      expect(await inline(previous)).toMatchObject({
         isError: true,
-        structuredContent: {
-          code: "invalid_argument",
-          error: expect.stringContaining(
-            "`previous_response_id` is only supported for kind:'agent'",
-          ),
-        },
+        structuredContent: { code: "previous_run_agent_mismatch" },
+      });
+      const shadow = await seedInlineAgent({
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        manifest: inlineAgentManifest() as unknown as AgentManifest,
+        prompt: "Liste.",
+      });
+      const { id: earlier } = await seedTurn(ctx, shadow, { originRunId: parent.id });
+      const child = await inline(earlier);
+      expect(child.isError).toBeUndefined();
+      expect(await rowOf(child.structuredContent.id as string)).toMatchObject({
+        previousRunId: earlier,
+        conversationId: earlier,
+        originRunId: parent.id,
       });
     });
 

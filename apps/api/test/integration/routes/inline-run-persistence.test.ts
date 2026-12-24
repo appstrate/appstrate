@@ -20,8 +20,13 @@ import {
   memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
-import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
+import {
+  seedInlineAgent,
+  seedAgent,
+  seedRun,
+  seedSpace,
+  seedSpaceMember,
+} from "../../helpers/seed.ts";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
@@ -50,7 +55,7 @@ describe("GET /api/agents/@inline/:name/persistence", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "inlinepersist" });
-    shadowId = await insertShadowPackage({
+    shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest: shadowManifest,
@@ -137,7 +142,7 @@ describe("GET /api/agents/@inline/:name/persistence", () => {
   });
 
   it("404s an inline shadow with no run in this space", async () => {
-    const orphan = await insertShadowPackage({
+    const orphan = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest: shadowManifest,

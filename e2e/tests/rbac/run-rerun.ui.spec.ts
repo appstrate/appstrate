@@ -89,6 +89,7 @@ for (const scenario of [
               package_ephemeral: false,
             },
             conversation_id: continues,
+            client_tools: null,
             cost: null,
             token_usage: null,
             result: null,

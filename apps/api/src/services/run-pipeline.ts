@@ -2,7 +2,7 @@
 
 /**
  * Shared run pipeline — the common tail of "build context → pre-run hooks → create run → execute".
- * Used by both the POST /run route and the scheduler's triggerScheduledRun.
+ * Used by every launch of a hosted run: `launchRun` and the scheduler's `triggerScheduledRun`.
  */
 
 import {
@@ -73,8 +73,7 @@ import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import type { RunContinuation } from "./run-continuation.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
-import { bundledSkillsFillContextWarnings, skillScriptWarnings } from "./skill-launch-warnings.ts";
-import { timeoutLaunchWarnings } from "./run-limits.ts";
+import { bundledSkillsFillContextWarnings, hostedLaunchWarnings } from "./skill-launch-warnings.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -87,7 +86,7 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-interface RunPipelineParams {
+export interface RunPipelineParams {
   runId: string;
   agent: LoadedPackage;
   orgId: string;
@@ -103,14 +102,14 @@ interface RunPipelineParams {
    * Staged uploads to materialize into durable `files` rows once the run
    * row exists (D1). The persisted `input` already references the pre-minted
    * `appfile://` ids; the row insert is deferred here because `files.run_id`
-   * is a hard FK. Set by the POST /run route; unset for scheduler/inline runs.
+   * is a hard FK. Unset for scheduler runs.
    */
   pendingFiles?: PendingUploadMaterialization[];
   /**
    * The `appfile://` ids this run consumes as input — written as `file_links`
    * rows after `createRun` (the run is the FK'd consumer). Chaining-protection
    * ledger: a consumed doc survives its producer container's deletion via detach.
-   * Set by the run routes; unset for scheduler runs (no user input refs).
+   * Unset for scheduler runs (no user input refs).
    */
   consumedFileIds?: string[];
   /** The files of earlier turns among `files`: linked like the inputs, which they are not. */
@@ -174,28 +173,24 @@ interface RunPipelineParams {
   runnerName?: string | null;
   runnerKind?: string | null;
   /**
-   * Per-call-graph memo for integration manifest fetches. The run route
-   * creates one Map and passes it to BOTH `resolveRunPreflight` and
-   * `prepareAndExecuteRun` so the readiness pass, the connection-snapshot
+   * Per-call-graph memo for integration manifest fetches. A launch passes the
+   * Map its preflight seeded, so the readiness pass, the connection-snapshot
    * pass, and the spawn resolver share one SELECT + Zod parse per
-   * integration. Callers that omit it (scheduler, inline runs) still get
-   * intra-pipeline dedupe via the default Map created below.
+   * integration. The scheduler omits it and still gets intra-pipeline dedupe
+   * via the default Map created below.
    */
   manifestCache?: IntegrationManifestCache;
 }
 
 // ---------------------------------------------------------------------------
-// Preflight — shared by run route and scheduler
+// Preflight — shared by every launch of a saved agent
 // ---------------------------------------------------------------------------
 
 /**
  * Validate agent readiness against the PINNED integration manifests.
- * Shared by the POST /run route and the scheduler's triggerScheduledRun.
+ * Shared by `savedAgentDefinition`, `POST /runs/remote` and the scheduler's `triggerScheduledRun`.
  *
- * Returns the launch response's `warnings`. The run settings
- * (model, generation config) are read by each origin from the
- * settings in force (`getPackageSettingsInForce`) it already loaded to resolve the input
- * layers — projecting them back through here only duplicated that read.
+ * Returns the launch response's `warnings`.
  *
  * Connection overrides are forwarded to readiness so a caller that
  * disambiguates a must_choose situation via `connection_overrides` on
@@ -242,48 +237,12 @@ export async function resolveRunPreflight(params: {
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
 
-  // --- Seed the manifest memo with the PINNED integration manifests ---
+  // Readiness judges the integration versions the run will spawn, never the author's working copy:
+  // both read them through this memo, the caller's own when it gives one.
   //
-  // Readiness reads every declared integration's manifest twice over
-  // (manifest-health gate, connection cascade), both
-  // through this memo. Unseeded, `fetchIntegrationManifest` falls through to
-  // `packages.draft_manifest` — so readiness judged manifest health, required
-  // scopes and auth keys against the integration AUTHOR'S LIVE DRAFT, while
-  // the kickoff gates it precedes (run-pipeline Step 2a/2b, run-creation) judge
-  // them against the pinned published version.
-  //
-  // The damaging direction is the false negative: an integration whose pinned
-  // version is perfectly satisfiable was refused because its author had since
-  // tightened their working copy. On the run route that surfaces as a 409
-  // naming scopes the version actually being run does not require. On the
-  // SCHEDULER it is worse — `triggerScheduledRun` turns any ApiError from this
-  // function into `failSchedule(...)`, so a background schedule with no user in
-  // the loop stops firing because someone edited a draft.
-  //
-  // Seeding lives HERE, in the shared preflight, rather than in each caller:
-  // both origins that use this function get it, and there is exactly one
-  // seeding site to keep in step with the kickoff's.
-  //
-  // Deliberately the bare seeder and NOT `freezeRunSpawnDependencies`, even
-  // though that is the pin's single enforcement point for a run. That function
-  // is a GATE: calling it here would move its 422 (unsatisfiable /
-  // never-published pin) and 400 (undeclared override key) ahead of EVERY
-  // readiness check, so an agent whose integration is merely inactive,
-  // disabled, or carrying an invalid draft manifest would stop reporting
-  // `integration_not_active` / `integration_invalid_manifest` / `not_connected`
-  // and report an unresolved dependency instead — measured at 9 of the 15 cases
-  // in `runs-missing-connection.test.ts`. That is a defensible product
-  // position (those runs cannot succeed either way) but it rewrites the
-  // `missing_integration_connection` envelope the MissingConnectionsModal
-  // consumes, and it would silently convert schedule failures from one cause to
-  // another. `resolveRunIntegrationVersions` has NO throw path: ids it cannot
-  // resolve are left unseeded and keep the pre-existing draft fallback, the
-  // kickoff still raises the 422, and this function's throw behaviour is
-  // byte-for-byte what it was.
-  //
-  // The caller's own Map is seeded when given (never a second one created
-  // behind its back), so the route still shares one memo across preflight,
-  // snapshot and spawn.
+  // Seeding refuses nothing. A pin that resolves to nothing stays unseeded, readiness reports the
+  // cause a reader can act on (an inactive integration, a missing connection), and the kickoff
+  // answers the 422 (`freezeRunSpawnDependencies`).
   const manifestCache = await seedPinnedIntegrationManifests({
     agent,
     orgId,
@@ -306,9 +265,8 @@ export async function resolveRunPreflight(params: {
   if (params.remoteRunner) return warnings;
   return [
     ...warnings,
-    ...timeoutLaunchWarnings(agent.manifest),
-    ...(await skillScriptWarnings({
-      agentManifest: agent.manifest as Record<string, unknown>,
+    ...(await hostedLaunchWarnings({
+      agent,
       orgId,
       dependencyOverrides: params.dependencyOverrides ?? null,
       manifestCache,
@@ -349,10 +307,9 @@ export async function prepareAndExecuteRun(
     apiKeyId,
     payerUserId,
   } = params;
-  // Per-call-graph manifest memo: reuse the caller's Map (run route — shares
-  // loads with its earlier `resolveRunPreflight` call) or create one scoped
-  // to this pipeline invocation (scheduler / inline runs) so Step 2's
-  // snapshot pass and Step 3's spawn resolver still dedupe between them.
+  // Per-call-graph manifest memo: reuse the caller's Map, seeded by its
+  // preflight, or create one scoped to this pipeline invocation (scheduler) so
+  // Step 2's snapshot pass and Step 3's spawn resolver still dedupe between them.
   const manifestCache: IntegrationManifestCache = params.manifestCache ?? new Map();
   // Per-stage wall-clock timings — emitted as one structured line at the end so
   // the ~1.75 s pre-createRun pipeline is decomposable in prod without a tracer.

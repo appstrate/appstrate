@@ -16,7 +16,7 @@ import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { requireAgent } from "../../../src/middleware/guards.ts";
 import { requirePermission } from "../../../src/middleware/require-permission.ts";
 import { SCOPED_PACKAGE_ROUTE } from "../../../src/routes/scoped-package-route.ts";
-import { launchAgentRun } from "../../../src/services/agent-run-launch.ts";
+import { launchAgentRun } from "../../../src/services/request-run-launch.ts";
 import type { ClientToolResult } from "../../../src/services/client-tool-results.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import {

@@ -20,19 +20,21 @@ import {
   count,
   desc,
   eq,
+  exists,
   inArray,
   isNotNull,
   lt,
   min,
-  notLike,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { chatSessions, files, runs } from "@appstrate/db/schema";
+import { chatSessions, files, packages, runs } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
-import { INLINE_SHADOW_SCOPE, parseScopedName } from "@appstrate/core/naming";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { persistNotices } from "./persistence.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import type { RunNotice } from "./run-notice.ts";
@@ -135,7 +137,7 @@ export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id:
     .orderBy(asc(runs.startedAt));
 }
 
-/** A run of a saved agent, as launching the one that continues it needs it. */
+/** A run, as launching the one that continues it needs it. */
 export interface AgentRun {
   id: string;
   packageId: string;
@@ -143,36 +145,83 @@ export interface AgentRun {
   /** What a launch names as `version` to run what this run ran. */
   versionRef: string;
   status: string;
+  /** What an inline run was composed with; absent, the run is a saved agent's. */
+  inline?: InlineComposition;
+}
+
+export interface InlineComposition {
+  /** Empty once the run's details were purged. */
+  manifest: Record<string, unknown>;
+  modelId: string | null;
+  generation: ModelGenerationSettings | null;
+  connectionOverrides: Record<string, string[]> | null;
 }
 
 /**
- * The last run the conversation launched of each saved agent named `agent`, by its package name or
- * its full id: several only when agents of two scopes share the name.
+ * The last run the conversation launched of each agent named `agent`: a saved one by its package
+ * name or its full id, an inline one by its display name or the id of one of its runs' packages.
+ * Each inline run has a package of its own: those of one name that continue one another are one
+ * agent. Several only when two agents share the name.
  */
-export function lastAgentRuns(
+export async function lastAgentRuns(
   { orgId, sessionId }: ConversationRef,
   agent: string,
 ): Promise<AgentRun[]> {
-  return db
-    .selectDistinctOn([runs.packageId], {
-      id: runs.id,
-      packageId: sql<string>`${runs.packageId}`,
-      spaceId: runs.spaceId,
-      versionRef: runs.versionRef,
-      status: runs.status,
+  const named = alias(runs, "named");
+  const exchange = (run: typeof runs | typeof named) =>
+    sql`coalesce(${run.conversationId}, ${run.id})`;
+  const key = sql`case when ${packages.ephemeral} then ${exchange(runs)} else ${runs.packageId} end`;
+  const rows = await db
+    .selectDistinctOn([key], {
+      run: {
+        id: runs.id,
+        packageId: packages.id,
+        spaceId: runs.spaceId,
+        versionRef: runs.versionRef,
+        status: runs.status,
+      },
+      ephemeral: packages.ephemeral,
+      inline: {
+        manifest: sql<Record<string, unknown>>`${packages.draftManifest}`,
+        modelId: runs.modelId,
+        generation: runs.generationConfigOverride,
+        connectionOverrides: runs.connectionOverrides,
+      },
     })
     .from(runs)
+    .innerJoin(packages, eq(packages.id, runs.packageId))
     .where(
       and(
         eq(runs.orgId, orgId),
         eq(runs.originChatSessionId, sessionId),
-        notLike(runs.packageId, `@${INLINE_SHADOW_SCOPE}/%`),
-        parseScopedName(agent)
-          ? eq(runs.packageId, agent)
-          : sql`split_part(${runs.packageId}, '/', 2) = ${agent}`,
+        or(
+          eq(runs.packageId, agent),
+          and(eq(packages.ephemeral, false), sql`split_part(${runs.packageId}, '/', 2) = ${agent}`),
+          and(
+            eq(packages.ephemeral, true),
+            or(
+              sql`lower(${runs.agentName}) = lower(${agent})`,
+              exists(
+                db
+                  .select({ id: named.id })
+                  .from(named)
+                  .where(
+                    and(
+                      eq(named.orgId, orgId),
+                      eq(named.originChatSessionId, sessionId),
+                      eq(named.packageId, agent),
+                      sql`lower(${named.agentName}) = lower(${runs.agentName})`,
+                      eq(exchange(named), exchange(runs)),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        ),
       ),
     )
-    .orderBy(runs.packageId, desc(runs.startedAt), desc(runs.id));
+    .orderBy(key, desc(runs.startedAt), desc(runs.id));
+  return rows.map(({ run, ephemeral, inline }) => (ephemeral ? { ...run, inline } : run));
 }
 
 /** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */

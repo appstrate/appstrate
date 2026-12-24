@@ -30,7 +30,10 @@ import {
 import { db, truncateAll } from "../../helpers/db.ts";
 import { withEnv } from "../../helpers/env.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import {
+  inlineAgentManifest,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
@@ -263,6 +266,36 @@ describe("the files of a continued run", () => {
         files: [await upload("report.md", "mine")],
       });
       expect(placed()).toEqual({ "files/report.md": "mine", "files/notes.txt": "new notes" });
+    });
+
+    it("gives an inline run the files of the inline runs it continues", async () => {
+      const inline = async (prompt: string, more: Record<string, unknown>) => {
+        const at = bodies.length;
+        const response = await app.request("/api/runs/inline", {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ manifest: inlineAgentManifest(), prompt, ...more }),
+        });
+        expect(response.status, await response.clone().text()).toBe(201);
+        const { id } = (await response.json()) as { id: string };
+        expect((await runEnded(id)).error).toBeNull();
+        await hostedRunReleased(id);
+        return { id, task: taskOf(bodies[at]!) };
+      };
+      replies = [publish("facts.md", "12 invoices"), "Published."];
+      const { id: source } = await turn("Count June.");
+      const [facts] = await publishedBy(source);
+      replies = [publish("summary.md", "12"), "Summed up."];
+      const first = await inline("Sum it up.", { context_files: [fileUri(facts!.id)] });
+      // A prompt may name a file the run is given back, as one of its own.
+      const [summary] = await publishedBy(first.id);
+      const prompt = `Put ${fileUri(summary!.id)} in French.`;
+      const second = await inline(prompt, { previous_response_id: first.id });
+      expect(listed(second.task)).toEqual([
+        "- **summary.md** (text/markdown, 2 B) → `appstrate://run-input/summary.md`" + FROM_EARLIER,
+        "- **facts.md** (text/markdown, 11 B) → `appstrate://run-input/facts.md`" + FROM_EARLIER,
+      ]);
+      expect(second.task).toEndWith(prompt);
     });
 
     it("publishes once a file edited where it was given back", async () => {

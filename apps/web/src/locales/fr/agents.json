@@ -331,6 +331,7 @@
   "runs.continuesOther": "Poursuit un autre run",
   "runs.continuesDeleted": "Poursuit un run supprimé",
   "runs.continuedBy": "Poursuivi par le run #{{number}}",
+  "runs.continuedByOther": "Poursuivi par un autre run",
   "runs.continuedByMore_one": "et {{count}} autre",
   "runs.continuedByMore_other": "et {{count}} autres",
   "runs.deletedAgent": "Agent supprimé",

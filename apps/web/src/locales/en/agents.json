@@ -331,6 +331,7 @@
   "runs.continuesOther": "Continues another run",
   "runs.continuesDeleted": "Continues a deleted run",
   "runs.continuedBy": "Continued by run #{{number}}",
+  "runs.continuedByOther": "Continued by another run",
   "runs.continuedByMore_one": "and {{count}} other",
   "runs.continuedByMore_other": "and {{count}} others",
   "runs.deletedAgent": "Deleted agent",

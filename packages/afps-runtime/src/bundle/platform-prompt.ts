@@ -195,6 +195,8 @@ export interface PlatformPromptOptions {
   /** The conversation this run goes on from: its task states only what that one does not hold. */
   continues?: {
     known: KnownContext;
+    /** The prompt is what this turn asks, as an inline run's is, not the agent's own: always given. */
+    promptIsRequest?: boolean;
     /** How the run before this one ended, when it did not succeed. */
     previousEnd?: PreviousRunEnd;
     /** The files of its runs this one is not given again. */
@@ -233,7 +235,7 @@ export interface PlatformPrompt {
   /**
    * The run's first user message: the data of this run (input, files, the state
    * left by previous runs), then the agent's template, strictly last. A run that
-   * continues another leaves out what the conversation holds, the template first.
+   * continues another leaves out what the conversation holds, an agent's own template first.
    */
   task: string;
   /** {@link task} in parts, a blank line between two: what `readKnownContext` reads back. */
@@ -525,7 +527,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // --- Checkpoint, pinned slots, memories ---
   taskParts.push(...stateParts(context, opts.continues?.known));
 
-  if (!opts.continues || newInstructions(opts)) {
+  if (!opts.continues || opts.continues.promptIsRequest || newInstructions(opts)) {
     taskParts.push(taskParts.length > 0 ? promptPart(opts.template) : opts.template);
   }
 
@@ -644,12 +646,16 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
     );
   }
   if (continues) {
+    const answered = continues.answered ? ", where the application answered your calls" : "";
+    let follow = ": follow the instructions given there again, with what this message gives.";
+    if (continues.promptIsRequest) {
+      follow = ": what to do now is at the end of this message.";
+    } else if (newInstructions(opts)) {
+      follow =
+        ", under new instructions: follow those at the end of this message, no longer the earlier ones.";
+    }
     paragraphs.push(
-      `This run continues the conversation above${continues.answered ? ", where the application answered your calls" : ""}` +
-        (newInstructions(opts)
-          ? ", under new instructions: follow those at the end of this message, no longer the earlier ones."
-          : ": follow the instructions given there again, with what this message gives.") +
-        " What it does not state again has not changed.",
+      `This run continues the conversation above${answered}${follow} What it does not state again has not changed.`,
     );
     if (continues.previousEnd) {
       paragraphs.push(

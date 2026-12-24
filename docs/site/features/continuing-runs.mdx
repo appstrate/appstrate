@@ -3,7 +3,7 @@ title: Continue or repeat a run
 description: Start a run from an earlier one, to ask a follow-up question or to try the same input again.
 ---
 
-A run does not know what earlier runs said or did, apart from what they saved to [memory](/features/memory). Name an earlier run of the same agent at launch to start from it, with one of two fields:
+A run does not know what earlier runs said or did, apart from what they saved to [memory](/features/memory). Name an earlier run at launch to start from it, with one of two fields:
 
 | Field                  | The new run gets                                      | Use it to                                    |
 | ---------------------- | ----------------------------------------------------- | -------------------------------------------- |
@@ -30,7 +30,7 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
   }'
 ```
 
-This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. Any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
+This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
 
 You can continue the same run several times. Each new run starts from that one and knows nothing of the others.
 
@@ -38,7 +38,7 @@ You can continue the same run several times. Each new run starts from that one a
 
 ## What can be continued
 
-A run that has ended, whatever its status. An [inline run](/features/runs#inline-runs) and a [remote run](/features/runs#remote-runs) can neither continue a run nor be continued.
+A run that has ended, whatever its status. A [remote run](/features/runs#remote-runs) can neither continue a run nor be continued.
 
 The new run is told the whole conversation, so you must be able to read all of it:
 
@@ -52,12 +52,31 @@ The launch checks these rules in this order, before it creates a run:
 | Refusal                                | When                                                                                                                                                                                                                               |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `404 not_found`                        | The run does not exist, is in another space, or is not one you may continue.                                                                                                                                                       |
-| `409 previous_run_agent_mismatch`      | The run is one of another agent.                                                                                                                                                                                                   |
+| `409 previous_run_agent_mismatch`      | The run is one of another agent, or one of a saved agent for an inline run.                                                                                                                                                        |
 | `409 previous_run_not_finished`        | The run is still `pending` or `running`.                                                                                                                                                                                           |
 | `409 previous_run_version_mismatch`    | The launch would run another version of the agent. The message gives the `version` to ask for: a launch without `version` takes the latest published one, so this happens when you publish between two turns.                      |
 | `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may continue. Continue an earlier run, or start a new conversation. |
 
 A draft continues a run of the draft. When the draft is identical to the latest published version, it continues a run of either.
+
+## Continue an inline run
+
+An [inline run](/features/runs#inline-runs) continues another inline run. Send its `manifest` and `prompt` as usual, and the run to continue:
+
+```bash
+curl -X POST https://your-instance/api/runs/inline \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "previous_response_id": "run_0194...",
+    "manifest": { "...": "the same as before, or another" },
+    "prompt": "Now the same summary for July."
+  }'
+```
+
+The `prompt` is what you ask this time: the new run already knows what was asked and answered before. The manifest is the one you send, so you can give the run another tool or another output between two turns.
+
+What an inline run was asked and did is kept 30 days by default. A conversation needs all of its runs, so it can be continued for 30 days after its first one, then answers `409 previous_run_context_unavailable`.
 
 ## What the new run knows
 
@@ -67,7 +86,7 @@ The agent starts with the whole conversation: every message, every tool call and
 - **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
 - **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
 
-The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. [Memory](/features/memory) is sent again only where it changed.
+The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. An inline run's prompt is always sent: it is what you ask this time. [Memory](/features/memory) is sent again only where it changed.
 
 The new run reads at most 16 MiB of conversation since the last summary, more than any model can read. Past that it fails: continue an earlier run, or start a new conversation.
 

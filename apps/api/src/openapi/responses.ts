@@ -417,7 +417,8 @@ export const responses = {
       "- `org_deleting`: the organization is being deleted. A retry will not succeed.\n" +
       "- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n" +
       "- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n" +
-      "- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.",
+      "- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n" +
+      "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
       "application/problem+json": {

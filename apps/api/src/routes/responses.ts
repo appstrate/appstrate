@@ -26,7 +26,7 @@ import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isShuttingDown } from "../middleware/shutdown-gate.ts";
 import { authorizationOf } from "../middleware/stream-authorization.ts";
-import { launchAgentRun, readRunInRequestSpace } from "../services/agent-run-launch.ts";
+import { launchAgentRun, readRunInRequestSpace } from "../services/request-run-launch.ts";
 import {
   acquireStreamSlot,
   beginStreamAuthorization,

@@ -5,13 +5,11 @@
  *
  * The sibling suite `runs-missing-connection.test.ts` pins the same
  * contract for the cataloged agent route. This one exists because the inline
- * route reaches the readiness gate through a DIFFERENT path: its preflight
- * runs BEFORE `parseRequestInput`, so the caller's `connection_overrides` only
- * reach the resolver if the inline body schema declares the field AND
- * `runInlinePreflight` forwards it as the launch override. While that wiring was
- * missing, an inline caller facing >1 candidate connection could never escape
- * the 409 — the picker had a remedy the route refused to accept. That is the
- * chat/MCP `start_run` path, so the loop was unexitable there too.
+ * route reaches the readiness gate through a preflight of its own, so the
+ * caller's `connection_overrides` only reach the resolver if the inline body
+ * schema declares the field AND `runInlinePreflight` forwards it as the launch
+ * override. Without either, an inline caller facing >1 candidate connection,
+ * the chat's `start_run` among them, never escapes the 409.
  *
  * Covered here:
  *   - >1 candidate + no pick        → 409 must_choose_connection (unchanged)
@@ -22,9 +20,6 @@
  *   - >1 candidate + a pick of BOTH → launch, both connections bound
  *   - empty connection id           → 400 from the shared inline body schema, on
  *                                     BOTH routes, declared integration or not
- *                                     (`parseRequestInput` cannot own this here:
- *                                     it runs after the preflight on the launch
- *                                     route and not at all on validate)
  *   - non-required, not connected   → launch 201 / validate 200 with a
  *                                     `not_connected` warning
  *   - `[]` override                 → binds none on a non-required integration
@@ -148,6 +143,18 @@ describe("POST /api/runs/inline — connection_overrides disambiguation", () => 
     expect(err!.code).toBe("must_choose_connection");
     // The remedy the caller is handed — it must be actionable on THIS route.
     expect(err!.candidate_connections!.map((c) => c.id).sort()).toEqual([conn1, conn2].sort());
+  });
+
+  it("refuses an unknown model before it judges the connections", async () => {
+    await seedIntegration(INTEGRATION);
+
+    const res = await post("/api/runs/inline", {
+      manifest: inlineManifest([INTEGRATION]),
+      prompt: "do the thing",
+      modelId: "no-such-model",
+    });
+
+    expect(res.status).toBe(404);
   });
 
   it("launches when connection_overrides names a candidate, persisting the pick and its snapshot", async () => {
