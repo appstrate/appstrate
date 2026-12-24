@@ -189,6 +189,9 @@ export interface PlatformPromptOptions {
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
 
+  /** The names of the tools the application that launched it executes itself. */
+  clientTools?: readonly string[];
+
   /** The conversation this run goes on from: its task states only what that one does not hold. */
   continues?: {
     known: KnownContext;
@@ -196,6 +199,8 @@ export interface PlatformPromptOptions {
     previousEnd?: PreviousRunEnd;
     /** The files of its runs this one is not given again. */
     leftOutFiles?: readonly LeftOutFile[];
+    /** It ends on the application's results of the calls the run before this one handed over. */
+    answered?: boolean;
   };
 }
 
@@ -479,7 +484,12 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     return prop ? !isFileField(prop) : true;
   });
 
-  if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
+  // Launched on the application's results alone, it was given no input to list the fields of.
+  const answersAlone = opts.continues?.answered && Object.keys(input).length === 0;
+  if (
+    nonFileInputEntries.length > 0 ||
+    (inputProps && Object.keys(inputProps).length > 0 && !answersAlone)
+  ) {
     const lines = ["## User Input\n"];
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {
@@ -604,9 +614,12 @@ const PREVIOUS_RUN_ENDED: Record<PreviousRunEnd, string> = {
   timeout: "ran out of time",
 };
 
+const EITHER = new Intl.ListFormat("en", { type: "disjunction" });
+
 /** When the run starts, what it may spend, and, for one that continues another, from where. */
 function launchParagraphs(opts: PlatformPromptOptions): string[] {
   const { launchedAt, timeoutSeconds, hostedWorkspace, sharedWorkspaceRoot, continues } = opts;
+  const { clientTools = [] } = opts;
   const paragraphs: string[] = [];
   const terms = [
     ...(launchedAt
@@ -624,11 +637,18 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
       `The files placed for you in the shared workspace are under \`${sharedWorkspaceRoot}\`.`,
     );
   }
+  if (clientTools.length > 0) {
+    paragraphs.push(
+      `Calling ${EITHER.format(clientTools.map(inlineCode))}, provided by the application that launched this run, ` +
+        "ends the run: the application executes the call and answers it in the next run.",
+    );
+  }
   if (continues) {
     paragraphs.push(
-      (newInstructions(opts)
-        ? "This run continues the conversation above, under new instructions: follow those at the end of this message, no longer the earlier ones."
-        : "This run continues the conversation above: follow the instructions given there again, with what this message gives.") +
+      `This run continues the conversation above${continues.answered ? ", where the application answered your calls" : ""}` +
+        (newInstructions(opts)
+          ? ", under new instructions: follow those at the end of this message, no longer the earlier ones."
+          : ": follow the instructions given there again, with what this message gives.") +
         " What it does not state again has not changed.",
     );
     if (continues.previousEnd) {

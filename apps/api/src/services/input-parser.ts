@@ -471,6 +471,12 @@ export async function resolveReplayedRun(
       `Run '${rerunFrom}' belongs to a different agent — rerun_from can only replay runs of the agent being triggered`,
     );
   }
+  if (prior.clientTools !== null) {
+    throw conflict(
+      "run_has_client_tools",
+      `Run '${rerunFrom}' was launched with an application's own tools, or its results of their calls: send the request again from that application`,
+    );
+  }
   const input = prior.input;
   if (input !== null && (typeof input !== "object" || Array.isArray(input))) {
     // Defensive: `runs.input` is written from a parsed object, but the column

@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -254,6 +255,9 @@ export const runs = pgTable(
     // No FK: it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is
     // told from a first turn (both NULL). The conversation of any run is this, or its own id.
     conversationId: text("conversation_id"),
+    // The tools the calling application declared at launch and executes itself, as it sent them.
+    // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
+    clientTools: jsonb("client_tools").$type<ClientTool[]>(),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
     // { "@scope/skill": "draft" | "<semver|dist-tag>" }. Run-scoped escape

@@ -53,6 +53,8 @@ const EXCLUDED_KEYS = [
   "resolved_connections",
 ];
 
+const CLIENT_TOOLS = [{ name: "ask_question", parameters: { type: "object" }, strict: true }];
+
 describe("Enriched run projection", () => {
   let ctx: TestContext;
   let runId: string;
@@ -70,6 +72,7 @@ describe("Enriched run projection", () => {
       runNumber: 7,
       toolCallCount: 12,
       input: { q: "hello" },
+      clientTools: CLIENT_TOOLS,
       result: { output: { ok: true } },
       checkpoint: { step: 2 },
       metadata: { source: "test" },
@@ -121,6 +124,7 @@ describe("Enriched run projection", () => {
     expect(body.status).toBe("success");
     expect(body.runNumber).toBe(7);
     expect(body.input).toEqual({ q: "hello" });
+    expect(body.client_tools).toEqual(CLIENT_TOOLS);
     expect(body.result).toEqual({ output: { ok: true } });
     expect(body.checkpoint).toEqual({ step: 2 });
     expect(body.metadata).toEqual({ source: "test" });
@@ -296,12 +300,13 @@ describe("Enriched run projection", () => {
       expect(row).toEqual({ id: runId, status: "success", duration: 1234 });
     });
 
-    it("serves result and input when they are selected", async () => {
-      const [row] = await listRows("/api/runs?fields=result,input");
+    it("serves result, input and client_tools when they are selected", async () => {
+      const [row] = await listRows("/api/runs?fields=result,input,client_tools");
       expect(row).toEqual({
         id: runId,
         result: { output: { ok: true } },
         input: { q: "hello" },
+        client_tools: CLIENT_TOOLS,
       });
     });
 
@@ -314,13 +319,14 @@ describe("Enriched run projection", () => {
       expect(row).toEqual({ id: runId, file_counts: { input: 2, output: 0 } });
     });
 
-    it("reads result and input from the database only when a selected field needs them", () => {
+    it("reads result, input and client_tools from the database only when a selected field needs them", () => {
       const columnsRead = (fields: string[]) =>
         db
           .select(runColumnsFor(new Set(fields)))
           .from(runs)
           .toSQL().sql;
-      expect(columnsRead(["status"])).not.toMatch(/"(result|input)"/);
+      expect(columnsRead(["status"])).not.toMatch(/"(result|input|client_tools)"/);
+      expect(columnsRead(["client_tools"])).toContain('"client_tools"');
       expect(columnsRead(["file_counts"])).toContain('"input"');
       expect(columnsRead(["result"])).toContain('"result"');
     });

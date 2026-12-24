@@ -234,6 +234,7 @@ const runReadResponses = {
           scheduleId: "sched_cm1abc456def789",
           status: "success",
           input: { folder: "inbox", maxEmails: 50 },
+          client_tools: null,
           result: { output: { processed: 42, labeled: 38 } },
           artifacts: { status: "complete", published: 2, failed: [] },
           checkpoint: { lastProcessedId: "msg_99f2a" },
@@ -376,6 +377,7 @@ const canonicalRunsPaths = {
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
+                    "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\n" +
                     "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`.",
                 },
                 previous_response_id: {
@@ -451,6 +453,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "pending",
                 input: { message: "Summarize my latest emails" },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},
@@ -548,7 +551,7 @@ const canonicalRunsPaths = {
             "The launch conflicts with the current state:\n" +
             "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
-            "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;\n" +
+            "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
             "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
@@ -835,6 +838,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "pending",
                 input: { audience: "engineering" },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},
@@ -1540,6 +1544,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "cancelled",
                 input: { folder: "inbox", maxEmails: 50 },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},

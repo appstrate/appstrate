@@ -39,6 +39,7 @@ const RUN_LIST_FIELD_FLAGS = {
   scheduleId: true,
   status: true,
   input: true,
+  client_tools: true,
   result: true,
   artifacts: true,
   checkpoint: true,

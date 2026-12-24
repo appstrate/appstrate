@@ -263,6 +263,40 @@ export async function listTranscriptEntries(
   return rows.map(toEntry);
 }
 
+/** The run's last assistant message and the tool results after it, in order. */
+export async function listLastCalls(scope: OrgScope, runId: string): Promise<TranscriptEntry[]> {
+  const last = alias(transcriptEntries, "last");
+  const lastMessage = db
+    .select({ id: last.id })
+    .from(last)
+    .where(
+      and(
+        eq(last.runId, runId),
+        eq(last.orgId, scope.orgId),
+        eq(last.kind, "message"),
+        sql`${last.entry} ->> 'role' = 'assistant'`,
+      ),
+    )
+    .orderBy(desc(last.id))
+    .limit(1);
+  const rows = await db
+    .select({
+      id: transcriptEntries.id,
+      turnId: transcriptEntries.turnId,
+      entry: transcriptEntries.entry,
+    })
+    .from(transcriptEntries)
+    .where(
+      and(
+        ...ownedBy(scope, { runId }),
+        gte(transcriptEntries.id, sql`(${lastMessage})`),
+        eq(transcriptEntries.kind, "message"),
+      ),
+    )
+    .orderBy(transcriptEntries.id);
+  return rows.map(toEntry);
+}
+
 /**
  * What a model still reads of the runs `runIds`, each of which ended before the next one started,
  * in order: their entries from the first one the newest `compaction` step kept, or all of them

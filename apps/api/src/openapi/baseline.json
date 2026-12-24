@@ -2613,7 +2613,7 @@
                   },
                   "rerun_from": {
                     "type": "string",
-                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`."
+                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`."
                   },
                   "previous_response_id": {
                     "type": "string",
@@ -2709,6 +2709,7 @@
                   "input": {
                     "message": "Summarize my latest emails"
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -2823,7 +2824,7 @@
             }
           },
           "409": {
-            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
+            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3245,6 +3246,7 @@
                   "input": {
                     "audience": "engineering"
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -4536,6 +4538,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": {
                     "output": {
                       "processed": 42,
@@ -4712,6 +4715,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": {
                     "output": {
                       "processed": 42,
@@ -5192,6 +5196,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -52249,6 +52254,7 @@
           "scheduleId",
           "status",
           "input",
+          "client_tools",
           "result",
           "model_error",
           "artifacts",
@@ -52324,6 +52330,31 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "description": "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way."
+          },
+          "client_tools": {
+            "type": ["array", "null"],
+            "description": "The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call.",
+            "items": {
+              "type": "object",
+              "required": ["name", "parameters"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "The JSON Schema of the call's arguments."
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "As the application sent it."
+                }
+              }
+            }
           },
           "result": {
             "type": ["object", "null"],
@@ -58485,7 +58516,7 @@
                 },
                 "required": ["id", "turn_id", "kind", "role", "parts"],
                 "additionalProperties": false,
-                "description": "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, first in the run's transcript. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history."
+                "description": "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, before the message that launched it. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history."
               },
               {
                 "type": "object",
@@ -59126,6 +59157,10 @@
                           "const": "tool_call_response"
                         },
                         "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
                           "type": "string",
                           "minLength": 1
                         },
@@ -60173,6 +60208,31 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "description": "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way."
+          },
+          "client_tools": {
+            "type": ["array", "null"],
+            "description": "The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call.",
+            "items": {
+              "type": "object",
+              "required": ["name", "parameters"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "The JSON Schema of the call's arguments."
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "As the application sent it."
+                }
+              }
+            }
           },
           "result": {
             "type": ["object", "null"],

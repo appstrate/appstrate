@@ -40,14 +40,20 @@ const conversationTooLong = () =>
 
 /**
  * What the run starts from, oldest first: the turns' entries from the first one the newest summary
- * kept, or all of them without a summary. A turn older than that may be gone.
+ * kept, or all of them without a summary, then those its launch opened its own transcript on. A
+ * turn older than the summary may be gone.
  */
-async function readTurns(
+async function readEntries(
   scope: OrgScope,
+  runId: string,
   turns: RunContinuation["turns"],
 ): Promise<TranscriptEntry[]> {
-  const runIds = turns.map(({ runId }) => runId);
-  const { entries, complete } = await listConversationEntries(scope, runIds, HISTORY_BYTE_LIMIT);
+  const runIds = turns.map((turn) => turn.runId);
+  const { entries, complete } = await listConversationEntries(
+    scope,
+    [...runIds, runId],
+    HISTORY_BYTE_LIMIT,
+  );
   if (!complete) throw conversationTooLong();
   const tasks = new Set(
     entries.flatMap((entry) =>
@@ -56,7 +62,7 @@ async function readTurns(
   );
   const summarized = resolveSummaryCheckpoint(entries) !== undefined;
   const first = summarized ? runIds.indexOf(entries[0]!.turn_id) + 1 : 0;
-  const gone = runIds.slice(first).find((runId) => !tasks.has(runId));
+  const gone = runIds.slice(first).find((turn) => !tasks.has(turn));
   if (gone) throw transcriptGone(gone);
   return entries;
 }
@@ -67,19 +73,20 @@ function unfinished({ status }: ConversationTurn) {
 }
 
 /**
- * The history `continuation` gives a run on `model`, and what its message has to say of it. A
+ * The history `continuation` gives the run `runId` on `model`, and what its message has to say of it. A
  * turn's reasoning goes back to the model that wrote it alone, under the connection it was served
  * by: a provider refuses another account's. An alias hides what serves it, so it is given none.
  */
 export async function loadRunHistory(
   scope: OrgScope,
+  runId: string,
   { turns }: RunContinuation,
   model: AppstrateRunPlan["llmConfig"],
 ): Promise<{
   history: NonNullable<PiRunnerOptions["history"]>;
   continues: NonNullable<PlatformPromptFacts["continues"]>;
 }> {
-  const entries = await readTurns(scope, turns);
+  const entries = await readEntries(scope, runId, turns);
   const sameModel = new Set(
     turns
       .filter(
@@ -88,7 +95,10 @@ export async function loadRunHistory(
           modelId === model.aliasId &&
           modelCredentialId === (model.credentialId ?? null),
       )
-      .map(({ runId }) => runId),
+      .map((turn) => turn.runId),
+  );
+  const answered = entries.some(
+    (entry) => entry.turn_id === runId && entry.kind === "message" && entry.role === "tool",
   );
   const previousEnd = unfinished(turns.at(-1)!);
   return {
@@ -101,6 +111,7 @@ export async function loadRunHistory(
     continues: {
       known: readKnownContext(entries, platformToolName("pin")),
       ...(previousEnd ? { previousEnd } : {}),
+      ...(answered ? { answered } : {}),
     },
   };
 }

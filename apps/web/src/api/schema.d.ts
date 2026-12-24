@@ -11104,6 +11104,17 @@ export interface components {
             input: {
                 [key: string]: unknown;
             } | null;
+            /** @description The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call. */
+            client_tools: {
+                name: string;
+                description?: string;
+                /** @description The JSON Schema of the call's arguments. */
+                parameters: {
+                    [key: string]: unknown;
+                };
+                /** @description As the application sent it. */
+                strict?: boolean;
+            }[] | null;
             /** @description The structured output of the run, and nothing else. `null` while the run is in flight and when none was emitted: an agent that answers in text does so in `final_message`, and produces files as the run's files. */
             result: {
                 /** @description The JSON the agent passed to the `output` tool, which it has when it declares an `output.schema`. A run whose output does not match that schema ends `failed`, the errors in `error` and the output still stored. A payload over 512 KiB is not stored. */
@@ -11354,6 +11365,17 @@ export interface components {
             input?: {
                 [key: string]: unknown;
             } | null;
+            /** @description The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call. */
+            client_tools?: {
+                name: string;
+                description?: string;
+                /** @description The JSON Schema of the call's arguments. */
+                parameters: {
+                    [key: string]: unknown;
+                };
+                /** @description As the application sent it. */
+                strict?: boolean;
+            }[] | null;
             /** @description The structured output of the run, and nothing else. `null` while the run is in flight and when none was emitted: an agent that answers in text does so in `final_message`, and produces files as the run's files. */
             result?: {
                 /** @description The JSON the agent passed to the `output` tool, which it has when it declares an `output.schema`. A run whose output does not match that schema ends `failed`, the errors in `error` and the output still stored. A payload over 512 KiB is not stored. */
@@ -12194,6 +12216,7 @@ export interface components {
                 /** @constant */
                 type: "tool_call_response";
                 id: string;
+                name?: string;
                 response: unknown;
                 is_error: boolean;
                 duration_ms?: number;
@@ -14150,6 +14173,8 @@ export interface operations {
                      *
                      *     Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.
                      *
+                     *     A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).
+                     *
                      *     Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`.
                      */
                     rerun_from?: string;
@@ -14228,6 +14253,7 @@ export interface operations {
                      *       "input": {
                      *         "message": "Summarize my latest emails"
                      *       },
+                     *       "client_tools": null,
                      *       "result": null,
                      *       "artifacts": null,
                      *       "checkpoint": {},
@@ -14341,7 +14367,7 @@ export interface operations {
              * @description The launch conflicts with the current state:
              *     - `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;
              *     - `org_deleting`: the organization is being deleted, so no new work is admitted;
-             *     - `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;
+             *     - `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;
              *     - `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;
              *     - `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;
              *     - `model_credential_required`: no connection of the model's configuration serves the caller;
@@ -34761,6 +34787,7 @@ export interface operations {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
                      *       },
+                     *       "client_tools": null,
                      *       "result": {
                      *         "output": {
                      *           "processed": 42,
@@ -39184,6 +39211,7 @@ export interface operations {
                      *       "input": {
                      *         "audience": "engineering"
                      *       },
+                     *       "client_tools": null,
                      *       "result": null,
                      *       "artifacts": null,
                      *       "checkpoint": {},
@@ -39662,6 +39690,7 @@ export interface operations {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
                      *       },
+                     *       "client_tools": null,
                      *       "result": {
                      *         "output": {
                      *           "processed": 42,
@@ -39801,6 +39830,7 @@ export interface operations {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
                      *       },
+                     *       "client_tools": null,
                      *       "result": null,
                      *       "artifacts": null,
                      *       "checkpoint": {},

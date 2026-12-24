@@ -1931,6 +1931,7 @@ export const schemas = {
       "scheduleId",
       "status",
       "input",
+      "client_tools",
       "result",
       "model_error",
       "artifacts",
@@ -2006,6 +2007,25 @@ export const schemas = {
         additionalProperties: true,
         description:
           "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way.",
+      },
+      client_tools: {
+        type: ["array", "null"],
+        description:
+          "The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call.",
+        items: {
+          type: "object",
+          required: ["name", "parameters"],
+          properties: {
+            name: { type: "string" },
+            description: { type: "string" },
+            parameters: {
+              type: "object",
+              additionalProperties: true,
+              description: "The JSON Schema of the call's arguments.",
+            },
+            strict: { type: "boolean", description: "As the application sent it." },
+          },
+        },
       },
       result: {
         type: ["object", "null"],

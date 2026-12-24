@@ -4,6 +4,7 @@
 
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
 import { prefixedId } from "@appstrate/db/ids";
@@ -24,6 +25,7 @@ import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion, versionRefOf } from "./agent-version-resolver.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "./audit.ts";
+import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import {
   parseRequestInput,
   resolveReplayedRun,
@@ -87,6 +89,12 @@ interface AgentRunLaunch {
   inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
+  /**
+   * For a route that speaks for the application itself: the tools it executes, and its result of
+   * every call the continued run handed over to it, each of which it owes. Any other route leaves
+   * it out, and may continue such a run without its calls answered.
+   */
+  application?: { tools: readonly ClientTool[]; results: readonly ClientToolResult[] };
 }
 
 /** The conversation the launch joins: that of the run it names, or of the turn it replays. */
@@ -112,7 +120,7 @@ async function requestedContinuation(
 
 /** Launch the agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
-  const { agent, version, inputFor, launchedBy } = launch;
+  const { agent, version, inputFor, launchedBy, application } = launch;
   let { body } = launch;
   const orgId = c.get("orgId");
   const spaceId = c.get("spaceId");
@@ -142,6 +150,11 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const replayed = await resolveReplayedRun(c, body, agent.id);
   // Before the input: a refused launch writes no file and consumes no upload.
   const continuation = await requestedContinuation(c, launch, overrideVersionLabel, replayed);
+  const openingEntries = application
+    ? await openingResults({ orgId }, continuation, application.results)
+    : [];
+  // The agent's input schema is for a message: results alone bring none.
+  const answersAlone = openingEntries.length > 0 && body.input === undefined && !replayed;
 
   // Single canonical prefix — `run_` — shared with inline + remote origins.
   // Minted BEFORE input parsing so input files can be streamed straight
@@ -164,12 +177,13 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       c,
       body,
       runId,
-      effectiveAgent.manifest.input?.schema
+      effectiveAgent.manifest.input?.schema && !answersAlone
         ? asJSONSchemaObject(effectiveAgent.manifest.input.schema)
         : undefined,
       {
-        editorDefaults: packageSettings.values,
-        lockedFields: packageSettings.locked,
+        ...(answersAlone
+          ? {}
+          : { editorDefaults: packageSettings.values, lockedFields: packageSettings.locked }),
         ...(replayed ? { replayed: replayed.input } : {}),
         continuation,
       },
@@ -271,6 +285,12 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       launchOrigin: dispatchOrigin(c),
       continuation,
       launchedBy,
+      // Empty for one that only answers calls: it is the application's to send again all the same.
+      clientTools:
+        application && (application.tools.length > 0 || openingEntries.length > 0)
+          ? application.tools
+          : undefined,
+      openingEntries,
       launchOverrides,
       traceparent: runTraceparent(c),
       runnerName: runner.name,

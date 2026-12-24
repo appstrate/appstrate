@@ -104,6 +104,8 @@ const toolCallResponsePartSchema = z.strictObject({
   type: z.literal("tool_call_response"),
   /** The `id` of the `tool_call` it answers. */
   id: z.string().min(1),
+  /** The tool's name, on a client tool's result only: its call is in the run before. */
+  name: z.string().min(1).optional(),
   response: z.unknown(),
   is_error: z.boolean(),
   duration_ms: z.number().int().nonnegative().optional(),
@@ -233,7 +235,7 @@ function entrySchema<
           parts: z.array(textPartSchema).min(1),
         })
         .describe(
-          "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, first in the run's transcript. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history.",
+          "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, before the message that launched it. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history.",
         ),
       z.strictObject({
         ...extra,
