@@ -559,8 +559,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     call's usage tap ends, possibly after its loop settled on that last
   //     message: await those still metered in this process (bounded). A row
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
-  //     A cancelled run does not wait: its last call is still generating, longer
-  //     than the bound, and the run can be continued only once it has ended.
   if (status !== "cancelled") await awaitRunProxyMetering(run.id);
 
   const now = new Date();
