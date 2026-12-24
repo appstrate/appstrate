@@ -68,9 +68,11 @@ The model form (**Settings › Organization settings › Models**) has no temper
 
 The capabilities come from the model catalog and follow its updates. A model the catalog has no record of, such as one behind a custom endpoint, has unknown temperature support, so temperature stays available.
 
-Its reasoning levels follow the **Reasoning** capability you set on the model. A reasoning model takes `off`, `low`, `medium` and `high`; any other takes `off` only.
+A Claude 4.7 or later behind an Anthropic-compatible endpoint is recognized when its model id contains Anthropic's own, as in `ca.anthropic.claude-sonnet-5-5` or `anthropic/claude-sonnet-5.5`. It then has the reasoning levels and the temperature support it has at Anthropic. Under an id that does not name it, such as an alias set in the gateway, it refuses every request while its **Reasoning** capability is ticked. Untick it: the model then reasons at its own default.
 
-On an OpenAI-compatible model, `off` sends no reasoning parameter, so the server keeps its own behavior and some models still reason. The control labels it **Not sent: the server decides**. On an Anthropic-compatible model, `off` disables thinking.
+The reasoning levels of any other model the catalog has no record of follow the **Reasoning** capability you set on the model. A reasoning model takes `off`, `low`, `medium` and `high`; any other takes `off` only.
+
+On an OpenAI-compatible model, `off` sends no reasoning parameter, so the server keeps its own behavior and some models still reason. The control labels it **Not sent: the server decides**. On an Anthropic-compatible model that takes `off`, it disables thinking.
 
 ## When a setting is refused
 

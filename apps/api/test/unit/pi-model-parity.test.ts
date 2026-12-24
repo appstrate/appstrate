@@ -238,18 +238,49 @@ describe("proxied Pi model payload parity", () => {
     expect(limitsOf(hostedModel(def, record.id))).toEqual(expected);
   });
 
-  // A custom gateway serving a Claude id borrows the `anthropic` key but is not
-  // Anthropic: the record's adaptive thinking would be the wrong dialect.
-  it("anthropic-compatible: a claude-* id gets no record of Pi's", async () => {
+  describe("a Claude behind an anthropic-compatible gateway", () => {
     const def = providers.find((p) => p.providerId === "anthropic-compatible")!;
-    const recorded = nativeModel("anthropic", "claude-sonnet-4-6")!;
-    expect(recorded.compat).toMatchObject({ forceAdaptiveThinking: true });
+    const served = (modelId: string) =>
+      buildPiModel({ ...platformSpec(def, modelId), id: modelId, reasoning: true });
+    const effortOf = async (modelId: string, level: "medium" | "max") => {
+      const { thinking, output_config, betas } = await capturePayload(served(modelId), level);
+      return { thinking, output_config, betas };
+    };
 
-    const model = buildPiModel({ ...platformSpec(def, recorded.id), reasoning: true });
-    expect(model.provider).toBe("anthropic");
-    expect(model.compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
-    const payload = await capturePayload(model, "medium");
-    expect(payload).toMatchObject({ thinking: { type: "enabled" } });
-    expect(payload).not.toEqual(await capturePayload({ ...recorded, id: model.id }, "medium"));
+    // Claude 4.6 and older take a token budget, and so may whatever else a gateway serves.
+    it("is asked for a token budget up to 4.6, whatever Pi records", async () => {
+      const recorded = nativeModel("anthropic", "claude-sonnet-4-6")!;
+      expect(recorded.compat).toMatchObject({ forceAdaptiveThinking: true });
+
+      const model = served(recorded.id);
+      expect(model.provider).toBe("anthropic");
+      expect(model.compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
+      const payload = await capturePayload(model, "medium");
+      expect(payload).toMatchObject({ thinking: { type: "enabled" } });
+      expect(payload).not.toEqual(await capturePayload({ ...recorded, id: model.id }, "medium"));
+    });
+
+    it("is asked for adaptive thinking from 4.7, with no beta feature", async () => {
+      for (const id of ["claude-opus-4-7", "ca.anthropic.claude-sonnet-5-5"]) {
+        for (const level of ["medium", "max"] as const) {
+          expect({ id, ...(await effortOf(id, level)) }).toEqual({
+            id,
+            thinking: { type: "adaptive", display: "summarized" },
+            output_config: { effort: level },
+            betas: undefined,
+          });
+        }
+      }
+    });
+
+    // Sonnet 5.5 refuses `disabled`, Haiku 5.5 takes it.
+    it("is sent `disabled` only when the model takes it", async () => {
+      expect(await capturePayload(served("ca.anthropic.claude-sonnet-5-5"))).not.toHaveProperty(
+        "thinking",
+      );
+      expect(await capturePayload(served("ca.anthropic.claude-haiku-5-5"))).toMatchObject({
+        thinking: { type: "disabled" },
+      });
+    });
   });
 });

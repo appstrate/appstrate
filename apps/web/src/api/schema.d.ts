@@ -10216,7 +10216,7 @@ export interface components {
             provider_name: string | null;
             /** @description Key of the Pi model-registry provider this model is served through (e.g. `moonshotai` for `moonshot`): the provider a client builds its Pi model under. `null` for a gateway (`openai-compatible`, `anthropic-compatible`), which has no registry record, and for managed models — binding not exposed. */
             pi_provider: string | null;
-            /** @description What the Pi model registry records about this model's request dialect, for a client that builds its own Pi model. Opaque: Pi's own vocabulary, handed to the Pi SDK as is. `null` for a model the registry does not record and for managed models — binding not exposed. */
+            /** @description What the Pi model registry records about this model's request dialect, for a client that builds its own Pi model. Opaque: Pi's own vocabulary, handed to the Pi SDK as is. A Claude 4.7 or later behind an `anthropic-compatible` gateway carries how Anthropic's own record thinks and whether it takes a temperature, when its model id names it. `null` for any other model the registry does not record and for managed models — binding not exposed. */
             pi_dialect: {
                 [key: string]: unknown;
             } | null;

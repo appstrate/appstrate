@@ -98,14 +98,48 @@ export function lookupCatalogModel(
   return record ? toCatalogEntry(record) : null;
 }
 
-/** The dialect of the provider's record of `modelId`, or null without one. */
+/** The dialect of the provider's record of `modelId`, else of the Claude a gateway serves, or null. */
 export function lookupCatalogDialect(
   def: CatalogProvider,
   modelId: string,
   scope: CatalogScope = "all",
 ): PiModelDialect | null {
   const record = catalogRecord(def, modelId, scope);
-  return record ? piModelDialect(record) : null;
+  return record ? piModelDialect(record) : gatewayClaudeDialect(def, modelId, scope);
+}
+
+const ANTHROPIC = { providerId: "anthropic", apiShape: "anthropic-messages" } as const;
+
+/** Anthropic's own id inside a gateway's: `ca.anthropic.claude-sonnet-5-5`, `anthropic/claude-sonnet-5.5`. */
+const CLAUDE_ID = /claude-[a-z]+-\d+(?:[.-]\d{1,2})?(?!\d)/;
+
+/**
+ * Claude 4.7 and later refuse the token budget Pi asks a model without a dialect to think with,
+ * wherever they are served. Pi's record says so by forcing adaptive thinking at the `xhigh` effort
+ * those models introduced; Claude 4.6 takes both forms and keeps the budget.
+ *
+ * Only what shapes thinking and temperature is borrowed. The record's other `compat` keys turn on
+ * `anthropic-beta` features, whose fields the model refuses once a gateway drops that header.
+ */
+function gatewayClaudeDialect(
+  def: CatalogProvider,
+  modelId: string,
+  scope: CatalogScope,
+): PiModelDialect | null {
+  if (piProviderOf(def) !== null || def.apiShape !== ANTHROPIC.apiShape) return null;
+  const claudeId = CLAUDE_ID.exec(modelId)?.[0].replace(".", "-");
+  const record = claudeId ? catalogRecord(ANTHROPIC, claudeId, scope) : undefined;
+  if (!record?.thinkingLevelMap?.xhigh) return null;
+  const { forceAdaptiveThinking, supportsTemperature } = (record.compat ?? {}) as AnthropicCompat;
+  if (!forceAdaptiveThinking) return null;
+  return {
+    name: record.name,
+    thinkingLevelMap: record.thinkingLevelMap,
+    compat: {
+      forceAdaptiveThinking,
+      ...(supportsTemperature === false && { supportsTemperature }),
+    },
+  };
 }
 
 /**
@@ -125,7 +159,7 @@ export function toCatalogEntry(record: Model<Api>): CatalogModelEntry {
     contextWindow: record.contextWindow,
     maxTokens: usableRecordMaxTokens(record),
     capabilities: [...record.input, ...(record.reasoning ? ["reasoning"] : [])],
-    generation: generationOf(record),
+    generation: modelGeneration(record),
     cost: costOf(record),
   };
 }
@@ -166,7 +200,7 @@ interface AnthropicCompat {
  * Responses APIs: a reasoning model takes no temperature.
  * `off`: what Pi puts on the wire for level `off` on this record.
  */
-function generationOf(record: Model<Api>): ModelGenerationCapabilities {
+export function modelGeneration(record: Model<Api>): ModelGenerationCapabilities {
   const anthropic = record.api === "anthropic-messages";
   const compat = (anthropic ? record.compat : undefined) as AnthropicCompat | undefined;
   const temperatureSupported = anthropic

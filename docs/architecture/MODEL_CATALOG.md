@@ -98,6 +98,14 @@ Catalog lookups take a scope, `all` (bundled plus live) or `bundled`.
   price, limits and dialect at run time. Remote data decides neither whether an
   instance starts nor what a model the platform pays for costs.
 
+A gateway (`openai-compatible`, `anthropic-compatible`) has no Pi provider, so no
+record and no offer. One thing is still read for it: how a Claude thinks. Claude 4.7
+and later refuse the token budget Pi sends a model without a dialect, so
+`lookupCatalogDialect` finds Anthropic's id inside the gateway's and takes from that
+record its thinking levels, adaptive thinking and temperature support, never the
+keys that turn on `anthropic-beta` features. The scope is the lookup's: a system
+model behind a gateway reads the bundled registry alone.
+
 ## Sync
 
 `model-catalog-sync.ts`. Each API process reads the channel when it starts, in
