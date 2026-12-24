@@ -53866,7 +53866,7 @@
           },
           "pi_dialect": {
             "type": ["object", "null"],
-            "description": "What the Pi model registry records about this model's request dialect, for a client that builds its own Pi model. Opaque: Pi's own vocabulary, handed to the Pi SDK as is. `null` for a model the registry does not record and for managed models — binding not exposed.",
+            "description": "What the Pi model registry records about this model's request dialect, for a client that builds its own Pi model. Opaque: Pi's own vocabulary, handed to the Pi SDK as is. A Claude 4.7 or later behind an `anthropic-compatible` gateway carries how Anthropic's own record thinks and whether it takes a temperature, when its model id names it. `null` for any other model the registry does not record and for managed models — binding not exposed.",
             "additionalProperties": true
           },
           "base_url": {
