@@ -74,11 +74,11 @@ function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {
 
 function journal(
   transcript: TranscriptReading,
-  opts: { filter?: "errors"; at?: string } = {},
+  opts: { filter?: "errors"; at?: string; status?: "running" | "success" } = {},
 ): string {
   return render(
     <RunExecutionView
-      run={makeRun({ status: "failed" })}
+      run={makeRun({ status: opts.status ?? "failed" })}
       transcript={transcript}
       initialFilter={opts.filter}
     />,
@@ -115,6 +115,19 @@ describe("RunExecutionView", () => {
     const loading = journal(reading({ entries: [], lastId: null, status: "loading" }));
     expect(loading).not.toContain("Aucun journal pour ce run");
     expect(loading).toContain('aria-busy="true"');
+  });
+
+  it("says a call was handed to the application once the run succeeded, and only then", () => {
+    const parts = [
+      { type: "tool_call", id: "c1", name: "ask_question", arguments: {}, client: true },
+    ];
+    const asked = { id: "6", turn_id: "trn_1", kind: "message", role: "assistant", parts };
+    const transcript = reading({ entries: [asked as PublicTranscriptEntry], lastId: "6" });
+    const HANDED = "1 appel transmis à l’application";
+    expect(journal(transcript, { status: "success" })).toContain(HANDED);
+    expect(journal(transcript, { status: "running" })).not.toContain(HANDED);
+    expect(journal(transcript)).not.toContain(HANDED);
+    expect(journal(transcript)).toContain("1 erreur");
   });
 
   it("keeps saying a part while a retry reads again, its retry off until it has read", () => {

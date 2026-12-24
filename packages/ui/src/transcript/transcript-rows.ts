@@ -20,7 +20,9 @@
  *   a step telling runs ended gives that call how its run ended;
  * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
  *   that failed wrote none, and is drawn;
- * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics.
+ * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
+ * - the results an application sent of the calls the run before handed over to it are lines of their
+ *   own ({@link ClientResultItem}): what this run was given, never a call it made.
  *
  * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */
@@ -81,8 +83,11 @@ export interface ReasoningItem {
   live: boolean;
 }
 
-/** `interrupted`: no response came and none will (its transcript stopped growing). */
-export type ToolCallState = "running" | "success" | "error" | "interrupted";
+/**
+ * `interrupted`: no response came and none will (its transcript stopped growing). `handed_over`:
+ * the calling application's to execute, its result opening the next run.
+ */
+export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
 export interface ToolCallItem {
   kind: "tool";
@@ -98,12 +103,25 @@ export interface ToolCallItem {
   presentation?: ToolPresentation;
   /** The server stamped it a lookup when it was made. */
   lookup: boolean;
+  /** The tool is the calling application's. */
+  client?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
   launched?: RunLaunchedStepData;
   /** How that run ended, when a later step told the model ({@link endedRuns}). */
   runEnded?: TerminalRunStatus;
   state: ToolCallState;
+}
+
+/** What the application answered to a call the run before handed over to it. */
+export interface ClientResultItem {
+  kind: "client_result";
+  id: string;
+  entryId: string;
+  callId: string;
+  /** The tool's name. */
+  name: string;
+  response: ToolResponsePart;
 }
 
 /** The calls the model is writing in one message: none has started. */
@@ -123,7 +141,7 @@ export interface StepItem {
 }
 
 export type TranscriptItem =
-  MessageItem | ReasoningItem | ToolCallItem | PreparingCallsItem | StepItem;
+  MessageItem | ReasoningItem | ToolCallItem | ClientResultItem | PreparingCallsItem | StepItem;
 
 export type ActivityItem = ReasoningItem | ToolCallItem | PreparingCallsItem;
 
@@ -157,8 +175,26 @@ export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock | Runs
  */
 const responseFailed = new WeakMap<ToolResponsePart, boolean>();
 
-function callState(response: ToolResponsePart | undefined, running: boolean): ToolCallState {
-  if (!response) return running ? "running" : "interrupted";
+/** Where the transcript a call is in stands. */
+interface TranscriptProgress {
+  /** It still grows: a call without its response is still running. */
+  running: boolean;
+  /**
+   * Its run ended `success`, the one end that hands the unanswered calls to the application's tools
+   * over. A conversation makes no such call.
+   */
+  succeeded?: boolean;
+}
+
+function callState(
+  call: Pick<ToolCallPart, "client">,
+  response: ToolResponsePart | undefined,
+  { running, succeeded }: TranscriptProgress,
+): ToolCallState {
+  if (!response) {
+    if (running) return "running";
+    return call.client && succeeded ? "handed_over" : "interrupted";
+  }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
   if (failed === undefined) {
@@ -203,14 +239,11 @@ function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
     : [];
 }
 
-/**
- * The items of a transcript, in order: the stored entries, then the messages in progress.
- * `running`: the transcript still grows, so a call without its response is still running.
- */
+/** The items of a transcript, in order: the stored entries, then the messages in progress. */
 export function transcriptItems(
   entries: readonly PublicTranscriptEntry[],
   live: readonly LiveTranscriptMessage[],
-  { running }: { running: boolean },
+  progress: TranscriptProgress,
 ): TranscriptItem[] {
   const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
   const calls = new Set<string>();
@@ -227,7 +260,10 @@ export function transcriptItems(
       continue;
     }
     if (entry.role === "tool") {
-      for (const part of entry.parts) responses.set(part.id, { part, entryId: entry.id });
+      // A named one answers a call of the run before, whose id a call of this run may bear too.
+      for (const part of entry.parts) {
+        if (part.name === undefined) responses.set(part.id, { part, entryId: entry.id });
+      }
     } else if (entry.role === "assistant") {
       for (const part of entry.parts) if (part.type === "tool_call") calls.add(part.id);
     }
@@ -235,7 +271,7 @@ export function transcriptItems(
 
   const items: TranscriptItem[] = [];
   const toolItem = (
-    call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup">,
+    call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup" | "client">,
     entryId: string,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
@@ -252,10 +288,11 @@ export function transcriptItems(
       arguments: call.arguments,
       ...(presentation ? { presentation } : {}),
       lookup: call.lookup === true,
+      ...(call.client ? { client: true } : {}),
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
-      state: callState(answered?.part, running),
+      state: callState(call, answered?.part, progress),
     };
   };
 
@@ -327,6 +364,17 @@ export function transcriptItems(
       case "tool":
         // A response is drawn with its call; one whose call is not held stands alone.
         for (const part of entry.parts) {
+          if (part.name !== undefined) {
+            items.push({
+              kind: "client_result",
+              id: `client_result:${part.id}`,
+              entryId: entry.id,
+              callId: part.id,
+              name: part.name,
+              response: part,
+            });
+            continue;
+          }
           if (calls.has(part.id)) continue;
           items.push(toolItem({ id: part.id, name: part.id, arguments: undefined }, entry.id));
         }
@@ -388,9 +436,9 @@ export function transcriptItems(
 export function nestedRunItems(
   entries: readonly PublicTranscriptEntry[],
   live: readonly LiveTranscriptMessage[],
-  options: { running: boolean },
+  progress: TranscriptProgress,
 ): TranscriptItem[] {
-  return transcriptItems(entries, live, options).filter(
+  return transcriptItems(entries, live, progress).filter(
     (item) => item.kind !== "message" || item.role === "assistant",
   );
 }
@@ -515,6 +563,7 @@ export interface ActivityFacts {
   lookups: number;
   actions: number;
   failed: number;
+  handedOver: number;
   /** Each run of consecutive reasoning items is one step. */
   reasoningRuns: number;
   /** Without a call made: its reasoning's first line, and whether there is more to open. */
@@ -550,6 +599,7 @@ export function activityFacts(items: readonly ActivityItem[]): ActivityFacts {
     lookups,
     actions: calls.length - lookups,
     failed: calls.filter((call) => call.state === "error" || call.state === "interrupted").length,
+    handedOver: calls.filter((call) => call.state === "handed_over").length,
     reasoningRuns,
     title,
     // A reasoning followed by calls being written stays in reach under their line.
@@ -581,7 +631,10 @@ export function activityCounts(
  * What a call's detail shows: its output (`toolOutputOf`), and what its failure says, read through
  * `outcomePayloadOf`; a flagged failure's output is left out once its message says it.
  */
-export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: string } {
+export function toolCallOutcome(item: Pick<ToolCallItem, "response" | "state">): {
+  output: unknown;
+  error?: string;
+} {
   const response = item.response;
   if (!response) return { output: undefined };
   const error =
@@ -711,7 +764,12 @@ export type TranscriptFilter = (typeof TRANSCRIPT_FILTERS)[number];
 function matchesFilter(item: TranscriptItem, filter: TranscriptFilter): boolean {
   switch (filter) {
     case "messages":
-      return item.kind === "message" || item.kind === "reasoning" || isAgentLog(item);
+      return (
+        item.kind === "message" ||
+        item.kind === "reasoning" ||
+        item.kind === "client_result" ||
+        isAgentLog(item)
+      );
     case "tools":
       return item.kind === "tool" || item.kind === "preparing";
     case "steps":
@@ -759,6 +817,7 @@ export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
       args: item.arguments,
       presentation: item.presentation,
       packageId: runCallOf(item)?.packageId,
+      client: item.client,
     },
     t,
   );
@@ -778,6 +837,8 @@ function itemSearchText(item: TranscriptItem, t: TranscriptTranslate): string {
         .filter(Boolean)
         .join(" ");
     }
+    case "client_result":
+      return `${item.name} ${jsonOf(toolOutputOf(item.response.response))}`;
     case "preparing":
       return preparingText(item, t);
     case "step": {
@@ -851,6 +912,8 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
           : `\n  → ${jsonOf(output)}`;
       return head + args + result;
     }
+    case "client_result":
+      return `[application] ${item.name}\n  → ${jsonOf(toolOutputOf(item.response.response))}`;
     case "preparing":
       return `[tool] ${preparingText(item, t)}`;
     case "step": {

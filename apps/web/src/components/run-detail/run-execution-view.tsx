@@ -105,6 +105,7 @@ export function RunExecutionView({
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
+  const succeeded = run.status === "success";
   const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
   const actionId = useSearchParams()[0].get(ACTION_PARAM);
   const navigation = useNavigationType();
@@ -121,8 +122,8 @@ export function RunExecutionView({
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
-    () => transcriptItems(transcript.entries, transcript.live, { running }),
-    [transcript.entries, transcript.live, running],
+    () => transcriptItems(transcript.entries, transcript.live, { running, succeeded }),
+    [transcript.entries, transcript.live, running, succeeded],
   );
   const shown = useMemo(
     () =>

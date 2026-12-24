@@ -11,6 +11,7 @@ export function callPhase(item: ToolCallItem): ToolPhase {
     case "running":
       return "running";
     case "success":
+    case "handed_over":
       return "success";
     default:
       return "error";

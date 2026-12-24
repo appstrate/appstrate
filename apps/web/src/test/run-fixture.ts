@@ -22,6 +22,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     started_at: STARTED_AT,
     duration: 4200,
     error: null,
+    client_tools: null,
     file_counts: { input: 2, output: 1 },
     user_name: "Alice",
     package_ephemeral: false,

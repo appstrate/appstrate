@@ -23,6 +23,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   cost: 0.01,
   cost_pricing_status: "priced",
   tool_call_count: 2,
+  client_tools: null,
   origin_run_id: null,
   root_run_id: null,
   previous_response_id: null,

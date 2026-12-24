@@ -43,10 +43,11 @@ export interface ActivityGroupProps {
 
 /**
  * An activity: one line that names the step in progress while it runs, then counts its calls
- * (« 3 consultations · 1 action ») or names its reasoning, its failures, the subjects it acted on;
- * its steps on a rail under it once open. A reasoning alone that says nothing past its first line
- * is that line, with nothing to open. What it keeps in view (`breakout`) follows the line in one
- * place of the tree, whatever the line becomes, so it never remounts.
+ * (« 3 consultations · 1 action ») or names its reasoning, its failures, the calls it handed to the
+ * application, the subjects it acted on; its steps on a rail under it once open. A reasoning alone
+ * that says nothing past its first line is that line, with nothing to open. What it keeps in view
+ * (`breakout`) follows the line in one place of the tree, whatever the line becomes, so it never
+ * remounts.
  */
 export function ActivityGroup({
   block,
@@ -97,6 +98,11 @@ export function ActivityGroup({
             <SubjectStack subjects={facts.subjects} agentGlyph={agentGlyph} />
           ) : null}
           {failures}
+          {facts.handedOver > 0 ? (
+            <span className="shrink-0 text-xs">
+              {t("tool.handedOver", { count: facts.handedOver })}
+            </span>
+          ) : null}
         </ActivityLine>
         <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
           <ActivityRail>

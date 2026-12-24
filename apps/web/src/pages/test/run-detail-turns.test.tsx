@@ -8,6 +8,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Route, Routes } from "react-router";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -91,6 +92,7 @@ async function page(
   shown: EnrichedRun,
   permissions = ["runs:read", "agents:read", "agents:run"],
   agent: Partial<typeof AGENT> = {},
+  transcript: PublicTranscriptEntry[] = [],
 ) {
   leave();
   read = [];
@@ -105,7 +107,9 @@ async function page(
         ? runs.find(({ id }) => id === params.path?.id)
         : path === "/api/packages/agents/{scope}/{name}"
           ? { ...AGENT, ...agent }
-          : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
+          : path === "/api/runs/{id}/transcript"
+            ? list(transcript)
+            : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
       response: new Response(),
     };
   }) as never);
@@ -177,6 +181,44 @@ describe("« Relancer » on a run someone else launched", () => {
   it("stays open to who reads the agent", async () => {
     const mounted = await page(theirs(), ["runs:read-all", "agents:read", "agents:run"]);
     expect(rerun(mounted).hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("« Relancer » on a run an application launched", () => {
+  it("is refused before the press when it sent its tools or its results, and says why", async () => {
+    const tools = [{ name: "ask_question", parameters: { type: "object" } }];
+    for (const client_tools of [tools, []]) {
+      for (const permissions of [undefined, ["runs:read", "agents:run"]]) {
+        const mounted = await page(run({ client_tools }), permissions);
+        expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+        expect(mounted.text()).toContain(
+          "Ce run dépend des outils de l'application qui l'a lancé : seule cette application peut le relancer. Lancez un nouveau run.",
+        );
+      }
+    }
+  });
+});
+
+describe("the activity counted on a run's page", () => {
+  it("takes a call handed to the application for no error, and its answer for no call", async () => {
+    const entries = [
+      {
+        role: "tool",
+        parts: [
+          { type: "tool_call_response", id: "c0", name: "ask", response: "Bleu", is_error: false },
+        ],
+      },
+      {
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true }],
+      },
+    ].map((entry, id) => ({ id: String(id), turn_id: "run_2", kind: "message", ...entry }));
+    const counted = async (status: EnrichedRun["status"]) =>
+      (
+        await page(run({ status }), undefined, undefined, entries as PublicTranscriptEntry[])
+      ).text();
+    expect(await counted("success")).toMatch(/Appels d’outils1.*Erreurs0/);
+    expect(await counted("failed")).toMatch(/Appels d’outils1.*Erreurs1/);
   });
 });
 

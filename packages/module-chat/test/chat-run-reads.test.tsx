@@ -118,6 +118,19 @@ async function untilSaid(drawn: () => string, text: string) {
   expect(drawn()).toContain(text);
 }
 
+/** The run's line, the first to unfold. */
+const lineOf = (node: Element): Element | undefined =>
+  node.getAttribute?.("aria-expanded")
+    ? node
+    : [...node.childNodes].map((child) => lineOf(child as Element)).find(Boolean);
+
+/** The handler React holds for it, called as its click would. */
+function toggle(at: Element) {
+  const line = lineOf(at) as unknown as Record<string, { onClick: (event: object) => void }>;
+  const key = Object.keys(line).find((name) => name.startsWith("__reactProps$"))!;
+  act(() => line[key]!.onClick({ preventDefault() {}, nativeEvent: {} }));
+}
+
 /** `run_1` launched another, which its own message names by its package alone. */
 const calls = [assistantEntry("n_1", [launch("n_c", "child")]), launched("n_c", "run_2")];
 const child = {
@@ -170,6 +183,36 @@ describe("a run the reply launched, as read", () => {
   });
 });
 
+describe("a run whose tools are the calling application's, open in the thread", () => {
+  const reply = [assistantEntry("e_a", [launch("c_1", "digest")]), launched("c_1", "run_1")];
+  const transcript = [
+    toolEntry("n_1", [toolResponsePart("n_0", "Blue", { name: "pick_color" })]),
+    assistantEntry("n_2", [
+      { type: "tool_call", id: "n_c", name: "ask_question", arguments: {}, client: true },
+    ]),
+  ];
+  const row = (status: string) => ({ id: "run_1", status, agent_name: "Digest" });
+
+  it("runs the call live, then says it was handed over; the application's answer is no tool", async () => {
+    setActivityAutoOpenEnabled(true);
+    const live = mount(reply, api({ run_1: row("running") }, transcript, []));
+    await untilSaid(live, "pick_color");
+    await untilSaid(live, "Digest");
+    expect(live()).toContain("transcript.tool.clientResult");
+    expect(live()).toContain("transcript.run.tools:1");
+    expect(live()).not.toContain("tool.handedOver");
+    unmount();
+    setActivityAutoOpenEnabled(false);
+
+    const { at } = mountAt(reply, api({ run_1: row("success") }, transcript, []));
+    await untilSaid(() => at.textContent ?? "", "Digest");
+    toggle(at);
+    await untilSaid(() => at.textContent ?? "", "tool.handedOver:1");
+    expect(at.textContent).toContain("transcript.tool.clientResult");
+    expect(at.textContent).not.toContain("tool.reads.failed");
+  });
+});
+
 describe("an agent's answer under its run's line", () => {
   const call = assistantEntry("e_a", [
     toolCallPart("c_1", "continue_run", { agent: "digest", answer_to: "user" }),
@@ -193,18 +236,7 @@ describe("an agent's answer under its run's line", () => {
     return node.getAttribute?.(attribute) === value ? [node, ...inside] : inside;
   }
 
-  /** The run's line, the first to unfold. */
-  const lineOf = (node: Element): Element | undefined =>
-    node.getAttribute?.("aria-expanded")
-      ? node
-      : [...node.childNodes].map((child) => lineOf(child as Element)).find(Boolean);
   const expanded = (at: Element) => lineOf(at)?.getAttribute("aria-expanded");
-  /** The handler React holds for it, called as its click would. */
-  function toggle(at: Element) {
-    const line = lineOf(at) as unknown as Record<string, { onClick: (event: object) => void }>;
-    const key = Object.keys(line).find((name) => name.startsWith("__reactProps$"))!;
-    act(() => line[key]!.onClick({ preventDefault() {}, nativeEvent: {} }));
-  }
 
   it("shows the run at work, then the answer, its end said once", async () => {
     const { at, redraw } = mountAt([call, record], api({ run_1: row }, [], []));

@@ -1454,6 +1454,12 @@ fil », `revealThreadItem`): a call's group opens and its line is ringed. What n
 in view under the line whatever the fold: a connect card, a launched run's offers, a created
 package's link, a read skill's chip.
 
+A call to a tool of the application that launched the run reads as handed to it (« Transmis à
+l’application », muted, no cross) once the run succeeded, on its line and on its folded group's (« 1
+appel transmis à l’application »). The application's answer opens the next run on a line of its own
+(`ClientResultLine`), under the tool's name and outside any group: it is what the run was given,
+counted among its messages, never its tools. Both are led by the same glyph, a window's.
+
 ### Runs in the thread
 
 A run a call launched or names is drawn as that run, never a step of an activity, by the same

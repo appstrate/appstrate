@@ -327,3 +327,84 @@ describe("scrollPlan", () => {
     ).toBeNull();
   });
 });
+
+describe("a run that calls the application's tools", () => {
+  const asked: PublicTranscriptEntry = {
+    id: "1",
+    turn_id: "run_1",
+    kind: "message",
+    role: "assistant",
+    parts: [
+      { type: "tool_call", id: "c1", name: "ask_question", arguments: { q: "x" }, client: true },
+    ],
+  };
+  const answered: PublicTranscriptEntry = {
+    id: "1",
+    turn_id: "run_2",
+    kind: "message",
+    role: "tool",
+    parts: [
+      {
+        type: "tool_call_response",
+        id: "c1",
+        name: "ask_question",
+        response: { content: [{ type: "text", text: "Blue" }] },
+        is_error: false,
+      },
+    ],
+  };
+  const draw = (
+    entry: PublicTranscriptEntry,
+    open: Record<string, boolean>,
+    { running = false, focusEntryId }: { running?: boolean; focusEntryId?: string } = {},
+  ) =>
+    renderToStaticMarkup(
+      <TranscriptTextContext value={{ t, locale: "en" }}>
+        <TranscriptView
+          blocks={transcriptBlocks(transcriptItems([entry], [], { running, succeeded: !running }), {
+            fold: true,
+          })}
+          open={open}
+          onOpenChange={() => {}}
+          running={running}
+          focusEntryId={focusEntryId}
+          aria-label="Journal"
+        />
+      </TranscriptTextContext>,
+    );
+
+  it("says the call was handed over, folded and on its line, without a cross", () => {
+    const folded = draw(asked, {});
+    expect(folded).toContain("tool.actions.done:1");
+    expect(folded).toContain("tool.handedOver:1");
+    const open = draw(asked, { "activity:tool:c1": true });
+    expect(open).toContain("ask_question");
+    expect(open).toContain("transcript.tool.handedOver");
+    for (const html of [folded, open]) {
+      expect(html).not.toContain("text-destructive");
+      expect(html).not.toContain("shimmer-text");
+    }
+  });
+
+  it("says nothing of it while the run goes: the call runs", () => {
+    const html = draw(asked, { "activity:tool:c1": true }, { running: true });
+    expect(html).toContain("shimmer-text");
+    expect(html).not.toContain("handedOver");
+  });
+
+  it("draws the application's answer under the tool's name, its content once open", () => {
+    const folded = draw(answered, {});
+    expect(folded).toContain("ask_question");
+    expect(folded).toContain("transcript.tool.clientResult");
+    expect(folded).not.toContain("tool.actions.done");
+    expect(folded).not.toContain("Blue");
+    for (const html of [
+      draw(answered, { "client_result:c1": true }),
+      draw(answered, {}, { focusEntryId: "1" }),
+    ]) {
+      expect(html).toContain("Blue");
+      expect(html).toContain("tool.detail.output");
+      expect(html).not.toContain("duration_ms");
+    }
+  });
+});

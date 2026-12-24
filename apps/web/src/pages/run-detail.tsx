@@ -153,11 +153,14 @@ function RunDetailBody() {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(
-        transcriptItems(transcript.entries, [], { running: isRunning }),
+        transcriptItems(transcript.entries, [], {
+          running: isRunning,
+          succeeded: status === "success",
+        }),
       ),
       launches: runLaunches(transcript.entries),
     }),
-    [transcript.entries, isRunning],
+    [transcript.entries, isRunning, status],
   );
 
   // An unreadable transcript cannot say what the run launched.
@@ -226,10 +229,13 @@ function RunDetailBody() {
   if (error || !run || !inTree) {
     return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
+  // Only the application that launched the run can send its tools, or its results, again.
+  const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
   // The server replays an input for who may read it, or launched the run.
   const inputUnreadable = !canReadAgent && run.userId !== viewerId;
   const rerunRefusal = agent
     ? (agentLaunchRefusal(agent) ??
+      clientToolsRefusal ??
       (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
     : null;
 
