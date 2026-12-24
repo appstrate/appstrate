@@ -41,6 +41,10 @@ The connection comes from the machine that runs your agents' runs: the database 
 
 The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy) (`PROXY_URL`) does not carry this traffic: the sidecar connects to the database itself, so the proxy's address is not the one to allow.
 
+## Several databases in one agent
+
+Each connection is one database, and an agent can use several. On a self-hosted instance with the [Firecracker](/self-hosting/firecracker) backend, a run starts only one of them.
+
 ## What a call runs
 
 One statement per call: `SELECT`, `WITH`, `TABLE`, `VALUES`, `EXPLAIN` of a read, or `SHOW`. A connection runs at most four at once; a cancelled one may take a moment to end on the server. A call returns at most 500 rows and 256 KiB, and a statement stops after 30 seconds. Cancelling the call hangs up, and PostgreSQL then stops the statement within a second or so on Linux, at the 30-second limit elsewhere.
