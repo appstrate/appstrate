@@ -222,6 +222,8 @@ export interface InlineRunBody {
   input?: Record<string, unknown>;
   modelId?: string | null;
   generation?: ModelGenerationSettings;
+  /** `appfile://` URIs mounted without a file field in the manifest. */
+  context_files?: unknown;
   /**
    * Per-integration connection picks for THIS run (flat map:
    * `{ "@scope/integration": ["<connection_id>", ...] }`, the launch override). Read by the

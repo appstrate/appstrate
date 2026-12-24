@@ -244,11 +244,7 @@ describe("POST /api/runs/inline/validate — body validation", () => {
     await expectRejectedField(res, "nope");
   });
 
-  it("rejects dependency_overrides — accepted and silently ignored before #1187", async () => {
-    // The inline surface never forwarded this field to the pipeline
-    // (`triggerInlineRun` does not read it), so a caller pinning a dependency
-    // got a run that ignored the pin. Undeclared here means refused, not
-    // ignored.
+  it("rejects dependency_overrides: the manifest it carries states its own versions", async () => {
     const res = await post({
       manifest: validManifest(),
       prompt: "do",

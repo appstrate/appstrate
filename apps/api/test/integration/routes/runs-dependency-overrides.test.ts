@@ -18,6 +18,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
@@ -61,7 +62,7 @@ describe("POST /api/agents/:scope/:name/run — dependency_overrides validation"
       input: {},
       dependency_overrides: { "@deporg/skill": "not a version!!" },
     });
-    expect(res.status).toBe(400);
+    await expectRejectedField(res, "dependency_overrides.@deporg/skill");
   });
 });
 

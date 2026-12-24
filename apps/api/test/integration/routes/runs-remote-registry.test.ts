@@ -62,6 +62,7 @@ import { computeIntegrity } from "@appstrate/core/integrity";
 import { validateManifest } from "@appstrate/core/validation";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 
 const app = getTestApp();
@@ -1083,7 +1084,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
       dependency_overrides: { "@acme/briefing": "not a version!!" },
     });
 
-    expect(res.status).toBe(400);
+    await expectRejectedField(res, "dependency_overrides.@acme/briefing");
   });
 
   it("forwards a declared dependency_overrides onto the run row", async () => {

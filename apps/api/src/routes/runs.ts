@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -16,17 +15,13 @@ import {
 } from "../services/state/runs.ts";
 import {
   launchAgentRun,
+  launchInlineRun,
   readRunInRequestSpace,
-  recordFilesConsumed,
-  runTraceparent,
-} from "../services/agent-run-launch.ts";
-import { parseRequestInput } from "../services/input-parser.ts";
-import { deleteRunWorkspace } from "../services/run-workspace-storage.ts";
-import { asJSONSchemaObject } from "@appstrate/core/form";
+} from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
 import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
-import { notFound, conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
+import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts";
 import {
   runReadCondition,
   runVisibilityFilter,
@@ -37,10 +32,9 @@ import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/per
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
-import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
+import { connectionOverridesSchema, dependencyOverridesSchema } from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { prefixedId } from "@appstrate/db/ids";
 import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
 import { getActor } from "../lib/actor.ts";
 import { markAllRunsRead, markRunRead } from "../services/state/run-reads.ts";
@@ -50,14 +44,11 @@ import { readRunProgress } from "../services/run-progress.ts";
 import { getInlineRunLimits } from "../services/run-limits.ts";
 import {
   assertContextFilesFieldAvailable,
-  injectContextFiles,
   normalizeContextFileUris,
-  triggerInlineRun,
 } from "../services/inline-run.ts";
 import { agentReadIsSummary, assertLaunchDependenciesAccessible } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
-import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
-import { activeSpacesForAgentVersion, launchSpacesLookup } from "../lib/launch-spaces.ts";
+import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -78,17 +69,17 @@ import { listServedEntries, runTranscriptWithheld } from "../services/state/tran
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
  *
- * `.strict()` on purpose. A body read with a bare `c.req.json<RunRequestBody>()`
- * cast validates nothing: an unknown field is dropped without a trace and a
+ * `.strict()` on purpose. A body read with a bare `c.req.json()` cast
+ * validates nothing: an unknown field is dropped without a trace and a
  * malformed body becomes `{}` — a 201 for a run executing with parameters nobody
  * asked for. That is the failure `assertFieldsUnlocked` states as a rule
  * (`@appstrate/core/input-resolution`). `POST /runs/remote` and the schedule
  * bodies (`routes/schedules.ts`) are `.strict()` too: the four launch surfaces
  * agree.
  *
- * Deep semantics stay downstream in `launchAgentRun` (is this dependency
- * spec resolvable, does the replayed run belong to this agent) — this schema
- * only settles which fields exist and of what type.
+ * Deep semantics stay downstream in `launchAgentRun` (does the agent declare
+ * this dependency, does the replayed run belong to it) — this schema only
+ * settles which fields exist and what each may hold.
  */
 export const runAgentBodySchema = z
   .object({
@@ -104,7 +95,7 @@ export const runAgentBodySchema = z
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     connection_overrides: connectionOverridesSchema.optional(),
-    dependency_overrides: z.record(z.string(), z.string()).optional(),
+    dependency_overrides: dependencyOverridesSchema.optional(),
   })
   .strict();
 
@@ -116,9 +107,10 @@ export const runAgentBodySchema = z
  * grossly wrong-typed field (e.g. `input: "foo"`) with a 400 instead of letting
  * it cast through and surface later as a 500.
  *
- * `.strict()`, like the three other launch surfaces. `dependency_overrides`
- * is undeclared here because `triggerInlineRun` does not forward it: a 400,
- * instead of a run that quietly ignores the pin it was handed.
+ * `.strict()`, like the three other launch surfaces. Undeclared here, so a 400:
+ * `dependency_overrides`, the manifest this body carries stating its own
+ * versions; `rerun_from` and `previous_response_id`, which name a run of a
+ * saved agent.
  */
 const inlineRunBodySchema = z
   .object({
@@ -136,38 +128,10 @@ const inlineRunBodySchema = z
     context_files: z.array(z.unknown()).optional(),
     /**
      * Per-integration connection picks for this run (the launch override).
-     * Declared here so the parse keeps the field for the preflight's readiness
-     * gate, which runs BEFORE `parseRequestInput` and would otherwise never see
-     * it.
-     *
-     * The uuid-set rule and the reason it is owned at the schema rather than in
-     * `parseRequestInput` live with the rule itself, in `lib/launch-schemas.ts`.
+     * The uuid-set rule and the reason it is owned at the schema live with the
+     * rule itself, in `lib/launch-schemas.ts`.
      */
     connection_overrides: connectionOverridesSchema.optional(),
-    /**
-     * Not a field — a rejection. `rerun_from` is an agent-route concept (replay a
-     * cataloged agent's prior input) and means nothing here, so its presence must
-     * fail loudly rather than be silently stripped and half-applied: the inline
-     * preflight validates the raw `input`, which a replay would not populate.
-     *
-     * Declared as `z.undefined()` so the rule lives in the schema and travels
-     * with it, instead of being re-derived from a second `c.req.json()` read of
-     * the same body. It also puts the failure on the documented side of the error
-     * convention (see `responses.ts` → `ValidationError`): body-level failures
-     * answer `validation_failed` with a populated `errors[]`, and `invalid_request`
-     * is for single-field failures OUTSIDE the body. The hand-rolled throw this
-     * replaced emitted `invalid_request` from inside a body check.
-     */
-    rerun_from: z
-      .undefined({ error: "`rerun_from` is not supported for inline runs — pass `input` directly" })
-      .optional(),
-    /** A rejection too: an inline run has no saved agent whose runs it could continue. */
-    previous_response_id: z
-      .undefined({
-        error:
-          "`previous_response_id` is not supported for inline runs — it continues a run of a saved agent",
-      })
-      .optional(),
   })
   .strict();
 
@@ -489,115 +453,9 @@ export function createRunsRouter() {
     // (`assertLaunchDependenciesAccessible`).
     runLaunchIdempotency(),
     async (c) => {
-      const orgId = c.get("orgId");
-      const spaceId = c.get("spaceId");
-      const actor = getActor(c);
-
-      // `rerun_from` is rejected by `inlineRunBodySchema` itself — see the field
-      // note there. No second read of the body here.
       const body = await readJsonBody(c, inlineRunBodySchema);
-
-      // Preflight BEFORE any input file streams — a bad manifest or
-      // readiness problem 4xxes without touching storage.
-      const preflight = await runInlinePreflight({
-        orgId,
-        spaceId,
-        actor,
-        body,
-        connectOffers: connectOfferPolicyFromRequest(c),
-        launchSpaces: launchSpacesLookup(c, ["agents:write", "agents:run"]),
-        authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
-      });
-
-      // ----- Context files (fan-in by reference) -----
-      // Both entry paths land on ONE synthesized reserved input field, and the
-      // synthesis must happen HERE: `parseRequestInput` below reads the input
-      // schema off `preflight.manifest`, so the field has to be declared before
-      // it walks the input. Everything after this block is the ordinary file
-      // path — ACL (`resolveFilesAcrossSpaces`), byte + count caps, streaming into
-      // `files/`, `file_links` — and the platform prompt announces the
-      // mounted files exactly as it does for an uploaded file.
-      assertContextFilesFieldAvailable(preflight.manifest, body.input);
-      // B2 — the explicit argument. Shape-checked first: a malformed URI 400s
-      // without spending a file lookup.
-      const explicitFileUris = normalizeContextFileUris(body.context_files);
-      const { manifest: effectiveManifest, inputPatch } = injectContextFiles(
-        preflight.manifest,
-        explicitFileUris,
-      );
-      const effectivePreflight = inputPatch
-        ? { ...preflight, manifest: effectiveManifest }
-        : preflight;
-
-      // Same input machinery as POST /agents/:scope/:name/run: file fields
-      // (`format: uri` + `contentMediaType`) resolve `upload://` /
-      // `appfile://` / inline `data:` URIs through the container ACL + caps
-      // and stream the bytes into this run's workspace. Minted before parsing
-      // for the same reason as the agent route (files stream straight
-      // into the run's workspace namespace).
-      const runId = prefixedId("run");
-      // Flips true the instant `triggerInlineRun` launches the pipeline. Past
-      // that point the run OWNS its workspace — a later failure (e.g. the
-      // read-back below) must NOT delete a live run's input files.
-      let launched = false;
-      try {
-        const parsed = await parseRequestInput(
-          c,
-          body,
-          runId,
-          effectiveManifest.input?.schema
-            ? asJSONSchemaObject(effectiveManifest.input.schema)
-            : undefined,
-          { injectedInput: inputPatch },
-        );
-
-        const { packageId, warnings } = await triggerInlineRun({
-          orgId,
-          spaceId,
-          actor,
-          payerUserId: requestPayerUserId(c),
-          runId,
-          preflight: effectivePreflight,
-          parsed,
-          apiKeyId: c.get("apiKeyId") ?? undefined,
-          launchOrigin: dispatchOrigin(c),
-          traceparent: runTraceparent(c),
-        });
-        // Pipeline launched — the run now owns its workspace teardown.
-        launched = true;
-
-        await recordAuditFromContext(c, {
-          action: "run.triggered",
-          resourceType: "run",
-          resourceId: runId,
-          after: { packageId, origin: "inline" },
-        });
-        await recordFilesConsumed(c, runId, parsed);
-
-        // 201 + the bare created run resource — same DTO and serializer
-        // as GET /runs/:id, same status code as the sibling trigger
-        // POST /agents/{scope}/{name}/run. The shadow package id callers used
-        // to read from the `packageId` envelope field is the resource's own
-        // `packageId`. The run row exists once `triggerInlineRun` resolves
-        // (`prepareAndExecuteRun` inserts it before returning).
-        const row = await readRunInRequestSpace(c, runId);
-        if (!row) {
-          // The shadow run was inserted by `triggerInlineRun` and read back on
-          // the same scope; a miss means a concurrent teardown deleted it. The
-          // 201 contract is the full `Run`, so surface a 500 rather than a
-          // partial id-only body that would lie to the typed client.
-          // Effectively unreachable in normal operation.
-          throw internalError();
-        }
-        return c.json({ ...row, warnings }, 201);
-      } catch (err) {
-        // Roll back any input files streamed into the run workspace before
-        // the run launched — same pre-launch teardown as the agent route. Once
-        // `triggerInlineRun` has launched the pipeline the run owns its own
-        // teardown, so a post-launch failure must NOT delete its workspace.
-        if (!launched) await deleteRunWorkspace(runId);
-        throw err;
-      }
+      const { run, warnings } = await launchInlineRun(c, body);
+      return c.json({ ...run, warnings }, 201);
     },
   );
 
@@ -623,7 +481,7 @@ export function createRunsRouter() {
       const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
-      const { manifest, modelIdOverride, warnings } = await runInlinePreflight({
+      const { agent, warnings } = await runInlinePreflight({
         orgId,
         spaceId,
         actor,
@@ -637,11 +495,11 @@ export function createRunsRouter() {
       normalizeContextFileUris(body.context_files);
 
       const skillWarnings = await declaredSkillsFillContextWarnings({
-        agentManifest: manifest as Record<string, unknown>,
+        agentManifest: agent.manifest as Record<string, unknown>,
         orgId,
         dependencyOverrides: null,
-        packageId: manifest.name,
-        modelIds: modelIdOverride ? [modelIdOverride] : [],
+        packageId: agent.manifest.name,
+        modelIds: body.modelId ? [body.modelId] : [],
         payerUserId: requestPayerUserId(c),
       });
       // Failures never reach this line — the preflight throws problem+json

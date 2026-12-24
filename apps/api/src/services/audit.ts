@@ -43,7 +43,7 @@ interface RecordAuditInput {
   requestId?: string | null;
 }
 
-type ContextAuditInput = Omit<
+export type ContextAuditInput = Omit<
   RecordAuditInput,
   "orgId" | "spaceId" | "actorType" | "actorId" | "ip" | "userAgent" | "requestId"
 >;

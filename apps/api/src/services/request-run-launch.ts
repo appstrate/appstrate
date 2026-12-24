@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The launch of a run by an HTTP request, whatever the wire format of its route. */
+
+import type { Context } from "hono";
+import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { ConnectionOverrides } from "@appstrate/core/integration";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import type { InlineRunBody } from "@appstrate/core/platform-types";
+import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
+import type { AppEnv, LoadedPackage } from "../types/index.ts";
+import { getActor } from "../lib/actor.ts";
+import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
+import { internalError, invalidRequest } from "../lib/errors.ts";
+import { dispatchOrigin } from "../lib/internal-dispatch.ts";
+import { launchSpacesLookup } from "../lib/launch-spaces.ts";
+import {
+  assertDependencyDraftOverridesAllowed,
+  assertDraftSelectorAllowed,
+  assertLaunchDependenciesAccessible,
+} from "../lib/package-access.ts";
+import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
+import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
+import { resolveRunnerContext } from "../lib/runner-context.ts";
+import { getSpaceScope } from "../lib/scope.ts";
+import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { recordAuditsFromContext } from "./audit.ts";
+import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
+import { requestPayerUserId } from "./model-providers/credential-chain.ts";
+import { assertExplicitModelExists } from "./org-models.ts";
+import {
+  previousContextUnavailable,
+  resolveRunContinuation,
+  type RunContinuation,
+} from "./run-continuation.ts";
+import {
+  inlineDefinition,
+  launchRun,
+  presentOrUndefined,
+  savedAgentDefinition,
+  type LaunchOptions,
+  type RunDefinition,
+} from "./run-launch.ts";
+import { getRunFull } from "./state/runs.ts";
+
+/**
+ * Resolve the traceparent to seed the run-execution trace tree with, honoring
+ * the same anti-spoof gate as the SERVER span. When the telemetry provider
+ * trusts inbound traces (the observability module's `OTEL_TRUST_INCOMING_TRACE`)
+ * we adopt the caller-supplied inbound header; when off we never trust it
+ * — we fall back to the in-process SERVER span (via `currentTraceparent()`) so
+ * the run spans stay in THIS process's trace instead of the unverified inbound
+ * one. Returns `undefined` when no telemetry provider is installed or no span
+ * is active, which makes the run span a fresh root (a no-op when telemetry is
+ * off).
+ */
+export function runTraceparent(c: Context<AppEnv>): string | undefined {
+  return telemetryTrustsIncomingTrace() ? c.get("traceparent") : currentTraceparent();
+}
+
+/** Read back a launch, replay or cancellation in the space that authorized it. */
+export function readRunInRequestSpace(
+  c: Context<AppEnv>,
+  id: string,
+  visibility?: ReturnType<typeof runVisibilityFilter>,
+) {
+  return getRunFull(c.get("orgId"), [callerSpaceGrant(c)], id, getActor(c), visibility);
+}
+
+/** What the launch routes' bodies share, each checked by its route's own `.strict()` schema. */
+interface RunRequestBody {
+  input?: Record<string, unknown> | undefined;
+  /** Nullable on the inline surface only (`null` == "no override"). */
+  modelId?: string | null | undefined;
+  generation?: ModelGenerationSettings | undefined;
+  connection_overrides?: ConnectionOverrides | undefined;
+  dependency_overrides?: Record<string, string> | undefined;
+}
+
+interface AgentRunLaunch {
+  /** The agent the route's guards loaded and found active in the space. */
+  agent: LoadedPackage;
+  /** The version selector; absent, the latest published version. */
+  version: string | undefined;
+  body: RunRequestBody & {
+    rerun_from?: string | undefined;
+    previous_response_id?: string | undefined;
+  };
+  /** The input, for a route that writes it from what the launched version takes. */
+  inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
+  /** Who receives the run's result, when the launching route knows it. */
+  launchedBy?: RunLauncher;
+}
+
+/** The conversation the launch joins: that of the run it names, or of the turn it replays. */
+async function requestedContinuation(
+  c: Context<AppEnv>,
+  { agent, body }: AgentRunLaunch,
+  overrideVersionLabel: string | undefined,
+  replayed: Awaited<ReturnType<typeof resolveReplayedRun>>,
+): Promise<RunContinuation | undefined> {
+  const previousRunId = body.previous_response_id ?? replayed?.continued?.runId;
+  // Replayed without the context it answered, a turn would mean something else.
+  if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
+  if (previousRunId === undefined) return undefined;
+  const permissions = callerPermissions(c);
+  const actor = getActor(c);
+  return resolveRunContinuation(getSpaceScope(c), {
+    agent,
+    overrideVersionLabel,
+    previousRunId,
+    mayContinue: (run) => continuesRun(permissions, actor, run),
+  });
+}
+
+/** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
+export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
+  const { agent, version, body, inputFor, launchedBy } = launch;
+
+  if (body.previous_response_id !== undefined && body.rerun_from !== undefined) {
+    throw invalidRequest(
+      "`previous_response_id` and `rerun_from` are mutually exclusive — a replayed run continues the run it continued",
+      "previous_response_id",
+    );
+  }
+  const options = await launchOptions(c, body);
+  const { dependencyOverrides } = options;
+
+  // Omitted ⇒ the latest PUBLISHED version. The working copy is
+  // opt-in via `version=draft`, and only for a caller who can WRITE the
+  // agent — the resolver honours the selector, this decides who may name it.
+  await assertDraftSelectorAllowed(c, agent.id, version);
+  const { agent: effectiveAgent, overrideVersionLabel } = await resolveAgentRunVersion(
+    agent,
+    version,
+  );
+  const input = inputFor ? inputFor(effectiveAgent) : body.input;
+
+  // Same-agent gate for `rerun_from` — replaying another agent's run
+  // input is rejected with 409 `rerun_agent_mismatch`.
+  const replayed = await resolveReplayedRun(c, { ...body, input }, agent.id);
+  const continuation = await requestedContinuation(c, launch, overrideVersionLabel, replayed);
+  // A dependency opted into its working copy is the same act as
+  // `version=draft` on the agent, one package down: the authority that
+  // decides is the OVERRIDDEN package's, so ask it per entry — after the
+  // effective manifest has said the key names a dependency at all.
+  await assertDependencyDraftOverridesAllowed(
+    c,
+    dependencyOverrides,
+    effectiveAgent.manifest as unknown as Record<string, unknown>,
+  );
+
+  const definition = await savedAgentDefinition({
+    agent: effectiveAgent,
+    overrideVersionLabel,
+    options,
+    ...getSpaceScope(c),
+    actor: getActor(c),
+    // Opt-in only: absent header ⇒ null ⇒ a 409 with no connect link.
+    connectOffers: connectOfferPolicyFromRequest(c),
+    launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
+  });
+  return launchForRequest(c, definition, {
+    input,
+    replayed: replayed?.input,
+    continuation,
+    launchedBy,
+  });
+}
+
+/** Launch the inline run of `body` for the request's caller, as {@link launchAgentRun} an agent's. */
+export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
+  const { modelIdOverride, generationConfigOverride } = await launchOptions(c, body);
+  const definition = await inlineDefinition(
+    {
+      body,
+      ...getSpaceScope(c),
+      actor: getActor(c),
+      connectOffers: connectOfferPolicyFromRequest(c),
+      launchSpaces: launchSpacesLookup(c, ["agents:write", "agents:run"]),
+      authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
+    },
+    { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
+  );
+  return launchForRequest(c, definition, { input: body.input });
+}
+
+/** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
+async function launchOptions(c: Context<AppEnv>, body: RunRequestBody): Promise<LaunchOptions> {
+  // A stored model that is gone falls back to the default; one the caller names is a 404.
+  await assertExplicitModelExists(c.get("orgId"), body.modelId);
+  return {
+    modelIdOverride: body.modelId ?? undefined,
+    generationConfigOverride: presentOrUndefined(body.generation),
+    connectionOverrides: body.connection_overrides,
+    // A map on the run says "not reproducible from `version_ref` alone": an empty one must not.
+    dependencyOverrides: presentOrUndefined(body.dependency_overrides),
+  };
+}
+
+async function launchForRequest(
+  c: Context<AppEnv>,
+  definition: RunDefinition,
+  request: Parameters<typeof launchRun>[2],
+) {
+  const runner = await resolveRunnerContext(c);
+  const { runId, warnings } = await launchRun(
+    {
+      caller: requestInputCaller(c),
+      payerUserId: requestPayerUserId(c),
+      apiKeyId: c.get("apiKeyId") ?? undefined,
+      launchOrigin: dispatchOrigin(c),
+      traceparent: runTraceparent(c),
+      runnerName: runner.name,
+      runnerKind: runner.kind,
+      audit: (events) => recordAuditsFromContext(c, events),
+    },
+    definition,
+    request,
+  );
+  // The bare created run resource, as `GET /runs/:id` gives it: the full launched state without a
+  // follow-up read. A miss is a teardown that raced the creation: no partial body for a typed client.
+  const run = await readRunInRequestSpace(c, runId);
+  if (!run) throw internalError();
+  return { run, warnings };
+}

@@ -71,7 +71,7 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
   run with a `conversation_id` and no `previous_run_id` has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
   the launch route and the MCP `start_run` through `launchAgentRun`
-  (`services/agent-run-launch.ts`), and a child launch.
+  (`services/request-run-launch.ts`), and a child launch.
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
@@ -154,14 +154,19 @@ Like the chat's skills it is in no session and on no transcript.
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
-HTTP: the named child through `resolveRunPreflight` + `prepareAndExecuteRun`, the inline child
-through `runInlinePreflight` + `triggerInlineRun`. The actor, space, payer and API key are the
+HTTP. Every door, REST or `start_run`, judges its own rights, then takes two steps of
+`services/run-launch.ts`: what the run executes, judged ready (`savedAgentDefinition` for a saved
+agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the input, creates the
+run and records it. A launch refused as not ready has read no input file. A schedule's fire
+(`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
+
+The actor, space, payer and API key are the
 parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
 model serves. An inline child runs on the parent's model, generation settings and run size, a named
-one on its agent's. The call's `modelId` and `reasoning_level` go over either, as a request's own
+one on its agent's; a model that is gone since falls back to the default for either. The call's `modelId` and `reasoning_level` go over either, as a request's own
 `modelId` and `generation` do at the REST doors: an inherited setting the child's model refuses is
 dropped, one the call sets is a 400. A run holds no tool that lists models, so the 404 of an unknown
 `modelId` names those the actor may launch on, if it holds `models:read` (`assertChildModel`).

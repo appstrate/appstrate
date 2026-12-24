@@ -1,29 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Inline runs (`POST /api/runs/inline`): what their prompt and `context_files` may name, and the
- * launch of one over its shadow package (`inline-shadow-package.ts`) through the run pipeline.
- */
+/** Inline runs (`POST /api/runs/inline`): the files their prompt and `context_files` may name. */
 
-import type { RunTreeLaunch } from "./run-tree.ts";
-import type { LaunchOrigin } from "@appstrate/core/module";
 import type { AgentManifest } from "../types/index.ts";
-import type { Actor } from "../lib/actor.ts";
-import type { InlineRunPreflightResult } from "./inline-run-preflight.ts";
-import {
-  buildShadowLoadedPackage,
-  deleteOrphanShadowPackage,
-  insertShadowPackage,
-} from "./inline-shadow-package.ts";
-import { collectMountedFileIds, type ParsedInput } from "./input-parser.ts";
-import { prepareAndExecuteRun } from "./run-pipeline.ts";
-import { assertExplicitModelExists } from "./org-models.ts";
-import type { RunSize } from "@appstrate/db/schema";
-import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { collectMountedFileIds } from "./input-parser.ts";
 import { fileUri, extractFileIdsFromText, isFileUri, parseFileUri } from "@appstrate/core/file-uri";
-import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
-import { invalidRequest, validationFailed, type ResolutionFieldError } from "../lib/errors.ts";
-import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
+import type { JSONSchemaObject } from "@appstrate/core/form";
+import { invalidRequest, validationFailed } from "../lib/errors.ts";
 
 /**
  * Reject an inline run whose model-authored `prompt` references `appfile://`
@@ -46,7 +29,7 @@ import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.t
  * consume path uses — not every `appfile://` string anywhere in the input JSON.
  * A URI in a plain string field counts as uncovered because it never mounts.
  *
- * `appfile://` only, by design: this runs AFTER `parseRequestInput`, which has
+ * `appfile://` only, by design: this runs AFTER `resolveRunInput`, which has
  * already rewritten any `upload://` input to a fresh `appfile://` id the model
  * never saw — so a symmetric `upload://` prompt-vs-input comparison would
  * false-positive on a correctly-declared upload field. There is also no
@@ -178,7 +161,7 @@ interface ContextFilesInjection {
   /** Manifest with the reserved field declared. Unchanged when there is nothing to mount. */
   manifest: AgentManifest;
   /**
-   * Input patch to merge into the request input (`parseRequestInput`'s
+   * Input patch to merge into the request input (`resolveRunInput`'s
    * `injectedInput`). `undefined` when there is nothing to mount.
    */
   inputPatch: Record<string, unknown> | undefined;
@@ -252,129 +235,4 @@ export function normalizeContextFileUris(value: unknown): string[] {
     }
     return entry;
   });
-}
-
-/**
- * Trigger an inline agent run end-to-end: insert the shadow package and fire
- * the pipeline. The route owns the earlier stages — `runInlinePreflight`
- * (manifest shape, input, readiness) then `parseRequestInput` (file fields
- * resolved through the SAME parser as `POST /agents/:scope/:name/run`:
- * `upload://` / `appfile://` / inline `data:` URIs are ACL-checked, capped,
- * and streamed into the pre-minted `runId`'s workspace) — so inline and
- * cataloged runs share one input contract.
- *
- * Throws `ApiError` on validation / pipeline failures (same shape the route
- * already emits). Infrastructure errors bubble as-is so the caller's error
- * handler can surface them as 5xx.
- */
-export async function triggerInlineRun(params: {
-  orgId: string;
-  spaceId: string;
-  actor: Actor | null;
-  /** Whose personal model credentials may serve the run (the route's `requestPayerUserId(c)`). */
-  payerUserId: string | null;
-  /** Pre-minted run id — input files already live in its workspace namespace. */
-  runId: string;
-  /** Preflight result the route computed BEFORE streaming any input file. */
-  preflight: InlineRunPreflightResult;
-  /** Parsed run input (file fields resolved) from `parseRequestInput`. */
-  parsed: ParsedInput;
-  apiKeyId?: string;
-  /** The generation settings and size of the run launching this one, as stored defaults. */
-  generationConfig?: ModelGenerationSettings | null;
-  runSize?: RunSize | null;
-  /** The dependencies run from their working copy: those the preflight was given. */
-  dependencyOverrides?: Record<string, string>;
-  /** What launched the run in-process (`dispatchOrigin`). */
-  launchOrigin?: LaunchOrigin;
-  /** Set when the run's parent launched it with `start_run` (`run-tree-launch.ts`). */
-  runTree?: RunTreeLaunch;
-  /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
-  traceparent?: string;
-}): Promise<{ runId: string; packageId: string; warnings: ResolutionFieldError[] }> {
-  // Before the shadow package below: nothing may be written while run capacity is starting.
-  assertRunCapacityReady();
-  const {
-    orgId,
-    spaceId,
-    actor,
-    payerUserId,
-    runId,
-    preflight,
-    parsed,
-    apiKeyId,
-    generationConfig,
-    runSize,
-    dependencyOverrides,
-    launchOrigin,
-    runTree,
-    traceparent,
-  } = params;
-  const { manifest, prompt, modelIdOverride, launchOverrides } = preflight;
-
-  // `parseRequestInput` already collapses an effectively-empty input to
-  // `undefined`; map that to NULL so an input-less inline run persists
-  // `runs.input` as SQL NULL — the same representation the agent route uses.
-  const effectiveInput = parsed.input ?? null;
-
-  // Reject BEFORE any durable side effect (shadow row, pipeline) when the
-  // model-authored prompt names appfile:// URIs that the resolved input does
-  // not mount — a recoverable 400 the chat model can act on. The manifest's
-  // input schema tells the guard which fields actually mount a file.
-  const inputSchema = manifest.input?.schema
-    ? asJSONSchemaObject(manifest.input.schema)
-    : undefined;
-  assertPromptFilesCoveredByInput(prompt, effectiveInput, inputSchema);
-
-  // Reject an unknown/malformed explicit `modelId` with a clean 404 before we
-  // mint a shadow package — avoids both a leaked shadow row and the downstream
-  // uuid-cast crash.
-  await assertExplicitModelExists(orgId, modelIdOverride);
-
-  // ----- Insert shadow row (now that we know the manifest is valid). -----
-  const createdBy = actor?.type === "user" ? actor.id : null;
-  const shadowId = await insertShadowPackage({ orgId, createdBy, manifest, prompt });
-  const shadowAgent = buildShadowLoadedPackage(shadowId, manifest, prompt);
-
-  // ----- Fire the pipeline. -----
-  let warnings: ResolutionFieldError[];
-  try {
-    warnings = await prepareAndExecuteRun({
-      runId,
-      agent: shadowAgent,
-      orgId,
-      actor,
-      payerUserId,
-      input: effectiveInput,
-      // File metadata for prompt context — the file bytes were already
-      // streamed into the run workspace by `parseRequestInput`.
-      files: parsed.uploadedFiles,
-      // Staged uploads to materialize into durable `files` rows after the
-      // run row exists (input already rewritten to `appfile://` ids).
-      pendingFiles: parsed.pendingFiles,
-      // `appfile://` inputs to protect via `file_links` (chaining).
-      consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
-      modelIds: modelIdOverride ? [modelIdOverride] : [],
-      generationConfig,
-      generationConfigOverride: parsed.generationConfigOverride ?? null,
-      runSize,
-      spaceId,
-      apiKeyId,
-      ...(dependencyOverrides && Object.keys(dependencyOverrides).length > 0
-        ? { dependencyOverrides }
-        : {}),
-      launchOrigin,
-      ...(runTree ? { runTree } : {}),
-      launchOverrides,
-      traceparent,
-      // The preflight's own memo, already seeded with the PINNED integration
-      // manifests — the pipeline must not resolve them a second time.
-      manifestCache: preflight.manifestCache,
-    });
-  } catch (err) {
-    await deleteOrphanShadowPackage(shadowId);
-    throw err;
-  }
-
-  return { runId, packageId: shadowId, warnings: [...preflight.warnings, ...warnings] };
 }
