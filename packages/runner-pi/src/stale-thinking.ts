@@ -5,10 +5,10 @@
  * another system prompt, tool list or earlier message (a summary, for one), the block is refused
  * with a 400, on this request and on every later one that carries it.
  *
- * Where Pi's record of the model says the endpoint takes it, Pi asks the API to drop such a block
- * by itself (`block_binding: drop_block`). A Claude behind a compatible endpoint has no record, and
- * the endpoint may refuse the setting: the refusal itself is answered here, by one replay without
- * the blocks the refused request carried.
+ * At Anthropic, Pi asks the API to drop such a block by itself (`block_binding: drop_block`, behind
+ * an `anthropic-beta` header). A compatible endpoint may not pass the header, and then refuses the
+ * setting: Pi is not told to send it there, and the refusal itself is answered here, by one replay
+ * without the blocks the refused request carried.
  */
 
 import {
