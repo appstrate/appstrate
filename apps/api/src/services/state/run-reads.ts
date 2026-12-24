@@ -13,6 +13,7 @@ import { actorMatch, type Actor } from "../../lib/actor.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
+import { runsOfConversation } from "../../lib/run-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { notifyRunFinished } from "./notifications.ts";
 
@@ -41,10 +42,7 @@ function earlierMessages(runId: string): SQL {
     db
       .select({ id: runs.id })
       .from(message)
-      .innerJoin(
-        runs,
-        or(eq(runs.id, message.conversationId), eq(runs.conversationId, message.conversationId)),
-      )
+      .innerJoin(runs, runsOfConversation(message.conversationId))
       .where(
         and(
           eq(message.id, runId),

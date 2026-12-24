@@ -363,6 +363,12 @@ describe("what the Responses API refuses", () => {
       ["a number too large", { type: "number", maximum: 10 }, "42", "must be <= 10"],
       ["a word for a list", { type: "array" }, "rain", "must be array"],
       ["a list too short", { type: "array", minItems: 2 }, '["a"]', "fewer than 2 items"],
+      [
+        "a list too short, where nothing would do too",
+        { anyOf: [{ type: "array", minItems: 2 }, { type: "null" }] },
+        '["a"]',
+        "fewer than 2 items",
+      ],
       ["an object that lacks a key", { type: "object", required: ["city"] }, "{}", "'city'"],
       ["a word for a file", FILE, "report", "must be an 'upload://<id>' URI"],
       [

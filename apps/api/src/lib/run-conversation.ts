@@ -6,6 +6,7 @@
  */
 
 import { and, eq, exists, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
 
@@ -13,7 +14,7 @@ import { packages, runs } from "@appstrate/db/schema";
 export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${runs.id})`;
 
 /** The runs whose {@link conversationKey} is `key`, in the form the indexes answer. */
-export function runsOfConversation(key: string): SQL {
+export function runsOfConversation(key: string | AnyPgColumn): SQL {
   return or(and(eq(runs.id, key), isNull(runs.conversationId)), eq(runs.conversationId, key))!;
 }
 

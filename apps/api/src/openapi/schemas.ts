@@ -2372,14 +2372,13 @@ export const schemas = {
         required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
         properties: {
           total: {
-            type: "integer",
+            ...RUN_SUMS_PROPERTIES.total,
             minimum: 1,
             description: "How many messages: the runs of the conversation, without their sub-runs.",
           },
-          active: { type: "integer", minimum: 0, description: "The messages not terminal yet." },
+          active: { ...RUN_SUMS_PROPERTIES.active, description: "The messages not terminal yet." },
           failed: {
-            type: "integer",
-            minimum: 0,
+            ...RUN_SUMS_PROPERTIES.failed,
             description: "The messages that ended `failed` or `timeout`.",
           },
           unread: {
@@ -2387,7 +2386,7 @@ export const schemas = {
             description: "Whether the caller has not read one of the messages.",
           },
           cost: {
-            type: ["number", "null"],
+            ...RUN_SUMS_PROPERTIES.cost,
             description:
               "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost.",
           },

@@ -149,7 +149,7 @@ export const runListPageParams = {
 
 /** `status` on the terms of {@link parseClosedSetFilter}. */
 export function parseRunListFilters(
-  query: Partial<z.infer<z.ZodObject<typeof runListFilterParams>>>,
+  query: z.infer<z.ZodObject<typeof runListFilterParams>>,
 ): RunListFilters {
   // Bounded because it reaches an unindexed substring match.
   if (query.q && query.q.length > 200) {

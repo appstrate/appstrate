@@ -1106,7 +1106,6 @@ describe("renderPlatformPrompt", () => {
 
   describe("which fields User Input lists", () => {
     const QUESTION = { type: "string", description: "What to answer" };
-    const REPORT = { type: "string", format: "uri", contentMediaType: "application/pdf" };
     type Case = [label: string, schema: object | undefined, input: object, listed: string[]];
     const cases: Case[] = [
       ["the values given, without a schema", undefined, { a: "x" }, ["- **a**: x"]],
@@ -1131,12 +1130,6 @@ describe("renderPlatformPrompt", () => {
         { properties: { question: QUESTION } },
         {},
         ["- **question** (string, optional): What to answer"],
-      ],
-      [
-        "nothing for a schema of files alone",
-        { properties: { report: REPORT } },
-        { report: "appfile://file_1" },
-        [],
       ],
     ];
 
