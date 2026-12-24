@@ -226,6 +226,65 @@ describe("run conversations", () => {
       }
     });
 
+    it("counts the rows it pages, the latest of each conversation, whatever the filters", async () => {
+      const inline = "@convruns/inline";
+      await seedAgent({ id: inline, orgId: owner.orgId, ephemeral: true });
+      const failed = { status: "failed", error: "quota exhausted" } as const;
+      const first = await seed(failed);
+      const second = await seed({ interactionMode: "conversation" });
+      await seed(failed);
+      const left = await reply(first);
+      await reply(first, { ...failed, userId: owner.user.id });
+      await under(second, second, { conversationId: first });
+      const sub = await under(second, second, failed);
+      await reply(second, { packageId: inline });
+      await reply(sub, { userId: owner.user.id });
+      await reply("run_deleted_opener", { previousRunId: null, ...failed });
+      const middle = await reply("run_deleted_opener", { previousRunId: null });
+      await reply(first, { previousRunId: left });
+      for (const id of [first, second, left, middle]) await unread(id);
+
+      const filters = [
+        "",
+        "&q=quota",
+        "&in_conversation=true",
+        "&in_conversation=false",
+        `&conversation_id=${first}`,
+        `&previous_response_id=${first}`,
+        "&level=root",
+        "&level=sub",
+        "&user=me",
+        "&unread=true",
+        "&kind=package",
+        "&kind=inline",
+        "&start_date=2026-12-01T10:04:00Z",
+        "&end_date=2026-12-01T10:08:00Z",
+      ];
+      let folded = 0;
+      for (const ctx of [owner, member]) {
+        for (const query of filters.flatMap((one) => [one, `${one}&status=failed`])) {
+          const every = await list(ctx, `/api/runs?limit=100${query}`);
+          const latest = new Map<unknown, string>();
+          for (const row of every.data) {
+            const key = row.conversation_id ?? row.id;
+            if (!latest.has(key)) latest.set(key, row.id);
+          }
+          const pages = await pagesOf(ctx, `/api/runs?fold=conversation${query}`, 3);
+          expect({
+            query,
+            ids: pages.flatMap(idsOf),
+            totals: pages.map((page) => page.total),
+          }).toEqual({
+            query,
+            ids: [...latest.values()],
+            totals: pages.map(() => latest.size),
+          });
+          if (latest.size < every.total) folded++;
+        }
+      }
+      expect(folded).toBeGreaterThan(0);
+    });
+
     it("breaks a tie on the start as the list orders it", async () => {
       const opener = await seed();
       const startedAt = new Date(Date.UTC(2026, 11, 2));

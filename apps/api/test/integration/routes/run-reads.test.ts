@@ -1138,6 +1138,19 @@ describe("Run read state (per-recipient)", () => {
       expect(await bellCount(authHeaders(ctx))).toBe(0);
     });
 
+    it("reads with read-all the failure notice of a message its conversation read already", async () => {
+      const admin = await createTestUser();
+      await addOrgMember(ctx.orgId, admin.id, "admin");
+      const failed = await finished({ status: "failed", userId: null });
+      await finished({ conversationId: failed, userId: null });
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+      const res = await readAll(authHeaders(ctx));
+      // The runs it read: the failed one was read before.
+      expect(await res.json()).toEqual({ updated_count: 1 });
+      expect(await bellCount(authHeaders(ctx))).toBe(0);
+      expect(await bellCount(headersFor(admin))).toBe(1);
+    });
+
     it("reads the earlier ones when the chat continues it, though that run records nothing", async () => {
       const opener = await finished();
       const fromChat = await finished({ conversationId: opener, ...(await inChat()) });

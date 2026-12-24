@@ -284,7 +284,7 @@ Three other lists exist:
 
 A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation` and `conversation_id` (Preview for the last two).
 
-Every run list, a schedule's included, accepts `fold=conversation` (Preview): one row per conversation, its latest run among those the filters keep. A run in no conversation keeps its row. `total`, `hasMore` and `startingAfter` then count these rows. The summary does not take it.
+Every run list, a schedule's included, accepts `fold=conversation` (Preview): one row per conversation, its latest run among those the filters keep. A run in no conversation keeps its row. `total`, `hasMore` and `startingAfter` then count these rows. The summary does not take it. A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it: to export every run, list without `fold`.
 
 Every run list also accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads (`input` is still read when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
 

@@ -266,8 +266,8 @@ function unreadToRead(executor: DbOrTx, scope: SpaceScope, actors: readonly Acto
 
 /**
  * With `runId`, that run, the messages before it, and the notice of that run alone. Without, every
- * run, and the notices of those this statement read: a run that fails meanwhile takes over its
- * agent's unread notice, which then stays unread with it.
+ * run, and the notices of those this statement sees, read already or not: a run that fails meanwhile
+ * takes over its agent's unread notice, which then stays unread with it.
  */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
   const which = runId ? or(eq(runReads.runId, runId), earlierMessages(runId)) : undefined;
@@ -288,7 +288,13 @@ async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string):
             isNull(notifications.readAt),
             runId
               ? eq(notifications.runId, runId)
-              : inArray(notifications.runId, db.select({ runId: reads.runId }).from(reads)),
+              : inArray(
+                  notifications.runId,
+                  db
+                    .select({ runId: runReads.runId })
+                    .from(runReads)
+                    .where(scopedWhere(runReads, { ...scope, extra: [recipientFilter(actor)] })),
+                ),
           ],
         }),
       ),

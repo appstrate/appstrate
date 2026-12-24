@@ -31,7 +31,7 @@ import {
   type RunFold,
   type RunListFilters,
 } from "../../lib/run-list-filters.ts";
-import { latestOfConversation } from "../../lib/run-conversation.ts";
+import { conversationKey, latestOfConversation } from "../../lib/run-conversation.ts";
 import { projectFields } from "../../lib/list-query.ts";
 import { db, toRows, type Db } from "@appstrate/db/client";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
@@ -2112,17 +2112,19 @@ async function listRunsWithFilter(
   const boundary = await olderThanTimestampCursor(runs.startedAt, runs.id, startingAfter, readable);
   // The boundary stays out of what the fold compares: a conversation shown on a page must not come
   // back on the next through an older run.
-  const listed = fold ? and(filter, latestOfConversation(filter))! : filter;
-  const pageFilter = and(listed, boundary);
+  const pageFilter = and(filter, fold && latestOfConversation(filter), boundary);
+  const kept = db
+    .select({ key: conversationKey.as("key") })
+    .from(runs)
+    .leftJoin(packages, eq(packages.id, runs.packageId))
+    .where(filter)
+    .$dynamic();
   // `total` counts the whole filtered list (not the part after the cursor); it
   // and the page are independent reads, issued concurrently. Both are
-  // tenant-indexed; neither is a seq scan.
+  // tenant-indexed; neither is a seq scan. Folded, it counts the keys: the fold keeps one row of
+  // each, and the anti-join over the whole list is quadratic in the longest conversation.
   const [countRows, rows] = await Promise.all([
-    db
-      .select({ count: count() })
-      .from(runs)
-      .leftJoin(packages, eq(packages.id, runs.packageId))
-      .where(listed),
+    db.select({ count: count() }).from((fold ? kept.groupBy(conversationKey) : kept).as("listed")),
     db
       .select(enrichedRunSelect(actor, fields))
       .from(runs)

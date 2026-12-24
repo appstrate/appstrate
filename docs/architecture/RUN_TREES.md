@@ -116,7 +116,9 @@ its conversation, so a later one always carries `conversation_id`. The condition
   (`latestOfConversation`): an anti-join, so a page walks the list's index and stops at its limit,
   with one probe of `idx_runs_conversation_started` per row. The filter holds the caller's reach: a
   later run they may not read hides nothing. The cursor bounds the row alone, never the later runs it
-  is compared with, or a conversation shown on one page would come back on the next.
+  is compared with, or a conversation shown on one page would come back on the next. `total` counts
+  the distinct keys the filter keeps, one per row of the fold: over a whole list, the anti-join is
+  quadratic in the longest conversation.
 - **`conversation`** on a row adds up the messages the caller may read, whatever the list keeps:
   `total`, `active`, `failed`, `unread`. `cost` and `cost_pricing_status` also cover the runs below
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
