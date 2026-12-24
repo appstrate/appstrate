@@ -43,6 +43,8 @@ import { flushRedis } from "../../helpers/redis.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { resetModules } from "../../../src/lib/modules/module-loader.ts";
+import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import {
   seedApiKey,
   seedModelConfigFor,
@@ -1020,13 +1022,17 @@ describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model
 
   it("reads a preset id that needs encoding, as a client builds its URL", async () => {
     const preset = "house/fast 100%";
+    const modelId = `${BACKING}-fast`;
+    // Only a system preset's id can need encoding, and an admission module, when one is
+    // loaded, refuses a system key to a call made for no run.
+    resetModules();
     initSystemModelProviderKeys([
       {
         id: "system-google-key",
         providerId: GOOGLE_GATEWAY,
         baseUrlOverride: "https://api.example.com/v1beta",
         apiKey: "AIza-system",
-        models: [{ id: preset, modelId: BACKING, label: "House fast" }],
+        models: [{ id: preset, modelId, label: "House fast" }],
       },
     ]);
     try {
@@ -1034,7 +1040,7 @@ describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model
       const calls = mockGoogle(answer);
       const { baseUrl, id } = llmProxyClientTarget("http://localhost", {
         id: preset,
-        modelId: BACKING,
+        modelId,
         apiShape: "google-generative-ai",
       })!;
       const res = await app.request(`${baseUrl}/models/${id}:streamGenerateContent?alt=sse`, {
@@ -1044,9 +1050,15 @@ describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model
       });
       expect(res.status).toBe(200);
       await res.text();
-      expect(calls.map(({ headers }) => headers.get("x-goog-api-key"))).toEqual(["AIza-system"]);
+      expect(calls.map(({ url, headers }) => [url, headers.get("x-goog-api-key")])).toEqual([
+        [
+          `https://api.example.com/v1beta/models/${modelId}:streamGenerateContent?alt=sse`,
+          "AIza-system",
+        ],
+      ]);
     } finally {
       initSystemModelProviderKeys([]);
+      await restoreDiscoveredModules();
     }
   });
 
