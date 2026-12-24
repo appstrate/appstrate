@@ -78,7 +78,8 @@ export function parseSkillUriPackage(
  * file path that stays inside the skill directory.
  */
 export function parseSkillUri(uri: string): SkillAddress | null {
-  if (!uri.startsWith(SKILL_URI_PREFIX)) return null;
+  // An unpaired surrogate has no percent-encoding: `encodeURIComponent` throws on it.
+  if (!uri.startsWith(SKILL_URI_PREFIX) || /\p{Surrogate}/u.test(uri)) return null;
   const segments = uri.slice(SKILL_URI_PREFIX.length).split("/");
   if (segments.length < 5 || segments.some((segment) => segment === "")) return null;
   const [spaceId, , , name, ...rest] = segments as [string, string, string, string, ...string[]];

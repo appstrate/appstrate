@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isStorableText } from "@appstrate/core/storable-text";
+
 /**
  * Deep-copy a JSON value so PostgreSQL can store every string in it, keys
  * included: NULs and lone UTF-16 surrogates (refused by `text`/`jsonb`, and
@@ -22,7 +24,7 @@ function sanitize(value: unknown): unknown {
 }
 
 function sanitizeString(s: string): string {
-  if (!s.includes("\u0000") && s.isWellFormed()) return s;
+  if (isStorableText(s)) return s;
   return s.toWellFormed().replaceAll("\u0000", "\uFFFD");
 }
 

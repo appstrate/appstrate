@@ -54,6 +54,7 @@ import {
   type ModelConfigRow,
 } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../lib/logger.ts";
 import {
@@ -86,7 +87,7 @@ const tokenBudgetIssue = {
 };
 
 const modelFields = {
-  label: z.string().min(1).optional(),
+  label: z.string().overwrite(toPgSafe).min(1).optional(),
   modelId: z.string().min(1, "modelId is required"),
   input: z.array(modelInputModalitySchema).optional(),
   contextWindow: z.number().int().positive().optional(),
@@ -123,7 +124,7 @@ export const applyModelChoiceSchema = z
 
 export const updateModelSchema = z
   .object({
-    label: z.string().min(1).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).optional(),
     modelId: z.string().min(1).optional(),
     enabled: z.boolean().optional(),
     input: modelFields.input.nullable(),

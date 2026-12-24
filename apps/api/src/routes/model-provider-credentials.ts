@@ -28,6 +28,7 @@ import {
   type ModelCredentialCaller,
 } from "../services/model-providers/credentials.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   deriveConfigLabel,
   requireConnectionConfig,
@@ -72,7 +73,7 @@ export const createSchema = z
      * deduped against existing org credentials (suffixed ` (2)`, ` (3)`, … on
      * collision). See {@link dedupeCredentialLabel}.
      */
-    label: z.string().min(1).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).optional(),
     providerId: z.string().min(1, "providerId is required"),
     api_key: z.string().min(1, "api_key is required"),
     /**
@@ -92,7 +93,7 @@ export const createSchema = z
  */
 export const updateSchema = z
   .object({
-    label: z.string().min(1).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).optional(),
     api_key: z.string().min(1).optional(),
     suspended: z.boolean().optional(),
   })

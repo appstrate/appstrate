@@ -452,9 +452,7 @@ describe("connection call journal routes", () => {
           ["req_chunk_2", "toolu_a"],
           ["req_chunk_1", "toolu_a"],
         ]);
-        for (const none of ["toolu_none", "toolu%00a"]) {
-          expect(await matching(`tool_call_id=${none}`)).toEqual([]);
-        }
+        expect(await matching("tool_call_id=toolu_none")).toEqual([]);
       }
     });
 

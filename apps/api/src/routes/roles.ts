@@ -14,6 +14,7 @@
  */
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
@@ -41,8 +42,12 @@ const roleKeySchema = z
 export const createSpaceRoleSchema = z
   .object({
     key: roleKeySchema,
-    name: z.string().min(1, "name is required").max(100, "name must be 100 characters or less"),
-    description: z.string().max(500).nullable().optional(),
+    name: z
+      .string()
+      .overwrite(toPgSafe)
+      .min(1, "name is required")
+      .max(100, "name must be 100 characters or less"),
+    description: z.string().overwrite(toPgSafe).max(500).nullable().optional(),
     permissions: z.array(z.string().min(1)),
     // Whether holders see the Studio screens. Default: yes.
     shows_studio: z.boolean().optional(),
@@ -52,8 +57,8 @@ export const createSpaceRoleSchema = z
 export const updateSpaceRoleSchema = z
   .object({
     key: roleKeySchema.optional(),
-    name: z.string().min(1).max(100).optional(),
-    description: z.string().max(500).nullable().optional(),
+    name: z.string().overwrite(toPgSafe).min(1).max(100).optional(),
+    description: z.string().overwrite(toPgSafe).max(500).nullable().optional(),
     permissions: z.array(z.string().min(1)).optional(),
     shows_studio: z.boolean().optional(),
   })

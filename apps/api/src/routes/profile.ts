@@ -8,6 +8,7 @@ import { getAuth } from "@appstrate/db/auth";
 import { mayCreateOrganization } from "@appstrate/db/auth-policy";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
 import { profiles, user as userTable, organizationMembers } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { logger } from "../lib/logger.ts";
 import type { AppEnv } from "../types/index.ts";
 import { conflict, forbidden, internalError, notFound } from "../lib/errors.ts";
@@ -22,7 +23,7 @@ import { setDisplayName } from "../services/profile.ts";
 export const profileUpdateSchema = z
   .object({
     language: z.enum(["fr", "en"]).optional(),
-    displayName: z.string().min(1).max(100).optional(),
+    displayName: z.string().overwrite(toPgSafe).min(1).max(100).optional(),
   })
   .strict();
 

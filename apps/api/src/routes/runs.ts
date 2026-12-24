@@ -53,6 +53,7 @@ import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   parseGlobalRunFilterQuery,
   parseGlobalRunListQuery,
@@ -84,7 +85,7 @@ import { listServedEntries, runTranscriptWithheld } from "../services/state/tran
  */
 export const runAgentBodySchema = z
   .object({
-    input: z.record(z.string(), z.unknown()).optional(),
+    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
     /**
      * Replay a prior run's persisted input. Emptiness and the mutual exclusion
      * with `input` are checked in `resolveReplayedRun`, which owns the message
@@ -114,9 +115,9 @@ export const runAgentBodySchema = z
  */
 const inlineRunBodySchema = z
   .object({
-    manifest: z.unknown().optional(),
-    prompt: z.unknown().optional(),
-    input: z.record(z.string(), z.unknown()).optional(),
+    manifest: z.unknown().overwrite(toPgSafe).optional(),
+    prompt: z.unknown().overwrite(toPgSafe).optional(),
+    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     /**

@@ -21,6 +21,7 @@ import { telemetry } from "./middleware/telemetry.ts";
 import { clientIp } from "./middleware/client-ip.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { bodyLimit } from "./middleware/body-limit.ts";
+import { storableUrl } from "./middleware/storable-url.ts";
 import { createAgentsRouter } from "./routes/agents.ts";
 import { createRunsRouter } from "./routes/runs.ts";
 import { createResponsesRouter } from "./routes/responses.ts";
@@ -115,6 +116,8 @@ app.use("*", clientIp());
 const trustedOrigins = env.TRUSTED_ORIGINS;
 
 app.use("*", apiCors(trustedOrigins));
+
+app.use("*", storableUrl());
 
 // Global body-size cap. Skipped for the public FS upload sink — that route
 // authenticates via a signed token whose payload encodes its own size limit

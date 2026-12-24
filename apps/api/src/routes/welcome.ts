@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { forbidden, unauthorized } from "../lib/errors.ts";
@@ -10,7 +11,7 @@ import { setDisplayName } from "../services/profile.ts";
 
 export const welcomeSetupSchema = z
   .object({
-    displayName: z.string().max(100).optional(),
+    displayName: z.string().overwrite(toPgSafe).max(100).optional(),
   })
   .strict();
 
