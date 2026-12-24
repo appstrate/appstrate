@@ -352,6 +352,28 @@ describe("tool results", () => {
     ]);
   });
 
+  it("puts the results that open the next run after the calls the run before left open", () => {
+    const next: TranscriptEntryBody[] = [
+      { kind: "message", role: "system", parts: [{ type: "text", content: "Instructions." }] },
+      user("Go on."),
+    ];
+    const before = [user("Task."), calls("a", "b", "c"), result("b", "own")];
+    const roles = (entries: TranscriptEntryBody[]) =>
+      project(entries).history.map((message) =>
+        message.role === "toolResult" ? message.toolCallId : message.role,
+      );
+    expect(roles([...before, result("c", "given"), result("a", "given"), ...next])).toEqual([
+      "user",
+      "assistant",
+      "a",
+      "b",
+      "c",
+      "user",
+    ]);
+    // Pi gives a call left open its "No result provided" (`client-tools.test.ts`).
+    expect(roles([...before, ...next])).toEqual(["user", "assistant", "b", "user"]);
+  });
+
   it("drops the result of a cancelled call whose id an earlier message used", () => {
     const built = project([
       calls("a"),

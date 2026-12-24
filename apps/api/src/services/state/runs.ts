@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchOrigin } from "@appstrate/core/module";
-import type { RunLaunchedStepData } from "@appstrate/core/transcript";
+import type { ClientTool } from "@appstrate/core/client-tools";
+import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   eq,
@@ -77,7 +78,12 @@ import { ownConversation } from "../../lib/own-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { appendTranscriptEntry, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
+import {
+  appendTranscriptEntries,
+  appendTranscriptEntry,
+  readFinalMessage,
+  type TranscriptOwner,
+} from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -189,6 +195,7 @@ const enrichedRunColumns = {
   scheduleId: runs.scheduleId,
   status: runs.status,
   input: runs.input,
+  clientTools: runs.clientTools,
   result: runs.result,
   artifacts: runs.artifacts,
   checkpoint: runs.checkpoint,
@@ -237,7 +244,7 @@ const enrichedRunColumns = {
 type RunProjection = Pick<typeof runs.$inferSelect, keyof typeof enrichedRunColumns>;
 
 /**
- * `result` and `input` are the unbounded jsonb columns of a row. A `?fields=`
+ * `result`, `input` and `client_tools` are the unbounded jsonb columns of a row. A `?fields=`
  * list that does not select them reads `null` in their place, so Postgres never
  * ships them; `input` stays when `file_counts` is asked, which counts the
  * `appfile://` ids inside it.
@@ -249,6 +256,7 @@ export function runColumnsFor(fields: ReadonlySet<string> | null): typeof enrich
     ...enrichedRunColumns,
     ...(fields.has("result") ? {} : { result: sql<RunProjection["result"]>`null` }),
     ...(keepInput ? {} : { input: sql<RunProjection["input"]>`null` }),
+    ...(fields.has("client_tools") ? {} : { clientTools: sql<RunProjection["clientTools"]>`null` }),
   } as typeof enrichedRunColumns;
 }
 
@@ -332,6 +340,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     scheduleId: row.scheduleId,
     status: row.status,
     input: row.input,
+    client_tools: row.clientTools,
     result: row.result,
     artifacts: row.artifacts ?? null,
     checkpoint: row.checkpoint,
@@ -788,6 +797,10 @@ interface CreateRunParams {
   treeParentRunId?: string | undefined;
   /** The conversation the run joins by continuing its last turn (`resolveRunContinuation`). */
   continuation?: RunContinuation | undefined;
+  /** The calling application's tools (`runs.client_tools`). */
+  clientTools?: readonly ClientTool[] | undefined;
+  /** What its transcript opens on, before anything its loop records. */
+  openingEntries?: readonly TranscriptEntryBody[] | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -1077,6 +1090,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       rootRunId,
       previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
       conversationId: params.continuation?.conversationId ?? null,
+      clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -1106,6 +1120,10 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
           })),
         )
         .onConflictDoNothing();
+    }
+
+    if (params.openingEntries?.length) {
+      await appendTranscriptEntries(scope, { runId: id }, params.openingEntries, tx);
     }
 
     await recordRunLaunched(tx, origin, params.launchOrigin?.toolCallId, {
@@ -1921,6 +1939,8 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Same path: a replayed turn continues the run it continued.
       previousRunId: runs.previousRunId,
       conversationId: runs.conversationId,
+      // Same path: only the application that declared them can replay the run.
+      clientTools: runs.clientTools,
     })
     .from(runs)
     .where(runNamed(scope, id))

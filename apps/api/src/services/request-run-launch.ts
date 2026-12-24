@@ -4,6 +4,7 @@
 
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
@@ -25,6 +26,7 @@ import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { recordAuditsFromContext } from "./audit.ts";
+import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
@@ -87,10 +89,16 @@ interface AgentRunLaunch {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
   };
-  /** The input, for a route that writes it from what the launched version takes. */
-  inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
+  /** The input, for a route that writes it from what the launched version takes; none for results alone. */
+  inputFor?: (agent: LoadedPackage) => Record<string, unknown> | undefined;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
+  /**
+   * For a route that speaks for the application itself: the tools it executes, and its result of
+   * every call the continued run handed over to it, each of which it owes. Any other route leaves
+   * it out, and may continue such a run without its calls answered.
+   */
+  application?: { tools: readonly ClientTool[]; results: readonly ClientToolResult[] };
 }
 
 /** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
@@ -111,7 +119,7 @@ export async function requestedContinuation(
 
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
-  const { agent, version, body, inputFor, launchedBy } = launch;
+  const { agent, version, body, inputFor, launchedBy, application } = launch;
 
   if (body.previous_response_id !== undefined && body.rerun_from !== undefined) {
     throw invalidRequest(
@@ -142,6 +150,9 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     agent,
     overrideVersionLabel,
   });
+  const openingEntries = application
+    ? await openingResults(getSpaceScope(c), continuation, application.results)
+    : [];
   // A dependency opted into its working copy is the same act as
   // `version=draft` on the agent, one package down: the authority that
   // decides is the OVERRIDDEN package's, so ask it per entry — after the
@@ -167,6 +178,12 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     replayed: replayed?.input,
     continuation,
     launchedBy,
+    // Empty for one that only answers calls: it is the application's to send again all the same.
+    clientTools:
+      application && (application.tools.length > 0 || openingEntries.length > 0)
+        ? application.tools
+        : undefined,
+    openingEntries,
   });
 }
 

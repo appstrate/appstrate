@@ -15,11 +15,14 @@
  *    {@link TranscriptDriverOptions.requests} meter sees, and each message Pi settles.
  *
  * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
- * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`).
+ * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`). The arguments of a
+ * call to the application's tool have no budget of their own: a call the entry does not hold whole
+ * is refused ({@link TranscriptDriver.clientCallRefusal}).
  */
 
 import {
   fitTranscriptEntry,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptDelta as TranscriptStreamDelta,
   type TranscriptEntryBody,
   type TranscriptStepLevel,
@@ -74,10 +77,15 @@ export interface UsageSnapshot {
  */
 export const MAX_OUTPUT_REJECTIONS = 5;
 
-/** What a host knows of a tool call when it is made: how it is shown, whether it only looks up. */
+/**
+ * What a host knows of a tool call when it is made: how it is shown, whether it only looks up,
+ * whether its tool is the calling application's.
+ */
 export interface ToolCallStamp {
   presentation?: ToolPresentation;
   lookup?: true;
+  /** Its success hands the call over: no response is recorded, and the loop is settled. */
+  client?: true;
 }
 
 /** What a host keeps of one tool response in place of Pi's raw result. */
@@ -108,7 +116,10 @@ export interface TranscriptDriverOptions {
     isError: boolean,
     toolCallId: string,
   ) => ToolResponseRecord;
-  /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
+  /**
+   * Byte budget of one call's arguments, an application's tool's apart, and of its response.
+   * Default `boundContent`'s.
+   */
   toolResultByteLimit?: number;
   /**
    * The session's model requests (`createPiSession`'s `requestMeter`): every paid call, a
@@ -126,10 +137,10 @@ export interface TranscriptDriverOptions {
    */
   outputRequired?: boolean;
   /**
-   * Called synchronously at the end of a turn once `output` has settled the loop: the host stops
-   * it. Not before, so the calls made beside `output` run to their end.
+   * Called synchronously at the end of a turn once `output`, or a call handed over, has settled
+   * the loop: the host stops it. Not before, so the calls made beside it run to their end.
    */
-  onOutputSettled?: () => void;
+  onLoopSettled?: () => void;
   /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
   contextWindow?: { tokens: number; assumed?: boolean };
   /**
@@ -148,8 +159,15 @@ export interface TranscriptDriver {
     level: TranscriptStepLevel,
     data: Record<string, unknown>,
   ): Promise<void>;
-  /** `output` succeeded: the loop is complete. */
-  readonly outputCompleted: boolean;
+  /** The loop is complete: `output` succeeded, or a call was handed over. */
+  readonly completed: boolean;
+  /** A call was handed over to the calling application. */
+  readonly handedOver: boolean;
+  /**
+   * Why the latest message's call `toolCallId` to an application's tool cannot be handed over: the
+   * application reads the stored arguments, and the entry does not hold them whole.
+   */
+  clientCallRefusal(toolCallId: string): string | undefined;
   /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
   deferOutput(): void;
   usage(): TokenUsage;
@@ -325,9 +343,16 @@ export function createTranscriptDriver(
   let outputDeferring = 0;
   let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;
-  const outputSettled = (): boolean => outputCompleted || outputExhausted !== undefined;
-  // The loop's own early stop after `output` is a requested stop too.
-  const stopRequested = (): boolean => options.stopRequested?.() === true || outputSettled();
+  /**
+   * The latest message's calls to the application's tools, those its entry holds whole; some models
+   * use an id again.
+   */
+  const clientCalls = new Set<string>();
+  let handedOver = false;
+  const completed = (): boolean => outputCompleted || handedOver;
+  const loopSettled = (): boolean => completed() || outputExhausted !== undefined;
+  // The loop's own early stop once settled is a requested stop too.
+  const stopRequested = (): boolean => options.stopRequested?.() === true || loopSettled();
 
   const pending = new Set<Promise<void>>();
   const track = (work: () => void | Promise<void>): Promise<void> => {
@@ -342,7 +367,9 @@ export function createTranscriptDriver(
     return tracked;
   };
 
-  const emitEntry = (entry: TranscriptEntryBody, source?: object): Promise<void> => {
+  const record = (fitted: TranscriptEntryBody, source?: object): Promise<void> =>
+    track(() => options.onEntry(fitted, source));
+  const emitEntry = (entry: TranscriptEntryBody): Promise<void> => {
     // The model was given news of its child runs, an alert at most once each.
     if (
       entry.kind === "step" &&
@@ -350,8 +377,7 @@ export function createTranscriptDriver(
     ) {
       outputDeferrals = 0;
     }
-    const fitted = fitTranscriptEntry(entry).entry;
-    return track(() => options.onEntry(fitted, source));
+    return record(fitTranscriptEntry(entry).entry);
   };
   const emitStep = (
     type: TranscriptStepType,
@@ -424,7 +450,7 @@ export function createTranscriptDriver(
           if (!block.id || !block.name) return [];
           const stamp = options.toolCallStamp?.(block.name, block.arguments);
           const args = block.arguments ?? {};
-          const kept = boundContent(args, limit);
+          const kept = stamp?.client ? args : boundContent(args, limit);
           return [
             {
               type: "tool_call",
@@ -437,6 +463,7 @@ export function createTranscriptDriver(
                 : {}),
               ...(stamp?.presentation ? { presentation: stamp.presentation } : {}),
               ...(stamp?.lookup ? { lookup: true as const } : {}),
+              ...(stamp?.client ? { client: true as const } : {}),
             },
           ];
         }
@@ -463,26 +490,30 @@ export function createTranscriptDriver(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
       stopRequested(),
     );
+    clientCalls.clear();
     const parts = assistantParts(message);
     const model = options.model ?? message.model;
-    // A request the loop stopped before the model wrote anything (the stop after `output`, a
+    // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
     // cancel between two requests) is no message: counted and latched, never recorded.
     if (finishReason !== "cancelled" || parts.length > 0) {
-      void emitEntry(
-        {
-          kind: "message",
-          role: "assistant",
-          parts,
-          ...(finishReason ? { finish_reason: finishReason } : {}),
-          ...(typeof model === "string" && model ? { model } : {}),
-          ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
-          ...(ownUsage ? { usage: ownUsage } : {}),
-          ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
-          ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
-          ...windowStamp,
-        },
-        message,
-      );
+      const { entry } = fitTranscriptEntry({
+        kind: "message",
+        role: "assistant",
+        parts,
+        ...(finishReason ? { finish_reason: finishReason } : {}),
+        ...(typeof model === "string" && model ? { model } : {}),
+        ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
+        ...(ownUsage ? { usage: ownUsage } : {}),
+        ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
+        ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
+        ...windowStamp,
+      });
+      // A part kept whole is the same object.
+      const whole = new Set<unknown>("parts" in entry ? entry.parts : []);
+      for (const part of parts) {
+        if (part.type === "tool_call" && part.client && whole.has(part)) clientCalls.add(part.id);
+      }
+      void record(entry, message);
     }
     latch(message);
     countRequest(message);
@@ -495,6 +526,10 @@ export function createTranscriptDriver(
     if (event.toolCallId) {
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
+      if (!isError && clientCalls.has(event.toolCallId)) {
+        handedOver = true;
+        return; // Its response is the application's to give.
+      }
       const kept = options.toolResponse?.(
         event.toolName ?? "",
         event.result,
@@ -517,7 +552,7 @@ export function createTranscriptDriver(
         ],
       });
     }
-    if (!options.outputRequired || outputSettled()) return; // The first verdict stands.
+    if (!options.outputRequired || loopSettled()) return; // The first verdict stands.
     if (event.toolName !== OUTPUT_TOOL_NAME) {
       if (!isError) outputDeferrals = 0;
       return;
@@ -593,7 +628,7 @@ export function createTranscriptDriver(
         return;
       case "turn_end":
         if (event.message?.role === "assistant") latch(event.message);
-        if (outputSettled()) options.onOutputSettled?.();
+        if (loopSettled()) options.onLoopSettled?.();
         return;
       case "agent_end": {
         const last = event.messages?.findLast((message) => message.role === "assistant");
@@ -633,9 +668,19 @@ export function createTranscriptDriver(
   return {
     emitEntry,
     emitStep,
-    get outputCompleted() {
-      return outputCompleted;
+    get completed() {
+      return completed();
     },
+    get handedOver() {
+      return handedOver;
+    },
+    clientCallRefusal: (toolCallId) =>
+      clientCalls.has(toolCallId)
+        ? undefined
+        : "The arguments of this call are too large, and the application did not get them. A " +
+          "message of yours, its text and all its calls together, holds at most " +
+          `${TRANSCRIPT_ENTRY_BYTE_LIMIT / 1024} KiB as JSON. Call again with shorter arguments, ` +
+          "or fewer calls at once.",
     deferOutput() {
       outputDeferring += 1;
     },

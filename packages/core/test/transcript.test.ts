@@ -11,6 +11,7 @@ import {
   toPublicTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   transcriptEntryBodySchema,
+  type PublicTranscriptEntry,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "../src/transcript.ts";
@@ -143,6 +144,20 @@ describe("transcriptEntryBodySchema", () => {
     expect(parse({ ...assistant, time_to_first_token_ms: -1 }).success).toBe(false);
     expect(parse({ ...assistant, time_to_first_token_ms: 1.5 }).success).toBe(false);
     expect(parse({ ...toolResponse, time_to_first_token_ms: 1 }).success).toBe(false);
+  });
+
+  it("marks a call to the application's tool, stored and served", () => {
+    const entry = (client: unknown) => ({
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "tool_call", id: "call_1", name: "ask", arguments: {}, client }],
+    });
+    expect(parse(entry(true)).success).toBe(true);
+    expect(parse(entry(false)).success).toBe(false);
+    const served = { ...entry(true), id: "7", turn_id: "run_1" } as TranscriptEntry;
+    expect(publicTranscriptEntrySchema.parse(toPublicTranscriptEntry(served))).toEqual(
+      served as PublicTranscriptEntry,
+    );
   });
 
   it("refuses malformed usage", () => {

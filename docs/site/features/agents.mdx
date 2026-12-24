@@ -12,7 +12,7 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 - `manifest.json`: identity, input and output schemas, timeout, dependencies and their configuration.
 - `prompt.md`: the instructions the model receives.
 
-At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
+At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout. A call to a tool of the [application that launched the run](/api/responses-api#your-own-tools) ends it too (Preview).
 
 What the agent produces reaches you through its tools:
 

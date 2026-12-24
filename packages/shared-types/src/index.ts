@@ -8,6 +8,7 @@ import {
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
 import type { ApiAccess } from "@appstrate/core/api-access";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
@@ -133,6 +134,11 @@ export interface RunWireDto {
   scheduleId: string | null;
   status: _RunStatus;
   input: unknown;
+  /**
+   * The tools the calling application declared at launch and executes itself; null when it declared
+   * none and answered no call of the run before.
+   */
+  client_tools: ClientTool[] | null;
   result: unknown;
   /**
    * Terminal summary of the run's `outputs/` sweep — `{ status, published,

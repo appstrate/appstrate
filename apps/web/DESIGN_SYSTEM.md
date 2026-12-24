@@ -1454,6 +1454,15 @@ fil », `revealThreadItem`): a call's group opens and its line is ringed. What n
 in view under the line whatever the fold: a connect card, a launched run's offers, a created
 package's link, a read skill's chip.
 
+An external tool, one the caller of the run executes, never joins an activity: its call, and the
+result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),
+titled « Outil externe · name », its values in view with nothing to open. A badge says where it
+stands: « Appelé », « Résultat attendu » (the only one that asks for something, in the warning tone),
+« Résultat reçu ». What the transcript cannot tell, the run of the other half and who provides the
+tool, is the host's to give (`externalTool`); a nested run says neither. « Résultat » is what a tool
+returned, « réponse » what the agent says. A result is what the run was given: it follows the system
+instructions, and is counted among the messages, never the tools.
+
 ### Runs in the thread
 
 A run a call launched or names is drawn as that run, never a step of an activity, by the same

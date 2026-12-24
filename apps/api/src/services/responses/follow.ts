@@ -11,6 +11,7 @@ import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { logger } from "../../lib/logger.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { handedOverCalls } from "../client-tool-results.ts";
 import { waitForRunTerminal } from "../run-wait.ts";
 import { listServedEntries, type TranscriptWithheld } from "../state/transcript.ts";
 import { startTranscriptStream } from "../transcript-stream.ts";
@@ -55,7 +56,9 @@ export async function readResponse(
   if (!run) return null;
   const projection = projectOutput(run.id);
   for await (const entry of storedEntries(reader)) projection.entry(entry);
-  if (TERMINAL_RUN_STATUSES.has(run.status)) projection.finish(run.result);
+  if (TERMINAL_RUN_STATUSES.has(run.status)) {
+    projection.finish(run.result, await handedOverCalls(reader.scope, run));
+  }
   return toResponse(run, projection.output(), background);
 }
 
@@ -159,7 +162,7 @@ export async function streamResponse(
     await drained();
   }
   begin();
-  projection.finish(ended.result);
+  projection.finish(ended.result, await handedOverCalls(reader.scope, ended));
   const response = toResponse(ended, projection.output(), background);
   send({ type: LAST_EVENT[response.status as keyof typeof LAST_EVENT], response });
 }

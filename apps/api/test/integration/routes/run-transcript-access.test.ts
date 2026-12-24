@@ -252,7 +252,10 @@ describe("a run's transcript, by who reads it", () => {
     const cut = { __truncated: true, limit: DEFAULT_TOOL_RESULT_BYTE_LIMIT };
     const bounded = {
       arguments: { ...cut, bytes: JSON.stringify(args).length },
-      response: { ...cut, bytes: JSON.stringify(response).length },
+      // Still a result: the head of its text.
+      response: {
+        content: [{ type: "text", text: expect.stringMatching(/^r+…\(truncated, 90000 bytes\)$/) }],
+      },
     };
 
     async function seedCall(reader: TestContext, pkg: { id: string }): Promise<string> {

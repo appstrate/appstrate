@@ -131,6 +131,7 @@ A finished run exposes:
 - `error`: a message when the run did not succeed, kept verbatim for debugging.
 - `model_error`: for a run that failed on a model call, a `category` (`credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request` or `unknown`), whether it is `retryable`, and the provider's `status` and `message`. It is `null` on every other run. Branch on it, not on the `error` text.
 - `tool_call_count` (Preview): how many tools the agent called. It grows while the run is in flight and does not include the calls of its child runs. `null` means it was not recorded (a run launched before the count existed), not zero.
+- `client_tools` (Preview): the [tools of the application](/api/responses-api#your-own-tools) that launched the run, which executes them itself. It is `[]` for a run that only brought results of such tools, and `null` for any other run.
 - `sub_runs` (Preview): what the runs below this one in its [tree](/features/child-runs) add up to, at every depth, without the run itself: `total`, `active` (still in progress), `failed` (failed or timed out), `cost`, `cost_pricing_status` and `tool_call_count`. It is `null` when there is none. Runs launched through the MCP server are not counted.
 - **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input and output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).
 - `checkpoint`: the carry-over snapshot of the run (see [Memory](/features/memory)).
@@ -180,7 +181,7 @@ To list every run on one level, child runs included, set the **Level** filter to
 
 Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, and the **Re-run** and **Cancel** buttons. It has three tabs, and the URL hash (`#journal`, `#results`) selects one:
 
-- **Overview** (the default): trigger, start time, cost and duration, then the execution, activity, results, usage, input, connections used and metadata of the run. It also breaks the run down per turn (context, output, wait for the first token, latency). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
+- **Overview** (the default): trigger, start time, cost and duration, then the execution, activity, results, usage, input, connections used and metadata of the run. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
 - **Journal**: the run's transcript, described below.
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
 
@@ -188,6 +189,7 @@ In the **Journal**:
 
 - The system instructions are folded into one line at the top, and consecutive system steps into one line.
 - Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text; the `log` call behind it shows only if it failed, or under a filter or a search.
+- The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame right after the system instructions shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It opens on that run's own transcript. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
 - You can filter by kind, search, copy one entry or the whole transcript, and export it as JSON.
 - `?entry=<id>` links to one entry and opens its raw JSON. For a tool call, `?entry=<id>&action=<tool call id>` opens its arguments and response. Whoever holds `integrations:configure` in the run's space also sees the calls it made to the service. For an integration that runs in the sandbox, those calls name the run only.

@@ -2613,7 +2613,7 @@
                   },
                   "rerun_from": {
                     "type": "string",
-                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`."
+                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`."
                   },
                   "previous_response_id": {
                     "type": "string",
@@ -2709,6 +2709,7 @@
                   "input": {
                     "message": "Summarize my latest emails"
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -2823,7 +2824,7 @@
             }
           },
           "409": {
-            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
+            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3250,6 +3251,7 @@
                   "input": {
                     "audience": "engineering"
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -4556,6 +4558,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": {
                     "output": {
                       "processed": 42,
@@ -4732,6 +4735,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": {
                     "output": {
                       "processed": 42,
@@ -4842,7 +4846,7 @@
         "operationId": "getRunTranscript",
         "tags": ["Runs"],
         "summary": "Get a run's transcript",
-        "description": "One page of the run's transcript, in order, in the list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. No part carries its provider's signature.\n\n**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel=\"next\"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n**Cuts.** What the assistant wrote is served whole. A tool call's `arguments` and `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value becomes `{ __truncated: true, reason: \"size\", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n- Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.\n- On a system agent's run nobody is served them, although `input` still is to a reader of agent content.\n- A caller not served the `user` message gets no `compaction` steps either, since their summary restates the task.\n\nRate limit: 120 per minute.",
+        "description": "One page of the run's transcript, in order, in the list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. No part carries its provider's signature.\n\n**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel=\"next\"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n**Cuts.** What the assistant wrote is served whole. A tool call's `arguments` and `response` are cut at 2 KiB: a longer string, and the longest texts of a longer response, end in `…(truncated, N bytes)`; any other value becomes `{ __truncated: true, reason: \"size\", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n- Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.\n- On a system agent's run nobody is served them, although `input` still is to a reader of agent content.\n- A caller not served the `user` message gets no `compaction` steps either, since their summary restates the task.\n\nRate limit: 120 per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -5212,6 +5216,7 @@
                     "folder": "inbox",
                     "maxEmails": 50
                   },
+                  "client_tools": null,
                   "result": null,
                   "artifacts": null,
                   "checkpoint": {},
@@ -6500,7 +6505,7 @@
         "operationId": "createResponse",
         "tags": ["Responses"],
         "summary": "Create a response with a saved agent",
-        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.",
+        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -6531,7 +6536,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`)."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -6548,7 +6553,7 @@
                   "previous_response_id": {
                     "type": ["string", "null"],
                     "minLength": 1,
-                    "description": "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone."
+                    "description": "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds only what is new: the outputs of the response's function calls, the message, or both."
                   },
                   "stream": {
                     "type": ["boolean", "null"],
@@ -6557,6 +6562,50 @@
                   "background": {
                     "type": ["boolean", "null"],
                     "description": "Let the run go on without the client."
+                  },
+                  "tools": {
+                    "type": ["array", "null"],
+                    "maxItems": 128,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "function"
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^(?!.*__)[a-zA-Z0-9_-]{1,64}$",
+                          "description": "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case."
+                        },
+                        "description": {
+                          "description": "What the tool does, for the model.",
+                          "type": ["string", "null"]
+                        },
+                        "parameters": {
+                          "description": "The JSON Schema of the call's arguments, of type `object`. Null or absent: the tool takes none.",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "strict": {
+                          "description": "Given back as it was sent. The arguments are always validated.",
+                          "type": ["boolean", "null"]
+                        }
+                      },
+                      "required": ["type", "name"],
+                      "additionalProperties": false
+                    },
+                    "description": "The functions the application executes itself, at most 512 KiB together. The agent is given them after its own tools."
                   },
                   "parallel_tool_calls": {
                     "description": "Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty."
@@ -6635,9 +6684,6 @@
                   },
                   "temperature": {
                     "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
-                  },
-                  "tools": {
-                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools."
                   },
                   "top_p": {
                     "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
@@ -6766,6 +6812,12 @@
                     "response.output_text.done": {
                       "$ref": "#/components/schemas/ResponseOutputTextDoneEvent"
                     },
+                    "response.function_call_arguments.delta": {
+                      "$ref": "#/components/schemas/ResponseFunctionCallArgumentsDeltaEvent"
+                    },
+                    "response.function_call_arguments.done": {
+                      "$ref": "#/components/schemas/ResponseFunctionCallArgumentsDoneEvent"
+                    },
                     "response.mcp_call_arguments.delta": {
                       "$ref": "#/components/schemas/ResponseMcpCallArgumentsDeltaEvent"
                     },
@@ -6799,7 +6851,7 @@
             }
           },
           "400": {
-            "description": "An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7112,7 +7164,7 @@
         "operationId": "getResponse",
         "tags": ["Responses"],
         "summary": "Retrieve a response",
-        "description": "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.",
+        "description": "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, what the run delivered with `output` as its last message, and the calls it handed over to the application as `function_call` items.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -52269,6 +52321,7 @@
           "scheduleId",
           "status",
           "input",
+          "client_tools",
           "result",
           "model_error",
           "artifacts",
@@ -52344,6 +52397,31 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "description": "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way."
+          },
+          "client_tools": {
+            "type": ["array", "null"],
+            "description": "The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call.",
+            "items": {
+              "type": "object",
+              "required": ["name", "parameters"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "The JSON Schema of the call's arguments."
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "As the application sent it."
+                }
+              }
+            }
           },
           "result": {
             "type": ["object", "null"],
@@ -58007,8 +58085,33 @@
           "tools": {
             "type": "array",
             "items": {
-              "not": {}
-            }
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "function"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": ["string", "null"]
+                },
+                "parameters": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "strict": {
+                  "type": ["boolean", "null"]
+                }
+              },
+              "required": ["type", "name", "description", "parameters", "strict"],
+              "additionalProperties": false
+            },
+            "description": "The tools the application sent with the request; the agent's own are not listed."
           },
           "top_p": {
             "type": "null"
@@ -58153,6 +58256,35 @@
               "error",
               "approval_request_id"
             ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "function_call"
+              },
+              "id": {
+                "type": "string"
+              },
+              "call_id": {
+                "type": "string",
+                "description": "The id a `function_call_output` answers the call by."
+              },
+              "name": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "string",
+                "description": "The arguments, as JSON text."
+              },
+              "status": {
+                "type": "string",
+                "enum": ["in_progress", "completed"]
+              }
+            },
+            "required": ["type", "id", "call_id", "name", "arguments", "status"],
             "additionalProperties": false
           }
         ]
@@ -58505,7 +58637,7 @@
                 },
                 "required": ["id", "turn_id", "kind", "role", "parts"],
                 "additionalProperties": false,
-                "description": "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, first in the run's transcript. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history."
+                "description": "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, before the message that launched it. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history."
               },
               {
                 "type": "object",
@@ -59058,6 +59190,10 @@
                             "lookup": {
                               "type": "boolean",
                               "const": true
+                            },
+                            "client": {
+                              "type": "boolean",
+                              "const": true
                             }
                           },
                           "required": ["type", "id", "name", "arguments"],
@@ -59142,6 +59278,10 @@
                           "const": "tool_call_response"
                         },
                         "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
                           "type": "string",
                           "minLength": 1
                         },
@@ -59954,6 +60094,60 @@
         ],
         "additionalProperties": false
       },
+      "ResponseFunctionCallArgumentsDeltaEvent": {
+        "type": "object",
+        "properties": {
+          "output_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "const": "response.function_call_arguments.delta"
+          },
+          "sequence_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["output_index", "item_id", "delta", "type", "sequence_number"],
+        "additionalProperties": false
+      },
+      "ResponseFunctionCallArgumentsDoneEvent": {
+        "type": "object",
+        "properties": {
+          "output_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "const": "response.function_call_arguments.done"
+          },
+          "sequence_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["output_index", "item_id", "arguments", "type", "sequence_number"],
+        "additionalProperties": false
+      },
       "ResponseMcpCallArgumentsDeltaEvent": {
         "type": "object",
         "properties": {
@@ -60189,6 +60383,31 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "description": "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way."
+          },
+          "client_tools": {
+            "type": ["array", "null"],
+            "description": "The tools the application that launched the run declared, and executes itself: a call to one ends the run. `null` when it declared none and sent no result of an earlier call.",
+            "items": {
+              "type": "object",
+              "required": ["name", "parameters"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "The JSON Schema of the call's arguments."
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "As the application sent it."
+                }
+              }
+            }
           },
           "result": {
             "type": ["object", "null"],

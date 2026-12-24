@@ -171,12 +171,14 @@ export interface RunLaunchDoor extends Pick<
 }
 
 /** What the caller asks of this run alone. */
-interface RunRequest {
+interface RunRequest extends Pick<
+  RunPipelineParams,
+  "launchedBy" | "clientTools" | "openingEntries"
+> {
   input: Record<string, unknown> | undefined;
   /** The input of the run it replays, in place of `input`. */
   replayed?: Record<string, unknown>;
   continuation?: RunContinuation | undefined;
-  launchedBy?: RunPipelineParams["launchedBy"];
 }
 
 /** Resolves once the run's row exists and its loop is dispatched; a refusal leaves nothing behind. */
@@ -191,21 +193,24 @@ export async function launchRun(
   const { orgId, spaceId, actor } = caller;
   const { inputOptions, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { continuation, launchedBy } = request;
+  const { input, replayed, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
-  const inputSchema = agent.manifest.input?.schema
-    ? asJSONSchemaObject(agent.manifest.input.schema)
-    : undefined;
+  // The agent's input schema is for a message: results alone bring none.
+  const answersAlone = !!asked.openingEntries?.length && input === undefined && !replayed;
+  const inputSchema =
+    agent.manifest.input?.schema && !answersAlone
+      ? asJSONSchemaObject(agent.manifest.input.schema)
+      : undefined;
 
   // Minted before the input is read: its files stream straight into the run's storage.
   const runId = prefixedId("run");
   let parsed: ParsedInput;
   let runWarnings: ResolutionFieldError[];
   try {
-    parsed = await resolveRunInput(caller, { input: request.input }, runId, inputSchema, {
-      ...inputOptions,
-      replayed: request.replayed,
-      continuation,
+    parsed = await resolveRunInput(caller, { input }, runId, inputSchema, {
+      ...(answersAlone ? {} : inputOptions),
+      replayed,
+      continuation: asked.continuation,
     });
     signal?.throwIfAborted();
     if (inline) {
@@ -217,6 +222,7 @@ export async function launchRun(
     runWarnings = await prepareAndExecuteRun({
       ...recorded,
       ...launched,
+      ...asked,
       runId,
       orgId,
       spaceId,
@@ -227,8 +233,6 @@ export async function launchRun(
       consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
       givenBackFileIds: parsed.givenBackFiles?.map((file) => file.id),
       leftOutFiles: parsed.leftOutFiles,
-      continuation,
-      launchedBy,
     });
   } catch (err) {
     await deleteRunWorkspace(runId);

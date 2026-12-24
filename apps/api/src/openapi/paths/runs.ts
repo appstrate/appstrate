@@ -234,6 +234,7 @@ const runReadResponses = {
           scheduleId: "sched_cm1abc456def789",
           status: "success",
           input: { folder: "inbox", maxEmails: 50 },
+          client_tools: null,
           result: { output: { processed: 42, labeled: 38 } },
           artifacts: { status: "complete", published: 2, failed: [] },
           checkpoint: { lastProcessedId: "msg_99f2a" },
@@ -376,6 +377,7 @@ const canonicalRunsPaths = {
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
+                    "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\n" +
                     "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`.",
                 },
                 previous_response_id: {
@@ -451,6 +453,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "pending",
                 input: { message: "Summarize my latest emails" },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},
@@ -548,7 +551,7 @@ const canonicalRunsPaths = {
             "The launch conflicts with the current state:\n" +
             "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
-            "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;\n" +
+            "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
             "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
@@ -847,6 +850,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "pending",
                 input: { audience: "engineering" },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},
@@ -1301,7 +1305,7 @@ const canonicalRunsPaths = {
       description:
         "One page of the run's transcript, in order, in the list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. No part carries its provider's signature.\n\n" +
         '**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n' +
-        '**Cuts.** What the assistant wrote is served whole. A tool call\'s `arguments` and `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n' +
+        '**Cuts.** What the assistant wrote is served whole. A tool call\'s `arguments` and `response` are cut at 2 KiB: a longer string, and the longest texts of a longer response, end in `…(truncated, N bytes)`; any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n' +
         "**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n" +
         "- Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.\n" +
         "- On a system agent's run nobody is served them, although `input` still is to a reader of agent content.\n" +
@@ -1566,6 +1570,7 @@ const canonicalRunsPaths = {
                 scheduleId: null,
                 status: "cancelled",
                 input: { folder: "inbox", maxEmails: 50 },
+                client_tools: null,
                 result: null,
                 artifacts: null,
                 checkpoint: {},

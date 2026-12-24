@@ -1037,6 +1037,13 @@
       "when": 1798056038436,
       "tag": "0147_oauth_client_registered_server",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1798056098436,
+      "tag": "0148_run_client_tools",
+      "breakpoints": true
     }
   ]
 }

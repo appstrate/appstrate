@@ -87,13 +87,20 @@ continue a run of any tree, or of none.
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names.
+  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names. It
+  refuses a run launched with an application's tools, or with its results of their calls
+  (`409 run_has_client_tools`): an input is all it replays.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
 - A remote run refuses it: its loop is not the platform's. A conversation of inline runs
   can be continued until the first of them is purged of its manifest, prompt and transcript
   (`INLINE_RUN_LIMITS.retention_days`, `services/inline-compaction.ts`).
+- **The results of client tools open the new run.** When the run continued handed calls over to the
+  application that launched it, that application's results are the opening entries of the new run: one
+  `tool` message per call, in the order of the calls, written by `createRun` in its own transaction,
+  before the `system` and `user` messages. Only the Responses API brings them, and owes them; another
+  door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
 ### What the loop starts from
 
@@ -112,6 +119,8 @@ formats.
   entry is skipped, and without any the whole conversation is read. The system instructions each turn
   recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
   from less than it says.
+- **Then the opening entries of the run itself**, read in the same query (`readEntries`): the calls and
+  their results follow each other, for this run and for every later one of the conversation.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
@@ -142,6 +151,8 @@ ends the message, even when it is word for word an earlier one.
   of what a task message of the conversation stated and what a successful `pin` of it wrote. What
   someone else changed since is stated again, what was deleted is said to be. What a summary replaced
   is no longer known, so it is stated again.
+- **Results that open the run are announced**: the message says that the application answered the
+  calls. Launched on them alone, the run has no input to list.
 - **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
   to check what its last actions did.
 - **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
@@ -426,7 +437,8 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   stays open and its end is told as any other. None is told of a child whose end is known or whose
   cancel is under way. A child a waiting `start_run` call will return is not alerted about: the
   parent is inside that call.
-- **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
+- **`output`** is refused while a run is open, naming them (`openRunsRefusal`), and so is a call to a
+  client tool, which would end the run too. Such a refusal of `output` does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
   and no end or alert told in between, fail the run.
 - **Time.** The wait counts against the run's own timeout, which ends it at once as `timeout`. The

@@ -566,7 +566,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // Before anything starts for the run: one whose conversation is gone fails here.
     const [{ host, startedAt, runSize, launchedBy }, conversation] = await Promise.all([
       loadRunHost(input),
-      input.continuation && loadRunHistory({ orgId }, input.continuation, plan.llmConfig),
+      input.continuation && loadRunHistory({ orgId }, runId, input.continuation, plan.llmConfig),
     ]);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
@@ -762,6 +762,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
+      ...(plan.clientTools ? { clientTools: plan.clientTools } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),

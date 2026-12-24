@@ -12,7 +12,7 @@ import { RunLine } from "../run-line";
 export function NextTurnLinks({ run }: { run: EnrichedRun }) {
   const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
-  const { turns, total } = useNextTurns(run);
+  const { turns, total = 0 } = useNextTurns(run);
   return (
     <>
       {turns.map((turn) => {

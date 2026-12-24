@@ -37,6 +37,7 @@ import {
 } from "./pi-sdk.ts";
 import { routeModelRequests, type ModelRequestRoute } from "./model-requests.ts";
 import {
+  buildClientToolsExtension,
   buildOutputExtension,
   buildPublishFileExtension,
   OUTPUT_TOOL_NAME,
@@ -74,11 +75,12 @@ import { createEntryAnchors, type EntryAnchors } from "./transcript/anchors.ts";
 import { createPromptReturn, type PromptReturn } from "./transcript/given-back.ts";
 import {
   createChildRunNotices,
-  outputRefusal,
+  openRunsRefusal,
   type ChildRunNotices,
   type ChildRunPort,
 } from "./child-runs.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
   anthropicThinkingBudgets,
@@ -295,6 +297,13 @@ export interface PiRunnerOptions {
    */
   outputSchema?: Record<string, unknown>;
   /**
+   * The tools of the application that launched the run, which executes them itself: offered after
+   * every other tool, in this order. A valid call is handed over: it ends the run as a success,
+   * as the first `output` does, with no response in the transcript and `handedOver` in the result.
+   * Their names must be no other tool's.
+   */
+  clientTools?: readonly ClientTool[];
+  /**
    * Uploads a workspace file as a durable file of the run. When set, the
    * runner registers the `publish_file` tool around it, recording a
    * `file_published` step. Omitted: no `publish_file` tool.
@@ -331,8 +340,9 @@ export interface PiRunnerOptions {
    */
   launch?: { startedAt: number; phases: Readonly<Record<string, number>> };
   /**
-   * Per-tool-call byte cap on the transcript, applied to a call's arguments and
-   * to its response. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
+   * Per-tool-call byte cap on the transcript, applied to a call's arguments, but
+   * for those of {@link clientTools}, and to its response. Default
+   * `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
   /**
@@ -672,6 +682,7 @@ export class PiRunner {
       ...output,
       status: terminalError ? "failed" : "success",
       ...(terminalError ? { error: terminalError } : {}),
+      ...(driver?.handedOver && !terminalError ? { handedOver: true } : {}),
       // Authoritative usage + cost travel with the finalize body, so the platform
       // does not depend on the side-channel `appstrate.metric` having landed.
       usage: driver?.usage() ?? zeroUsage,
@@ -767,7 +778,8 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const { outputSchema, fileUploader, childRuns } = this.opts;
+    const { outputSchema, fileUploader, childRuns, clientTools = [] } = this.opts;
+    const clientToolNames = new Set(clientTools.map(({ name }) => name));
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
       ...(outputRequired
@@ -777,7 +789,7 @@ export class PiRunner {
               recordHarnessStep,
               childRuns
                 ? async () => {
-                    const refused = await outputRefusal(childRuns);
+                    const refused = await openRunsRefusal(childRuns, OUTPUT_TOOL_NAME);
                     if (refused) driver?.deferOutput();
                     return refused;
                   }
@@ -786,6 +798,16 @@ export class PiRunner {
           ]
         : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
+      ...(clientTools.length > 0
+        ? [
+            buildClientToolsExtension(
+              clientTools,
+              async (tool, toolCallId) =>
+                driver?.clientCallRefusal(toolCallId) ??
+                (childRuns && (await openRunsRefusal(childRuns, tool))),
+            ),
+          ]
+        : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
       ...(promptReturn ? [promptReturn.extension] : []),
       anchors.extension,
@@ -846,6 +868,10 @@ export class PiRunner {
       // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
       // for why this placement is the cheap one. The search tools are built-ins.
       if (!hosted) enableSearchTools(session);
+      // Last of all: the agent's own tools stay the prefix its provider cached.
+      if (clientTools.length > 0) {
+        session.setActiveToolsByName([...session.getActiveToolNames(), ...clientToolNames]);
+      }
 
       driver = driveRunTranscript(session, internalSink, context.runId, {
         requests,
@@ -863,15 +889,20 @@ export class PiRunner {
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
         toolCallStamp: (toolName, args) => {
           const presentation = presentationOf(session.getToolDefinition(toolName), args);
-          return presentation ? { presentation } : undefined;
+          return {
+            ...(presentation ? { presentation } : {}),
+            ...(clientToolNames.has(toolName) ? { client: true } : {}),
+          };
         },
         ...(signal ? { stopSignal: signal } : {}),
         anchors,
         ...(promptReturn ? { onSummary: (summary) => void promptReturn.summarized(summary) } : {}),
-        // Abort the SDK loop at the end of the turn in which `output` settled the run
-        // (delivered, or refused too often). `session.abort()` resolves once the agent
-        // is idle; detached because the driver callback is synchronous.
-        onOutputSettled: () => {
+        // Abort the SDK loop at the end of the turn that settled the run (`output` delivered or
+        // refused too often, a call handed over). `session.abort()` resolves once the agent
+        // is idle; detached because the driver callback is synchronous. What is queued is
+        // dropped first: Pi would deliver it, on the transcript, to a model that is asked nothing.
+        onLoopSettled: () => {
+          session.clearQueue();
           void session.abort().catch(() => {});
         },
       });
@@ -924,7 +955,7 @@ export class PiRunner {
           port: childRuns,
           session,
           emitStep: (step) => driver!.emitEntry(step),
-          stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
+          stop: () => driver!.completed || driver!.terminalError() !== undefined,
         });
       }
       markSetup("createSessionMs");
@@ -1109,8 +1140,8 @@ export interface PromptableSession {
  *  1. the run owes an `output` (`outputRequired`: the agent declared an
  *     `output.schema`, so {@link PiRunner} registered the tool). Without it
  *     there is no output contract to enforce.
- *  2. `output` has not completed — a successful call means the run is
- *     already semantically done (and the SDK loop was aborted early).
+ *  2. the loop has not completed — a successful `output`, or a call handed over,
+ *     means the run is already semantically done (and the SDK loop was aborted early).
  *  3. the run was not cancelled / timed out — `signal` is the runner's combined
  *     controller (user cancel + watchdog); a dead run is not resurrected.
  *  4. the last assistant turn is not a terminal failure — a session that ended
@@ -1134,7 +1165,7 @@ export interface PromptableSession {
  */
 export async function maybeRepromptForOutput(opts: {
   session: PromptableSession;
-  driver: Pick<TranscriptDriver, "outputCompleted" | "terminalError" | "emitStep">;
+  driver: Pick<TranscriptDriver, "completed" | "terminalError" | "emitStep">;
   /** The agent declared an `output.schema`: the run owes one `output` call. */
   outputRequired: boolean;
   signal?: AbortSignal;
@@ -1149,7 +1180,7 @@ export async function maybeRepromptForOutput(opts: {
   const { session, driver, outputRequired, signal } = opts;
   const readTool = opts.readTool === undefined ? "read" : opts.readTool;
   if (!outputRequired) return false;
-  if (driver.outputCompleted) return false;
+  if (driver.completed) return false;
   if (signal?.aborted) return false;
   if (driver.terminalError() !== undefined) return false;
 

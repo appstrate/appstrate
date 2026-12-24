@@ -632,6 +632,7 @@ column runs.artifacts jsonb
 column runs.boot_deadline_at timestamp with time zone
 column runs.chat_end_owed boolean not null default false
 column runs.checkpoint jsonb
+column runs.client_tools jsonb
 column runs.completed_at timestamp with time zone
 column runs.connection_overrides jsonb
 column runs.context_snapshot jsonb

@@ -69,6 +69,20 @@ const next = (
   });
 
 describe("the task message", () => {
+  it("says what calling the application's tools does, and nothing without them", () => {
+    const plain = render({});
+    expect(render({}, { clientTools: [] })).toEqual(plain);
+    const { systemPrompt: system, task: text } = render(
+      {},
+      { clientTools: ["ask", "open", "pay"] },
+    );
+    expect(system).toBe(plain.systemPrompt);
+    const sentence =
+      "Calling `ask`, `open`, or `pay`, provided by the application that launched this run, ends the run: the application executes the call and answers it in the next run.\n\n";
+    expect(text).toContain(sentence);
+    expect(text.replace(sentence, "")).toBe(plain.task);
+  });
+
   it("states what varies from run to run, and the system prompt none of it", () => {
     const shared = (sharedWorkspaceRoot: string, timeoutSeconds: number, uploads: unknown[]) =>
       render(
@@ -121,6 +135,25 @@ This run continues the conversation above: follow the instructions given there a
 ## User Input
 
 - **question** (string, required):  — \`and in July?\``,
+    );
+  });
+
+  it("says that the application answered the calls above, and gives no input when it sent none", () => {
+    const continues = {
+      known: readKnownContext(transcript(task(render({}))), PIN),
+      answered: true,
+    };
+    const launch = `## Launch
+
+This run was launched at 2026-12-23T10:00:00Z (UTC). You have 600 seconds to complete this run: work efficiently and output your result promptly.
+
+This run continues the conversation above, where the application answered your calls: follow the instructions given there again, with what this message gives. What it does not state again has not changed.`;
+    expect(render({}, { continues, context: { runId: "run_x", input: null } }).task).toBe(launch);
+    expect(render({}, { continues }).task).toBe(
+      `${launch}\n\n## User Input\n\n- **question** (string, required):  — \`and in July?\``,
+    );
+    expect(render({}, { continues, template: "Answer in verse." }).task).toContain(
+      "This run continues the conversation above, where the application answered your calls, under new instructions: follow",
     );
   });
 

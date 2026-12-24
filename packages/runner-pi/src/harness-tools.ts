@@ -2,11 +2,12 @@
 // Copyright 2026 Appstrate
 
 /**
- * Harness tools — the two tools {@link PiRunner} itself offers the model, as
+ * Harness tools — the tools {@link PiRunner} itself offers the model, as
  * Pi extensions: `output` ({@link buildOutputExtension}), registered when the
- * agent declares an `output.schema`, and `publish_file`
+ * agent declares an `output.schema`, `publish_file`
  * ({@link buildPublishFileExtension}), registered around an injected
- * uploader.
+ * uploader, and the calling application's own tools
+ * ({@link buildClientToolsExtension}), which run nothing here.
  *
  * Delivery: the runner passes each extension an `emit` function that records
  * the call's step (`output`, `file_published`) in the run's transcript; a
@@ -19,8 +20,15 @@
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { compileCached } from "@appstrate/core/schema-validation";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { StartRunFile } from "@appstrate/core/start-run-client";
-import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
+import {
+  compileSchema,
+  schemaFormats,
+  unsafeSchema,
+  type ExtensionAPI,
+  type ExtensionFactory,
+} from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { TranscriptStepEntry } from "./transcript/driver.ts";
@@ -137,6 +145,55 @@ export function buildOutputExtension(
     },
     emit,
   );
+}
+
+/**
+ * The judge of a client tool's arguments. Pi's own, but for the coercion: the application is given
+ * the arguments as the model wrote them, so they must hold as they are.
+ */
+export const compileClientToolParameters = (parameters: Record<string, unknown>) =>
+  compileSchema(parameters, { formats: schemaFormats, unresolvedRefs: "reject" });
+
+/**
+ * Build the Pi extension of the calling application's tools, in the order given. A call that
+ * succeeds is handed over: the driver, which knows it by its stamp, records no response and stops
+ * the loop. `refusal` is asked first: the text it answers refuses the call.
+ */
+export function buildClientToolsExtension(
+  tools: readonly ClientTool[],
+  refusal: (tool: string, toolCallId: string) => Promise<string | undefined>,
+): ExtensionFactory {
+  return (pi) => {
+    for (const { name, description, parameters } of tools) {
+      const validator = compileClientToolParameters(parameters);
+      pi.registerTool({
+        name,
+        label: name,
+        description: description || name,
+        parameters: unsafeSchema<Record<string, unknown>>(parameters),
+        // The runner activates them, after every tool of the agent's.
+        defaultActive: false,
+        prepareArguments: (args) => {
+          const judged = validator.validate(args);
+          if (judged.ok) return args as Record<string, unknown>;
+          const violations = judged.errors.map((e) => `  - ${e.path || "/"}: ${e.message}`);
+          throw new Error(
+            `Validation failed for tool "${name}":\n${violations.join("\n")}\n\n` +
+              "Call it again with exact types: nothing is converted (a number written as text is " +
+              "refused).",
+          );
+        },
+        async execute(toolCallId): Promise<PiToolResult> {
+          const refused = await refusal(name, toolCallId);
+          if (refused) throw new Error(refused);
+          return {
+            content: [{ type: "text", text: "Handed over to the application." }],
+            details: undefined,
+          };
+        },
+      });
+    }
+  };
 }
 
 /**

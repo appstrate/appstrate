@@ -69,7 +69,7 @@ The alert says where the child stands. The parent chooses: go on waiting, cancel
 
 A run does not end while a run it launched, or one launched below it, is still running. It stays `running` and ends once none is left. There is no wait tool: ending its turn is how the agent waits. Its answer is the last message of its last turn.
 
-- An agent with an output schema has `output` refused while a run below it is running.
+- An agent with an output schema has `output` refused while a run below it is running. So is a call to a tool of [the application that launched the agent](/api/responses-api#your-own-tools), which would end the run too (Preview).
 - The wait counts against the parent's own timeout.
 - A waiting run gives its place in the run queue to other runs, and takes the next free one ahead of the queue.
 

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { z } from "zod";
 import { MAX_STREAMS_PER_PRINCIPAL } from "../../lib/realtime-limits.ts";
+import { MAX_TOOL_DECLARATIONS_BYTES } from "../../lib/tool-limits.ts";
 import { IGNORED_PARAMETERS, RETRIEVE_PARAMETERS } from "../../services/responses/request.ts";
+import { functionToolsSchema } from "../../services/responses/tools.ts";
 import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { responseStreamSchema } from "../sse-events.ts";
 
@@ -56,6 +59,8 @@ const IGNORED = Object.fromEntries(
     return [name, { description }];
   }),
 );
+
+const { $schema: _dialect, type: _array, ...TOOLS } = z.toJSONSchema(functionToolsSchema);
 
 const responseId = {
   name: "id",
@@ -129,9 +134,10 @@ export const responsesPaths = {
       description:
         "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n" +
         "**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n" +
+        "**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n" +
         "**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n" +
         "**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n" +
-        `**Other parameters.** One that the platform does not honour is refused by name (\`400 unsupported_parameter\`) unless it is null, empty, or what an agent does anyway (${ONLY_VALUES}); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.`,
+        `**Other parameters.** One that the platform does not honour is refused by name (\`400 unsupported_parameter\`) unless it is null, empty, or what an agent does anyway (${ONLY_VALUES}); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than \`function\` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -154,7 +160,7 @@ export const responsesPaths = {
                 },
                 input: {
                   description:
-                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                   anyOf: [
                     { type: "string" },
                     { type: "array", items: { type: "object", additionalProperties: true } },
@@ -164,12 +170,17 @@ export const responsesPaths = {
                   type: ["string", "null"],
                   minLength: 1,
                   description:
-                    "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone.",
+                    "The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds only what is new: the outputs of the response's function calls, the message, or both.",
                 },
                 stream: { type: ["boolean", "null"], description: "Answer with events." },
                 background: {
                   type: ["boolean", "null"],
                   description: "Let the run go on without the client.",
+                },
+                tools: {
+                  type: ["array", "null"],
+                  ...TOOLS,
+                  description: `The functions the application executes itself, at most ${MAX_TOOL_DECLARATIONS_BYTES / 1024} KiB together. The agent is given them after its own tools.`,
                 },
                 ...IGNORED,
               },
@@ -195,7 +206,7 @@ export const responsesPaths = {
           },
         },
         "400": refusal(
-          "An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+          "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
         ),
         "401": UNAUTHORIZED,
         "402": refusal("Usage refused by a billing module, as on `runAgent`."),
@@ -227,7 +238,7 @@ export const responsesPaths = {
       tags: ["Responses"],
       summary: "Retrieve a response",
       description:
-        "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.",
+        "The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, what the run delivered with `output` as its last message, and the calls it handed over to the application as `function_call` items.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

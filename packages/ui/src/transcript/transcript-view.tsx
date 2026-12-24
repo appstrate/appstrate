@@ -35,6 +35,7 @@ export interface TranscriptViewProps {
   onFollowTailChange?: ((follow: boolean) => void) | undefined;
   /** Controls at the end of an item's line (inspect, copy a link). */
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
+  externalTool?: BlockRendering["externalTool"];
   className?: string;
   style?: React.CSSProperties;
   "aria-label"?: string;
@@ -54,6 +55,7 @@ export function TranscriptView({
   followTail = false,
   onFollowTailChange,
   itemActions,
+  externalTool,
   className,
   style,
   "aria-label": ariaLabel,
@@ -106,7 +108,7 @@ export function TranscriptView({
 
   const renderBlock = blockRenderer(
     blocks,
-    { open, onOpenChange, running, focusEntryId, itemActions },
+    { open, onOpenChange, running, focusEntryId, itemActions, externalTool },
     useActivityAutoOpenEnabled(),
   );
 

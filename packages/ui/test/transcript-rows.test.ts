@@ -9,10 +9,12 @@ import {
   activityStep,
   filterTranscriptItems,
   itemAsText,
+  itemHoldsEntry,
   nestedRunItems,
   openBlocks,
   stepText,
   toolCallOutcome,
+  toolCallText,
   transcriptAsText,
   transcriptBlocks,
   transcriptCounts,
@@ -442,6 +444,141 @@ describe("transcriptBlocks", () => {
       { fold: true },
     ) as [ActivityBlock];
     expect(activityFacts(only.items)).toMatchObject({ title: "Plan", saysMore: true });
+  });
+});
+
+describe("a call of an external tool", () => {
+  const asks = (id: string, callId: string, name = "ask_question") =>
+    assistant(id, [
+      { type: "tool_call", id: callId, name, arguments: { q: "Which?" }, client: true },
+    ]);
+  const entries = [call("1", "c1", "search"), response("2", "c1"), asks("3", "c2")];
+  const last = (...args: Parameters<typeof transcriptItems>) =>
+    transcriptItems(...args).at(-1) as ToolCallItem;
+
+  it("runs while the run does, then was handed over by a success alone", () => {
+    expect(last(entries, [], { running: true }).state).toBe("running");
+    expect(last(entries, [], { running: false, succeeded: true }).state).toBe("handed_over");
+    // Failed, timed out or cancelled, the run handed nothing over.
+    expect(last(entries, [], { running: false, succeeded: false }).state).toBe("interrupted");
+  });
+
+  it("failed when it was refused, whatever the run's end", () => {
+    const refused = [asks("1", "c1"), response("2", "c1", true)];
+    expect(last(refused, [], { running: false, succeeded: true }).state).toBe("error");
+  });
+
+  it("is no other tool's: one of the agent's left unanswered was interrupted", () => {
+    const own = [call("1", "c1", "search")];
+    expect(last(own, [], { running: false, succeeded: true }).state).toBe("interrupted");
+  });
+
+  it("is a call the agent made, and no failure", () => {
+    const items = transcriptItems(entries, [], { running: false, succeeded: true });
+    expect(transcriptCounts(items)).toMatchObject({ tools: 2, errors: 0 });
+    expect(itemAsText(items.at(-1)!, t)).toBe(
+      '[external_tool:handed_over] ask_question\n  {"q":"Which?"}',
+    );
+  });
+
+  it("is a block of its own, between the activities around it", () => {
+    const around = [...entries, call("4", "c3", "search")];
+    const items = transcriptItems(around, [], { running: false, succeeded: true });
+    expect(transcriptBlocks(items, { fold: true }).map(({ kind }) => kind)).toEqual([
+      "activity",
+      "tool",
+      "activity",
+    ]);
+  });
+
+  it("keeps its own name and block when a tool of the platform shares it", () => {
+    for (const name of ["search", "start_run"]) {
+      const item = last([asks("1", "c1", name)], [], { running: true });
+      const translated = (key: string) => (key.startsWith("tool.name.") ? "Translated" : key);
+      expect(toolCallText(item, translated)).toMatchObject({ label: name });
+      expect(transcriptBlocks([item], { fold: true })).toEqual([item]);
+    }
+  });
+});
+
+describe("the result of an external tool the run before called", () => {
+  const result = (id: string, callId: string, text: string) =>
+    response(id, callId, false, {
+      name: "ask_question",
+      response: { content: [{ type: "text", text }] },
+    });
+  const system: PublicTranscriptEntry = {
+    id: "3",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "system",
+    parts: [{ type: "text", content: "Rules" }],
+  };
+  // The second one reads as a failure, and the id of the first is borne by a call of this run too.
+  const entries = [
+    result("1", "c1", "Blue"),
+    result("2", "c2", '{"error":"dismissed"}'),
+    system,
+    user("4", "Go on"),
+    call("5", "c1", "search"),
+  ];
+  const items = transcriptItems(entries, [], { running: false, succeeded: true });
+
+  it("follows the instructions under its tool's name, never as a call nor its answer", () => {
+    expect(items.map((item) => item.id)).toEqual([
+      "3",
+      "client_result:c1",
+      "client_result:c2",
+      "4",
+      "tool:c1",
+    ]);
+    expect(items[1]).toMatchObject({ name: "ask_question", callId: "c1", entryId: "1" });
+    expect(items[4]).toMatchObject({ state: "interrupted", responseEntryId: null });
+    expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+    expect(transcriptBlocks(items, { fold: true }).map((block) => block.kind)).toEqual([
+      "message",
+      "client_result",
+      "client_result",
+      "message",
+      "activity",
+    ]);
+  });
+
+  it("alone, leaves the platform's launch message to the instructions", () => {
+    const alone = transcriptItems(entries, [], { running: false, resultsAlone: true });
+    expect(alone.map((item) => item.id)).toEqual([
+      "3",
+      "client_result:c1",
+      "client_result:c2",
+      "tool:c1",
+    ]);
+    expect(itemAsText(alone[0]!, t)).toContain("Rules");
+    expect(itemAsText(alone[0]!, t)).toContain("Go on");
+    // A link to the message still finds it.
+    expect(alone.filter((item) => itemHoldsEntry(item, "4"))).toEqual([alone[0]!]);
+  });
+
+  it("is counted among the messages: no tool call, no error", () => {
+    expect(transcriptCounts(items.slice(0, 4))).toEqual({
+      messages: 4,
+      tools: 0,
+      steps: 0,
+      warnings: 0,
+      errors: 0,
+    });
+  });
+
+  it("is found by its tool and its content, and copied with both", () => {
+    const found = (query: string) =>
+      filterTranscriptItems(items, { filters: [], query, locale: "en", t }).map((item) => item.id);
+    expect(found("ask_question")).toEqual(["client_result:c1", "client_result:c2"]);
+    expect(found("blue")).toEqual(["client_result:c1"]);
+    expect(itemAsText(items[1]!, t)).toBe("[external_tool:result] ask_question\n  → Blue");
+  });
+
+  it("is drawn in a run nested in another transcript too", () => {
+    const nested = nestedRunItems(entries, [], { running: true });
+    expect(nested.map((item) => item.kind)).toEqual(["client_result", "client_result", "tool"]);
   });
 });
 

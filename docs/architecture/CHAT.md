@@ -21,8 +21,8 @@ A conversation and a run stay two objects. They share the entry format, the driv
 - **An entry is stored whole up to 512 KiB** (`TRANSCRIPT_ENTRY_BYTE_LIMIT`), and only past it are its parts cut: a cut would change what the next turn sends.
 - **Readers are served less**, by one rule for the page and the live stream (`listServedEntries`). Only the rebuild of a turn's history reads the entries as stored (`list` of the module's transcript port; its routes read `listServed`).
   - What the model wrote, texts and reasoning, is served as stored: the live stream has already sent it.
-  - In a conversation, each tool result is within 64 KiB: its longest texts are cut and its other fields kept (`boundToolResult`), since the thread draws its cards from them.
-  - In a run, each call's arguments and response are cut at 2 KiB. Reading one call by its id gives them whole to a reader who is given the run's messages (`runTranscriptWithheld`).
+  - Each tool result is cut in its longest texts, its other fields kept (`boundToolResult`): what is left still reads as a result, and a thread draws its cards from the fields.
+  - In a conversation, a result is within 64 KiB. In a run, each call's arguments and response are cut at 2 KiB; reading one call by its id gives them whole to a reader who is given the run's messages (`runTranscriptWithheld`).
 - **A message the loop slips to the model is recorded when Pi delivers it**, not when it is queued: a deadline nudge or a child's end stands in the transcript where the model read it, and one never delivered is not recorded.
 
 ## A run in a transcript

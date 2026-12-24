@@ -15,7 +15,9 @@ import {
 } from "./run-tree.ts";
 import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "@appstrate/core/module";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import { logger } from "../lib/logger.ts";
@@ -147,6 +149,10 @@ export interface RunPipelineParams {
   continuation?: RunContinuation | undefined;
   /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */
   launchedBy?: RunLauncher | undefined;
+  /** The calling application's tools, for this run alone: no child run is given them. */
+  clientTools?: readonly ClientTool[] | undefined;
+  /** What the run's transcript opens on: the application's results of the calls handed over to it. */
+  openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -593,6 +599,8 @@ export async function prepareAndExecuteRun(
         launchOrigin: params.runTree?.origin ?? params.launchOrigin,
         treeParentRunId: params.runTree?.origin.runId,
         continuation: params.continuation,
+        clientTools: params.clientTools,
+        openingEntries: params.openingEntries,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -700,7 +708,11 @@ export async function prepareAndExecuteRun(
     spaceId,
     agent,
     context,
-    plan: params.launchedBy ? { ...plan, launchedBy: params.launchedBy } : plan,
+    plan: {
+      ...plan,
+      ...(params.launchedBy ? { launchedBy: params.launchedBy } : {}),
+      ...(params.clientTools?.length ? { clientTools: params.clientTools } : {}),
+    },
     integrationsUnbound,
     payerUserId,
     launchChild: launchChildRun,

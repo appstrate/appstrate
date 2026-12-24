@@ -2498,6 +2498,33 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     expect(row?.error).not.toMatch(/^Output validation failed/);
   });
 
+  it("takes no output for a run that handed a call over, but still judges the one it gave", async () => {
+    const usage = { input_tokens: 100, output_tokens: 50 };
+    const ended = async (result: Partial<TerminalRunResult>) => {
+      const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+      await finalizeHosted(runId, { handedOver: true, usage, ...result });
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+      return row!;
+    };
+    expect(await ended({})).toMatchObject({ status: "success", error: null, result: null });
+    const wrong = await ended({ output: { wrong: 1 } });
+    expect(wrong.status).toBe("failed");
+    expect(wrong.error).toMatch(/^Output validation failed/);
+  });
+
+  it("does not take a remote runner's word that it handed a call over", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const res = await postFinalize(runId, {
+      status: "success",
+      handedOver: true,
+      usage: { input_tokens: 100, output_tokens: 50 },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toMatch(/without calling the required `output` tool/);
+  });
+
   it("a platform-SYNTHESISED success still gets the `output` tool wording when the schema was unmet", async () => {
     // Lost finalize POST + container exit 0: execute-background synthesises
     // success. A run delivers structured output only through the `output`

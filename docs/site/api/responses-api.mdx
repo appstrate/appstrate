@@ -4,13 +4,13 @@ description: Call a saved agent with an official OpenAI client. Change the base 
 ---
 
 <Callout type="info" title="Preview">
-  Calling an agent through the Responses API, and continuing a run with `previous_response_id`, are
-  not yet in the latest release.
+  Calling an agent through the Responses API, giving it the tools of your application, and
+  continuing a run with `previous_response_id` are not yet in the latest release.
 </Callout>
 
 An application that already talks to a language model can talk to an agent with the same client. `POST /api/responses` takes a request in the format of the [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses), launches a saved agent, and answers in that format, whole or as a stream.
 
-A response **is** a [run](/features/runs): its id is the run's id, and the run has its status, its cost, its transcript and its page in the web app like any other. The model, the tools, the instructions and the settings stay the agent's: a client cannot change them. To launch an agent with a structured input, or with files, use [`POST /api/agents/{scope}/{name}/run`](/features/runs#launching-a-run) instead.
+A response **is** a [run](/features/runs): its id is the run's id, and the run has its status, its cost, its transcript and its page in the web app like any other. The model, the instructions, the settings and the agent's own tools stay the agent's: a client cannot change them. It can add [tools of its own](#your-own-tools), which it executes itself. To launch an agent with a structured input, or with files, use [`POST /api/agents/{scope}/{name}/run`](/features/runs#launching-a-run) instead.
 
 ## Prepare the agent
 
@@ -104,7 +104,8 @@ Once the run is launched the HTTP status is `200`, whatever happens to the run. 
 `output` lists what the agent did, in order:
 
 - **`message`**: each text the agent wrote, what it says before calling a tool included. The answer is the **last** one. The `output_text` of the official clients joins the texts of all of them.
-- **`mcp_call`**: each tool call, with `server_label` (the integration's namespace), `name`, `arguments`, and `output` or `error`. A call's arguments and its result are cut at 2 KiB. The texts are whole.
+- **`mcp_call`**: each call the agent made to one of its own tools, with `server_label` (the integration's namespace), `name`, `arguments`, and `output` or `error`. A call's arguments and its result are cut at 2 KiB. The texts are whole.
+- **`function_call`**: a call to one of [your own tools](#your-own-tools), which your application must answer. It comes last, once the run has succeeded.
 
 An agent that declares an [output schema](/features/agents#output) answers with it: the last message is what it gave to `output`, as JSON text. Reasoning, the system instructions and the steps the platform records are never sent.
 
@@ -116,7 +117,7 @@ A key that can launch an agent and read its runs sees its tool calls. Filter wha
 
 There are two ways to send the second message.
 
-**With `previous_response_id`** (recommended), the new run starts from the whole context of the one it names, the tool calls and what the tools read included. Send the new message alone:
+**With `previous_response_id`** (recommended), the new run starts from the whole context of the one it names, the tool calls and what the tools read included. Send only what is new, here the message:
 
 ```ts
 const next = await client.responses.create({
@@ -155,6 +156,7 @@ The user messages that end the list go to `message`, joined by a blank line when
 | -------------------------------------- | ----------------------- | -------------------------------------- |
 | What was said                          | Known                   | Known, as an input value               |
 | What the tools read and answered       | Known                   | **Lost**                               |
+| [Your own tools](#your-own-tools)      | You answer their calls  | Their calls cannot be answered         |
 | Prompt cache of the previous turn      | Reused when possible    | Not reused                             |
 | Runs in the web app                    | Linked, one to the next | Separate, with no link between them    |
 | Agent's input schema                   | `message`               | `message` and `history`                |
@@ -162,6 +164,163 @@ The user messages that end the list go to `message`, joined by a blank line when
 | Previous run deleted from the platform | Refused                 | Works, the platform's copy is not read |
 
 You can send back the `output` of a response as it is, or each of its items by its id (`item_reference`, for at most 100 responses in one request): its tool calls and reasoning items are accepted, and dropped. That is why an agent called this way does not remember what its tools read. The two ways exclude each other: `previous_response_id` with earlier messages in `input` is a `400 invalid_request`.
+
+## Your own tools
+
+An agent works with the tools its author gave it, and the platform executes them. Your application can add some of its own for one request, in `tools`: open a page for the user, ask for a confirmation, read a database that only your application reaches. The agent sees them beside its own and chooses when to call them. You execute them. The agent has nothing to declare for this.
+
+A call to one of your tools **ends the run**, and the response hands you the call. You execute it and send the result in a new request, which continues the response:
+
+```ts
+const tools: OpenAI.Responses.FunctionTool[] = [
+  {
+    type: "function",
+    name: "change_delivery_address",
+    description: "Change the delivery address of an order that has not been delivered.",
+    parameters: {
+      type: "object",
+      properties: {
+        order: { type: "string" },
+        address: { type: "string" },
+      },
+      required: ["order", "address"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+let response = await client.responses.create({
+  model: "@acme/support",
+  input: "Send order 4821 to 12 Main Street instead.",
+  tools,
+});
+
+while (response.status === "completed") {
+  const calls = response.output.filter((item) => item.type === "function_call");
+  if (calls.length === 0) break;
+
+  const results = [];
+  for (const call of calls) {
+    // Your code: `call.name` is the tool, `call.arguments` a JSON text.
+    const result = await execute(call.name, JSON.parse(call.arguments));
+    results.push({
+      type: "function_call_output" as const,
+      call_id: call.call_id,
+      output: JSON.stringify(result),
+    });
+  }
+
+  response = await client.responses.create({
+    model: response.model,
+    previous_response_id: response.id,
+    input: results,
+    tools,
+  });
+}
+
+console.log(response.status, response.output_text);
+```
+
+```python
+import json
+
+tools = [
+    {
+        "type": "function",
+        "name": "change_delivery_address",
+        "description": "Change the delivery address of an order that has not been delivered.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "order": {"type": "string"},
+                "address": {"type": "string"},
+            },
+            "required": ["order", "address"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    }
+]
+
+response = client.responses.create(
+    model="@acme/support",
+    input="Send order 4821 to 12 Main Street instead.",
+    tools=tools,
+)
+
+while response.status == "completed":
+    calls = [item for item in response.output if item.type == "function_call"]
+    if not calls:
+        break
+
+    results = []
+    for call in calls:
+        # Your code: `call.name` is the tool, `call.arguments` a JSON text.
+        result = execute(call.name, json.loads(call.arguments))
+        results.append(
+            {
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": json.dumps(result),
+            }
+        )
+
+    response = client.responses.create(
+        model=response.model,
+        previous_response_id=response.id,
+        input=results,
+        tools=tools,
+    )
+
+print(response.status, response.output_text)
+```
+
+The new run starts from the whole conversation, with your results as the answers to its calls.
+
+### Answer the calls
+
+- **Answer every call.** One response may hold several calls. Send one `function_call_output` for each, all in the same request, even when you did nothing: the output then says so, for example `"The user refused."`.
+- **Use `previous_response_id`.** Results can only be sent with it, and `input` then holds only what is new. A result sent with the whole history instead is refused.
+- **Send `tools` again.** They hold for one request. Without them, the agent reads your results but can no longer call your tools.
+- `output` is a text, or a list of `input_text` parts, of 512 KiB at most. Images and files are refused.
+
+When your user writes something before you have answered, send the results and the message together, the results first:
+
+```ts
+const next = await client.responses.create({
+  model: response.model,
+  previous_response_id: response.id,
+  input: [
+    { type: "function_call_output", call_id: call.call_id, output: "The user refused." },
+    { role: "user", content: "Leave the address as it is. When does it arrive?" },
+  ],
+  tools,
+});
+```
+
+The agent's input schema judges the message, as in any request. With results alone there is no input to judge.
+
+### Declare the tools
+
+- Only tools of `type: "function"`, with `name`, `description`, `parameters` and `strict`. The hosted tools of the format (`web_search`, `file_search`, `mcp` and the others) are refused with `unsupported_parameter`, and any other field of a tool with `validation_failed`.
+- `name` has 1 to 64 letters, digits, `-` or `_`, without `__`, which names the tools of an integration. `output`, `publish_file` and `read_resource` are taken by the platform. Two names that differ only in case count as the same.
+- `parameters` is a JSON Schema of type `object`. Leave it out for a tool without arguments. Put `anyOf`, `oneOf` and `allOf` inside a property, not at the root: some providers show the model only the `properties` and `required` of the root.
+- At most 128 tools, and 512 KiB for all of them as JSON.
+- `strict` changes nothing: the arguments are always checked against your schema, as the agent wrote them (a number written as text is not a number). A call that does not match goes back to the agent as an error, and you never receive it.
+- A message of the agent, its text and its calls together, holds at most 512 KiB as JSON. A call that does not fit goes back to the agent too, which is asked for shorter arguments: the arguments you receive are never cut.
+- `tool_choice` accepts only `"auto"`, and `parallel_tool_calls` only `true`: you cannot force a call, forbid one, or ask for one at a time.
+
+### What to expect
+
+- **Each answer is a new run**, with its own status, timeout, usage and cost, and it counts in the [limit of launches](#errors). The new run reads the whole conversation again. Keep the list of tools identical from one request to the next, in the same order: a list that changes prevents the model's provider from reusing its prompt cache.
+- **Nothing waits for you.** The run has ended, so its timeout does not run while you work or while a person decides. The response can be answered as long as it [can be continued](/features/continuing-runs#what-can-be-continued).
+- **The agent's own work runs to its end.** When the agent calls some of its tools in the same message as yours, they finish before the run ends, and the agent reads their results in the next run. While a [child run](/features/child-runs) it launched is still running, a call to one of your tools is refused to the agent, which waits for the child first. When it launches the child in the same message as the call, the run can end without waiting for that child, which is then cancelled.
+- **An agent with an output schema** gives its output in the run that finishes the work, not in one that hands you a call.
+- **A response that failed or was stopped hands nothing over.** It holds no `function_call`, and takes no result: continue it with a message.
+- **They show in the web app**, under the name of external tools. Anyone who may read the run sees the arguments of these calls and the results you send, whole.
+
+The model writes the arguments of a call. Before you execute it, check in your code what your user may do, as you would for a request from a browser. The result you send is text the model reads: it can misread it, or ignore it. Do not rely on the agent to enforce a rule or keep a secret; check on your side, and leave out of a result what the user must not see.
 
 ## Stream
 
@@ -200,7 +359,7 @@ The events are those of the format: `response.created` first, whose response car
 | `response.failed`     | The run failed or ran out of time                                                       |
 | `response.incomplete` | The run was cancelled. The format has no event for it: `response.status` is `cancelled` |
 
-An `error` event means that the platform could not follow the run to its end: read the response by its id. A tool call appears once the message that makes it is complete, and its result once the tool has answered. A message has the same id and the same text in the stream, in the final response and in a later read.
+An `error` event means that the platform could not follow the run to its end: read the response by its id. A call to one of the agent's tools appears once the message that makes it is complete, and its result once the tool has answered. A call to one of [your own tools](#your-own-tools) comes at the end, once the run has succeeded: its arguments arrive whole, in one `response.function_call_arguments.delta`. A message has the same id and the same text in the stream, in the final response and in a later read.
 
 ## Stop
 
@@ -272,25 +431,25 @@ The `user` and `safety_identifier` parameters of the format are refused, so that
 
 A parameter the platform does not apply is refused by name with `400 unsupported_parameter`, so you never believe it was applied. A parameter of this table is accepted, and changes nothing, when it is `null`, empty (`""`, `[]`, `{}`), or already what an agent does. One that is not in the table is always refused.
 
-| Parameter                                                                                                                                                                                           | What the platform does                                                                                                      |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `model`                                                                                                                                                                                             | The agent, `@scope/name` or `@scope/name@version`                                                                           |
-| `input`                                                                                                                                                                                             | A text, or a list of `user` and `assistant` messages that ends with the user's. Texts only                                  |
-| `previous_response_id`                                                                                                                                                                              | [Continues](#continue-a-conversation) that response                                                                         |
-| `stream`                                                                                                                                                                                            | [Streams](#stream) the answer                                                                                               |
-| `background`                                                                                                                                                                                        | Lets the run go on [without the connection](#long-answers)                                                                  |
-| `store`                                                                                                                                                                                             | Only `true`: a run is always recorded                                                                                       |
-| `parallel_tool_calls`                                                                                                                                                                               | Only `true`                                                                                                                 |
-| `tool_choice`, `truncation`, `service_tier`                                                                                                                                                         | Only `"auto"`                                                                                                               |
-| `top_logprobs`                                                                                                                                                                                      | Only `0`                                                                                                                    |
-| `text`                                                                                                                                                                                              | Only `{ "format": { "type": "text" } }`. The agent's [output schema](/features/agents#output) sets the format of its answer |
-| `stream_options`                                                                                                                                                                                    | Only `{ "include_obfuscation": false }`                                                                                     |
-| `instructions`, `prompt`                                                                                                                                                                            | Refused: the agent has its own prompt. A `system` or `developer` message in `input` is refused too                          |
-| `tools`                                                                                                                                                                                             | Refused: the agent has its own tools                                                                                        |
-| `temperature`, `top_p`, `reasoning`, `max_output_tokens`                                                                                                                                            | Refused: the model runs with the [agent's settings](/features/agents#model-and-generation-settings)                         |
-| `user`, `safety_identifier`                                                                                                                                                                         | Refused: use the [`Appstrate-User`](#act-for-one-of-your-users) header                                                      |
-| `conversation`                                                                                                                                                                                      | Refused: use `previous_response_id`                                                                                         |
-| `access_programs`, `background_options`, `context_management`, `image`, `include`, `max_tool_calls`, `metadata`, `moderation`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Refused                                                                                                                     |
+| Parameter                                                                                                                                                                                           | What the platform does                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                                                                                                                                                                                             | The agent, `@scope/name` or `@scope/name@version`                                                                                                                                                                 |
+| `input`                                                                                                                                                                                             | A text, or a list of `user` and `assistant` messages that ends with the user's. Texts only. With `previous_response_id`, it can begin with the [results of your own tools](#answer-the-calls), or hold them alone |
+| `previous_response_id`                                                                                                                                                                              | [Continues](#continue-a-conversation) that response                                                                                                                                                               |
+| `tools`                                                                                                                                                                                             | [Your own tools](#your-own-tools), of type `function` only. The agent keeps its own beside them                                                                                                                   |
+| `stream`                                                                                                                                                                                            | [Streams](#stream) the answer                                                                                                                                                                                     |
+| `background`                                                                                                                                                                                        | Lets the run go on [without the connection](#long-answers)                                                                                                                                                        |
+| `store`                                                                                                                                                                                             | Only `true`: a run is always recorded                                                                                                                                                                             |
+| `parallel_tool_calls`                                                                                                                                                                               | Only `true`                                                                                                                                                                                                       |
+| `tool_choice`, `truncation`, `service_tier`                                                                                                                                                         | Only `"auto"`                                                                                                                                                                                                     |
+| `top_logprobs`                                                                                                                                                                                      | Only `0`                                                                                                                                                                                                          |
+| `text`                                                                                                                                                                                              | Only `{ "format": { "type": "text" } }`. The agent's [output schema](/features/agents#output) sets the format of its answer                                                                                       |
+| `stream_options`                                                                                                                                                                                    | Only `{ "include_obfuscation": false }`                                                                                                                                                                           |
+| `instructions`, `prompt`                                                                                                                                                                            | Refused: the agent has its own prompt. A `system` or `developer` message in `input` is refused too                                                                                                                |
+| `temperature`, `top_p`, `reasoning`, `max_output_tokens`                                                                                                                                            | Refused: the model runs with the [agent's settings](/features/agents#model-and-generation-settings)                                                                                                               |
+| `user`, `safety_identifier`                                                                                                                                                                         | Refused: use the [`Appstrate-User`](#act-for-one-of-your-users) header                                                                                                                                            |
+| `conversation`                                                                                                                                                                                      | Refused: use `previous_response_id`                                                                                                                                                                               |
+| `access_programs`, `background_options`, `context_management`, `image`, `include`, `max_tool_calls`, `metadata`, `moderation`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Refused                                                                                                                                                                                                           |
 
 A read by id returns the response whole. `include` and `starting_after` are refused, as is `stream` unless it is `false`.
 
@@ -311,43 +470,46 @@ On these routes an error has the envelope OpenAI clients read, with the platform
 
 The official clients raise it as an `APIError`, with `status`, `code` and `param`. Branch on `code`. No run is created by a refusal. The id of each request, the one of the platform's logs, is where these clients look for it (`x-request-id`): `request_id` in Python, `requestID` in TypeScript.
 
-| Status | `code`                                         | Meaning                                                                                                                                                               |
-| ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `unsupported_parameter`                        | A parameter an agent does not take. `param` names the first one, the message all of them                                                                              |
-| 400    | `invalid_request`                              | `model` is not an agent's name, `input` holds something else than texts or does not end with the user's message, or earlier messages come with `previous_response_id` |
-| 400    | `agent_has_no_message_input`                   | The agent declares no `message` field                                                                                                                                 |
-| 400    | `agent_has_no_history_input`                   | `input` holds earlier messages and the agent declares no `history` field                                                                                              |
-| 400    | `validation_failed`                            | The agent's input schema refuses the input, for example because another required field has no value                                                                   |
-| 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                           |
-| 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                             |
-| 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                         |
-| 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                     |
-| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/continuing-runs#what-can-be-continued)                                                        |
-| 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                            |
-| 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                 |
-| 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                         |
-| 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                        |
+| Status | `code`                                         | Meaning                                                                                                                                                                                                                                                                                                                            |
+| ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `unsupported_parameter`                        | A parameter an agent does not take, or a tool of another type than `function`. `param` names the first one, the message all of them                                                                                                                                                                                                |
+| 400    | `invalid_request`                              | `model` is not an agent's name, `input` holds something else than texts or does not end with the user's message, or earlier messages come with `previous_response_id`. Also a call to one of [your own tools](#your-own-tools) left without a result, a result that answers no call, or a tool whose name or schema cannot be used |
+| 400    | `agent_has_no_message_input`                   | The agent declares no `message` field                                                                                                                                                                                                                                                                                              |
+| 400    | `agent_has_no_history_input`                   | `input` holds earlier messages and the agent declares no `history` field                                                                                                                                                                                                                                                           |
+| 400    | `validation_failed`                            | The agent's input schema refuses the input, for example because another required field has no value. Also a field of the wrong form, for example a name with a space or an unknown field in one of your `tools`                                                                                                                    |
+| 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                                                                                                                                                                                        |
+| 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                                                                                                                                                                                          |
+| 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                                                                                                                                                                                      |
+| 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                                                                                                                                                                                  |
+| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/continuing-runs#what-can-be-continued)                                                                                                                                                                                                                     |
+| 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                                                                                                                                                                                         |
+| 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                                                                                                                                                                              |
+| 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                                                                                                                                                                                      |
+| 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                                                                                                                                                                                     |
 
 Every other refusal of a [launch](/features/runs#from-the-api) keeps its code here, and all the codes are in [Errors](/api/errors). The official clients send a request again by themselves on a `409`, a `429` or a `5xx`; the platform tells them not to (`x-should-retry: false`) when the same request would be refused again, or could launch a second run.
 
 ## Other clients
 
-A library or an application that speaks the Responses API reaches an agent the same way: the base URL, the key, and the agent's name as the model. What it must not send is what an agent already has: a system prompt, tools, a temperature.
+A library or an application that speaks the Responses API reaches an agent the same way: the base URL, the key, and the agent's name as the model. What it must not send is what an agent already has: a system prompt, a temperature.
 
-| Client                            | What to set                                                                                                                                                                                                                                                                                                                                  |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vercel AI SDK                     | `createOpenAI({ baseURL, apiKey })`, without `system`, `tools` or `temperature`. To continue a response, pass its `providerMetadata.openai.responseId` as `providerOptions.openai.previousResponseId`, with the new message alone. The messages of `useChat` can also be sent back as they are when the agent declares `history`             |
-| OpenAI Agents SDK                 | An `Agent` without `instructions`. In Python, pass the model as `OpenAIResponsesModel(model=..., openai_client=...)`: the SDK reads what precedes the `/` of a plain name as a provider. To continue a response, pass `previousResponseId: result.lastResponseId` to the next run (`previous_response_id=result.last_response_id` in Python) |
-| LangChain                         | `ChatOpenAI` with `use_responses_api=True` (`useResponsesApi: true`), without a system message. To continue a response, pass `previous_response_id` yourself: in Python, `use_previous_response_id` ignores the ids of the platform and sends the history                                                                                    |
-| LiteLLM                           | The model `openai/responses/@acme/support`. Both `responses()` and `completion()`, which takes the messages of Chat Completions, work                                                                                                                                                                                                        |
-| Open WebUI                        | A connection of type **Responses**, with the agent's name typed in its list of models. In the model's settings, turn **Builtin Tools** off. In the admin settings, give the titles, tags and follow-ups another model, or turn them off: each would launch a run of the agent                                                                |
-| LlamaIndex                        | `OpenAIResponses` with `additional_kwargs={"temperature": None, "top_p": None, "truncation": "auto", "store": True}`: it sends its own values otherwise                                                                                                                                                                                      |
-| Codex CLI and other coding agents | Not possible: they bring their own tools and instructions                                                                                                                                                                                                                                                                                    |
+It can send [your own tools](#your-own-tools) if it answers their calls with `previous_response_id` and only what is new. Many libraries execute the tools in a loop and send the whole conversation again at each step: the request that carries the results is then refused. The table says how to avoid it where the library allows it.
+
+| Client                            | What to set                                                                                                                                                                                                                                                                                                                                  | Your own tools                                                                                                                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel AI SDK                     | `createOpenAI({ baseURL, apiKey })`, without `system` or `temperature`. To continue a response, pass its `providerMetadata.openai.responseId` as `providerOptions.openai.previousResponseId`, with the new message alone. The messages of `useChat` can also be sent back as they are when the agent declares `history`                      | In `tools`. For a loop of several steps, return from `prepareStep`, after the first step, the last message alone (`messages: messages.slice(-1)`, the results) and the `responseId` of the last step as `previousResponseId`                                    |
+| OpenAI Agents SDK                 | An `Agent` without `instructions`. In Python, pass the model as `OpenAIResponsesModel(model=..., openai_client=...)`: the SDK reads what precedes the `/` of a plain name as a provider. To continue a response, pass `previousResponseId: result.lastResponseId` to the next run (`previous_response_id=result.last_response_id` in Python) | Function tools. In Python, pass `auto_previous_response_id=True` to `Runner.run`. In TypeScript, the loop sends only what is new when the run was given a `previousResponseId`, so not in the first run of a conversation: use the `openai` client for that one |
+| LangChain                         | `ChatOpenAI` with `use_responses_api=True` (`useResponsesApi: true`), without a system message. To continue a response, pass `previous_response_id` yourself: in Python, `use_previous_response_id` ignores the ids of the platform and sends the history                                                                                    | `bind_tools` (`bindTools`). Execute the calls yourself, then send the `ToolMessage`s alone, with `previous_response_id`                                                                                                                                         |
+| LiteLLM                           | The model `openai/responses/@acme/support`. Both `responses()` and `completion()`, which takes the messages of Chat Completions, work                                                                                                                                                                                                        | With `responses()` only: `completion()` takes no `previous_response_id`                                                                                                                                                                                         |
+| Open WebUI                        | A connection of type **Responses**, with the agent's name typed in its list of models. In the model's settings, turn **Builtin Tools** off. In the admin settings, give the titles, tags and follow-ups another model, or turn them off: each would launch a run of the agent                                                                | No: by default it sends the results with the whole conversation. Give the model no tool                                                                                                                                                                         |
+| LlamaIndex                        | `OpenAIResponses` with `additional_kwargs={"temperature": None, "top_p": None, "truncation": "auto", "store": True}`: it sends its own values otherwise                                                                                                                                                                                      | With `track_previous_responses=True`, which chains the requests: send the tool messages alone, and the tools again                                                                                                                                              |
+| Codex CLI and other coding agents | Not possible: they send their own instructions                                                                                                                                                                                                                                                                                               |                                                                                                                                                                                                                                                                 |
 
 ## What is not supported
 
 - Images, files and audio in `input`. Launch the agent with the [run API](/features/files#giving-a-run-an-input-file) to give it files.
-- Instructions, tools and model settings sent by the client.
+- Instructions and model settings sent by the client.
+- Tools of another type than `function`, `tool_choice` other than `"auto"`, and changing or removing the agent's own tools for one request.
 - Resuming a stream, deleting a response, listing its input items, conversation objects, and the other endpoints of the OpenAI API, Chat Completions among them. `/api/llm-proxy` serves [models](/integrations/llm-models), not agents.
 - Continuing an [inline run](/features/runs#inline-runs) or a [remote run](/features/runs#remote-runs).
 

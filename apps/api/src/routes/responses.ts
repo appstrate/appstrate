@@ -51,6 +51,7 @@ import {
 } from "../services/responses/request.ts";
 import { toResponse } from "../services/responses/response.ts";
 import type { ResponseEvent } from "../services/responses/schema.ts";
+import { readTools } from "../services/responses/tools.ts";
 import type { AppEnv } from "../types/index.ts";
 import { cancelRequestedRun, runLaunchIdempotency } from "./runs.ts";
 
@@ -271,10 +272,14 @@ export function createResponsesRouter() {
     runLaunchIdempotency(),
     async (c) => {
       const body = await readCreateRequest(c);
-      const input = readInput(await resolveReferences(body.input, (runId) => runReader(c, runId)));
+      const tools = readTools(body.tools ?? []);
+      const input = readInput(
+        await resolveReferences(body.input, (runId) => runReader(c, runId)),
+        !!body.previous_response_id,
+      );
       if (body.previous_response_id && input.earlier.length > 0) {
         throw invalidRequest(
-          "`previous_response_id` already holds the conversation: send only the new message in `input`",
+          "`previous_response_id` already holds the conversation: send only what is new in `input`, the function call outputs and the message",
           "previous_response_id",
         );
       }
@@ -284,6 +289,7 @@ export function createResponsesRouter() {
         body: { previous_response_id: body.previous_response_id ?? undefined },
         inputFor: (agent) => toAgentInput(agent, input),
         launchedBy: "application",
+        application: { tools, results: input.results },
       });
       return c.json({ ...run, warnings }, 201);
     },

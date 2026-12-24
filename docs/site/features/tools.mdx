@@ -14,6 +14,8 @@ A **tool** is a function the model can call during a run. A skill tells the agen
 
 Sandbox, platform and integration tools are [MCP](https://modelcontextprotocol.io) tools: the platform serves `api_call`, remote MCP servers and the platform tools itself, and the sidecar of the run's sandbox serves those of local integrations, `@appstrate/sandbox` included (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). The agent loop registers harness tools in process. Tool names and descriptions are advertised through MCP, not written into the prompt.
 
+An application that calls an agent through the [Responses API](/api/responses-api#your-own-tools) can add tools of its own for one run (Preview). The agent declares nothing for them. The application executes them, and a call to one ends the run: the application answers it in the next one.
+
 ## Sandbox tools
 
 An agent that declares the `@appstrate/sandbox` system integration gets a terminal and files on its own workspace: `bash`, `read`, `write`, `edit`, `grep`, `find` and `ls`, Pi's own tools, advertised as `appstrate_sandbox__<tool>`. The model uses them to read input files, run scripts shipped by [skills](/features/skills), process data, and write deliverables under `./outputs/` (see [Files](/features/files)). An agent that does not declare it gets no terminal and no workspace. `integrations_configuration["@appstrate/sandbox"].tools` narrows the selection, for example to the file tools without `bash`.

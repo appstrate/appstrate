@@ -139,9 +139,9 @@ describe("the Responses API", () => {
         model: talker,
         input: [
           { role: "user", content: "Which city?" },
-          ...(first.output as ResponseInput),
           { type: "function_call", call_id: "c1", name: "look", arguments: "{}" },
           { type: "function_call_output", call_id: "c1", output: "Lyon" },
+          ...(first.output as ResponseInput),
           { role: "user", content: [{ type: "input_text", text: "Lyon." }] },
           { role: "user", content: "And its river?" },
         ],

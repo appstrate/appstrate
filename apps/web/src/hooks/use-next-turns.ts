@@ -14,12 +14,14 @@ const TURN_FIELDS = [
   "spaceId",
   "runNumber",
   "package_ephemeral",
+  "client_tools",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 
 /**
- * The runs that continue `run` directly, newest first, and how many there are; no read for a run the
- * API lets none continue. The organization's route, whose lists every run's event reads again
- * (`use-global-run-sync`): a turn launched while the page is open shows without polling.
+ * The runs that continue `run` directly, newest first, and how many there are, unknown until they are
+ * read; no read for a run the API lets none continue. The organization's route, whose lists every
+ * run's event reads again (`use-global-run-sync`): a turn launched while the page is open shows
+ * without polling.
  */
 export function useNextTurns(run: Pick<EnrichedRun, "id" | "status" | "runOrigin">) {
   const orgId = useCurrentOrgId();
@@ -43,6 +45,6 @@ export function useNextTurns(run: Pick<EnrichedRun, "id" | "status" | "runOrigin
   return {
     // The list schema types a row as optional-keyed; every field picked here is asked for.
     turns: (data?.data ?? []) as Pick<EnrichedRun, (typeof TURN_FIELDS)[number]>[],
-    total: data?.total ?? 0,
+    total: data?.total,
   };
 }
