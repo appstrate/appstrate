@@ -166,7 +166,9 @@ subscription, organization or personal:
 - its token is refreshed by the platform, and a refresh the vendor refuses flags
   it for reconnection;
 - it is created through a pairing (`connect-helper`), never by pasting a secret;
-- in a member's personal chain it ranks before an API key.
+- among the connections of its side, the organization's or a member's, it ranks before an API
+  key, which serves the calls, and is billed for them, while the subscription's quota is
+  exhausted (`docs/architecture/MODEL_ALIASES.md`, "When a quota is exhausted").
 
 **What an organization subscription is.** It is one person's vendor account
 (Claude Pro/Max, ChatGPT Plus/Pro/Business), signed in once by that person and

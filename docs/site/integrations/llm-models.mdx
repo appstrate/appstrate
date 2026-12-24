@@ -148,9 +148,27 @@ Each configuration is provided by exactly one side, set by `provided_by` on `POS
 
 When several connections of the serving side fit, a subscription is tried before an API key, then the oldest first. `GET /api/model-provider-credentials` lists them in that order, and **Settings › Organization settings › Models** numbers them. A model with no connection that can serve the caller is refused. The full rule is in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
 
+### When a quota is exhausted
+
+<Callout type="info" title="Preview">
+  Setting a connection aside when its quota is exhausted.
+</Callout>
+
+When a provider answers that the quota, the credit or the spend limit of a connection is used up, the platform sets that connection aside and the next one of its configuration serves. You have nothing to do. In the settings the connection reads **Quota exhausted**, with the date it resumes; in the API, that is its `quota_exhausted` field. A limit of one model sets it aside for that model only. A provider that only asks to wait up to a minute changes nothing.
+
+**When a subscription runs out and an API key comes next, that key serves the calls and its provider bills them.** To avoid it, suspend the key or do not add one to that configuration.
+
+The connection is tried again at the date the provider gave, or after one hour when it gave none. To try it sooner, for example once you have added credit, suspend it then resume it. A new key or a reconnection does the same.
+
+- **A chat answer on an API key, or a run on an API key of the organization,** goes on with the next key, without an error.
+- **A run on a subscription or on a member's own key** ends with an error. Launch it again: it uses the next connection.
+- **A chat answer on a subscription** stops with an error. Your next message uses the next connection.
+
+The side that pays never changes: a member's connection never replaces the organization's, nor the reverse. When every connection is exhausted, the first one is still tried, and its provider's refusal is the error you see.
+
 ### Suspending a connection
 
-Use **Suspend** when a connection has reached its quota or must stay out of service for a while. Nothing is detected or switched automatically. Whoever may edit a connection can suspend it, from its menu or with `PATCH /api/model-provider-credentials/{id}` and `{"suspended": true}`.
+Use **Suspend** to keep a connection out of service until you decide otherwise, for example an API key that must not take over from a subscription. Whoever may edit a connection can suspend it, from its menu or with `PATCH /api/model-provider-credentials/{id}` and `{"suspended": true}`.
 
 A suspended connection serves no call, and the next one of its configuration takes over. Its secret stays stored, a subscription keeps being refreshed, and it can still be tested. **Resume** (`{"suspended": false}`) puts it back in its place.
 
@@ -158,7 +176,7 @@ When every connection of the serving side is suspended, the configuration reads 
 
 ### Which connection served
 
-A run carries the name of the connection it was launched on (`model_connection_label`), and a chat reply shows it beside the model. It is `null` or absent for a built-in or aliased model, whose backing is not shown.
+A run carries the name of the connection it was launched on (`model_connection_label`), and a chat reply shows it beside the model. It is `null` or absent for a built-in or aliased model, whose backing is not shown. A run on an API key of the organization can go on with the next key: its label does not change.
 
 ### Calls without a member
 
@@ -182,7 +200,7 @@ Before saving, the **Change who provides the connection** dialog (under **Settin
 
 ### Subscriptions as organization connections
 
-A subscription (Claude Pro or Max, ChatGPT plan) is accepted as an organization connection and ranks before an API key. One person's vendor account is then spent by every member, and by schedules, API keys and end users.
+A subscription (Claude Pro or Max, ChatGPT plan) is accepted as an organization connection and ranks before an API key, which takes over [when its quota is exhausted](#when-a-quota-is-exhausted) (Preview). One person's vendor account is then spent by every member, and by schedules, API keys and end users.
 
 Anthropic's consumer terms reserve Pro and Max credentials for individual use and forbid third parties from storing them or routing requests through them on others' behalf. The OpenAI plans have their own terms. The operator who connects one accepts this known risk; this is not legal advice. For team or automated use, connect an API key instead. The reasoning is in [`SUBSCRIPTION_COMPLIANCE.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SUBSCRIPTION_COMPLIANCE.md).
 
