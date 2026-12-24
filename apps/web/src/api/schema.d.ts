@@ -10014,6 +10014,19 @@ export interface components {
             suspended_at: string | null;
             /** @description The user who set it aside; `null` unless `suspended`, when a delegate (an API key or an end user) did it, and once that user is deleted. */
             suspended_by: string | null;
+            /** @description Set while the provider reports an exhausted quota. Until then the next connection of its configuration serves instead; when every one is exhausted, the first is still tried. It keeps its `serving_rank`. A successful call, a new key, a reconnection or a resume clears it before its time. `null` when no quota is known to be exhausted, on a connection that serves nothing (suspended, dead, or of the side its configuration is not provided by) and on a built-in credential. */
+            quota_exhausted: {
+                /**
+                 * Format: date-time
+                 * @description When it is tried again, as the provider announced it, or one hour after the refusal when it announced nothing. With the scope `model`, the latest time of the exhausted models.
+                 */
+                until: string;
+                /**
+                 * @description `connection`: the quota of every model is exhausted. `model`: that of at least one model, the others still serve. The models are not named.
+                 * @enum {string}
+                 */
+                scope: "connection" | "model";
+            } | null;
             /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential, on a suspended one, and on one of the side its configuration is not provided by. */
             serves_model_ids: string[];
             created_by: string | null;
@@ -11240,7 +11253,7 @@ export interface components {
             api_key_name: string | null;
             /** @description Name of the schedule that triggered the run */
             schedule_name: string | null;
-            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended or its quota is exhausted. */
             model_connection_label: string | null;
             /**
              * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.
@@ -11501,7 +11514,7 @@ export interface components {
             api_key_name?: string | null;
             /** @description Name of the schedule that triggered the run */
             schedule_name?: string | null;
-            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended or its quota is exhausted. */
             model_connection_label?: string | null;
             /**
              * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.
@@ -26679,6 +26692,7 @@ export interface operations {
                      *           "suspended": false,
                      *           "suspended_at": null,
                      *           "suspended_by": null,
+                     *           "quota_exhausted": null,
                      *           "serves_model_ids": [],
                      *           "created_by": "usr_cm3abc123",
                      *           "createdAt": "2026-01-10T08:00:00Z",

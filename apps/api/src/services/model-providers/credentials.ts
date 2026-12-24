@@ -58,7 +58,7 @@ import type {
   ModelProviderCredentialInfo,
 } from "@appstrate/shared-types";
 import { clearResolvedModelCache } from "../resolved-model-cache.ts";
-import { clearQuotaSetAside } from "./quota-set-aside.ts";
+import { clearQuotaSetAside, readQuotaSetAside, type QuotaSetAside } from "./quota-set-aside.ts";
 import { lockOrgMember } from "../space-members.ts";
 import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
@@ -1309,6 +1309,14 @@ export async function listOrgModelProviderCredentials(
   const connections = rows
     .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
     .sort(compareServingOrder);
+  const setAsides = new Map(
+    await Promise.all(
+      connections.map(
+        async ({ id }) =>
+          [id, await readQuotaSetAside({ orgId: caller.orgId, credentialId: id })] as const,
+      ),
+    ),
+  );
   // Serving connections counted so far per side (organization or one member) of a configuration.
   const taken = new Map<string, number>();
   // The serving order's own rule, a personal connection paying for its owner.
@@ -1380,6 +1388,7 @@ export async function listOrgModelProviderCredentials(
         suspended: false,
         suspended_at: null,
         suspended_by: null,
+        quota_exhausted: null,
         serves_model_ids: [],
         created_by: null,
         createdAt: now,
@@ -1433,6 +1442,8 @@ export async function listOrgModelProviderCredentials(
         suspended: r.suspended,
         suspended_at: r.suspendedAt?.toISOString() ?? null,
         suspended_by: r.suspendedBy,
+        // On a connection that serves nothing, what stops it is to be repaired first.
+        quota_exhausted: serves ? quotaExhausted(setAsides.get(r.id)) : null,
         serves_model_ids: servedBy(r),
         created_by: r.createdBy,
         createdAt: toISORequired(r.createdAt),
@@ -1440,6 +1451,20 @@ export async function listOrgModelProviderCredentials(
       };
     },
   });
+}
+
+/** Which models are exhausted stays unsaid: an id could name the model behind an alias. */
+function quotaExhausted(
+  setAside: QuotaSetAside | undefined,
+): ModelProviderCredentialInfo["quota_exhausted"] {
+  if (!setAside) return null;
+  const { connection, models } = setAside;
+  if (connection !== undefined) {
+    return { until: new Date(connection).toISOString(), scope: "connection" };
+  }
+  const times = Object.values(models);
+  if (times.length === 0) return null;
+  return { until: new Date(Math.max(...times)).toISOString(), scope: "model" };
 }
 
 /**

@@ -35,6 +35,7 @@ import {
   ItemTitle,
 } from "@appstrate/ui/components/item";
 import { cn } from "@appstrate/ui/cn";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { useConnectionTest } from "../../hooks/use-connection-test";
 import {
   useTestModelProviderCredential,
@@ -42,10 +43,12 @@ import {
   type ProviderRegistryEntry,
 } from "../../hooks/use-model-provider-credentials";
 import type { OrgModelInfo } from "../../hooks/use-models";
+import { formatDayTime } from "../../lib/format-date";
 import {
   configState,
   connectionSummary,
   onlySubscriptions,
+  pendingQuota,
   repairableConnections,
   servingPlaces,
   type ConfigState,
@@ -83,6 +86,21 @@ export function ConfigStateBadge({ state }: { state: ConfigState }) {
   const { t } = useTranslation("settings");
   const { variant, key } = STATE_BADGE[state];
   return <Badge variant={variant}>{t(key)}</Badge>;
+}
+
+/** Until when a connection's quota is exhausted, from `pendingQuota`: nothing to do but wait. */
+export function QuotaBadge({ until, scope }: NonNullable<ReturnType<typeof pendingQuota>>) {
+  const { t } = useTranslation("settings");
+  return (
+    <Badge variant="secondary">
+      {t(
+        scope === "connection"
+          ? "modelConfigs.state.quotaExhausted"
+          : "modelConfigs.state.quotaExhaustedForModel",
+        { date: formatDayTime(until) },
+      )}
+    </Badge>
+  );
 }
 
 /** The logo of a configuration (its registry entry's), a server glyph for a gateway without one. */
@@ -377,6 +395,7 @@ function ConnectionLine({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [renameOpen, setRenameOpen] = useState(false);
+  const quota = pendingQuota(credential, useNowTick());
   // A member's connection is named by who holds it, and only they rename it.
   const owner = credential.owner_type === "user" ? credential.owner_name : null;
   const detail =
@@ -385,7 +404,10 @@ function ConnectionLine({
       : t("modelConfigs.connections.apiKey");
 
   return (
-    <li data-row className="flex items-center gap-3 px-3 py-2">
+    <li
+      data-row
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 @xl/row:flex-nowrap"
+    >
       {place !== null && (
         <span
           className="text-muted-foreground w-3 shrink-0 text-center text-xs tabular-nums"
@@ -413,6 +435,11 @@ function ConnectionLine({
         <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
       ) : credential.suspended ? (
         <Badge variant="secondary">{t("modelConfigs.state.suspended")}</Badge>
+      ) : quota ? (
+        // A sentence: on a narrow row it takes its own line, under the name.
+        <div className="order-last w-full @xl/row:order-none @xl/row:w-auto">
+          <QuotaBadge {...quota} />
+        </div>
       ) : (
         <Badge variant={credential.needs_reconnection ? "warning" : "success"}>
           {t(

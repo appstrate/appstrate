@@ -925,6 +925,9 @@ picks a model uses this component.
     needs, open to its connections and models. The organization's default model sits above the list,
     not in a row. A narrow row (`row-layout.ts`, shared with « Mes clés de modèles » and the
     skeleton) moves badge, repair and menus under the label.
+  - **A connection whose quota is exhausted** says until when in a `secondary` `QuotaBadge`, in place
+    of « Active »: information, nothing to repair. Suspended, « À reconnecter » and « Inutilisée »
+    come first.
   - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
     `nextAddConfigStep`): the service, its connection, its models. The title names the step and
     takes the focus. A configuration that takes several ways to connect asks « Comment vous

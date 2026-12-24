@@ -1330,6 +1330,14 @@ export interface ModelProviderCredentialInfo {
   /** The user who set it aside; `null` unless `suspended`, for a delegate, and once that user is deleted. */
   suspended_by: string | null;
   /**
+   * The provider reported an exhausted quota: until `until`, the next connection of its
+   * configuration that has quota serves instead, for every model (`connection`) or for some of
+   * them (`model`, `until` being the latest of their times). It keeps its `serving_rank`. `null`
+   * when no quota is known to be exhausted, on a connection that serves nothing (suspended, dead,
+   * of the other side) and on a built-in credential.
+   */
+  quota_exhausted: { until: string; scope: "connection" | "model" } | null;
+  /**
    * The models of its configuration this connection can serve (`servesModel`: a
    * subscription serves only its catalog's ids); `[]` for a built-in credential, a suspended
    * connection, and one of the side its configuration's `provided_by` does not name.

@@ -369,14 +369,15 @@ describe("defaultModelGroups", () => {
 });
 
 describe("personalServing", () => {
+  const NOW = Date.parse("2026-11-21T12:00:00Z");
   const members = modelConfigFixture({ provided_by: "members", org_connection: "none" });
   const mine = connectionFixture({ id: "c_me", owner_type: "user", owner_id: "u1" });
 
   it("provided by the organization: nothing to do, every personal connection left there unused", () => {
     const org = modelConfigFixture();
     const other = { ...mine, id: "c_me_2" };
-    expect(personalServing(org, [])).toEqual({ by: "org", state: "active", unused: [] });
-    expect(personalServing(org, [mine, other])).toEqual({
+    expect(personalServing(org, [], NOW)).toEqual({ by: "org", state: "active", unused: [] });
+    expect(personalServing(org, [mine, other], NOW)).toEqual({
       by: "org",
       state: "active",
       unused: [mine, other],
@@ -384,17 +385,17 @@ describe("personalServing", () => {
   });
 
   it("provided by the organization: carries the state of its connection", () => {
-    expect(personalServing(modelConfigFixture({ org_connection: "none" }), [])).toMatchObject({
+    expect(personalServing(modelConfigFixture({ org_connection: "none" }), [], NOW)).toMatchObject({
       by: "org",
       state: "connect",
     });
     expect(
-      personalServing(modelConfigFixture({ org_connection: "needs_reconnection" }), []),
+      personalServing(modelConfigFixture({ org_connection: "needs_reconnection" }), [], NOW),
     ).toMatchObject({ by: "org", state: "reconnect" });
   });
 
   it("names the caller's own live connection", () => {
-    expect(personalServing(members, [mine])).toEqual({
+    expect(personalServing(members, [mine], NOW)).toEqual({
       by: "mine",
       connection: mine,
       state: "active",
@@ -403,36 +404,56 @@ describe("personalServing", () => {
 
   it("asks to reconnect the caller's dead connection", () => {
     const dead = { ...mine, needs_reconnection: true };
-    expect(personalServing(members, [dead])).toMatchObject({ by: "mine", state: "reconnect" });
+    expect(personalServing(members, [dead], NOW)).toMatchObject({ by: "mine", state: "reconnect" });
   });
 
   it("asks to connect when the caller has none", () => {
-    expect(personalServing(members, [])).toEqual({ by: "none" });
+    expect(personalServing(members, [], NOW)).toEqual({ by: "none" });
   });
 
   it("skips the caller's suspended connection for their next one, as the server does", () => {
     const suspended = { ...mine, suspended: true };
     const next = { ...mine, id: "c_next" };
-    expect(personalServing(members, [suspended, next])).toMatchObject({
+    expect(personalServing(members, [suspended, next], NOW)).toMatchObject({
       connection: next,
       state: "active",
     });
-    expect(personalServing(members, [suspended])).toEqual({
+    expect(personalServing(members, [suspended], NOW)).toEqual({
       by: "mine",
       connection: suspended,
       state: "suspended",
     });
   });
 
+  it("skips the caller's connection whose quota is exhausted while another serves, as the server does", () => {
+    const quota = (scope: "connection" | "model", at = NOW + 1) => ({
+      quota_exhausted: { until: new Date(at).toISOString(), scope },
+    });
+    const next = { ...mine, id: "c_next" };
+    const servedBy = (...own: (typeof mine)[]) => {
+      const serving = personalServing(members, own, NOW);
+      return serving.by === "mine" ? [serving.connection.id, serving.state] : serving.by;
+    };
+
+    expect(servedBy({ ...mine, ...quota("connection") }, next)).toEqual(["c_next", "active"]);
+    // Its other models still serve, or its time has come.
+    expect(servedBy({ ...mine, ...quota("model") }, next)).toEqual(["c_me", "active"]);
+    expect(servedBy({ ...mine, ...quota("connection", NOW) }, next)).toEqual(["c_me", "active"]);
+    // Every one exhausted: the first is still tried.
+    expect(
+      servedBy({ ...mine, ...quota("connection") }, { ...next, ...quota("connection") }),
+    ).toEqual(["c_me", "active"]);
+  });
+
   it("prefers a live subscription over a key, as the server does", () => {
     const key = { ...mine, id: "c_key" };
     const subscription = { ...mine, id: "c_sub", authMode: "oauth2" as const };
-    const result = personalServing(members, [key, subscription]);
+    const result = personalServing(members, [key, subscription], NOW);
     expect(result).toMatchObject({ by: "mine", connection: { id: "c_sub" } });
   });
 
   it("ignores the caller's connection of another configuration", () => {
-    expect(personalServing(members, [{ ...mine, config_id: "cfg_2" }]).by).toBe("none");
+    expect(personalServing(members, [{ ...mine, config_id: "cfg_2" }], NOW).by).toBe("none");
   });
 });
 

@@ -60,6 +60,15 @@ export function formatDay(
   );
 }
 
+/** A moment of the coming days in the reader's own zone, without its year: « 25 déc. à 20:13 ». */
+export function formatDayTime(at: string | Date): string {
+  return new Intl.DateTimeFormat(i18n.language, {
+    ...DAY_STYLES.short,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(at));
+}
+
 /** `formatRelativeTime` of `@appstrate/core/format` on an ISO date, in the interface's language. */
 export function formatRelativeTime(
   at: string,
