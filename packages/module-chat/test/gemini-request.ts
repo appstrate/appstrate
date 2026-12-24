@@ -14,7 +14,7 @@ import { getPiModel, listPiModels } from "@appstrate/runner-pi/pi-model";
 export const GEMINI_API = "google-generative-ai";
 /** Files nest in this one's tool results; the other takes them in a user turn. */
 export const GEMINI_4 = "gemini-4-argon";
-export const GEMINI_2_5 = "gemini-2.5-flash";
+const GEMINI_2_5 = "gemini-2.5-flash";
 export const GEMINI_MODELS = listPiModels("google", GEMINI_API).map(({ id }) => id);
 
 export type GeminiPart = Record<string, unknown>;
