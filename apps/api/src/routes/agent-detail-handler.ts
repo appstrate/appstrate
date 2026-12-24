@@ -29,7 +29,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { getItemId, sendPackageDetail, type PackageDetail } from "./packages.ts";
 import { notFound } from "../lib/errors.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { readAgentAppearance } from "@appstrate/core/validation";
+import { readAgentAppearance, readAgentInteractionMode } from "@appstrate/core/validation";
 import {
   agentReadIsSummary,
   draftNotWritable,
@@ -233,7 +233,7 @@ export async function buildAgentDetailDto(
   ]);
 
   const parsed = parseScopedName(m.name);
-  // The agent's identity is its draft's for every reader, as the index names it (`getPackageIcon`);
+  // The agent's identity and mark are its draft's for every reader, as the index names it (`getPackageIcon`);
   // everything else below is projected from `m`, the definition this page renders.
   const appearance = readAgentAppearance(agent.manifest as Record<string, unknown>);
 
@@ -248,6 +248,7 @@ export async function buildAgentDetailDto(
   const body = {
     id: agent.id,
     ...appearance,
+    interaction_mode: readAgentInteractionMode(agent.manifest as Record<string, unknown>),
     display_name: agent.manifest.display_name,
     description: m.description,
     source: agent.source,

@@ -900,6 +900,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
+                      "interaction_mode": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -924,6 +925,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
+                      "interaction_mode": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -1030,6 +1032,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
+                      "interaction_mode": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -1054,6 +1057,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
+                      "interaction_mode": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -2751,6 +2755,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -3287,6 +3292,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -4612,6 +4618,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4789,6 +4796,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -5252,6 +5260,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -35187,7 +35196,7 @@
         },
         "tags": ["Packages"],
         "summary": "Create a user agent",
-        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.",
+        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35359,7 +35368,7 @@
         "operationId": "updateAgent",
         "tags": ["Packages"],
         "summary": "Update a user agent",
-        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
+        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -51618,6 +51627,7 @@
           "id",
           "icon",
           "color",
+          "interaction_mode",
           "source",
           "type",
           "running_runs",
@@ -51655,6 +51665,11 @@
           "color": {
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+          },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
           },
           "display_name": {
             "type": "string"
@@ -51786,6 +51801,7 @@
           "id",
           "icon",
           "color",
+          "interaction_mode",
           "source",
           "scope",
           "version",
@@ -51814,6 +51830,11 @@
           "color": {
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+          },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
           },
           "display_name": {
             "type": "string",
@@ -52356,6 +52377,7 @@
           "root_run_id",
           "previous_response_id",
           "conversation_id",
+          "interaction_mode",
           "tool_call_count",
           "user_name",
           "end_user_name",
@@ -52754,6 +52776,11 @@
           "conversation_id": {
             "type": ["string", "null"],
             "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+          },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -60727,6 +60754,11 @@
           "conversation_id": {
             "type": ["string", "null"],
             "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+          },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
           },
           "tool_call_count": {
             "type": ["integer", "null"],

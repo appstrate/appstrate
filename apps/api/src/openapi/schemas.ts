@@ -34,6 +34,7 @@ import {
 } from "@appstrate/core/model-generation";
 import { MAX_TOKEN_USAGE_TIERS, TOKEN_USAGE_COUNTERS } from "@appstrate/afps-shared/token-usage";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { AGENT_INTERACTION_MODES } from "@appstrate/core/validation";
 import {
   APPEARANCE_COLORS,
   ICON_IMAGE_MAX_BYTES,
@@ -291,6 +292,13 @@ export const APPEARANCE_PROPERTIES = {
     description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\` nor \`transparent\`); \`neutral\` and \`transparent\` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
   },
 } as const;
+
+/** How an agent is meant to be used, on the surfaces that describe the agent itself. */
+const AGENT_INTERACTION_MODE = extensibleEnum(AGENT_INTERACTION_MODES, {
+  nullable: true,
+  description:
+    'How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value.',
+});
 
 export const ORG_SETTINGS_PROPERTIES = {
   restrict_package_copy: {
@@ -1388,6 +1396,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
+      "interaction_mode",
       "source",
       "type",
       "running_runs",
@@ -1406,6 +1415,7 @@ export const schemas = {
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
+      interaction_mode: AGENT_INTERACTION_MODE,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1514,6 +1524,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
+      "interaction_mode",
       "source",
       "scope",
       "version",
@@ -1534,6 +1545,7 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
+      interaction_mode: AGENT_INTERACTION_MODE,
       display_name: {
         type: "string",
         description:
@@ -1966,6 +1978,7 @@ export const schemas = {
       "root_run_id",
       "previous_response_id",
       "conversation_id",
+      "interaction_mode",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -2314,6 +2327,11 @@ export const schemas = {
         description:
           "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
       },
+      interaction_mode: extensibleEnum(AGENT_INTERACTION_MODES, {
+        nullable: true,
+        description:
+          "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded.",
+      }),
       tool_call_count: {
         type: ["integer", "null"],
         minimum: 0,

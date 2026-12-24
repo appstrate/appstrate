@@ -18,6 +18,7 @@ const agent = (integrations: AgentListIntegration[]): AgentListItem => ({
   home_space_id: "spc_a",
   icon: null,
   color: null,
+  interaction_mode: null,
   keywords: [],
   dependencies: { integrations: {} },
   integrations,

@@ -74,6 +74,7 @@ const RUN_LIST_FIELD_FLAGS = {
   root_run_id: true,
   previous_response_id: true,
   conversation_id: true,
+  interaction_mode: true,
   tool_call_count: true,
   user_name: true,
   end_user_name: true,

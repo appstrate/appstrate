@@ -67,7 +67,7 @@ export type {
 } from "./integrations.ts";
 
 export type { UserProfile } from "@appstrate/db/schema";
-import type { PackageType } from "@appstrate/core/validation";
+import type { AgentInteractionMode, PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
@@ -219,6 +219,8 @@ export interface RunWireDto {
   previous_response_id: string | null;
   /** The run that opened the conversation this run continues; null on a run that continues none. */
   conversation_id: string | null;
+  /** The mark its agent carried at launch; null when it carried none, or for a run launched before it was recorded. */
+  interaction_mode: AgentInteractionMode | null;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -727,6 +729,8 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
+  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
+  interaction_mode: AgentInteractionMode | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -774,6 +778,8 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
+  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
+  interaction_mode: AgentInteractionMode | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -844,8 +850,8 @@ export interface AgentDetail {
    * WHICH definition every manifest-derived field above was projected from:
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
-   * The identity is apart: `display_name`, `icon` and `color` are the draft's
-   * for every reader, as the index shows them.
+   * The identity is apart: `display_name`, `icon`, `color` and
+   * `interaction_mode` are the draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's

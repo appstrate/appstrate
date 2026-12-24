@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { AGENT_UI_META_KEY } from "@appstrate/core/validation";
+import { AGENT_INTERACTION_META_KEY, AGENT_UI_META_KEY } from "@appstrate/core/validation";
 import { collectAgentImportWarnings as collectAll } from "../../src/services/agent-import-warnings.ts";
 import { _setRunLimitsForTesting } from "../../src/services/run-limits.ts";
 
@@ -54,7 +54,11 @@ describe("collectAgentImportWarnings", () => {
     expect(
       collectAgentImportWarnings({
         type: "agent",
-        _meta: { [AGENT_UI_META_KEY]: { color: "emerald" }, "com.example/anything": {} },
+        _meta: {
+          [AGENT_UI_META_KEY]: { color: "emerald" },
+          [AGENT_INTERACTION_META_KEY]: { mode: "conversation" },
+          "com.example/anything": {},
+        },
       }),
     ).toEqual([]);
   });

@@ -187,7 +187,7 @@ const AGENT_PROGRESS_TOOL_RULE =
  */
 const AGENT_CONVERSATION_RULE =
   "\n\n" +
-  "An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\n" +
+  'An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { "dev.appstrate/interaction": { "mode": "conversation" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\n' +
   "Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\n" +
   "To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.";
 

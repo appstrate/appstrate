@@ -62,6 +62,7 @@ import {
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { readAgentInteractionMode } from "@appstrate/core/validation";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
@@ -237,6 +238,7 @@ const enrichedRunColumns = {
   rootRunId: runs.rootRunId,
   previousRunId: runs.previousRunId,
   conversationId: runs.conversationId,
+  interactionMode: runs.interactionMode,
   toolCallCount: runs.toolCallCount,
 } as const;
 
@@ -382,6 +384,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     root_run_id: row.rootRunId,
     previous_response_id: row.previousRunId,
     conversation_id: row.conversationId,
+    interaction_mode: row.interactionMode,
     tool_call_count: row.toolCallCount,
   };
 }
@@ -955,6 +958,29 @@ async function recordRunLaunched(
   );
 }
 
+/**
+ * What a run's creation reads of its agent, `undefined` once it is deleted. The row is locked
+ * `FOR KEY SHARE`, as the run's foreign key does at the INSERT anyway. `interactionMode` is the
+ * saved manifest's, whatever version the run executes.
+ */
+async function lockRunAgent(tx: DbTx, scope: OrgScope, packageId: string) {
+  const [agent] = await tx
+    .select({
+      source: packages.source,
+      // Never the whole manifest, which can be large.
+      meta: sql`${packages.draftManifest} -> '_meta'`.mapWith(packages.draftManifest),
+    })
+    .from(packages)
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
+    .for("key share");
+  return (
+    agent && {
+      source: agent.source,
+      interactionMode: readAgentInteractionMode({ _meta: agent.meta }),
+    }
+  );
+}
+
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
   const { id, packageId, actor, input } = params;
 
@@ -978,11 +1004,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     // Take the run FK's lock before file locks. If deletion won during preflight, refuse
     // this launch. A version deletion takes FOR UPDATE on this same package, so a pinned
     // version checked after the lock cannot disappear before the pending run commits.
-    const [agent] = await tx
-      .select({ source: packages.source })
-      .from(packages)
-      .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
-      .for("key share");
+    const agent = await lockRunAgent(tx, scope, packageId);
     if (!agent) throw notFound(`Agent '${packageId}' no longer exists`);
     if (
       params.versionRef &&
@@ -1090,6 +1112,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       rootRunId,
       previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
       conversationId: params.continuation?.conversationId ?? null,
+      interactionMode: agent.interactionMode,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
@@ -1151,6 +1174,7 @@ export async function createFailedRun(
   const now = new Date();
 
   await db.transaction(async (tx) => {
+    const agent = await lockRunAgent(tx, scope, packageId);
     await acquireRunNumberLock(tx, scope, packageId);
     const runNumber = await nextRunNumber(tx, scope, packageId);
 
@@ -1172,6 +1196,7 @@ export async function createFailedRun(
       runNumber,
       agentScope: agentDenorm?.scope ?? null,
       agentName: agentDenorm?.name ?? null,
+      interactionMode: agent?.interactionMode ?? null,
     });
     // Born terminal, so it never reaches `finalizeRun`: record it here.
     await recordRunFinished(scope, id, tx);

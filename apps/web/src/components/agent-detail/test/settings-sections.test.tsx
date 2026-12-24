@@ -55,6 +55,7 @@ const DETAIL: Versioned<AgentDetail> = {
   id: "@acme/worker",
   icon: null,
   color: null,
+  interaction_mode: null,
   source: "local",
   dependencies: { skills: [], integrations: [] },
   input: {

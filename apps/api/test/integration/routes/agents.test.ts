@@ -507,6 +507,19 @@ describe("Agents API", () => {
         expect(body).toHaveProperty("color", null);
       }
     });
+
+    it("carries interaction_mode: the Conversation mark, null without one or for an unknown value", async () => {
+      const marked = (mode: unknown) => ({ _meta: { "dev.appstrate/interaction": { mode } } });
+      for (const [name, extra, expected] of [
+        ["talked-to-agent", marked("conversation"), "conversation"],
+        ["unmarked-agent", {}, null],
+        ["unknown-mark-agent", marked("form"), null],
+      ] as const) {
+        for (const body of await readIdentity(name, extra)) {
+          expect(body).toHaveProperty("interaction_mode", expected);
+        }
+      }
+    });
   });
 
   describe("GET /api/packages/agents/:scope/:name (agent detail)", () => {
