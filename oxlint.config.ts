@@ -46,7 +46,7 @@ const BETTER_AUTH_CORE_BAN = {
 const ALL_TS = ["**/*.{ts,tsx}"];
 const ALL_JS = ["**/*.{js,jsx,mjs,cjs}"];
 
-// A table row is acted on in ONE way (apps/web/DESIGN_SYSTEM.md, « A row's end »): the « … » menu
+// A table row is acted on in ONE way (apps/web/DESIGN_SYSTEM.md, « Row actions »): the « … » menu
 // (`TableRowActions`) holds every action of the row, with no pencil, download or reconnect button
 // beside it. A control that IS the setting (a role select, a switch) lives in its own column.
 // shadcn spacing rule: a stack is `flex flex-col gap-*`, never `space-y-*` / `space-x-*` (the latter

@@ -2,7 +2,7 @@
 
 /**
  * `appstrate packages pull | status | push | publish` — the authoring loop: a
- * package (skill, agent, integration, MCP server) is edited in a local working
+ * package (skill, agent, integration) is edited in a local working
  * folder and written back to its DRAFT, then published as a deliberate step.
  *
  *   pull     the draft (or a published version) → a working folder
