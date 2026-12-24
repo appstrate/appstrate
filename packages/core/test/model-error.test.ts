@@ -19,6 +19,8 @@ import {
   describeModelFailure,
   MODEL_ERROR_CATEGORIES,
   MODEL_ERROR_RETRYABLE_BY_CATEGORY,
+  modelErrorReason,
+  type ModelErrorCategory,
 } from "../src/model-error.ts";
 import { syntheticAliasClassifierMessage } from "../src/model-swap.ts";
 
@@ -66,8 +68,13 @@ describe("classifyModelError", () => {
         });
       }
     }
+    const spent = { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" };
+    expect(classifyModelError({ message: `429 ${JSON.stringify({ error: spent })}` })).toEqual({
+      category: "credential_unavailable",
+      retryable: false,
+      reason: "quota_exhausted",
+    });
     for (const message of [
-      `429 ${JSON.stringify({ error: { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" } })}`,
       google({ status: "FAILED_PRECONDITION", message: `RESOURCE_EXHAUSTED: ${PROSE}` }),
       google({ code: 403 }),
       quota(0),
@@ -343,5 +350,138 @@ describe("describeModelFailure", () => {
     expect<string[]>([...MODEL_ERROR_CATEGORIES].sort()).toEqual(
       Object.keys(MODEL_ERROR_RETRYABLE_BY_CATEGORY).sort(),
     );
+  });
+});
+
+/** The texts are the agent SDK's: `model-error-divergence.test.ts` of runner-pi reads them from it. */
+describe("the reason `quota_exhausted`", () => {
+  const verdict = (message: string) => {
+    const { category, reason } = classifyModelError({ message });
+    expect(modelErrorReason(message)).toBe(reason);
+    expect(describeModelFailure(message).reason).toBe(reason);
+    return { category, reason };
+  };
+  const openAiError = (code: string) => JSON.stringify({ message: "No.", type: code, code });
+  const google = (quotaId: string) =>
+    JSON.stringify({
+      error: {
+        code: 429,
+        message: "You exceeded your current quota, please check your plan and billing details.",
+        status: "RESOURCE_EXHAUSTED",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            violations: [{ quotaId }],
+          },
+        ],
+      },
+    });
+  const CLAUDE_THROTTLE =
+    '429 {"type":"error","error":{"type":"rate_limit_error","message":"Try again later."}}';
+  const PROBLEM = JSON.stringify({
+    type: "https://docs.example/errors/quota-exceeded",
+    title: "Quota Exceeded",
+    status: 402,
+    detail: "Credit quota exceeded",
+    code: "quota_exceeded",
+  });
+
+  it.each<[string, string, ModelErrorCategory]>([
+    [
+      "a code in the error object",
+      '429 {"error":{"type":"usage_limit_reached","message":"No."}}',
+      "rate_limited",
+    ],
+    ["OpenAI's completions", `429: ${openAiError("insufficient_quota")}`, "rate_limited"],
+    [
+      "OpenAI's responses",
+      `OpenAI API error (429): ${openAiError("insufficient_quota")}`,
+      "rate_limited",
+    ],
+    [
+      "a code of a started responses stream",
+      "insufficient_quota: You exceeded your current quota",
+      "unknown",
+    ],
+    [
+      "a code of a responses stream's error event",
+      "Error Code insufficient_quota: You exceeded your current quota",
+      "unknown",
+    ],
+    ["Google's daily quota", google("RequestsPerDayPerProject"), "rate_limited"],
+    [
+      "Google's daily quota, nested by its client",
+      nestedByGoogleClient(google("RequestsPerDayPerProject")),
+      "rate_limited",
+    ],
+    ["a 402", '402 {"error":{"message":"Payment required"}}', "credential_unavailable"],
+    ["a 402 with a page", "402 <p>Payment required</p>", "credential_unavailable"],
+    [
+      "a 402 with no body",
+      "OpenAI API error (402): 402 status code (no body)",
+      "credential_unavailable",
+    ],
+    [
+      "a wait the SDK refuses, on a 429 that names no quota",
+      `Server requested 97879s retry delay (max: 60s). ${CLAUDE_THROTTLE}`,
+      "rate_limited",
+    ],
+    [
+      "a wait the SDK refuses, with no status",
+      "Server requested 97879s retry delay (max: 60s)",
+      "unknown",
+    ],
+    [
+      "a code followed by the SDK's own hint",
+      `OpenAI API error (429): ${openAiError("subscription_sharing_usage_limit_exceeded")}\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage`,
+      "rate_limited",
+    ],
+    [
+      "ChatGPT's limit, told with its reset",
+      "You have hit your ChatGPT usage limit (plus plan). Try again in ~120 min.",
+      "unknown",
+    ],
+  ])("names it: %s", (_case, message, category) => {
+    expect(verdict(message)).toEqual({ category, reason: "quota_exhausted" });
+  });
+
+  it("keeps the status, the sentence and the request id of a refusal behind a refused wait", () => {
+    const refusal =
+      '429 {"type":"error","error":{"type":"rate_limit_error","message":"Try again later."},"request_id":"req_1"}';
+    expect(
+      describeModelFailure(`Server requested 97879s retry delay (max: 60s). ${refusal}`),
+    ).toEqual({ ...describeModelFailure(refusal), reason: "quota_exhausted" });
+  });
+
+  it.each<[string, string, ModelErrorCategory]>([
+    ["a throttle", CLAUDE_THROTTLE, "rate_limited"],
+    ["OpenAI's throttle", `429: ${openAiError("rate_limit_exceeded")}`, "rate_limited"],
+    ["Google's per-minute limit", google("RequestsPerMinutePerProject"), "rate_limited"],
+    [
+      "an outage announced for longer than the SDK waits",
+      "Server requested 300s retry delay (max: 60s). 503 Service Unavailable",
+      "upstream_unavailable",
+    ],
+    [
+      "a limit of ChatGPT that may be a throttle",
+      "You have hit your ChatGPT usage limit.",
+      "unknown",
+    ],
+    [
+      "a limit of ChatGPT that ends within the minute",
+      "You have hit your ChatGPT usage limit. Try again in ~1 min.",
+      "unknown",
+    ],
+    ["a code in the prose", "429 insufficient_quota: slow down", "rate_limited"],
+    ["a 402 in the prose", "the image is 402 pixels wide", "credential_unavailable"],
+    ["the platform's own 402", `402 ${PROBLEM}`, "credential_unavailable"],
+    [
+      "the platform's own 402, worded by the responses client",
+      `OpenAI API error (402): 402 ${PROBLEM}`,
+      "credential_unavailable",
+    ],
+    ["an inherited key", '429 {"error":{"code":"toString"}}', "rate_limited"],
+  ])("has no reason: %s", (_case, message, category) => {
+    expect(verdict(message)).toEqual({ category, reason: undefined });
   });
 });

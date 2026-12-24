@@ -16,6 +16,8 @@
  */
 
 import type { ModelRequestAuth, ModelStreamBounds } from "@appstrate/core/chat-contract";
+import { modelErrorReason } from "@appstrate/core/model-error";
+import { readExhaustedQuota } from "@appstrate/core/model-quota";
 import { ZERO_MODEL_COST } from "./model-compat.ts";
 import {
   createAssistantMessageEventStream,
@@ -330,4 +332,60 @@ function errorMessage(
         timestamp,
       };
   return { ...base, stopReason: aborted ? "aborted" : "error", errorMessage: text };
+}
+
+/** Pi's sentence for any 429 of ChatGPT; the time left is there only when the body gave a reset. */
+const CHATGPT_LIMIT = /^You have hit your ChatGPT usage limit/;
+
+/**
+ * `text` with the wait of an exhausted quota, in Pi's own words for it. ChatGPT's sentence takes
+ * the wait at its end: the words "retry delay" would make Pi retry it.
+ */
+function withRefusedWait(text: string, seconds: number): string {
+  return CHATGPT_LIMIT.test(text)
+    ? text.replace(
+        /(?: Try again in ~\d+ min\.)?$/,
+        ` Try again in ~${Math.ceil(seconds / 60)} min.`,
+      )
+    : `Server requested ${seconds}s retry delay (max: 60s). ${text}`;
+}
+
+/**
+ * `next`, whose failures also tell an exhausted quota that only the reply's headers told: a
+ * failure leaves the loop as its text alone, which `modelErrorReason` reads. A 402 is told by its
+ * status.
+ */
+export function tellingExhaustedQuota(
+  next: ModelRuntime["streamSimple"],
+): ModelRuntime["streamSimple"] {
+  return (model, context, options) => {
+    let waitSeconds: number | undefined;
+    const inner = next(model, context, {
+      ...options,
+      onResponse: async (response, responseModel) => {
+        const now = Date.now();
+        const headers = new Headers(response.headers);
+        const quota =
+          response.status === 429 &&
+          readExhaustedQuota({ status: 429, headers, body: undefined }, now);
+        waitSeconds = quota ? Math.ceil((quota.until - now) / 1000) : undefined;
+        await options?.onResponse?.(response, responseModel);
+      },
+    });
+    const outer = createAssistantMessageEventStream();
+    void (async () => {
+      for await (const event of inner) {
+        if (event.type === "error" && event.reason === "error" && waitSeconds !== undefined) {
+          const text = event.error.errorMessage ?? "";
+          // In place: the session's meter knows a request by its message object.
+          if (!modelErrorReason(text)) {
+            event.error.errorMessage = withRefusedWait(text, waitSeconds);
+          }
+        }
+        outer.push(event);
+      }
+      outer.end(await inner.result());
+    })();
+    return outer;
+  };
 }

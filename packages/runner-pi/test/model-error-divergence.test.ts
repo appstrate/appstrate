@@ -37,6 +37,7 @@ import {
   classifyModelError,
   describeModelFailure,
   type ModelErrorCategory,
+  type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import { syntheticAliasClassifierMessage } from "@appstrate/core/model-swap";
 // Straight from the vendor, not through `src/pi-sdk.ts`. The barrel's header is
@@ -164,6 +165,20 @@ describe("model-error classification stays pinned against the agent SDK", () => 
   }
 });
 
+/** What Pi reports of a request to `[apiShape, piProvider]` that is answered by `respond`. */
+function reportedBy(
+  [apiShape, piProvider]: readonly [string, string],
+  respond: () => Response,
+  options: { apiKey?: string; maxRetries?: number } = {},
+): Promise<AssistantMessage> {
+  const fetch: typeof globalThis.fetch = Object.assign(async () => respond(), { preconnect() {} });
+  return streamSimple(
+    buildPiModel({ id: "m-1", dialect: null, apiShape, piProvider, baseUrl: "http://127.0.0.1:1" }),
+    { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+    { apiKey: "not-a-key", maxRetries: 0, transport: "sse", ...options, fetch },
+  ).result();
+}
+
 /**
  * Google's refusals, in the text Pi really gives each one: its client words the same body in three
  * ways, by how the answer came. The bodies are Google's own.
@@ -219,20 +234,8 @@ describe("a Gemini refusal, as Pi reports it", () => {
     },
   ];
 
-  async function reported(response: Response): Promise<AssistantMessage> {
-    const fetch: typeof globalThis.fetch = Object.assign(async () => response, { preconnect() {} });
-    return streamSimple(
-      buildPiModel({
-        id: "gemini-2.5-flash",
-        dialect: null,
-        apiShape: "google-generative-ai",
-        piProvider: "google",
-        baseUrl: "http://127.0.0.1:1",
-      }),
-      { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
-      { apiKey: "not-a-key", maxRetries: 0, fetch },
-    ).result();
-  }
+  const reported = (response: Response) =>
+    reportedBy(["google-generative-ai", "google"], () => response);
 
   const CASES: Array<[string, Refusal, ModelErrorCategory]> = [
     // Pi reads the wording ("billing") and gives up within the turn, though `RetryInfo` says when
@@ -258,6 +261,182 @@ describe("a Gemini refusal, as Pi reports it", () => {
         expect(isRetryableAssistantError(failed)).toBe(false);
       });
     }
+  }
+});
+
+/**
+ * An exhausted quota, in the text Pi really gives it on each wire. The reason is read from what
+ * survives there: a code, a 402, or one of Pi's own sentences. A bump that rewords one fails here.
+ */
+describe("an exhausted quota, as Pi reports it", () => {
+  const ANTHROPIC = ["anthropic-messages", "anthropic"] as const;
+  const COMPLETIONS = ["openai-completions", "openai"] as const;
+  const RESPONSES = ["openai-responses", "openai"] as const;
+  const CHATGPT = ["openai-codex-responses", "openai-codex"] as const;
+  const GOOGLE = ["google-generative-ai", "google"] as const;
+
+  const answer = (status: number, error: object, headers: Record<string, string> = {}) =>
+    Response.json({ error }, { status, headers });
+  const event = (data: object) =>
+    new Response(`data: ${JSON.stringify(data)}\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+  const claim = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
+  // Pi reads the ChatGPT account from the token.
+  const chatGptToken = `${claim({})}.${claim({ "https://api.openai.com/auth": { chatgpt_account_id: "a" } })}.s`;
+  const inSeconds = (seconds: number) => Math.floor(Date.now() / 1000) + seconds;
+
+  const LONG_WAIT = { "retry-after": "97879", "x-should-retry": "true" };
+  const CLAUDE = { type: "rate_limit_error", message: "Try again later." };
+  const OPENAI = { message: "No.", type: "insufficient_quota", code: "insufficient_quota" };
+  const googleQuota = (quotaId: string) => ({
+    code: 429,
+    message: "You exceeded your current quota.",
+    status: "RESOURCE_EXHAUSTED",
+    details: [
+      { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId }] },
+    ],
+  });
+
+  interface QuotaCase {
+    name: string;
+    wire: readonly [string, string];
+    respond: () => Response;
+    /** Retries inside one request, which the platform's sessions leave at none. */
+    maxRetries?: number;
+    text: RegExp;
+    category: ModelErrorCategory;
+    reason?: ModelErrorReason;
+  }
+  const reason = "quota_exhausted";
+  const CASES: QuotaCase[] = [
+    {
+      name: "Claude's billing refusal",
+      wire: ANTHROPIC,
+      respond: () => answer(402, { type: "billing_error", message: "No credit." }),
+      text: /^402 \{"error":\{"type":"billing_error"/,
+      category: "credential_unavailable",
+      reason,
+    },
+    {
+      // The wait is in a header, which Pi's text drops: `tellingExhaustedQuota` adds it.
+      name: "an exhausted Claude subscription, without a retry",
+      wire: ANTHROPIC,
+      respond: () => answer(429, CLAUDE, LONG_WAIT),
+      text: /^429 \{"error":\{"type":"rate_limit_error"/,
+      category: "rate_limited",
+    },
+    {
+      name: "an exhausted Claude subscription, with retries",
+      wire: ANTHROPIC,
+      respond: () => answer(429, CLAUDE, LONG_WAIT),
+      maxRetries: 1,
+      text: /^Server requested 97879s retry delay \(max: 60s\)\. 429 \{"error":/,
+      category: "rate_limited",
+      reason,
+    },
+    {
+      name: "OpenAI's completions",
+      wire: COMPLETIONS,
+      respond: () => answer(429, OPENAI),
+      text: /^429: \{"message":/,
+      category: "rate_limited",
+      reason,
+    },
+    {
+      name: "a 402 of a completions gateway",
+      wire: COMPLETIONS,
+      respond: () => answer(402, { message: "No credit.", code: 402 }),
+      text: /^402: \{"message":/,
+      category: "credential_unavailable",
+      reason,
+    },
+    {
+      name: "a throttle of OpenAI's completions",
+      wire: COMPLETIONS,
+      respond: () => answer(429, { message: "Slow down.", code: "rate_limit_exceeded" }),
+      text: /^429: \{"message":/,
+      category: "rate_limited",
+    },
+    {
+      name: "OpenAI's responses",
+      wire: RESPONSES,
+      respond: () => answer(429, OPENAI),
+      text: /^OpenAI API error \(429\): \{"message":/,
+      category: "rate_limited",
+      reason,
+    },
+    {
+      name: "OpenAI's responses, once streaming",
+      wire: RESPONSES,
+      respond: () =>
+        event({ type: "response.failed", response: { status: "failed", error: OPENAI } }),
+      text: /^insufficient_quota: No\.$/,
+      category: "unknown",
+      reason,
+    },
+    {
+      name: "an error event of OpenAI's responses",
+      wire: RESPONSES,
+      respond: () => event({ ...OPENAI, type: "error" }),
+      text: /^Error Code insufficient_quota: No\.$/,
+      category: "unknown",
+      reason,
+    },
+    {
+      name: "ChatGPT's usage limit, which gives its reset",
+      wire: CHATGPT,
+      respond: () =>
+        answer(429, { type: "usage_limit_reached", plan_type: "plus", resets_at: inSeconds(7200) }),
+      text: /^You have hit your ChatGPT usage limit \(plus plan\)\. Try again in ~120 min\.$/,
+      category: "unknown",
+      reason,
+    },
+    {
+      // Pi says the same of every 429 of ChatGPT.
+      name: "a throttle of ChatGPT",
+      wire: CHATGPT,
+      respond: () => answer(429, { code: "rate_limit_exceeded", message: "Slow down." }),
+      text: /^You have hit your ChatGPT usage limit\.$/,
+      category: "unknown",
+    },
+    {
+      name: "a wait ChatGPT asks for, with retries",
+      wire: CHATGPT,
+      respond: () => answer(429, { type: "usage_limit_reached" }, LONG_WAIT),
+      maxRetries: 1,
+      text: /^Server requested 97879s retry delay \(max: 60s\)$/,
+      category: "unknown",
+      reason,
+    },
+    {
+      name: "Google's daily quota",
+      wire: GOOGLE,
+      respond: () => answer(429, googleQuota("GenerateRequestsPerDayPerProjectPerModel-FreeTier")),
+      text: /^\{"error":\{"code":429/,
+      category: "rate_limited",
+      reason,
+    },
+    {
+      name: "Google's per-minute limit",
+      wire: GOOGLE,
+      respond: () => answer(429, googleQuota("GenerateRequestsPerMinutePerProjectPerModel")),
+      text: /^\{"error":\{"code":429/,
+      category: "rate_limited",
+    },
+  ];
+
+  for (const { name, wire, respond, maxRetries, text, category, reason: expected } of CASES) {
+    it(`${expected ? "is named" : "has no reason"}: ${name}`, async () => {
+      const failed = await reportedBy(wire, respond, { apiKey: chatGptToken, maxRetries });
+      const message = failed.errorMessage!;
+      expect(message).toMatch(text);
+      const classified = classifyModelError({ message });
+      expect({ category: classified.category, reason: classified.reason }).toEqual({
+        category,
+        reason: expected,
+      });
+    });
   }
 });
 

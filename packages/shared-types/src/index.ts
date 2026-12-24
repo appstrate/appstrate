@@ -94,7 +94,7 @@ import type { PricingStatus as _PricingStatus } from "@appstrate/db/pricing-stat
  */
 /** A model-call failure as a run carries it on the wire. */
 export interface RunModelError {
-  /** Stable reason named by the provider in the terminal refusal, when present. */
+  /** The known cause of the failure, when its text names one. */
   reason?: ModelErrorReason;
   category: ModelErrorCategory;
   /** Whether a new attempt, unchanged, might succeed — derived from `category`. */

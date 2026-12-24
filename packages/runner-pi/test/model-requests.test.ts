@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { classifyModelError, describeModelFailure } from "@appstrate/core/model-error";
+import { syntheticAliasErrorBody } from "@appstrate/core/model-swap";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { buildPiModel } from "../src/pi-model.ts";
 import {
   OAUTH_TOKEN_REREAD_MS,
   routeModelRequests,
+  tellingExhaustedQuota,
   tokenRequestAuth,
   type ModelRequestRoute,
   type ModelToken,
@@ -17,6 +20,7 @@ import {
   type ProxiedApiShape,
 } from "../src/llm-proxy-routes.ts";
 import type { ModelRuntime } from "../src/pi-sdk.ts";
+import { runAgainstStub } from "./helpers.ts";
 
 const context = {
   systemPrompt: "sys",
@@ -298,5 +302,137 @@ describe("the credential of a subscription's requests", () => {
     // The read that the refresh overtook does not replace the refreshed token.
     expect(await auth.current()).toBe("refreshed-1");
     expect(s.calls).toEqual({ read: 1, refresh: 1 });
+  });
+});
+
+describe("an exhausted quota that only the headers tell", () => {
+  /** What an exhausted Claude subscription answers. */
+  const CLAUDE_HEADERS = {
+    "retry-after": "97879",
+    "anthropic-ratelimit-unified-status": "rejected",
+    "anthropic-ratelimit-unified-representative-claim": "seven_day",
+    "x-should-retry": "true",
+  };
+  const CLAUDE_BODY = {
+    type: "error",
+    error: { type: "rate_limit_error", message: "Try again later." },
+    request_id: "req_1",
+  };
+  const refusal = (
+    body: unknown = CLAUDE_BODY,
+    { status = 429, headers = CLAUDE_HEADERS as Record<string, string> } = {},
+  ) => Response.json(body, { status, headers });
+
+  const claim = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
+  // Pi reads the ChatGPT account from the token.
+  const apiKey = `${claim({})}.${claim({ "https://api.openai.com/auth": { chatgpt_account_id: "a" } })}.s`;
+
+  /** The failure of one request, as Pi words it and as told. */
+  async function failures(apiShape: string, respond: () => Response) {
+    const send = async (stream: typeof streamSimple) => {
+      const fetch = (async () => respond()) as unknown as typeof globalThis.fetch;
+      const failed = await stream(model(apiShape, "http://127.0.0.1:1"), context, {
+        apiKey,
+        fetch,
+        transport: "sse",
+      }).result();
+      const text = failed.errorMessage!;
+      const { reason, ...failure } = describeModelFailure(text);
+      expect(classifyModelError({ message: text }).reason).toBe(reason);
+      return { text, reason, failure, retried: isRetryableAssistantError(failed) };
+    };
+    return {
+      before: await send(streamSimple),
+      after: await send(tellingExhaustedQuota(streamSimple)),
+    };
+  }
+
+  const WAIT = "Server requested 97879s retry delay (max: 60s). ";
+  const OPENAI = { error: { message: "Slow down.", code: "rate_limit_exceeded" } };
+
+  it.each<[string, string, () => Response, (text: string) => string]>([
+    ["Claude", "anthropic-messages", () => refusal(), (text) => WAIT + text],
+    ["Chat Completions", "openai-completions", () => refusal(OPENAI), (text) => WAIT + text],
+    ["Responses", "openai-responses", () => refusal(OPENAI), (text) => WAIT + text],
+    ["Mistral", "mistral-conversations", () => refusal(OPENAI), (text) => WAIT + text],
+    [
+      "an alias, whose body names nothing",
+      "anthropic-messages",
+      () =>
+        refusal(JSON.parse(syntheticAliasErrorBody({ alias: "house", real: "m" }, 429)), {
+          headers: { "retry-after": "97879" },
+        }),
+      (text) => WAIT + text,
+    ],
+    [
+      // Pi would retry a text that holds "retry delay", which it does not do of this one.
+      "ChatGPT, with no reset in its body",
+      "openai-codex-responses",
+      () => refusal({ error: { type: "usage_limit_reached", plan_type: "plus" } }),
+      (text) => `${text} Try again in ~1632 min.`,
+    ],
+  ])("is told in the failure's text, all else unchanged: %s", async (_, shape, respond, told) => {
+    const { before, after } = await failures(shape, respond);
+    expect(before.reason).toBeUndefined();
+    expect(after).toEqual({ ...before, reason: "quota_exhausted", text: told(before.text) });
+  });
+
+  it.each<[string, string, () => Response]>([
+    [
+      "a quota the text names",
+      "openai-completions",
+      () => refusal({ error: { message: "No.", code: "insufficient_quota" } }),
+    ],
+    [
+      "ChatGPT's own reset",
+      "openai-codex-responses",
+      () =>
+        refusal({
+          error: { type: "usage_limit_reached", resets_at: Math.floor(Date.now() / 1000) + 7200 },
+        }),
+    ],
+    [
+      "a throttle",
+      "anthropic-messages",
+      () => refusal(CLAUDE_BODY, { headers: { "retry-after": "60" } }),
+    ],
+    ["an outage", "anthropic-messages", () => refusal(CLAUDE_BODY, { status: 503 })],
+    [
+      "a 402, which names no wait",
+      "openai-codex-responses",
+      () => refusal({ detail: "No credit." }, { status: 402, headers: {} }),
+    ],
+  ])("leaves the text of %s", async (_, shape, respond) => {
+    const { before, after } = await failures(shape, respond);
+    expect(after).toEqual(before);
+  });
+
+  it.each<[string, (fetch: typeof globalThis.fetch) => ModelRequestRoute | undefined]>([
+    ["a loop that sends its requests itself", () => undefined],
+    ["a loop on the llm-proxy", (fetch) => ({ fetch })],
+    [
+      "a loop on a subscription",
+      (fetch) => ({
+        fetch,
+        auth: { current: async () => "tok", renewed: async () => "tok", isDead: () => false },
+        bounds: { firstResponseMs: 5_000, idleMs: 5_000 },
+      }),
+    ],
+  ])("reaches the end of a run: %s", async (_, route) => {
+    const modelRequests = route(globalThis.fetch);
+    const { requests, sink } = await runAgainstStub({
+      model: (origin) => model("anthropic-messages", origin),
+      respond: () => refusal(),
+      runner: { modelRetry: false, ...(modelRequests ? { modelRequests } : {}) },
+    });
+    expect(requests).toHaveLength(1);
+    const { message } = sink.finalized!.error!;
+    expect(message).toStartWith(`${WAIT}429 {"type":"error"`);
+    expect(describeModelFailure(message)).toMatchObject({
+      category: "rate_limited",
+      status: 429,
+      requestId: "req_1",
+      reason: "quota_exhausted",
+    });
   });
 });

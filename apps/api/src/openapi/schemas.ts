@@ -265,7 +265,10 @@ export const MODEL_ERROR_SCHEMA = {
       properties: {
         category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
         reason: extensibleEnum(MODEL_ERROR_REASONS, {
-          description: "Known provider reason carried by the terminal refusal.",
+          description:
+            "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the " +
+            "model connection is used up; a new run uses the next connection of the configuration, " +
+            "if there is one.",
         }),
         retryable: { type: "boolean" },
         status: { type: ["integer", "null"], minimum: 100, maximum: 599 },

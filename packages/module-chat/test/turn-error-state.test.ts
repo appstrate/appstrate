@@ -175,6 +175,31 @@ describe("turnErrorState", () => {
     });
   });
 
+  it.each([
+    ["429: ", "rate_limit_exceeded", true, "turn.error.rateLimited", undefined],
+    ["429: ", "insufficient_quota", true, "turn.error.quotaExhausted", "turn.error.manageModels"],
+    ["402: ", "no_credit", false, "turn.error.quotaExhausted", "turn.error.manageModels"],
+  ])(
+    "tells an exhausted quota from a throttle: %s%s",
+    (status, code, retryable, text, managerAction) => {
+      const shown = classifyClientTurnError({
+        message: `${status}${JSON.stringify({ message: "No.", code })}`,
+      });
+      const failure = turn({
+        finish_reason: "error",
+        error_category: shown.category,
+        error_retryable: shown.retryable,
+        error_reason: shown.reason,
+      });
+      // The retry of a throttle stays: the next turn may be served by another connection.
+      const forMember = turnErrorState(failure, t, member, true);
+      expect(forMember).toEqual({ text, retryable, requestId: undefined });
+      const forManager = turnErrorState(failure, t, manager, true);
+      expect(forManager).toMatchObject({ text, retryable });
+      expect(forManager?.action?.label).toBe(managerAction);
+    },
+  );
+
   it("keeps the category's sentence for a reason it has no sentence for", () => {
     expect(
       turnErrorState(

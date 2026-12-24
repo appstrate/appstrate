@@ -11,9 +11,9 @@
  * returned as text: size the cap for it.
  */
 
-import { PLATFORM_MODEL_TRANSPORT } from "./model-requests.ts";
+import { PLATFORM_MODEL_TRANSPORT, tellingExhaustedQuota } from "./model-requests.ts";
 import { prepareRequestedThinkingLevel } from "./pi-runner.ts";
-import { clampThinkingLevel, completeSimple, type Api, type Model } from "./pi-sdk.ts";
+import { clampThinkingLevel, streamSimple, type Api, type Model } from "./pi-sdk.ts";
 import type { PiTokenCounts } from "./pi-model.ts";
 
 export interface CompleteTextInput {
@@ -60,7 +60,7 @@ function lowestGoogleReasoning(model: Model<Api>) {
 export async function completeText(input: CompleteTextInput): Promise<CompleteTextResult> {
   // The same request shape a session would send for this model (the codex base URL among it).
   const { model } = prepareRequestedThinkingLevel(input.model, "off");
-  const message = await completeSimple(
+  const message = await tellingExhaustedQuota(streamSimple)(
     model,
     {
       systemPrompt: input.systemPrompt,
@@ -75,7 +75,7 @@ export async function completeText(input: CompleteTextInput): Promise<CompleteTe
       transport: PLATFORM_MODEL_TRANSPORT,
       ...lowestGoogleReasoning(model),
     },
-  );
+  ).result();
   if (message.stopReason === "error" || message.stopReason === "aborted") {
     throw new Error(message.errorMessage ?? `model request ${message.stopReason}`);
   }

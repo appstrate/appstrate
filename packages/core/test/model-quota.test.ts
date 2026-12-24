@@ -158,6 +158,16 @@ describe("readExhaustedQuota", () => {
 });
 
 describe("namedQuotaScope", () => {
+  it.each([
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_workplace_individual_usage_limit_exceeded",
+  ])(
+    "reads the limit of a ChatGPT subscription shared with the API as the connection's: %s",
+    (code) => {
+      expect(namedQuotaScope({ type: "x", code })).toBe("connection");
+    },
+  );
+
   it("prefers the account-wide code when an error names two", () => {
     expect(namedQuotaScope({ type: "quota_exceeded", code: "billing_not_active" })).toBe(
       "connection",

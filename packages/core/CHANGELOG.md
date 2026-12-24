@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `@appstrate/core/model-quota` (new subpath): `readExhaustedQuota` reads a model provider's reply into an `ExhaustedQuota` (`until`, `scope`), or `null` for a throttle that passes by itself. `namedQuotaScope` gives the `QuotaScope` (`connection`, `model`) that a provider's `error` object names, from the codes of `QUOTA_ERROR_CODES` (#1899).
+- `MODEL_ERROR_REASONS` and `ModelErrorReason` (`@appstrate/core/model-error`) gain `quota_exhausted`, beside an unchanged category: the failure's text carries a code of `QUOTA_ERROR_CODES`, a 402, or the agent SDK's own sentence for a wait it refuses or for ChatGPT's usage limit. A `Record` keyed on the reasons needs the new key (#1899).
 - `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
 - `RUN_OWN_TOOLS` of `@appstrate/core/integration` is exported: the names of the tools of a run itself (#2839).
 - A `tool_call_response` part of `@appstrate/core/transcript` takes `name`, its tool's: set on the result of a client tool, whose call is in the transcript of the run before (#2839).

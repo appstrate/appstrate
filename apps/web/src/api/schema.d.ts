@@ -11185,8 +11185,8 @@ export interface components {
             model_error: {
                 /** @enum {string} */
                 category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                /** @description Known provider reason carried by the terminal refusal. */
-                reason?: "runtime_version_too_old";
+                /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                reason?: "runtime_version_too_old" | "quota_exhausted";
                 retryable: boolean;
                 status: number | null;
                 message: string | null;
@@ -11446,8 +11446,8 @@ export interface components {
             model_error?: {
                 /** @enum {string} */
                 category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                /** @description Known provider reason carried by the terminal refusal. */
-                reason?: "runtime_version_too_old";
+                /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                reason?: "runtime_version_too_old" | "quota_exhausted";
                 retryable: boolean;
                 status: number | null;
                 message: string | null;
@@ -28092,8 +28092,8 @@ export interface operations {
                                 model_error?: {
                                     /** @enum {string} */
                                     category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                                    /** @description Known provider reason carried by the terminal refusal. */
-                                    reason?: "runtime_version_too_old";
+                                    /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                                    reason?: "runtime_version_too_old" | "quota_exhausted";
                                     retryable: boolean;
                                     status: number | null;
                                     message: string | null;
@@ -28533,8 +28533,8 @@ export interface operations {
                             model_error?: {
                                 /** @enum {string} */
                                 category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                                /** @description Known provider reason carried by the terminal refusal. */
-                                reason?: "runtime_version_too_old";
+                                /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                                reason?: "runtime_version_too_old" | "quota_exhausted";
                                 retryable: boolean;
                                 status: number | null;
                                 message: string | null;
@@ -33727,8 +33727,8 @@ export interface operations {
                                 model_error?: {
                                     /** @enum {string} */
                                     category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                                    /** @description Known provider reason carried by the terminal refusal. */
-                                    reason?: "runtime_version_too_old";
+                                    /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                                    reason?: "runtime_version_too_old" | "quota_exhausted";
                                     retryable: boolean;
                                     status: number | null;
                                     message: string | null;
@@ -34127,8 +34127,8 @@ export interface operations {
                             model_error?: {
                                 /** @enum {string} */
                                 category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
-                                /** @description Known provider reason carried by the terminal refusal. */
-                                reason?: "runtime_version_too_old";
+                                /** @description Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one. */
+                                reason?: "runtime_version_too_old" | "quota_exhausted";
                                 retryable: boolean;
                                 status: number | null;
                                 message: string | null;

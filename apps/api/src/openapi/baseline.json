@@ -29867,8 +29867,11 @@
                                           },
                                           "reason": {
                                             "type": "string",
-                                            "x-extensible-enum": ["runtime_version_too_old"],
-                                            "description": "Known provider reason carried by the terminal refusal."
+                                            "x-extensible-enum": [
+                                              "runtime_version_too_old",
+                                              "quota_exhausted"
+                                            ],
+                                            "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                                           },
                                           "retryable": {
                                             "type": "boolean"
@@ -30661,8 +30664,11 @@
                                           },
                                           "reason": {
                                             "type": "string",
-                                            "x-extensible-enum": ["runtime_version_too_old"],
-                                            "description": "Known provider reason carried by the terminal refusal."
+                                            "x-extensible-enum": [
+                                              "runtime_version_too_old",
+                                              "quota_exhausted"
+                                            ],
+                                            "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                                           },
                                           "retryable": {
                                             "type": "boolean"
@@ -31510,8 +31516,11 @@
                                     },
                                     "reason": {
                                       "type": "string",
-                                      "x-extensible-enum": ["runtime_version_too_old"],
-                                      "description": "Known provider reason carried by the terminal refusal."
+                                      "x-extensible-enum": [
+                                        "runtime_version_too_old",
+                                        "quota_exhausted"
+                                      ],
+                                      "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                                     },
                                     "retryable": {
                                       "type": "boolean"
@@ -32231,8 +32240,11 @@
                                     },
                                     "reason": {
                                       "type": "string",
-                                      "x-extensible-enum": ["runtime_version_too_old"],
-                                      "description": "Known provider reason carried by the terminal refusal."
+                                      "x-extensible-enum": [
+                                        "runtime_version_too_old",
+                                        "quota_exhausted"
+                                      ],
+                                      "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                                     },
                                     "retryable": {
                                       "type": "boolean"
@@ -52494,8 +52506,8 @@
                   },
                   "reason": {
                     "type": "string",
-                    "x-extensible-enum": ["runtime_version_too_old"],
-                    "description": "Known provider reason carried by the terminal refusal."
+                    "x-extensible-enum": ["runtime_version_too_old", "quota_exhausted"],
+                    "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                   },
                   "retryable": {
                     "type": "boolean"
@@ -60480,8 +60492,8 @@
                   },
                   "reason": {
                     "type": "string",
-                    "x-extensible-enum": ["runtime_version_too_old"],
-                    "description": "Known provider reason carried by the terminal refusal."
+                    "x-extensible-enum": ["runtime_version_too_old", "quota_exhausted"],
+                    "description": "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the model connection is used up; a new run uses the next connection of the configuration, if there is one."
                   },
                   "retryable": {
                     "type": "boolean"

@@ -308,6 +308,7 @@ interface ProviderError {
   status: number;
   message: string;
   type: string;
+  headers?: Record<string, string>;
 }
 const AUTH_REFUSAL: ProviderError = {
   status: 401,
@@ -324,7 +325,10 @@ function refused(body: string): Response | undefined {
   const error = providerRefusal?.(body, capture.bodies.length);
   return (
     error &&
-    Response.json({ error: { message: error.message, type: error.type } }, { status: error.status })
+    Response.json(
+      { error: { message: error.message, type: error.type } },
+      { status: error.status, headers: error.headers },
+    )
   );
 }
 
@@ -2646,6 +2650,48 @@ describe("runPiChat against a stub provider", () => {
     expect(String((lines[0]![1] as { err: unknown }).err)).toContain("401");
     expect(logs.error).toEqual([]);
   }, 30_000);
+
+  it.each(["the llm-proxy", "a subscription"])(
+    "tells an exhausted quota that only the headers tell, through %s",
+    async (route) => {
+      providerRefusal = () => ({
+        status: 429,
+        type: "rate_limit_error",
+        message: "Try again later.",
+        headers: { "retry-after": "97879" },
+      });
+      const subscription = createPiOAuthModelBinding(
+        {
+          modelId: "live-model",
+          apiShape: "openai-completions",
+          baseUrl: `${server.url.origin}/v1`,
+          accessToken: "tok",
+          credentialId: "crd_live",
+          cost: null,
+          contextWindow: 128_000,
+          maxTokens: 4_096,
+          reasoning: false,
+          input: null,
+        },
+        { pi_provider: null, pi_dialect: null },
+      );
+      const { entries } = await runTurn(
+        () => "loopback-refused",
+        undefined,
+        undefined,
+        route === "a subscription"
+          ? { binding: { ...subscription, requests: subscriptionRequests("tok") } }
+          : {},
+      );
+      expect(turnEnd(entries)).toMatchObject({
+        finish_reason: "error",
+        error_category: "rate_limited",
+        error_retryable: true,
+        error_reason: "quota_exhausted",
+      });
+    },
+    30_000,
+  );
 
   it("logs a provider-reported failure under the request id the user is shown", async () => {
     // The commonest failure: the provider answers with an error, the loop

@@ -25,6 +25,8 @@ export const QUOTA_ERROR_CODES: ReadonlyMap<string, QuotaScope> = new Map([
   ["api_key_spend_limit_exceeded", "connection"],
   ["organization_usage_limit_exceeded", "connection"],
   ["enforced_spend_limit_reached", "connection"],
+  ["subscription_sharing_usage_limit_exceeded", "connection"],
+  ["subscription_sharing_workplace_individual_usage_limit_exceeded", "connection"],
   ["usage_limit_reached", "model"],
   ["usage_not_included", "model"],
   ["quota_exceeded", "model"],

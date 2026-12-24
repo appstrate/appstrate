@@ -19,6 +19,7 @@ import type {
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import type { TokenBudget } from "./large-result/token-budget.ts";
+import { tellingExhaustedQuota } from "./model-requests.ts";
 import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
@@ -161,6 +162,8 @@ export async function createPiSession<S = PiAgentSession>(
         : { authPath: options.credentials.authPath, modelsPath: null, allowModelNetwork: false },
     ),
   );
+  // Under the routing, whose own failures (a timeout, a dead credential) are not the provider's.
+  modelRuntime.streamSimple = tellingExhaustedQuota(modelRuntime.streamSimple.bind(modelRuntime));
   options.onModelRuntime?.(modelRuntime);
   options.requestMeter.install(modelRuntime);
   if (options.apiKey !== undefined) {
