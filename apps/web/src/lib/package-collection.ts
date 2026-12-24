@@ -6,6 +6,17 @@ import { matchesSearch } from "./strings";
 
 export const PACKAGE_ORIGINS = ["local", "system"] as const;
 export const PACKAGE_ACTIVITIES = ["active", "inactive"] as const;
+export const INTERACTION_SIDES = ["conversation", "other"] as const;
+
+/** The agents of one side of the Conversation mark: those that carry it, or the others. */
+export function ofInteraction(
+  items: CardItem[],
+  side: (typeof INTERACTION_SIDES)[number],
+): CardItem[] {
+  return items.filter(
+    (item) => (item.interactionMode === "conversation") === (side === "conversation"),
+  );
+}
 
 /** The rows the bar's search, origin and activity leave; an empty selection keeps all. */
 export function narrowPackages(

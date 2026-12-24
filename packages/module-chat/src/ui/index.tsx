@@ -24,6 +24,7 @@ import { cn } from "@appstrate/ui/cn";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { Thread } from "./thread.tsx";
+import type { InitialAgent } from "./initial-composer-agent.tsx";
 import {
   ChatTransportProvider,
   ChatHostProvider,
@@ -153,6 +154,11 @@ export interface ChatPageProps {
    */
   initialComposerDraft?: string;
   /**
+   * The agent a brand-new conversation opens on, put in its composer as the chip the `/` menu
+   * inserts, once per conversation; nothing is sent. Pass a stable object.
+   */
+  initialComposerAgent?: InitialAgent;
+  /**
    * Called when the active conversation changes (selection, new thread, or when
    * a brand-new conversation is created lazily on its first message). The host
    * navigates its URL.
@@ -213,6 +219,7 @@ export function ChatPage({
   conversationId,
   newChatKey,
   initialComposerDraft,
+  initialComposerAgent,
   onConversationChange,
   composerBand,
   onOpenFile,
@@ -428,6 +435,7 @@ export function ChatPage({
                 transport={transport}
                 isPersisted={isPersisted}
                 initialComposerDraft={isPersisted ? undefined : initialComposerDraft}
+                initialComposerAgent={isPersisted ? undefined : initialComposerAgent}
                 onConversationChange={onConversationChange}
                 uploadFile={uploadFile}
                 canWrite={canWrite}
@@ -450,6 +458,7 @@ interface ConversationProps extends Pick<
   "id" | "transport" | "isPersisted" | "onConversationChange" | "uploadFile" | "serverGenerating"
 > {
   initialComposerDraft?: string;
+  initialComposerAgent?: InitialAgent;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
   /** Server session row origin space; `undefined` = no row. */
@@ -630,9 +639,13 @@ function ConversationInner({
   composerBand,
   activeRuns,
   initialComposerDraft,
+  initialComposerAgent,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "initialComposerDraft" | "composerBand" | "activeRuns"> & {
+  Pick<
+    ConversationProps,
+    "initialComposerDraft" | "initialComposerAgent" | "composerBand" | "activeRuns"
+  > & {
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
@@ -652,6 +665,7 @@ function ConversationInner({
                 composerBand={composerBand}
                 activeRuns={activeRuns}
                 initialComposerDraft={initialComposerDraft}
+                initialComposerAgent={initialComposerAgent}
                 messageQueue={messageQueue}
               />
             </ReplyFilesProvider>

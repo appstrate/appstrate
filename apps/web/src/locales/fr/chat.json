@@ -338,6 +338,7 @@
   "catalogue.unavailable.draft_skills": "Les brouillons de compétences n’ont pas pu être chargés.",
   "catalogue.unavailable.agents": "Les agents n’ont pas pu être chargés.",
   "slash.error": "Impossible de charger les compétences et les agents.",
+  "composer.agentUnavailable": "Cet agent ne peut pas être utilisé dans le chat.",
   "composer.oneAgentOnly": "Un seul agent par message : retirez-en un pour envoyer.",
   "slash.pinned": "Déjà épinglée",
   "slash.cited": "Déjà citée dans le message",

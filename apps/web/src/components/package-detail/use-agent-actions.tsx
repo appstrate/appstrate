@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { CalendarPlus, Play, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
@@ -13,15 +13,19 @@ import {
 } from "../../hooks/use-paginated-runs";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
+import { useAgentRun } from "../../hooks/use-agent-run";
+import { useAgentDiscuss } from "../../hooks/use-agent-discuss";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
+import { agentTalk } from "../../lib/agent-discuss";
 import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
+import { useAgentPageLaunch } from "./use-agent-page-launch";
 import { useScheduleCreation } from "./use-schedule-creation";
 import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
 import { offHere } from "../../lib/package-availability";
@@ -53,11 +57,12 @@ const NO_SPACES: readonly string[] = [];
 
 /**
  * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
- * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
- * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
- * its sheet. With a space selected every deed acts there. In « Tous les espaces » the space is
- * asked at click: a step before the run-options and schedule dialogs, a field in the confirmation
- * of a deletion; « Activer » / « Désactiver » give way to « Gérer l'accès » (the sheet's « Accès »).
+ * what the agent does in a space (run where the main button is « Discuter », run with options,
+ * schedule, activate or deactivate, clear its runs or memory; spec §6.2). What it IS — its
+ * versions, export, fork, deletion — is acted on from its sheet. With a space selected every deed
+ * acts there. In « Tous les espaces » the space is asked at click: a step before the run-options
+ * and schedule dialogs, a field in the confirmation of a deletion; « Activer » / « Désactiver »
+ * give way to « Gérer l'accès » (the sheet's « Accès »).
  * Off here, « Activer » is the page's band's (`PackageOffHereAlert`), not the menu's.
  * The menu is available once the agent detail has loaded.
  */
@@ -94,6 +99,13 @@ export function useAgentActions(packageId: string) {
     ownerSpaceId: detail?.home_space_id,
     excludedReason: t("optionsStep.excluded"),
   });
+  // The page's main button is one of the two: where it is « Discuter », « Lancer » is here.
+  const discussed = useAgentDiscuss({
+    ...(detail && agentTalk(detail)),
+    packageId,
+    displayName: agentName,
+  }).offered;
+  const plainRun = useAgentRun(useAgentPageLaunch(packageId));
   const schedule = useScheduleCreation(packageId, detail);
 
   // « Supprimer les runs » deletes every run of the agent in one space, which the route asks of
@@ -166,6 +178,16 @@ export function useAgentActions(packageId: string) {
   const entries: PackageMenuEntry[] = [
     viewPackage,
     {
+      id: "run",
+      group: "execution",
+      icon: Play,
+      label: t("detail.run"),
+      hidden: !discussed || !plainRun.offered,
+      disabled: plainRun.disabled,
+      reason: plainRun.blockedReason ?? undefined,
+      onSelect: plainRun.start,
+    },
+    {
       id: "run-options",
       group: "execution",
       icon: SlidersHorizontal,
@@ -211,6 +233,7 @@ export function useAgentActions(packageId: string) {
           onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
         />
       </ReadSpaceProvider>
+      {discussed && plainRun.dialogs}
       {runSpace.step}
       {schedule.dialog}
       <RunLaunchRecovery

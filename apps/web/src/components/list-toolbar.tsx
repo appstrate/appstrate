@@ -88,7 +88,9 @@ export interface FilterSpec {
    * be undone, and the values it holds (or none) never count as a filter the reader set.
    */
   defaultValues?: readonly string[];
-  /** The value that narrows nothing, for a dimension that always holds one: named, never counted. */
+  /**
+   * The value that narrows nothing: named, never counted, and ticked while the dimension holds none.
+   */
   everything?: string;
   /** One value at most (the endpoint takes one): a radio list, a pick closes the menu. */
   single?: boolean;
@@ -157,7 +159,9 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
             <CommandEmpty>{t("toolbar.noResults")}</CommandEmpty>
             <CommandGroup>
               {filter.options.map((option) => {
-                const isSelected = chosen.has(option.value);
+                const isSelected =
+                  chosen.has(option.value) ||
+                  (chosen.size === 0 && option.value === filter.everything);
                 return (
                   <CommandItem
                     key={option.value}

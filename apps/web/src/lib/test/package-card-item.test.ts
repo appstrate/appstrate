@@ -39,6 +39,11 @@ describe("agentCardItem", () => {
     expect(item.integrations?.map((i) => i.id)).toEqual(["@appstrate/gmail"]);
   });
 
+  it("carries the mark and whether it is published, which decide its badge and main button", () => {
+    const item = agentCardItem({ ...agent([]), interaction_mode: "conversation" });
+    expect(item).toMatchObject({ interactionMode: "conversation", published: true });
+  });
+
   it("carries the required integrations not active in the space, which refuse the launch", () => {
     const item = agentCardItem({
       ...agent([integration("@appstrate/gmail", true)]),

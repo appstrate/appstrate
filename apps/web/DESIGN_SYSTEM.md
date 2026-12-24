@@ -380,10 +380,10 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
   `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
   passes siblings and never wraps them.
-  - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
+  - They come in one order: the page's deed (Lancer or Discuter, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
-    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton` given that class,
+    `HeaderActionButton` (`components/header-action-button.tsx`), `AgentMainButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`
@@ -874,7 +874,8 @@ picks a model uses this component.
   a radio list in the same menu, where a pick replaces the previous value and closes the menu.
   Picked again, the value empties the dimension, or stays when the dimension has a default (« Niveau
   »): it then always holds one, and the one that narrows nothing (« Tous », `everything`) is not
-  counted on « Filtres ». A dimension of two values the endpoint reads as "one, or both" (the runs'
+  counted on « Filtres ». With `everything` and no default, « Tous » is the dimension left empty: it
+  is ticked in the menu and the address carries nothing (`useAgentInteractionFilter`). A dimension of two values the endpoint reads as "one, or both" (the runs'
   kind) stays a checkbox list, both ticked meaning no filter. A dimension named after what it
   filters on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY` adjusts the view
@@ -1076,7 +1077,8 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   tints the surface, border and icon, never the text. `size="sm"` inside a form or a dialog. A
   static fact passes `role="note"` (`RoleLimitNotice`).
   - `MetaBadge` (same file) is the outline badge that says WHAT a row is (Inline, Supprimé), not how
-    it ended. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
+    it ended. `ConversationBadge` wears it on an agent, after its name; in a narrow table, its icon
+    alone. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
     from its last published version (or has none) wears « Brouillon » in its place, and only then; a
     disabled reason hangs on `DisabledReasonTooltip`.
 

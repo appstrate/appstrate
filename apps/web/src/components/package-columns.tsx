@@ -15,7 +15,8 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { DataColumn } from "./data-table";
 import { RunStatusBadge } from "./status-badge";
 import { buttonVariants } from "@appstrate/ui/components/button";
-import { RunAgentButton } from "./run-agent-button";
+import { AgentMainButton } from "./agent-main-button";
+import { ConversationBadge } from "./conversation-badge";
 import { PackageIcon } from "./package-icon";
 import { useCatalogueOriginColumn } from "./catalogue-columns";
 import { CountBadge } from "./count-badge";
@@ -32,8 +33,8 @@ import { IntegrationLogoStack } from "@appstrate/ui/components/integration-logo-
  * package: the description and the keywords, else the id (an identifier, so mono) when the name is
  * not already it, else the dash. `spanning`: the package's spaces end it.
  */
-/** The run button's classes, shared by its cell and the box its loading row holds. */
-const RUN_BUTTON_CLASS = "text-muted-foreground hover:text-primary desktop-pointer:size-7";
+/** The main button's classes, shared by its cell and the box its loading row holds. */
+const MAIN_BUTTON_CLASS = "text-muted-foreground hover:text-primary desktop-pointer:size-7";
 
 export function usePackageNameColumn(holds?: PackageType, spanning = false): DataColumn<CardItem> {
   const { t } = useTranslation(["agents", "common"]);
@@ -77,6 +78,7 @@ export function usePackageNameColumn(holds?: PackageType, spanning = false): Dat
           name={item.displayName}
           marks={
             <>
+              <ConversationBadge mode={item.interactionMode} compact />
               <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
               <CountBadge
                 count={item.unreadCount ?? 0}
@@ -95,7 +97,7 @@ export function usePackageNameColumn(holds?: PackageType, spanning = false): Dat
 }
 
 /**
- * Only agents have integrations, a run state and a run action, which runs in one of the row's
+ * Only agents have integrations, a run state and a main button, which acts in one of the row's
  * spaces; the other types count the agents using them. `spanning`: an index across spaces, each
  * row naming its spaces on its sub-line.
  */
@@ -163,15 +165,17 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
     {
       ...rowActionsColumn<CardItem>((item) => (
         // Raised above the row's link overlay, or the row would swallow the
-        // click and open the agent instead of running it.
+        // click and open the agent's page instead.
         <span className="relative z-10">
-          <RunAgentButton
+          <AgentMainButton
             packageId={item.id}
             spaceIds={item.spaceIds}
             displayName={item.displayName}
+            interactionMode={item.interactionMode}
+            published={item.published}
             variant="ghost"
             size="icon-sm"
-            className={RUN_BUTTON_CLASS}
+            className={MAIN_BUTTON_CLASS}
           />
         </span>
       )),
@@ -180,7 +184,7 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
         <span
           className={cn(
             buttonVariants({ variant: "ghost", size: "icon-sm" }),
-            RUN_BUTTON_CLASS,
+            MAIN_BUTTON_CLASS,
             "invisible",
           )}
         />

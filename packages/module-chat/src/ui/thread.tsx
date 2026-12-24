@@ -76,6 +76,7 @@ import {
 } from "./file-attachment.tsx";
 import { isImageMime, localPreviewKind } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
+import { InitialComposerAgent, type InitialAgent } from "./initial-composer-agent.tsx";
 import {
   ACTION_BAR_CLASS,
   ACTION_ROW_CLASS,
@@ -126,6 +127,7 @@ export function Thread({
   composerBand,
   activeRuns = 0,
   initialComposerDraft,
+  initialComposerAgent,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -135,11 +137,13 @@ export function Thread({
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
   initialComposerDraft?: string;
+  initialComposerAgent?: InitialAgent;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
   useQueueFlush(messageQueue);
   const seededDraft = React.useRef(false);
+  const seededAgent = React.useRef(false);
   const { t } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
@@ -170,7 +174,16 @@ export function Thread({
           {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
           <AuiIf condition={(s) => s.thread.isEmpty}>
-            <ThreadWelcome composerTools={composerTools} queue={messageQueue} />
+            <ThreadWelcome
+              composerTools={composerTools}
+              queue={messageQueue}
+              // The new conversation's composer alone: once a message is sent, the hand-off is over.
+              composerNotice={
+                initialComposerAgent && (
+                  <InitialComposerAgent agent={initialComposerAgent} seededRef={seededAgent} />
+                )
+              }
+            />
           </AuiIf>
 
           <AuiIf condition={(s) => !s.thread.isEmpty}>
@@ -269,9 +282,11 @@ function InitialComposerDraft({
 
 function ThreadWelcome({
   composerTools,
+  composerNotice,
   queue,
 }: {
   composerTools?: React.ReactNode;
+  composerNotice?: React.ReactNode;
   queue: MessageQueue;
 }) {
   const { t, firstName: name, actingSpaceIds } = useChatHost();
@@ -306,7 +321,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer tools={composerTools} queue={queue} />
+        <Composer tools={composerTools} notice={composerNotice} queue={queue} />
       </div>
     </div>
   );
@@ -649,7 +664,16 @@ function ComposerPlaceholder({ modelLabel }: { modelLabel: string | null | undef
   );
 }
 
-function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQueue }) {
+function Composer({
+  tools,
+  notice,
+  queue,
+}: {
+  tools?: React.ReactNode;
+  /** A line of this composer's own, above its field. */
+  notice?: React.ReactNode;
+  queue: MessageQueue;
+}) {
   const { t, modelLabel } = useChatHost();
   const can = useConversationTurnCan();
   const composer = unstable_useComposerInput();
@@ -711,6 +735,7 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
               <ComposerPrimitive.Attachments components={{ Attachment: ComposerAttachmentChip }} />
             </div>
             <ComposerAttachmentError />
+            {notice}
             <DraftContextNotice crosses={draftCrosses} />
             <div className={COMPOSER_ROW_CLASS}>
               <div className={COMPOSER_TOOLS_CLASS}>{tools}</div>
