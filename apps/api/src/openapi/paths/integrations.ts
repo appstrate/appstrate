@@ -8,6 +8,7 @@ import { MAX_CONNECTIONS_PER_INTEGRATION, SCOPE_TOKEN_RE } from "@appstrate/core
 import { OBSERVED_TOOLS_MAX_COUNT, observedToolNameSchema } from "@appstrate/core/sidecar-types";
 import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
+import { INTEGRATION_LIST_FIELDS } from "../../lib/projection-fields.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { extensibleEnum } from "../extensible-enum.ts";
 import {
@@ -59,7 +60,15 @@ const ORGANIZATION_BLOCK = {
 
 export const connectionAccessOperation = {
   description:
-    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`; it is refused with 409 `connection_pinned` while an organization pin or the organization's default names the connection, whatever `space_ids` keeps. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. A `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
+    "Replaces the whole access of a connection: every team space (`all_team_spaces`), or team spaces chosen one by one (`space_ids`). Owner only. Both fields are required; an identical body changes nothing.\n\n" +
+    "**Rules.**\n\n" +
+    "- `space_ids` must be empty while `all_team_spaces` is true. Turning it on withdraws every individual share.\n" +
+    "- With it off, a share in a space the credential cannot name stays, and the answer does not list it.\n" +
+    "- Each space added needs what `PUT .../shares/{spaceId}` needs.\n" +
+    "- Sharing with a team never reaches its members' personal spaces.\n\n" +
+    "**Turning `all_team_spaces` on** reaches every current and future team space. It needs an org-scoped connection of a member, a user credential, the organization owner or admin role, and `integrations:connect` and `integrations:configure` within the credential's limits. Turning it off needs none of these.\n\n" +
+    "**In each space the connection stops serving,** other people's enabled schedules naming it are disabled (`disabled_reason: connection_unshared`). If its owner no longer reaches it there either, the owner's schedules are disabled too and it leaves the owner's member pins.\n\n" +
+    "Audited as `integration.connection.access_changed`, plus `integration.connection.space_entered` / `space_left` for each space concerned.",
   requestBody: {
     required: true,
     content: {
@@ -100,7 +109,7 @@ export const connectionAccessOperation = {
 
 export const connectionAudienceOperation = {
   description:
-    "Owner only. Who the connection reaches: the people of each team space it may be shared into or is shared into, so a share is judged by the people it hands the account to. Read-only; the dashboard unions the spaces an access reaches. The disclosure rule is on the `ConnectionAudience` schema.",
+    "Owner only. Lists who the connection reaches: the people of each team space it is, or may be, shared into, so you can see who would get the account. Read-only. The `ConnectionAudience` schema says what is disclosed.",
   responses: {
     "200": {
       description: "The connection's audience",
@@ -239,7 +248,8 @@ export const connectionIdSetJsonSchema = {
   maxItems: MAX_CONNECTIONS_PER_INTEGRATION,
   uniqueItems: true,
   description:
-    "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted.",
+    "A list of connections. Absent (no pin, no `connection_overrides` key) leaves the choice to the next rule; `[]` means none, and the run starts without the integration.\n\n" +
+    "For an integration the agent marks `required`, `[]` is refused with 409 `required_integration_unbound` unless an admin pin or enforced default imposes a set: at launch, on a schedule write (`source`: `run_override` or `schedule_override`), and on runs a `[]` pin applies to. Under such an imposed set, a launch `[]` adds nothing and is accepted.",
 } as const;
 
 /** The org default's set: never empty — none for every agent of the space is deactivation. */
@@ -267,11 +277,13 @@ export const namingLayerRemovalSchema = {
 
 /** The schedules a pin or org default removal disables, closing each removal's description. */
 export const namingLayerRemovalEffect =
-  "The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits.";
+  "**Schedules left without connections.** The removal disables (`disabled_reason: connection_set_unnamed`) each enabled schedule for which nothing names a connection of this integration any more: no `connection_overrides` entry, admin pin, pin of its actor or org default.\n\n" +
+  "This concerns schedules of the space (for a pin, of its agent; for a member pin, of that member) whose version uses the integration, however many connections the actor holds.";
 
 /** The schedules removing an imposed floor disables, beyond {@link namingLayerRemovalEffect}. */
 export const floorRemovalEffect =
-  "Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone.";
+  "**Removing an imposed set** (an admin pin, an enforced default, or that enforcement) also disables (`connection_set_unnamed`) each enabled schedule it covered that no pin or default covers afterwards, when its `connection_overrides` name only some of the imposed connections (`[]` included).\n\n" +
+  "Such a schedule would now run with fewer connections. One naming all of them, or another connection, or nothing for this integration is left alone. A pin covers its agent; an enforced default, every agent without an admin pin for this integration.";
 
 /** The body of an admin pin write, the space's or the organization's. */
 export const setPinRequestBody = {
@@ -302,23 +314,28 @@ export const setPinRequestBody = {
 
 /** What deleting a team space's own admin pin does where the organization pins the agent. */
 const inheritedPinReturn =
-  "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 `connection_additions_conflict` when the organization's pin is open and the space enforces a default and runs the agent.";
+  "**Team space with an organization pin.** The space returns to that pin. Member pins are deleted when either pin is closed to additions, and kept when both are open. The schedules it covers stay enabled.";
 
 /** What deleting a team space's own default does where the organization sets one. */
 const inheritedDefaultReturn =
-  "In a team space where the organization sets a default for this integration, the space returns to it instead: the member pins are deleted when either default is enforced, the schedules it names stay enabled, only those strictly narrowing an enforced floor the organization's soft default does not keep are disabled, and it is refused with 409 `connection_additions_conflict` when the organization's default is enforced and an admin pin in force there, of an agent active there, is open to additions.";
+  "**Team space with an organization default.** The space returns to that default. Member pins are deleted when either default is enforced. Schedules stay enabled, except those naming only some of a removed enforced set when the organization's default is not enforced.";
 
 /** The member pins a governance write or removal deletes — stated in full on `upsertSpaceIntegrationPin` only. */
 export const memberPinPurgeRule =
-  "A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
+  "**Member pins deleted.** No member pin is kept where nothing may be added (a closed admin pin or an enforced default), so that it cannot come back later:\n\n" +
+  "- writing a closed pin, or writing over a closed one, deletes every member pin of the agent and integration in the space (writing an open pin where there was none or over an open one keeps them);\n" +
+  "- removing a closed pin, or an open one while the space enforces a default, deletes them too;\n" +
+  "- removing an open pin otherwise deletes only those naming some of its connections and nothing else (`[]` included);\n" +
+  "- writing or removing a default that is or was enforced deletes every member pin of the integration in the space.\n\n" +
+  "The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
 
 /** The pointer the other governance operations carry to {@link memberPinPurgeRule}. */
 const memberPinPurgeRef =
-  "It deletes the member pins it masks, by the rule stated on `upsertSpaceIntegrationPin`; the audit records each one (`memberPinsCleared`).";
+  "It also deletes the member pins it overrides, by the rule stated on `upsertSpaceIntegrationPin` (audited as `memberPinsCleared`).";
 
 /** What a connection delete does to the schedules of a member pin it empties. */
 export const droppedPinEffect =
-  "A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits.";
+  "A member pin left empty by the delete is removed. This disables (`disabled_reason: connection_deleted`) its owner's enabled schedules that relied on it: same agent and space, version using the integration, no other connection named.";
 
 /** The refusals every connection-set write shares, beyond the per-connection checks. */
 export const connectionSetRefusals = `more than ${MAX_CONNECTIONS_PER_INTEGRATION} ids, or a repeated id (compared case-insensitively)`;
@@ -481,7 +498,7 @@ export const sharedSpaceIdsSchema = {
   type: "array",
   items: { type: "string" },
   description:
-    "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else.",
+    "Owner only, absent for anyone else: the spaces whose members can choose this connection, those reached through `all_team_spaces` included. A credential bound to a space sees that space at most.",
 } as const;
 
 /** The owner only (absent otherwise). */
@@ -518,7 +535,9 @@ export const connectionReconnectedAtSchema = {
 
 /** When a connection was last used, read from the call journal. */
 export const connectionLastUsedAtDescription =
-  "When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row.";
+  "When the connection was last used: the time of the newest journaled call that a run, a chat or the credential proxy sent with it, whatever the service answered. Token refreshes are not journaled.\n\n" +
+  "A dashboard session sees the newest call of any space. A credential bound to an organization or to spaces (an API key, a space-pinned token) sees the newest call made within them.\n\n" +
+  "`null` when no call is recorded, which does not prove the connection was never used.";
 
 export const integrationConnectionSchema = {
   type: "object",
@@ -633,7 +652,9 @@ const listedIntegrationConnectionSchema = {
     lastUsedAt: {
       type: ["string", "null"],
       format: "date-time",
-      description: `${connectionLastUsedAtDescription} Present only on a row the caller owns, or on every row when the caller holds \`integrations:configure\` in the request space (the permission that reads the space's call journal, \`GET /api/integrations/calls\`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones \`GET /api/integrations/calls\` lists.`,
+      description:
+        `${connectionLastUsedAtDescription}\n\n` +
+        "Present on the caller's own connections. A caller holding `integrations:configure` in the request space also gets it on other people's, where it counts only the calls made in that space. Absent otherwise.",
     },
   },
 } as const;
@@ -663,7 +684,9 @@ const clientAccessProps = {
     type: "array",
     items: { type: "string", enum: [...OAUTH_CLIENT_ACTIONS] },
     description:
-      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise by its integration's governance: `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true.",
+      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access).\n\n" +
+      "These need `integrations:configure` in the integration's home space (`org-integrations:configure` for a platform integration). A client with `all_team_spaces` also needs `org-integrations:configure`.\n\n" +
+      "An adopted platform client has nothing to edit. An auto-provisioned client can only be deleted, by `org-integrations:configure`. `delete` is absent while `default_in_use` is true.",
   },
   default_in_use: {
     type: "boolean",
@@ -676,7 +699,7 @@ const clientAccessProps = {
 const clientCreateAccessProp = {
   $ref: "#/components/schemas/ReachAccess",
   description:
-    "Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every team space (the team axis) for a platform integration, which has no home.",
+    "Optional: where the client serves beyond its integration's home space (rules on PUT .../oauth-clients/{clientId}/access). Omitted, it serves the home space alone, or every team space for a platform integration, which has no home.",
 } as const;
 
 // Shared by GET .../clients and PUT .../default-client (space and organization
@@ -743,7 +766,7 @@ export const integrationClientsListSchema = {
     automatic: {
       type: ["object", "null"],
       description:
-        "What « Automatique » resolves to on a space list, the space's own choice aside: the organization default when it reaches the space, else the one client reaching it; `null` when several reach it and none is the organization default, and always `null` on an organization list. Resolved at read time, like `default`.",
+        "The client a space uses when it has made no choice of its own: the organization default when it reaches the space, else the only client reaching it. `null` when several reach it and none is the organization default, and always `null` on an organization list. Computed when read, like `default`.",
       required: ["client_ref"],
       properties: { client_ref: { type: "string", format: "uuid" } },
       additionalProperties: false,
@@ -1075,13 +1098,13 @@ const authStatusSchema = {
     resource: {
       type: ["string", "null"],
       description:
-        "RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC.",
+        "Resource indicator (RFC 8707) declared by the manifest (`auths.{key}.resource`).",
     },
     connections: { type: "array", items: listedIntegrationConnectionSchema },
     ready: {
       type: "boolean",
       description:
-        "Server-authoritative usability: true when ≥1 connection here is not flagged for reconnection. Single source so clients never re-derive connection state. Agent-agnostic — a run's authoritative readiness still comes from validateInlineRun.",
+        "True when at least one connection here does not need reconnection. It does not tell whether a run of a given agent can start.",
     },
     has_oauth_client: {
       type: "boolean",
@@ -1193,7 +1216,18 @@ export const proxyConnectionVerdictProperties = {
   status: {
     ...extensibleEnum(PROXY_CONNECTION_STATUSES),
     description:
-      "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`): no call goes out, but the server's listing and identity reads (`POST …/tool-snapshot/refresh`, `POST …/discover`) still read it without a credential, unless its URL renders only from a connection's variables. `optional` — no connection in reach of an integration whose connection is optional (`_meta[\"dev.appstrate/connection\"].requirement` `optional`): a call outside a run goes out without a credential, and its tools are listed and called without a connection (Streamable HTTP only: an SSE server is neither listed nor called outside a run); connecting stays available (the `not_connected` item says how). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections. `not_published` — the integration has no published version, so the proxy answers `404` to any call outside a run whatever the connections (publish one); it outranks every other status.",
+      "What a credential-proxy call outside a run would meet for this caller.\n\n" +
+      "- `not_published`: no published version, so every call outside a run answers 404. It outranks every other status.\n" +
+      "- `proxy_closed`: the space closes the proxy outside a run (`credential_proxy_open: false`). Calls answer `403 credential_proxy_closed`, whatever the role; only runs reach the connections.\n" +
+      "- `not_permitted`: the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, or holds only `call-own` while an enforced org default governs the integration (`call_permission_required`).\n" +
+      "- `not_required`: no auth declared. Its tools are listed and called without a connection.\n" +
+      "- `ready`: one connection, which passes its checks.\n" +
+      "- `must_choose`: several apply, or only connections shared by others (`must_choose_connection`). The call must name one.\n" +
+      "- `needs_reconnection`: the connection must be reconnected.\n" +
+      "- `none`: no connection in reach (`not_connected`), so calls are refused. `…/tool-snapshot/refresh` and `…/discover` still read the server, unless its URL needs connection variables.\n" +
+      "- `optional`: no connection in reach, but the connection is optional: calls go out without a credential (Streamable HTTP only). Connecting remains possible.\n" +
+      "- `default_unavailable`: the org default cannot be used: a member is gone or on another auth (`pinned_connection_unavailable`), it is empty (`required_integration_unbound`) or too large (`connection_set_too_large`).\n" +
+      "- `unusable`: the connection cannot serve the call (for example `insufficient_scopes` or `auth_serves_no_selected_tool`).",
   },
   imposed: {
     type: "boolean",
@@ -1306,7 +1340,9 @@ const integrationDetailSchema = {
       required: ["status", "imposed"],
       additionalProperties: false,
       description:
-        "The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat.",
+        "The connection a credential-proxy call would use for this caller in the current space when it names none (`/api/credential-proxy/proxy` without `X-Run-Id` or `X-Connection-Id`). It applies the caller's reach and the space's org default.\n\n" +
+        "`credential-proxy:call` reaches every connection usable in the space; `credential-proxy:call-own` alone reaches only the caller's own. Unlike `auths[].ready`, this verdict applies that default.\n\n" +
+        "It is judged against this response's `manifest`: the latest published version, or the draft when none is published. A server sync of a draft whose auths differ from the published ones may answer differently. A `ready` verdict identifies the account when it is listed in this response. The proxy also requires `active`, which this verdict does not check.",
       properties: {
         ...proxyConnectionVerdictProperties,
         connection_id: {
@@ -1354,7 +1390,14 @@ const connectKickoffRelayProperties = {
     type: "string",
     format: "uuid",
     description:
-      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
+      "The OAuth client to connect through (a `client_ref` of `GET .../auths/{authKey}/clients`) instead of the default: the space's choice, else the organization's.\n\n" +
+      "Sending it needs `integrations:configure` in the space; otherwise 403 `oauth_client_choice_forbidden`, as for every API key.\n\n" +
+      "**Refusals.**\n\n" +
+      "- `400 invalid_request`: the client is unknown or out of reach, or the auth takes none here (client registered automatically, or `connect.login`).\n" +
+      "- `409 system_client_unavailable`: an adopted platform client the deployment no longer provides.\n" +
+      "- `409 oauth_client_enforced`: the organization enforces its default and this is another client.\n" +
+      "- `409 client_reach_too_narrow`: a reconnect through a client that does not reach every space the connection is used in. While an organization pin or default names the connection, also a client without `all_team_spaces` (`space_ids` empty).\n\n" +
+      "Omitted, the default applies to every member. A reconnect that cannot use the default keeps the connection's current client when that one still serves it.",
   },
 } as const;
 
@@ -1399,25 +1442,42 @@ const connectRunResponses = {
 
 /** How credentials the auth's `credentials.schema` refuses are refused, on both connect surfaces. */
 const CREDENTIALS_SCHEMA_400 =
-  "Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`.";
+  "Credentials that the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for an empty value, `invalid_credential` otherwise, with the validator's message.";
 /** How a declarative `connect.login` (AFPS §7.7) refuses, on both connect surfaces. */
 const CONNECT_LOGIN_400 =
-  "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. A connection that lacks a claim the auth lists in `required_identity_claims` is `identity_claims_missing`, whatever the auth's type; its `detail` names the claims, and nothing is stored. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
+  "**Login refusals** (`connect.login`).\n\n" +
+  "- `login_rejected`, on `credentials`: the service refused the login; for oauth2, the token endpoint answered `invalid_grant`. `login_refusal` is `grant` for an oauth2 token request and `integration` for an integration's login tool, whose own untranslated text is `integration_diagnostic`. It is absent when the service refused the submitted credentials.\n" +
+  "- `connection_not_ready`: a configuration fault (malformed OAuth request, unsupported grant type, invalid scope). A temporary provider failure asks for a retry.\n" +
+  "- `login_input_unencodable`, on `credentials.<field>`: a value (`null` included) cannot be sent where the login request places it.\n" +
+  "- `login_url_refused`: a submitted base URL may not be reached; one `errors[]` entry per field it comes from.\n" +
+  "- `identity_claims_missing`, whatever the auth type: a claim in `required_identity_claims` is missing. `detail` names it and nothing is stored.\n" +
+  "- `invalid_request`: for oauth2 with an `issuer`, the issuer's metadata contradicts `token_endpoint`; nothing is sent.\n\n" +
+  "No error repeats a credential value or the service's answer.";
 const CONNECT_LOGIN_502 =
-  "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
+  "A declarative login (`connect.login`) could not complete.\n\n" +
+  "- `login_upstream_unavailable`: the service could not be reached, or answered 429 or 5xx. Its `Retry-After` is relayed (header and `retry_after`), except for oauth2.\n" +
+  "- For oauth2, the same code covers any other 4xx (a 403 is often a firewall), an unusable 2xx (no `access_token`, or `token_type` other than `Bearer`, in any case) and an `issuer` whose metadata cannot be read (nothing sent).\n" +
+  "- `oauth_client_rejected` (oauth2): the token endpoint refused the OAuth client.\n\n" +
+  "On oauth2, `grant_may_be_redeemed: true` warns that the grant may be used up: after a timeout, a 5xx, an unusable 2xx, or any refusal that follows a successful token request, whatever its status. It is absent when the token endpoint answered 4xx or nothing was sent.";
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`) or, when that server issued another `client_id`, which cannot be edited, registers a new client and makes it the default. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
+  "- `oauth_client_not_registered`: no client is registered. `system_client_refs` lists the platform clients an administrator can adopt (empty when none).\n" +
+  "- `oauth_client_default_missing`: several clients reach the space and none is its default.\n" +
+  "- `oauth_client_server_changed`: the client's credentials were saved for another authorization server than the integration now declares; nothing is sent. An administrator saves them again (`PATCH .../oauth-clients/{clientId}`), or registers a new default client if the `client_id` changed.\n" +
+  "- `client_reach_too_narrow`: a reconnect through a client that does not reach every space the connection is used in (`space_ids` lists them). Also returned, with empty `space_ids`, for a client without `all_team_spaces` while an organization pin or default names the connection.\n\n" +
+  "Without a `client_ref`, a reconnect that the default cannot serve keeps the connection's current client when that one can.";
 const PKCE_UNSUPPORTED_403 =
   "The authorization server of a remote MCP integration does not list PKCE S256 in its metadata: `authorization_server_pkce_unsupported`. If it supports S256 without listing it, an integration whose OAuth client an administrator registers connects once its auth declares `code_challenge_methods_supported` with `S256`.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
   description:
-    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: " +
-    NO_USABLE_OAUTH_CLIENT_409 +
-    " `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started. Its `detail` names no deployment setting, the hosted form being reachable from outside the organization: the platform's log carries the remedy.",
+    "- `identity_mismatch`: the submitted credentials identify another account or instance than the stored connection, which is kept.\n\n" +
+    "For oauth2 with `connect.login`, nothing is sent when no OAuth client can be used:\n\n" +
+    "- `connection_not_ready`: the chosen client was removed meanwhile, or uses an unsupported `token_endpoint_auth_method` (supported: `client_secret_basic`, `client_secret_post`, `none`).\n" +
+    `${NO_USABLE_OAUTH_CLIENT_409}\n\n` +
+    "`sandbox_backend_missing`: the auth's login tool runs in a sandbox and this instance has none; nothing is started. The platform log says how to fix it.",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
@@ -1448,7 +1508,9 @@ export const toolAdmissionSchema = {
   type: "string",
   enum: [...TOOL_ADMISSIONS],
   description:
-    "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.",
+    "Whether tools listed by the server are approved for the organization without a person deciding. It concerns the tools of a closed catalog that the organization has not blocked and that are not approved at their current definition.\n\n" +
+    "The first definition of a declared tool is always approved. For an undeclared tool, or a changed definition: `review` (default) leaves the tool `pending` until someone decides; `auto` approves it, with `approved_by: null`. A definition too large to store is never approved.\n\n" +
+    "A change of rule applies at once to the stored lists, then to each new one. A stricter rule withdraws no approval. When a definition changes, automatic approvals of definitions no stored list still offers are replaced; approvals given by a person are never withdrawn.",
 } as const;
 
 /** One tool of a tool policy view: its catalog entry as the level judges it, with who decided it. */
@@ -1635,16 +1697,11 @@ const hostedSubmitProblemJson = {
   },
 } as const;
 
-/** Shared by both connection-edit doors: this one and `PATCH /api/me/connections/{connectionId}`. */
-export const connectionUpdateDescription =
-  "Renames the connection. The owner may rename any of their connections; a governor (`integrations:configure` " +
-  "in the space the request is made from) may rename a space-scoped connection of that space, and nothing else. " +
-  "A credential bound to a space renames only a connection scoped to it. A label is unique per owner among the " +
-  "connections of the integration sharing its scope, compared verbatim: renaming to one another holds is refused " +
-  "with 409 `connection_label_taken`. Sharing a connection into a space is a separate door: " +
-  "`PUT` and `DELETE` on `.../connections/{connectionId}/shares/{spaceId}`. Scopes are not edited here: for an " +
-  "agent that needs more scopes, create a new connection with them rather than reconnecting a shared one, which " +
-  "widens every agent that uses it.";
+const connectionUpdateDescription =
+  "Renames a connection.\n\n" +
+  "The owner may rename any of their connections. A holder of `integrations:configure` in the request space may also rename a space-scoped connection of that space. A credential bound to a space renames only connections scoped to it.\n\n" +
+  "A label is unique among the owner's connections of this integration with the same scope (exact comparison).\n\n" +
+  "Scopes are not changed here. For an agent that needs more, create a new connection with them rather than reconnecting a shared one, which widens every agent using it. Sharing is done with `PUT` and `DELETE` on `.../shares/{spaceId}`.";
 
 export const connectionUpdateRequestBody = {
   required: true,
@@ -1683,10 +1740,16 @@ export const connectionUpdateConflicts = {
 } as const;
 
 const connectionSharePutDescription =
-  "Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited as `integration.connection.access_changed` in the connection's space (the organization for an org-scoped one) and `integration.connection.space_entered` in the target space.";
+  "Shares the connection into `spaceId`. Owner only. A connection already shared there answers 204.\n\n" +
+  "**Target.** A team space the owner reaches: any one of the organization for an org-scoped connection, only its own space for a space-scoped one. Never a personal space. An end user's connection cannot be shared.\n\n" +
+  "**Permission.** `integrations:connect` in the target space. Where user connections to the integration are blocked, also the permission that lifts the block: `integrations:configure` there for the space's block, `org-integrations:configure` for the organization's.\n\n" +
+  "While `all_team_spaces` is true, no space is added alone: turn it off with `PUT .../access`.\n\n" +
+  "Audited as `integration.connection.access_changed` and `integration.connection.space_entered`.";
 
 const connectionShareDeleteDescription =
-  "Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited as `integration.connection.access_changed` in the connection's space and `integration.connection.space_left` in the target space.";
+  "Withdraws the connection from `spaceId`. Answers 204 whether or not it was shared there. The owner may withdraw it from any space; a holder of `integrations:configure`, only from the space of the request.\n\n" +
+  "Other people's enabled schedules of that space naming it in `connection_overrides` are disabled (`disabled_reason: connection_unshared`). If the owner no longer reaches the space either, the owner's schedules there are disabled too, and the connection leaves the owner's member pins there.\n\n" +
+  "Audited as `integration.connection.access_changed` and `integration.connection.space_left`.";
 
 export const connectionSharePutConflicts = {
   description:
@@ -1732,7 +1795,7 @@ const clientAccessErrors = {
   "403": {
     $ref: "#/components/responses/Forbidden",
     description:
-      "The caller does not govern the client: an organization axis on either side needs `org-integrations:configure` and the integration's governor; otherwise `integrations:configure` in the integration's home.",
+      "The caller may not manage this client. It needs `integrations:configure` in the integration's home space (`org-integrations:configure` for a platform integration). If `all_team_spaces` is true before or after the change, it also needs `org-integrations:configure`.",
   },
   "404": {
     $ref: "#/components/responses/NotFound",
@@ -1754,7 +1817,9 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List available integrations",
       description:
-        "List every AFPS integration PLACED in the current space — homed there, holding a row there, or shipped with the deployment — enriched with `active` + `block_user_connections` flags for that same space. Placement, not activation: an integration placed here and switched off is listed, with `active: false`. An integration homed in another space of the organization and placed nowhere else is NOT listed, whatever the caller's organization role: the home is the only authority there is, and a personal space is read by nobody else (RBAC spec §3.6). Rows are sorted by `id`, so offset pagination (`limit`/`offset`) walks a stable order. Supports a `fields` projection selector — request `?fields=id,source` to drop the heavy per-row `manifest` and fetch only what you need.",
+        "Lists the integrations placed in the current space, each with `active` and the connection switches of that space (`block_user_connections`, `refuse_broader_connections`, `organization`, `user_connections_blocked`).\n\n" +
+        "An integration is placed in a space when the space is its home, when it is offered or added to it, or when it ships with the deployment. Placed does not mean active: one that is switched off is listed with `active: false`. One homed in another space and placed nowhere else is not listed, whatever the caller's organization role.\n\n" +
+        "Rows are sorted by `id`, so `limit`/`offset` pagination walks a stable order. `fields` selects the properties returned: `?fields=id,source` leaves out the large `manifest`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1767,8 +1832,7 @@ export const integrationsPaths = {
         {
           name: "fields",
           in: "query",
-          description:
-            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization. An unknown field is a 400.",
+          description: `Comma-separated allowlist of fields to return per item (\`id\` is always included). Allowed: ${INTEGRATION_LIST_FIELDS.join(", ")}. An unknown field is a 400.`,
           schema: { type: "string" },
         },
         {
@@ -1887,7 +1951,18 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Propose an integration manifest from a remote MCP server URL",
       description:
-        'Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a server speaking only the SSE transport is refused), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site\'s raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it; with a pre-registered client, unless the auth declares `code_challenge_methods_supported` with `S256`, for a server that supports S256 without listing it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL\'s origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL\'s GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta["dev.appstrate/auth"].required`); once such a document is found, its authorization server\'s metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request\'s `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.',
+        "Probes a remote MCP server from its URL and returns a proposed integration manifest for the editor to merge. Nothing is saved.\n\n" +
+        "The proposal is read from the server itself: an MCP connection without credentials (Streamable HTTP; a server that speaks only SSE is refused), its OAuth metadata (RFC 9728 and RFC 8414) and its site icon. A 401 or 403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme.\n\n" +
+        "**Proposed authentication, when the server asks for a credential.**\n\n" +
+        "- `oauth2` as a public client (`token_endpoint_auth_method: none`), when this instance can register one by itself: Client ID Metadata Document (see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration.\n" +
+        "- Otherwise `oauth2` with `client_secret_post` and a `manual_client_required` warning: an administrator registers the client. The auth carries `resource`, the audience its connect requests.\n" +
+        "- An authorization server on a private or reserved address is not read: the warning is `authorization_server_blocked`.\n" +
+        "- With no OAuth metadata: `oauth2` if the server's origin can register a client by itself, else an API key sent as a Bearer token (auth `primary`, field `api_key`).\n\n" +
+        "`authorization_server_pkce_unsupported` warns that the server does not advertise PKCE S256, so connect refuses it. With a pre-registered client, declaring `code_challenge_methods_supported` with `S256` on the auth lifts the refusal. `authorization_server_iss_unsupported` warns that a public client cannot verify the server's responses as its own (RFC 9207).\n\n" +
+        "**Server that answers without a credential.** It may still require one to call tools. If its OAuth metadata names this exact URL, the same `oauth2` auth is proposed, with an `authentication_from_metadata` warning. Otherwise the proposal has no `auths` and carries `authentication_not_detected`.\n\n" +
+        '**Connection requirement.** A proposal with auths sets `_meta["dev.appstrate/connection"].requirement` to `required`. Under `authentication_from_metadata`, change it to `optional` only if the user asks to call the server without a connection.\n\n' +
+        "**URL.** `source.remote.url` is the normalized `url`, or the address a redirect within the same origin led to. Each proposed auth has that URL as its only `authorized_uris`, or its origin (`https://host/**`) when the URL holds a `*`. No auth lists `offline_access`: connect requests it when the server offers it.\n\n" +
+        "**Limits.** The discovery takes at most 25 seconds; past that, the icon is left out. Private and reserved addresses are refused, and `https` is required unless the operator allowlisted the host. Requires `integrations:write`. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2036,7 +2111,11 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Propose identity fields from the integration's connected MCP server",
       description:
-        "Opens a session on the remote MCP server of the integration's draft (the working copy being edited, published or not) and returns the identity it reports: manifest fields (`display_name`, `description`, `homepage`, `icon`), an icon source, the server's instructions and warnings. Lists no tool and persists nothing (tools: `…/tool-snapshot/refresh`). The session is the same as the snapshot's: through the credential proxy, authorized against the draft (the same connection selection outside a run, `authorized_uris` allowlist, egress guard and 401 refresh as `/api/credential-proxy/proxy`, journaled as one call of the connection, `GET /api/integrations/calls`); an integration declaring no auths (AFPS §7.2) is reached directly, egress-guarded on every hop, without a connection. When the draft declares auths, no connection of it is in the caller's reach (under `credential-proxy:call-own` alone, their own connections) and no `connection_id` is named, the server is read the same way, without any credential, as an MCP client does: an answer is the proposal, a request for a credential is `502 upstream_connection_required`. Not when the server URL renders only from a connection's variables (`{$variable.…}`, AFPS §7.12): that read stays refused (`409 integration_not_connected`). Tool calls never go without a connection this way. The proposal holds `serverInfo.title` (else `name`) as `display_name`, `description`, `websiteUrl` as `homepage`, a raster of `serverInfo.icons` (else the site's icon) as `icon_source`, and `instructions` (at most 32 KiB, cut at a line boundary with an `instructions_truncated` warning; omitted when the package already has its own `INTEGRATION.md`). Bounded to 20 seconds, the icon lookup included (best-effort). Only a Streamable HTTP server is supported. Requires write authority on the package in its home space and, when the draft declares auths, `credential-proxy:call-own` in the current space. Rate limited to 10 requests per minute.",
+        "Connects to the remote MCP server declared by the integration's draft (its working copy, published or not) and returns what the server says about itself. Nothing is saved, and no tool is listed (for tools, use `…/tool-snapshot/refresh`).\n\n" +
+        "**Returned.** `display_name` (the server's `title`, else `name`), `description` and `homepage`; `icon` and `icon_source`, from the server or its site; `instructions` and warnings. `instructions` is cut at 32 KiB (warning `instructions_truncated`) and left out when the package already has an `INTEGRATION.md`.\n\n" +
+        "**Connection.** The call goes through the credential proxy, with the same connection choice, `authorized_uris` check and egress guard as a proxy call outside a run. It is journaled as one call of the connection. An integration that declares no auth is reached directly.\n\n" +
+        "If the draft declares auths and the caller has no connection in reach (with `credential-proxy:call-own` alone, only their own count), the server is read without a credential. This does not apply when its URL is built from connection variables (`{$variable.…}`). Tool calls always need the connection.\n\n" +
+        "Only Streamable HTTP servers are supported, and the call takes at most 20 seconds. Requires write access to the package in its home space, plus `credential-proxy:call-own` in the current space when the draft declares auths. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2136,7 +2215,16 @@ export const integrationsPaths = {
         "429": { $ref: "#/components/responses/RateLimited" },
         "502": {
           description:
-            "`bad_gateway` — the server could not be reached or did not answer as an MCP server; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 `insufficient_scope`) of an integration declaring no auths: declare the authentication its provider documents on the integration; `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 `insufficient_scope`) of an integration declaring auths, reached without one since no connection is in reach (`errors[0]` is the `not_connected` item naming the auth to connect): connect an account on the integration; `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403; `credential: { status, cause, detail }` when the proxy's forced refresh judged it, `needs_reconnection` meaning the connection is now flagged); `upstream_mcp_error` — it answered a JSON-RPC error, whatever its code: the sync sends no arguments (`mcp_error: { code, message }`); `upstream_response_too_large` — an answer exceeds 2 MiB, or the credential proxy's `max_response_bytes` when lower; the proxy's `upstream_unresolvable`, `upstream_unreachable` and `credential_unusable` codes are relayed. `Proxy-Status`: `received-status=<status>` on `upstream_credential_rejected`; `error=http_protocol_error` with `received-status=<status>` on `upstream_mcp_error` (the HTTP status the error came in), on `upstream_authentication_required` and `upstream_connection_required` and on a `bad_gateway` that received an answer, `error=http_protocol_error` alone on any other `bad_gateway`; `error=http_response_body_size` on `upstream_response_too_large`, and the proxy's own error type on a relayed code.",
+            "The server could not be read.\n\n" +
+            "- `bad_gateway`: it could not be reached, or did not answer as an MCP server.\n" +
+            "- `upstream_authentication_required`: an integration without auths was asked for a credential. Declare the authentication its provider documents.\n" +
+            "- `upstream_connection_required`: an integration with auths was asked for a credential and the caller has no connection in reach. `errors[0]` (`not_connected`) names the auth to connect.\n" +
+            "- `upstream_credential_rejected`: it refused the connection's credential. `credential: { status, cause, detail }` is added when a forced token refresh judged it; `needs_reconnection` means the connection is now flagged.\n" +
+            "- `upstream_mcp_error`: it answered a JSON-RPC error (`mcp_error: { code, message }`).\n" +
+            "- `upstream_response_too_large`: an answer is over 2 MiB, or over the proxy's `max_response_bytes` if that is lower.\n" +
+            "- `upstream_unresolvable`, `upstream_unreachable`, `credential_unusable`: relayed from the credential proxy.\n\n" +
+            "`upstream_status` is the status the server answered: 401, or 403 (`insufficient_scope` for the two `…_required` codes).\n\n" +
+            "**`Proxy-Status`.** `received-status=<status>` on `upstream_credential_rejected`. `error=http_protocol_error` on `upstream_mcp_error`, the two `…_required` codes and `bad_gateway`, with `received-status=<status>` when the server answered. `error=http_response_body_size` on `upstream_response_too_large`. A relayed code carries the proxy's own error type.",
           headers: { ...STD_RESPONSE_HEADERS, ...PROXY_STATUS_HEADER },
           content: problemJson,
         },
@@ -2155,7 +2243,11 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the remote server's tools again into the integration's snapshot",
       description:
-        "Lists the tools of the integration's published remote MCP server now, bypassing the cached listing, through the credential proxy with the connection the caller's selection picks (or `connection_id`): the same selection, `authorized_uris` allowlist and egress guard as a credential-proxy call outside a run, journaled as one call of the connection. It reads the latest published version, not the draft. When the integration declares auths, no connection of it is in the caller's reach (under `credential-proxy:call-own` alone, their own connections) and no `connection_id` is named, the server is listed without any credential, egress-guarded on every hop and journaled on no connection, as an MCP client lists a server before signing in: its tools are recorded, or its request for a credential answers `502 upstream_connection_required`. Not when the server URL renders only from a connection's variables (`{$variable.…}`, AFPS §7.12): that listing stays refused (`404 credential_not_found`). Only the listing goes without a connection: calling a tool still requires one. The listing is recorded as the snapshot of that connection, or of the integration alone when listed without one (`connection_id` null: it declares no auths, its connection is optional, or none was in reach); a later listing through a connection is recorded beside it. The listing without a connection judges the catalog (`tool_catalog`, `tool_snapshot` on the integration detail, the space's tool policy) of a caller none of whose connections has a listing; once one has, the caller's connections' listings alone judge it, the latest summarising `tool_snapshot`. It feeds the per-space tool review (approve or block a tool) and the author's action to declare a listed tool in the integration. Requires `integrations:read` and `credential-proxy:call-own`. Rate limited to 10 requests per minute.",
+        "Asks the remote MCP server of the integration's latest published version for its tools, ignoring the cached list, and records the answer as a tool snapshot. Tool review (approve or block) and the editor's tool declarations read that snapshot.\n\n" +
+        "**Connection.** The call goes through the credential proxy with `connection_id`, else the connection a proxy call outside a run would pick, under the same `authorized_uris` check and egress guard. It is journaled as one call of the connection.\n\n" +
+        "If the integration declares auths and the caller has no connection in reach (with `credential-proxy:call-own` alone, only their own count), the list is read without a credential and journaled on no connection. This does not apply when the server URL is built from connection variables. Calling a tool always needs a connection.\n\n" +
+        "**Which snapshot applies.** A snapshot is stored per connection, or for the integration alone (`connection_id` null). The one without a connection applies only to a caller none of whose connections has a snapshot. `tool_snapshot` on the integration detail summarizes the latest one that applies.\n\n" +
+        "Requires `integrations:read` and `credential-proxy:call-own`. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2359,7 +2451,9 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Get integration detail + per-auth status",
       description:
-        "Detail of one integration, read FROM the current space: the integration must be PLACED there — homed there, holding a row there, or shipped with the deployment. An integration homed elsewhere and placed nowhere else answers 404, whatever the caller's organization role (RBAC spec §3.6). This is the space's view of the integration (its connections, its auth status, its `availability`), a door of the placement; its content is `GET /api/packages/integrations/{scope}/{name}`, which answers whatever the request's space to a caller holding `integrations:read` in a space where the integration is placed (RBAC spec §6.8). Being placed is not being active: the response carries `active` for the current space, and `availability`, the library's projection for it (why it is placed here, whether the space runs it, and whether this caller may offer it).",
+        "Returns one integration as the current space sees it: its connections, its auth status, `active`, and `availability` (why it is placed here, whether the space runs it, and whether the caller may offer it).\n\n" +
+        "The integration must be placed in the space: the space is its home, it is offered or added to it, or it ships with the deployment. Otherwise the answer is 404, whatever the caller's organization role. Placed does not mean active.\n\n" +
+        "For the package content, whatever the space of the request, use `GET /api/packages/integrations/{scope}/{name}`. It needs `integrations:read` in a space where the integration is placed.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2390,24 +2484,11 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Register a custom OAuth client for an integration auth",
       description:
-        "Registers a NEW client for this auth — with its own credentials (BYO-app), or by " +
-        "adopting a client the platform provides (`system_client_ref`, from the auth's " +
-        "`system_clients`), in which case it holds none; the organization adopts a platform client " +
-        "once per auth. A client has no home of its own: it always reaches its integration's home " +
-        "space, and without `access` serves it alone; a platform integration has no home, so its " +
-        "client reaches every space by default, and an `access` reaching no space is refused (400 " +
-        "`validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the " +
-        "caller sees (404 otherwise, as one that does not exist), and is neither the integration's " +
-        "home nor a personal space (400 `validation_failed` on `space_ids[i]`, coded `home_space` or `personal_space`). Repeatable — N clients per auth (model-provider " +
-        "pattern). Reaching every space with no organization default, it becomes the organization " +
-        "default. No space choice is written: a space it reaches resolves its default when read " +
-        "(see the client list's `default`). Rejected for auto-provisioned (client metadata " +
-        "document or DCR) auths. Governed by the integration's governance, whatever space the " +
-        "request names: `integrations:configure` in the integration's home space, or " +
-        "`org-integrations:configure` for a platform integration and for any axis of the " +
-        "organization in `access` (neither is ever granted to an API key). Audited as " +
-        "`integration.oauth_client.created` in the integration's home (the organization for a " +
-        "platform integration).",
+        "Registers an OAuth client for this auth: either with your own credentials, or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`). An organization adopts a platform client once per auth. An auth can have several clients.\n\n" +
+        "**Where it reaches.** A client always reaches its integration's home space, and only that one without `access`. A platform integration has no home: its client reaches every space by default, and an `access` reaching no space is refused (`validation_failed` on `access`).\n\n" +
+        "A space in `access.space_ids` must be one the caller sees (404 otherwise). It cannot be the home space or a personal space (`validation_failed` on `space_ids[i]`, coded `home_space` or `personal_space`).\n\n" +
+        "A client reaching every space becomes the organization default when there is none. Spaces make no choice here: each resolves its default when read. Auths whose client is created automatically (client metadata document or dynamic registration) refuse this call.\n\n" +
+        "**Permission.** `integrations:configure` in the integration's home space, whatever space the request names. `org-integrations:configure` instead for a platform integration, and in addition for any organization-wide setting in `access`. API keys never hold them. Audited as `integration.oauth_client.created`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2452,13 +2533,9 @@ export const integrationsPaths = {
       summary:
         "Update a custom OAuth client (rotate its secret, change its redirect URI or method)",
       description:
-        "Updates a custom client in place, by its id, whatever space the request names. Its " +
-        "`client_id` cannot change. Auto-provisioned (DCR) clients are machine-managed and " +
-        "rejected. Requires, as the client's `allowed_actions` says (`edit`), " +
-        "`org-integrations:configure` for a client with an axis of the organization or of a " +
-        "platform integration, otherwise `integrations:configure` in its integration's home space; " +
-        "neither is ever granted to an API key. Audited in the integration's home (the " +
-        "organization for a platform integration). A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization.",
+        "Updates a custom OAuth client, whatever space the request names. Its `client_id` cannot change. A client the platform registered itself (dynamic client registration) is refused.\n\n" +
+        "**Permission** (the client's `allowed_actions` holds `edit`): `integrations:configure` in the integration's home space, or `org-integrations:configure` for a platform integration. A client with `all_team_spaces` also needs `org-integrations:configure`. No API key can do this.\n\n" +
+        "Audited in the integration's home (the organization for a platform integration). A client that reaches no space you can see answers 404, except for an organization administrator.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2490,23 +2567,14 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Delete a custom OAuth client",
       description:
-        "Deletes a client by id, whatever space the request names, with the connections it " +
-        "minted. The space choices naming it are cleared: those spaces resolve their default when " +
-        "read (see the client list's `default`). The organization default is refused with 409 `default_client_in_use` " +
-        "while another client reaches every space (make that one the default first). Requires, as the " +
-        "client's `allowed_actions` says (`delete`), `org-integrations:configure` for a client with an axis of the " +
-        "organization, an auto-provisioned one or one of a platform integration, otherwise " +
-        "`integrations:configure` in its integration's home space; audited there (the organization " +
-        "for a platform integration). " +
-        "Refused with 409 `connection_pinned` while an admin pin or an org default " +
-        "(enforced or soft) names one of the connections it minted; a member pin does not block it. " +
-        "Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) " +
-        "and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration " +
-        "is left empty is disabled); another member's pin keeps the id, and that member's next run fails " +
-        "with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted " +
-        "connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. " +
-        `${droppedPinEffect} ` +
-        "Neither permission is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization.",
+        "Deletes an OAuth client, and every connection created through it, whatever space the request names. Spaces that had chosen it go back to their default. Make another client the organization default before deleting the current one, when another client reaches every space.\n\n" +
+        "**Effect on the deleted connections.** A connection named by an admin pin or an organization default blocks the delete; a member pin does not.\n\n" +
+        "- Each connection leaves its owner's member pins (an empty pin is removed) and schedules (a schedule left with none for an integration is disabled).\n" +
+        "- Another member's pin keeps the id, and their next run fails with `pinned_connection_unavailable`.\n" +
+        "- Other people's enabled schedules naming it are disabled (`disabled_reason: connection_deleted`).\n\n" +
+        `${droppedPinEffect}\n\n` +
+        "**Permission** (`delete` in the client's `allowed_actions`). `org-integrations:configure` for an organization-wide client, an automatically created one or one of a platform integration; otherwise `integrations:configure` in the integration's home space. API keys never hold them. Audited in the home space, or in the organization for a platform integration.\n\n" +
+        "A client reaching no space the caller sees answers 404, except to a caller with `org-integrations:configure`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2535,46 +2603,16 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Replace an OAuth client's access",
       description:
-        "Replaces the whole access of a client, by id, in one transaction (RFC 9110 " +
-        "PUT: every field is required, the body is the complete state): whether it reaches every team space " +
-        "(`all_team_spaces`) and the team " +
-        "spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the " +
-        "caller sees: any other answers 404, as one that does not exist, before anything else is said " +
-        "of it, as a package's `space_ids` does; a seen space is neither the integration's home, always " +
-        "reached (400 `validation_failed`, `space_ids[i]` coded `home_space`), nor a personal space (the same, coded `personal_space`), as on the package and connection access doors. A client of a platform integration has " +
-        "no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand " +
-        "together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` " +
-        "on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot " +
-        "see included. With the flag off, chosen spaces the caller cannot see are outside what the " +
-        "body can say: they stay. " +
-        "A personal space is never listed: it is derived, reached when a team space where its owner may run agents is " +
-        "reached. " +
-        "Permissions: the team axis of the organization on either side (`all_team_spaces`, set or removed) requires `org-integrations:configure` AND the integration's governance " +
-        "below (`integrations:configure` in its home; `org-integrations:configure` alone for a platform integration); otherwise " +
-        "the integration's governance alone, chosen spaces included (no permission is asked in a " +
-        "space added, only that the caller sees it): `integrations:configure` in the integration's home space, " +
-        "`org-integrations:configure` for a platform integration. Narrowing withdraws: in each space " +
-        "the client stops reaching, the connections it minted stop serving, their shares there are " +
-        "withdrawn, every enabled schedule there naming one of them is disabled, its owner's " +
-        "included (`disabled_reason: connection_out_of_client_reach`, overrides kept), and they leave their " +
-        "owner's member pins there (an emptied pin is dropped); refused with 409 " +
-        "`connection_pinned` while an admin pin or an org default of such a space names one of " +
-        "them, or while an organization pin or the organization's default names one and `all_team_spaces` goes off, whatever spaces stay chosen, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
-        "space with no organization default makes it the default; the organization default narrowed " +
-        "is refused with 409 `default_client_in_use` while another client reaches every space, and " +
-        "otherwise stops being the default. No space choice is written: a space's default is " +
-        "resolved when read (see the client list's `default`). Its connections serve only where it " +
-        "reaches. Auto-provisioned (DCR) clients reach every space and are " +
-        "rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as " +
-        "`integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, " +
-        "`after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as " +
-        "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
-        "Answers the access as stored; `space_ids` names only the spaces the caller can see. A client " +
-        "reaching no space the caller sees answers 404, as one that does not exist, except to an " +
-        "organization administrator (`org-integrations:configure`), who sees every client of the " +
-        "organization: a client of a platform integration left reaching no space stays theirs to " +
-        "fix or delete. A client of an integration homed in another member's personal space answers 404 " +
-        "to everyone but its owner, an organization administrator included.",
+        "Replaces where a client may be used: every team space (`all_team_spaces`), or team spaces chosen one by one (`space_ids`). Both fields are required. An identical body changes nothing.\n\n" +
+        "**Chosen spaces.**\n\n" +
+        "- `space_ids` must be empty while `all_team_spaces` is true. Turning the flag on clears every chosen space, unseen ones included.\n" +
+        "- A space the caller cannot see answers 404 when added. Already chosen ones stay, and are not listed in the answer.\n" +
+        "- The integration's home is always reached and a personal space is never listed: naming either is `validation_failed` (`home_space`, `personal_space`). Personal spaces are reached through their owner's team spaces.\n" +
+        "- A client of a platform integration must reach at least one space.\n\n" +
+        "**Permission.** `integrations:configure` in the integration's home space (`org-integrations:configure` for a platform integration). Setting or removing `all_team_spaces` also needs `org-integrations:configure`. No permission is needed in a space added. API keys never hold these.\n\n" +
+        "**Narrowing access** affects each space the client stops reaching. Its connections stop working there, their shares are withdrawn, and they leave member pins. Schedules naming one are disabled (`disabled_reason: connection_out_of_client_reach`). That space's choice of this client is deleted. Widening access again restores none of this.\n\n" +
+        "**Organization default.** A client set to reach every space becomes the default when there is none. Narrowing the default is refused while another client reaches every space; otherwise it stops being the default.\n\n" +
+        "Automatically created clients reach every space and are refused (400). A client reaching no space the caller sees answers 404, except to a caller with `org-integrations:configure`. One homed in another member's personal space answers 404 to everyone but its owner. Audited as `integration.oauth_client.access_changed`, plus `space_entered` / `space_left` in each space concerned.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2650,7 +2688,8 @@ export const integrationsPaths = {
           required: false,
           schema: { type: "string", format: "uuid" },
           description:
-            "A connection of the caller's to reconnect from this space (`connection_id` of `POST .../connect/session`): only the clients reaching this space and every space the connection is used in are listed — its own space, the team spaces it is shared into (the team axis included), and those where its owner's schedules or member pins name it, of those the ones it still reaches. While an organization pin or the organization's default names the connection, only the clients reaching every team space (`all_team_spaces`) are listed. Any other client would be refused with 409 `client_reach_too_narrow`. 404 for a connection the caller cannot reconnect here.",
+            "A connection of yours that you are about to reconnect (`connection_id` of `POST .../connect/session`). Only the clients that reach this space and every space the connection is used in are listed; others would get 409 `client_reach_too_narrow`.\n\n" +
+            "While an organization pin or the organization's default names it, only clients with `all_team_spaces` are listed. 404 for a connection you cannot reconnect here.",
         },
       ],
       responses: {
@@ -2727,7 +2766,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Import a connection by submitting credentials directly (programmatic)",
       description:
-        "Porte B (programmatic/headless): the backend already holds the credential and submits it directly to create the connection — the server-to-server analogue of the hosted Connect portal. Use for api_key / basic / custom auths, and for an oauth2 auth declaring `connect.login` (AFPS §7.7): the grant its login renders from the submitted credentials (for example a refresh token) is sent to the token endpoint before the connection is stored, and a grant the server refuses is a 400 `login_rejected`, an OAuth client it refuses a 502 `oauth_client_rejected`. The answer must carry `token_type` `Bearer`; a response without `scope` is granted the `scope` the grant requested, if any; identity comes from the token response and `userinfo_endpoint`, never from an `id_token`, which is not validated. For other OAuth2 auths use the headless OAuth start (`initiateIntegrationOAuth`); for interactive/human flows where the secret should never transit the caller, use the hosted Connect portal (`initiateIntegrationConnect`).\n\nA credential the platform mints (the `private_key` of `@appstrate/ssh`) is refused with a 400 naming the field; such an auth connects through the Connect portal (`initiateIntegrationConnect`).",
+        "Creates a connection from a credential the caller already holds, without the hosted connect page. Use it for API key, basic and custom auths.\n\n" +
+        "It also covers an `oauth2` auth that declares `connect.login`: the grant built from the submitted values (for example a refresh token) is exchanged at the token endpoint first. A refused grant is `400 login_rejected`, a refused OAuth client `502 oauth_client_rejected`.\n\n" +
+        "The token answer must have `token_type` `Bearer`. Without `scope`, the requested scope is assumed. The account identity comes from the token answer and `userinfo_endpoint`, never from an `id_token`.\n\n" +
+        "Other `oauth2` auths use `initiateIntegrationOAuth`. To keep the secret away from the caller, use the hosted connect page (`initiateIntegrationConnect`). A credential the platform generates itself (the `private_key` of `@appstrate/ssh`) is refused (400): connect it through the hosted page.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2767,7 +2809,7 @@ export const integrationsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: `Invalid body or credentials. ${CREDENTIALS_SCHEMA_400} ${CONNECT_LOGIN_400}`,
+          description: `Invalid body or credentials.\n\n${CREDENTIALS_SCHEMA_400}\n\n${CONNECT_LOGIN_400}`,
         },
         "403": {
           $ref: "#/components/responses/Forbidden",
@@ -2844,7 +2886,7 @@ export const integrationsPaths = {
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: `\`system_client_unavailable\`, \`oauth_client_enforced\` or \`client_reach_too_narrow\` for a \`client_ref\` (see its description). Without a \`client_ref\`, the auth has no usable OAuth client. ${NO_USABLE_OAUTH_CLIENT_409}`,
+          description: `\`system_client_unavailable\`, \`oauth_client_enforced\` or \`client_reach_too_narrow\` for a \`client_ref\` (see its description).\n\nWithout a \`client_ref\`, the auth has no usable OAuth client:\n\n${NO_USABLE_OAUTH_CLIENT_409}`,
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
@@ -2872,7 +2914,8 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Mint a hosted Connect portal session (interactive, auth-type-agnostic)",
       description:
-        "Porte A — the hosted **Connect** portal, the primary interactive surface. Returns a single `connect_url` the caller opens; the server dispatches to the provider's OAuth screen or the platform-hosted credential form by auth type. The end-user enters the secret on the hosted form — it never transits the caller, the model, or the chat bundle. For server-to-server provisioning where the backend already holds the credential, use the programmatic surface instead (`importIntegrationConnection` / `initiateIntegrationOAuth`).",
+        "Creates a hosted **Connect** link, the main way to connect interactively. Returns a `connect_url` for the caller to open: it leads to the provider's OAuth screen or to the platform's credential form, depending on the auth type.\n\n" +
+        "A secret typed on that form never passes through the caller, the model or the chat. To connect from a server that already holds the credential, use `importIntegrationConnection` or `initiateIntegrationOAuth` instead.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2982,7 +3025,10 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
+            "The space has no usable OAuth client for this auth: `oauth_client_not_registered`, or `oauth_client_default_missing` (several clients, no default). The answer is an HTML page that asks to contact an administrator; the exact remedy is in the server log.\n\n" +
+            "- Pre-registered client: the link stays usable. Open it again once an administrator has registered a client.\n" +
+            "- Client registered automatically (dynamic registration): the link is spent. Request a new one.\n" +
+            "- `oauth_client_server_changed`: the page says so. The same link works once an administrator has saved the credentials again.",
           content: htmlPage,
         },
         "410": {
@@ -3087,7 +3133,13 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Hosted form credential submit (page cookie + CSRF)",
       description:
-        "Persists credentials entered on the hosted form (for an oauth2 auth declaring `connect.login`, the grant they render is sent to the token endpoint first) — or, for another oauth2 auth (reached only when the integration declares connection variables), starts its OAuth flow with the submitted `variables` and returns the provider URL to navigate to; the connection is then created by the callback. Context + actor come from the page cookie; the request carries only the credentials and/or the variables and echoes the CSRF nonce in the `x-connect-csrf` header. An oauth2 refusal mirrors `startIntegrationConnect`: a variable to fix is a 400 `validation_failed` and the form can be resubmitted; another refusal keeps its status with a generic detail, and keeps the page session only when it preceded any request to the authorization server; anything else is a 502 that ends the session. An oauth2 `connect.login` submission is single-use: the page session is spent before the token request, so a concurrent or repeated submission is a 404 and a grant is presented once. A refusal before the grant leaves the platform (an invalid submission, no usable or an unsupported OAuth client, an `issuer` binding refusal, a token endpoint the egress guard refuses) hands the session back and the form can be submitted again; once the token request may have been sent, any outcome ends it. A refusal that ends the page session carries the RFC 9457 extension member `connect_session_ended: true`, whatever its status: the form must not be offered again, since a resubmission is a 404 that reaches no service.",
+        "Submits the form of the hosted connect page.\n\n" +
+        "- Credential auths, and oauth2 with `connect.login`: saves the connection. For `connect.login`, the grant is first exchanged at the token endpoint.\n" +
+        "- Other oauth2 auths (only when the integration declares connection variables): starts the OAuth flow with `variables` and returns the URL to navigate to; the connection is then created by the callback.\n\n" +
+        "Context + actor come from the page cookie; the request carries only the credentials and/or the variables and echoes the CSRF nonce in the `x-connect-csrf` header.\n\n" +
+        "**Retrying.** A refusal with `connect_session_ended: true` ends the session: a resubmission is a 404 and a new link is needed.\n\n" +
+        "A `connect.login` submission is single-use, so a grant is presented once. A refusal before the token request (invalid input, unusable OAuth client, `issuer` mismatch, blocked token endpoint) lets you submit again; afterwards you cannot.\n\n" +
+        "For the OAuth flow, a variable to fix (`400 validation_failed`) can be resubmitted. Another refusal keeps its status with a generic detail, and keeps the session only if nothing reached the authorization server. Any other failure is a 502 that ends the session.",
       parameters: [
         {
           name: "x-connect-csrf",
@@ -3151,7 +3203,7 @@ export const integrationsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: `Invalid body, CSRF token, credentials or variables. ${CREDENTIALS_SCHEMA_400} oauth2: any other 400 refusal of the flow is \`connection_not_ready\`, with a generic detail. ${CONNECT_LOGIN_400} The page session survives and the form can be submitted again, unless an oauth2 \`connect.login\` token request was sent (a \`login_rejected\` from the token endpoint, a refusal after it).`,
+          description: `Invalid body, CSRF token, credentials or variables.\n\n${CREDENTIALS_SCHEMA_400}\n\nFor the OAuth flow, any other 400 refusal is \`connection_not_ready\`, with a generic detail.\n\n${CONNECT_LOGIN_400}\n\nThe page session survives, unless a \`connect.login\` token request was sent.`,
         },
         "403": {
           description:
@@ -3166,7 +3218,7 @@ export const integrationsPaths = {
         },
         "409": CONNECT_LOGIN_409,
         "502": {
-          description: `oauth2: the OAuth flow could not be started (\`connect_start_failed\`); the page session ends — request a new connection link. ${CONNECT_LOGIN_502} The page session survives, unless an oauth2 \`connect.login\` token request may have been sent. A refusal that ends the page session carries \`connect_session_ended: true\`.`,
+          description: `OAuth flow: it could not be started (\`connect_start_failed\`). The page session ends: request a new connection link.\n\n${CONNECT_LOGIN_502}\n\nThe page session survives, unless a \`connect.login\` token request may have been sent.`,
           headers: connectLogin502Headers,
           content: hostedSubmitProblemJson,
         },
@@ -3186,7 +3238,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the connections the caller can use for an integration",
       description:
-        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) is listed an org-scoped connection only for an integration one of its spaces runs.",
+        "Lists the connections the caller can use from this space, oldest first: the set a run chooses from. A connection belongs to one space (space-scoped) or to the organization (org-scoped).\n\n" +
+        "- The caller's own that reach the space: this space's and every org-scoped one. If the space or organization blocks member connections (`block_user_connections`), only those shared into the space, whatever the caller's permissions.\n" +
+        "- Every connection another member shares into the space.\n\n" +
+        "Other members' rows carry `owner_name`, with `identity_claims` set to `null`. Only the owner's rows carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) sees an org-scoped connection only if one of its spaces runs that integration.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3470,8 +3525,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the space's agents whose deps declare this integration",
       description:
-        "Drives the centralised pin management table on the integration detail page " +
-        "(R2): admins pick an agent target without leaving the integration view.",
+        "Lists the agents of the space that use this integration, to choose which one to pin.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3515,12 +3569,13 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Pin a set of shared connections to an agent for all members of the space (admin)",
       description:
-        "Impose a floor: every run of the agent binds the pinned set, whoever runs it, and no launch override, member pin, org default or fallback narrows or replaces it. `allow_additional_connections` decides what may add to it. Closed (the default), nothing does: a launch override naming a connection outside the set is `override_outranked`. Open, the run's selection — its launch override, else the member's pin — is bound after the floor (deduplicated, at most " +
-        `${MAX_CONNECTIONS_PER_INTEGRATION} in all, else \`connection_set_too_large\`), from the connections the actor can reach. ` +
-        "Growing an open floor does not judge the member pins already stored: where the floor plus one of them exceeds " +
-        `${MAX_CONNECTIONS_PER_INTEGRATION} connections, that member's runs fail with \`connection_set_too_large\`. ` +
-        memberPinPurgeRule +
-        " Pin connections whose `scopes_granted` cover what the agent needs; when none does, create and share a new connection with those scopes rather than upgrading one other agents use. Only shared connections can be pinned.",
+        "Imposes a set of connections on an agent: every run binds all of it, whoever runs it. No launch override (`connection_overrides`), member pin or org default narrows or replaces it. Only shared connections can be pinned.\n\n" +
+        "`allow_additional_connections` says what may be added:\n\n" +
+        "- `false` (default): nothing. A launch override naming another connection is `override_outranked`.\n" +
+        `- \`true\`: the launch override, else the member's pin, is added, from connections the actor can reach. At most ${MAX_CONNECTIONS_PER_INTEGRATION} in all (\`connection_set_too_large\`).\n\n` +
+        "Enlarging an open pin does not check stored member pins: a member whose total then exceeds the limit gets `connection_set_too_large` at run time.\n\n" +
+        `${memberPinPurgeRule}\n\n` +
+        "Pin connections whose `scopes_granted` cover what the agent needs. If none does, create and share a new one rather than upgrading one that other agents use.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3562,7 +3617,13 @@ export const integrationsPaths = {
       operationId: "deleteSpaceIntegrationPin",
       tags: ["Integrations"],
       summary: "Remove an admin pin (admin)",
-      description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedPinReturn}`,
+      description:
+        "Removes the agent's admin pin for this integration.\n\n" +
+        `${memberPinPurgeRef}\n\n` +
+        `${namingLayerRemovalEffect}\n\n` +
+        "A schedule that relied on a deleted member pin is disabled with it.\n\n" +
+        `${floorRemovalEffect}\n\n` +
+        `${inheritedPinReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3591,16 +3652,8 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Get the space-wide default connection for this integration",
       description:
-        "The cross-agent governance baseline: one default connection set per (space, " +
-        "integration) used by every consuming agent. `enforce: true` locks every member; " +
-        "`enforce: false` is overridable by a member pin. Either way the set binds whole: a " +
-        "member that is no longer reachable fails the run with `pinned_connection_unavailable` " +
-        "rather than falling through. Answers the default IN FORCE: in a team space, the space's " +
-        "own, else the organization's (`GET /api/org-integrations/{scope}/{name}/default`), `level` " +
-        "saying which; in a personal space, only its own. Returns 204 when none is in force. The " +
-        "organization's own read (`getOrgIntegrationDefault`) answers 200 with `connection_ids: " +
-        "null` instead: its body lists the overriding spaces and the connections it may name, " +
-        "set or not.",
+        "Returns the default connections in force for this integration in the space, used by every agent. With `enforce: true` they are imposed; with `false` a member pin overrides them. The whole set is used: if one connection is unreachable the run fails with `pinned_connection_unavailable`.\n\n" +
+        "In a team space this is the space's own default, else the organization's (`level` says which); a personal space has only its own. 204 when none is in force. The organization's own read (`getOrgIntegrationDefault`) answers 200 with `connection_ids: null` instead.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3609,7 +3662,7 @@ export const integrationsPaths = {
       responses: {
         "200": {
           description:
-            "The default in force (bare resource — the shape PUT answers, without its `schedules_disabled_count`)",
+            "The default in force: the fields PUT returns, without `schedules_disabled_count`.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
@@ -3629,19 +3682,13 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the space-wide default connection for this integration (admin)",
       description:
-        "Replace the (space, integration) default connection SET. Keyed per-integration, " +
-        "NOT per-auth: the body carries the WHOLE set and this write replaces it, " +
-        "`enforce` included. Selecting connections of a different auth type replaces " +
-        "the current default rather than adding a second one. Every consuming agent gets the " +
-        "default's scopes: bind an agent that needs more to its own connection rather than " +
-        "upgrading a default one — a member pin overrides a soft default, and only an admin pin " +
-        "overrides an enforced one. In a team space it replaces the organization's default " +
-        "there, and the write is judged against the default in force before it: the space's own, " +
-        "else the organization's. " +
-        memberPinPurgeRef +
-        " Writing an enforced default back with `enforce: false` removes the floor it imposed. " +
-        floorRemovalEffect +
-        " Their jobs are removed once it commits; the response counts them (`schedules_disabled_count`) and the audit record lists them (`disabledScheduleIds`).",
+        "Sets the default connections of an integration in the space, for every agent that uses it. The body is the whole set, `enforce` included, and replaces the previous one, whatever its auth type.\n\n" +
+        "With `enforce: true` the set is imposed and only an admin pin overrides it. With `false` (default) a member pin also overrides it. In a team space, this default replaces the organization's.\n\n" +
+        "Every agent gets the default's scopes. For an agent that needs more, bind its own connection rather than upgrading a default one.\n\n" +
+        `${memberPinPurgeRef}\n\n` +
+        "Turning an enforced default in force (the space's, else the organization's) into `enforce: false` removes the set it imposed.\n\n" +
+        `${floorRemovalEffect}\n\n` +
+        "The response counts the disabled schedules (`schedules_disabled_count`); the audit record lists them (`disabledScheduleIds`).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3680,7 +3727,13 @@ export const integrationsPaths = {
       operationId: "deleteSpaceIntegrationDefault",
       tags: ["Integrations"],
       summary: "Remove the space-wide default connection (admin)",
-      description: `Removes the space's default set for this integration, soft or enforced. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedDefaultReturn}`,
+      description:
+        "Removes the space's default connections for this integration, enforced or not.\n\n" +
+        `${memberPinPurgeRef}\n\n` +
+        `${namingLayerRemovalEffect}\n\n` +
+        "A schedule that relied on a deleted member pin is disabled with it.\n\n" +
+        `${floorRemovalEffect}\n\n` +
+        `${inheritedDefaultReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

@@ -48,29 +48,31 @@ const rendersCardsParameter = {
 
 /** The tool surface, shared by the organization and space endpoints. */
 const MCP_TOOLS_DESCRIPTION =
-  "Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it " +
-  "declares follow the caller's permissions: the read-only set (`search`, " +
-  "`describe`, `read` and `get_me`) is always present, " +
-  "while the acting tools — `invoke_operation` (`mcp:invoke`), " +
-  "`start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` " +
-  "(whatever guards the `listFiles` operation's own route), `import_package_file`, " +
-  "`get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those " +
-  "of `import_package_file` or of an inline run), and " +
-  "`call_integration_tool`, with the `integration_tool` kind of `search` and `describe` " +
-  "(`mcp:invoke` plus `credential-proxy:call-own` or " +
-  "`credential-proxy:call`, on a " +
-  "bearer credential the credential proxy accepts) — are " +
-  "declared only to a caller whose grants make them usable, so `tools/list` differs by " +
-  "role. Together they let an MCP client discover and call platform API operations, " +
+  "Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). " +
+  "The tools it declares follow the caller's permissions, so `tools/list` differs by role.\n\n" +
+  "The read-only set (`search`, `describe`, `read` and `get_me`) is always present. An acting " +
+  "tool is declared only to a caller whose grants make it usable:\n\n" +
+  "- `invoke_operation`: `mcp:invoke`.\n" +
+  "- `start_run`: `mcp:invoke`, `agents:run` and a run-read permission.\n" +
+  "- `list_files`: whatever guards the `listFiles` operation's own route.\n" +
+  "- `import_package_file`, and `get_runtime_capabilities` (the grants of an inline run).\n" +
+  "- `validate_package_file`: the grants of `import_package_file` or of an inline run.\n" +
+  "- `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: " +
+  "`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer " +
+  "credential the credential proxy accepts.\n\n" +
+  "Together they let an MCP client discover and call platform API operations, " +
   "launch agent runs and follow them, and call third-party APIs through the caller's own " +
   "connections (and those shared into the space, for a caller holding " +
   "`credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only " +
   "MCP path to the " +
-  "credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves.";
+  "credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. " +
+  "Beside the tools, the server serves published skills (`skills/list`, `skills/get`, " +
+  "`resources/read` of `skill://`), file bytes (`resources/read` of `appfile://`), and one " +
+  "prompt per agent the caller may run (`prompts/list`, `prompts/get`).";
 
 /** Runs as MCP tasks, shared by the organization and space endpoints. */
 const MCP_TASKS_DESCRIPTION =
-  "Where `start_run` is declared, `server/discover` offers the Tasks extension " +
+  "\n\nWhere `start_run` is declared, `server/discover` offers the Tasks extension " +
   "(`io.modelcontextprotocol/tasks`, MCP 2026-07-28 only). To a request that declares it, " +
   "`start_run` answers a task handle once the run is launched, unless `wait` is `0`. The task is " +
   "the run: `tasks/get` answers its state, then the result `start_run` would have returned " +
@@ -80,11 +82,11 @@ const MCP_TASKS_DESCRIPTION =
 
 /** Permissions and the refusal shapes, shared by the organization and space endpoints. */
 const MCP_REFUSALS_DESCRIPTION =
-  "Requires the `mcp:read` permission (and `mcp:invoke` to call operations). An OAuth access " +
+  "\n\nRequires the `mcp:read` permission (and `mcp:invoke` to call operations). An OAuth access " +
   "token bound to an MCP resource also needs the scope of the same name: with `mcp:read` alone it " +
   "discovers and reads, and a `tools/call` naming a tool that acts, or a `tasks/*` request, is an " +
   "HTTP 403 `insufficient_scope`; with `mcp:invoke` the caller's own role decides, not the token. " +
-  "A refused tool " +
+  "\n\nA refused tool " +
   "call (missing, unknown or invalid argument, unknown operation or space, missing grant) is " +
   "a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an " +
   "operation the route answered with an HTTP error is returned as `{ status, body }` with " +
@@ -112,6 +114,14 @@ const MCP_FORBIDDEN_HEADERS = {
   },
 } as const;
 
+const rateLimitHeaders = {
+  RateLimit: { $ref: "#/components/headers/RateLimit" },
+  "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
+} as const;
+
+/** One count per caller, over every verb of an MCP endpoint: 120 requests a minute. */
+const mcpRateLimited = { $ref: "#/components/responses/RateLimited" } as const;
+
 const mcpForbidden = {
   description: MCP_FORBIDDEN_DESCRIPTION,
   headers: MCP_FORBIDDEN_HEADERS,
@@ -127,10 +137,10 @@ const orgEndpoint = {
     description:
       "Model Context Protocol server (Streamable HTTP, stateless) for a single organization. " +
       MCP_TOOLS_DESCRIPTION +
-      " Each organization has its own endpoint: a token obtained for this endpoint is " +
+      "\n\nEach organization has its own endpoint: a token obtained for this endpoint is " +
       "audience-bound (RFC 8707) to the per-org resource URI `<APP_URL>/api/mcp/o/{org}` and " +
       "cannot drive any other organization. To use several organizations, configure one MCP " +
-      "server entry per organization. Without a pinned space (no space-bound credential, no " +
+      "server entry per organization.\n\nWithout a pinned space (no space-bound credential, no " +
       "`/s/{space}` in the URL) the connection reaches every space where the caller holds a " +
       "role. Describe an operation before choosing its destination. Organization-level operations " +
       "need no space. A space-dependent call can name its destination in its operation arguments. " +
@@ -146,6 +156,7 @@ const orgEndpoint = {
           "JSON-RPC response. Served as `text/event-stream` when a request carries " +
           "`params._meta.progressToken`: its progress notifications, then its result, as SSE " +
           "events; as `application/json` otherwise.",
+        headers: rateLimitHeaders,
         content: {
           "application/json": {
             schema: {
@@ -187,6 +198,7 @@ const orgEndpoint = {
           "`not_found` — the URL names no organization or no space the caller can reach.",
         content: { ...mcpUnknownMethod.content, ...problemContent },
       },
+      "429": mcpRateLimited,
     },
   },
   get: {
@@ -219,6 +231,7 @@ const orgEndpoint = {
           "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
         },
       },
+      "429": mcpRateLimited,
     },
   },
 };
@@ -258,6 +271,10 @@ const orgMetadata = {
           },
         },
       },
+      "404": {
+        description: "`not_found` — `{org}` is not shaped like an organization id (a GUID).",
+        content: problemContent,
+      },
     },
   },
 } as const;
@@ -281,10 +298,10 @@ const SPACE_ENDPOINT_DESCRIPTION =
   "organization: the organization's endpoint pinned to `{space}` by its URL, usable by any " +
   "client. Every call acts in `{space}`, and tools take no `space_id`. " +
   MCP_TOOLS_DESCRIPTION +
-  " The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` " +
-  "(RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's " +
+  "\n\nThe endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` " +
+  "(RFC 8707, RFC 9728).\n\nIt accepts a token bound to that URI or to the organization's " +
   "resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another " +
-  "space nor the organization's endpoint. Whatever credential reaches it (a space-bound or " +
+  "space nor the organization's endpoint.\n\nWhatever credential reaches it (a space-bound or " +
   "organization-bound token, a session), the endpoint confines the request to `{space}` and " +
   "caps it like a space API key: no organization-level permission (member management, " +
   "organization settings) is in its reach, another space cannot be named (a 403), and neither " +
@@ -315,11 +332,14 @@ export const mcpPaths = {
       ...pinnedToSpace(
         orgMetadata.get,
         "Metadata of the space-pinned endpoint (RFC 9728 §3.3): `resource` is the endpoint URL " +
-          "itself, `<APP_URL>/api/mcp/o/{org}/s/{space}`. 404 for a malformed `{space}`.",
+          "itself, `<APP_URL>/api/mcp/o/{org}/s/{space}`.",
       ),
       responses: {
         ...orgMetadata.get.responses,
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": {
+          description: "`not_found` — `{org}` or `{space}` is not shaped like an id.",
+          content: problemContent,
+        },
       },
     },
   },

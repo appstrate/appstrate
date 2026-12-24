@@ -118,7 +118,10 @@ export const openApiInfo = {
       description: "Connect, list and disconnect the third-party services an agent can use",
     },
     { name: "Meta", description: "API documentation and specification" },
-    { name: "Spaces", description: "Space management for headless API" },
+    {
+      name: "Spaces",
+      description: "The working areas of an organization: their members, packages and settings",
+    },
     {
       name: "Roles",
       description: "Space-role presets and organization-defined custom role bundles",
@@ -127,9 +130,13 @@ export const openApiInfo = {
       name: "Space Packages",
       description: "Activate, configure and deactivate packages in a space",
     },
-    { name: "End Users", description: "End-user management for headless API" },
-    { name: "Uploads", description: "Direct-upload protocol for agent input files" },
-    { name: "Files", description: "Durable file store — inputs and agent outputs" },
+    {
+      name: "End Users",
+      description:
+        "The users of your own product: create them, then act for them with `Appstrate-User`",
+    },
+    { name: "Uploads", description: "Send a file to give to an agent" },
+    { name: "Files", description: "The files agents produce, and those given to them" },
     {
       name: "Credential Proxy",
       description:

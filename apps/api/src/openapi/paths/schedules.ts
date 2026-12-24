@@ -16,8 +16,28 @@ import { NULLABLE_GENERATION } from "../schemas.ts";
  * a default to take.
  */
 const scheduleConnectionNotChosen = {
-  description:
-    "`missing_integration_connection` — the schedule is (or stays) enabled and nothing names the connections a fire binds for an integration: no `connection_overrides` entry, no pin (an admin's, or the actor's own for the agent) and no org default, while its actor holds one connection or several, or only connections other members share. An unattended run cannot ask, and the actor's one connection bound by default becomes that question at their next connection, so the set is named at this write — by the server itself when the caller writes for itself (that one connection is stored in `connection_overrides`, so this refusal then means several connections or only shared ones); a write for another member is never refused `must_choose_connection`, whatever connections its actor holds: the write does not depend on what that member holds, so it does not tell it; a fire binds the actor's one connection by default and, over several own connections with no pin, is refused over a choice still open (see below), which the schedule's `disabled_reason` and the failed run then show to whoever reads them. `errors[]` carries one `must_choose_connection` item per such integration (`field: integrations.<id>`), with `candidate_connections` to name in `connection_overrides` — or `override_connection_unavailable` when a set `connection_overrides` names a connection the actor cannot reach (deleted, unshared, or another identity's), which only a new pick clears — or `override_outranked` when a set in `connection_overrides` names a connection outside the set an admin pin or an enforced org default binds for that integration when that governance allows no additions, which outranks it (name only connections of that set, or drop the override; an admin pin that allows additions accepts them) — or `auth_serves_no_selected_tool` when the schedule's own `connection_overrides` binds a connection on an auth exposing none of the agent's selected tools (`connection_id` names it; bound by a pin or default instead, it is accepted here) — or `required_integration_unbound` when the schedule's own `connection_overrides` sets `[]` on an integration the agent marks `required` and no admin pin or enforced org default imposes a set (`source: schedule_override`) — or `connection_set_too_large` when the schedule's additions take the imposed set past the cap. Judged for the schedule's actor against the definition it fires (`version_override`). A caller writing a schedule whose actor is ANOTHER MEMBER binds only what both reach: on every write (enabled or not), a `connection_overrides` set naming a connection that is not shared is refused as `override_connection_unavailable`, the same answer whatever the id; a set is exempt only when this write changes neither the actor nor that set, and an item about a connection of that set that is not shared names no label or account. For an END-USER actor the caller picks among all of its connections and names one in `connection_overrides`. Every other connection problem (not connected, needs reconnection, missing scopes, inactive integration) is accepted here: it is repaired without editing the schedule, and a fire it still blocks records a failed run and leaves the schedule enabled. A fire refused over one of the items above records a failed run and disables the schedule (`disabled_reason: connection_choice_invalid`), which then stays disabled until it is re-enabled. A non-required integration a fire would start without is reported in the success body's `warnings` instead. — Or `model_credential_required`: the effective model (`model_id_override`, else the agent's model in the space, else the organization default) is served only by each member's own credential; a schedule spends organization credentials only, so every fire would fail. — Or `schedule_governance_changed`: the write leaves the schedule enabled, and the admin pin of the agent, the actor's own pin for it or the space's org default of an integration its connections were judged under, or of one its `connection_overrides` names, changed between that judgment and the write (a concurrent pin or default write or delete); nothing was written — reload and retry.",
+  description: `Something a fire needs is not settled; nothing was written.
+
+\`missing_integration_connection\`: nothing names the connections a fire binds for an integration (no \`connection_overrides\` entry, no admin pin, no pin of the actor for this agent, no org default), and its actor holds one or several, or only connections other members share. An unattended run cannot ask. It is judged while the schedule is, or stays, enabled, for the actor, against the definition it fires.
+
+A caller writing for itself is not refused over one own connection: the server stores it in \`connection_overrides\`. A write for another member is never refused \`must_choose_connection\`, whatever that member holds.
+
+\`errors[]\` carries one item per integration (\`field: integrations.<id>\`):
+
+- \`must_choose_connection\`: name one of \`candidate_connections\` in \`connection_overrides\`.
+- \`override_connection_unavailable\`: the set names a connection the actor cannot reach (deleted, unshared, or another identity's). Only a new pick clears it.
+- \`override_outranked\`: the set names a connection outside the one an admin pin or enforced org default imposes, and no additions are allowed.
+- \`auth_serves_no_selected_tool\`: a connection of the set is on an auth exposing none of the agent's selected tools.
+- \`required_integration_unbound\`: the set is \`[]\` on a \`required\` integration and nothing imposes a set.
+- \`connection_set_too_large\`: the additions take the imposed set past the cap.
+
+When the actor is another member, the caller binds only what both reach. On every write, enabled or not, a set naming an unshared connection is refused as \`override_connection_unavailable\`, the same answer whatever the id. A set is exempt only when the write changes neither the actor nor that set. For an end-user actor the caller picks among all of its connections.
+
+Other connection problems (not connected, needs reconnection, missing scopes, inactive integration) are accepted here: they are repaired without editing the schedule, and a fire they block records a failed run. A fire refused over one of the items above records a failed run and disables the schedule (\`disabled_reason: connection_choice_invalid\`).
+
+Or \`model_credential_required\`: the model a fire would use (\`model_id_override\`, else the agent's model in the space, else the organization default) is served only by each member's own credential, and a schedule spends organization credentials only.
+
+Or \`schedule_governance_changed\`: a pin or org default the connections were judged under changed before the write. Reload and retry.`,
   headers: REQUEST_ID_ONLY_HEADERS,
   content: connectionConflictContent,
 };
@@ -35,8 +55,9 @@ const scheduleWriteSchema = {
       properties: {
         warnings: {
           type: ["array", "null"],
-          description:
-            "Declared, non-required integrations the schedule's fires would start without (a `required` integration in the same state is a 409 instead). `null` when this write judged nothing to report: the schedule is disabled, the write moves nothing a fire resolves its connections with (actor, `connection_overrides`, `version_override`, `dependency_overrides`, or switching it on), or the actor is another platform member — whose connections the caller must not learn of, so their absence is withheld. `[]` when the write was judged and its fires lack nothing.",
+          description: `Non-required integrations the schedule's fires would start without (a \`required\` one in the same state is a \`409\`). \`[]\` when judged and nothing is missing.
+
+\`null\` when nothing was judged: the schedule is disabled; the write changes nothing a fire resolves its connections with (actor, \`connection_overrides\`, \`version_override\`, \`dependency_overrides\`, or enabling it); or the actor is another member, whose missing connections are not disclosed.`,
           items: { $ref: "#/components/schemas/ConnectionResolutionWarning" },
         },
       },
@@ -128,8 +149,7 @@ export const schedulesPaths = {
       operationId: "listSchedules",
       tags: ["Schedules"],
       summary: "List all schedules",
-      description:
-        "List the schedules of the space, every agent's or one agent's (`packageId`). Any other query parameter is rejected with `400`.",
+      description: `The schedules of the space, of every agent or of one (\`packageId\`). Requires \`schedules:read\`. Any other query parameter is a \`400\`.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -148,8 +168,13 @@ export const schedulesPaths = {
       tags: ["Schedules"],
       summary: "List schedules across the organization's spaces",
       description:
-        "Read-only list of the schedules of every space of the organization where the caller holds `schedules:read`, oldest first. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. The run counters (`running_runs`, `last_run_number`, `unread_count`) follow the row's space: they span every run of the schedule where the caller holds `runs:read-all` there, the caller's own runs otherwise. A caller who reads schedules in no space gets an empty list. `packageId` narrows it to one agent's schedules; any other query parameter is rejected with `400`. " +
-        ORG_READ_REACH,
+        `The schedules of every space of the organization where the caller holds \`schedules:read\`, oldest first. A caller who reads schedules in no space gets an empty list.
+
+Each row carries its \`spaceId\` (names: \`GET /api/spaces\`). Its run counters (\`running_runs\`, \`last_run_number\`, \`unread_count\`) cover every run of the schedule with \`runs:read-all\` in that space, the caller's own otherwise.
+
+\`packageId\` narrows to one agent; any other query parameter is a \`400\`.
+
+` + ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, schedulePackageFilter],
       responses: {
         ...scheduleListResponses,
@@ -164,8 +189,11 @@ export const schedulesPaths = {
       tags: ["Schedules"],
       summary: "Get a schedule in any space of the organization",
       description:
-        "One schedule, in whichever space of the organization holds it — `GET /api/schedules/{id}` without naming the space, with the same body and `ETag`, judged in the schedule's own space: it needs `schedules:read` there, and its run counters follow the caller's run-read grant there. The schedule carries its `spaceId`; every act on it (update, delete, its runs) goes to its single-space route in that space. 404, the same as for an unknown id, for a schedule in a space the caller does not reach or does not read schedules in. " +
-        ORG_READ_REACH,
+        `The same body and \`ETag\` as \`GET /api/schedules/{id}\`, without naming the space. It needs \`schedules:read\` in the schedule's space. Update, delete and its runs use the single-space routes in that space.
+
+\`404\`, as for an unknown id, for a schedule in a space the caller does not reach or does not read schedules in.
+
+` + ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -178,7 +206,7 @@ export const schedulesPaths = {
       operationId: "listAgentSchedules",
       tags: ["Schedules"],
       summary: "List schedules for an agent",
-      description: "List all cron schedules configured for a specific agent.",
+      description: `The schedules of one agent in the space. Requires \`schedules:read\`.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -208,13 +236,16 @@ export const schedulesPaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
     post: {
       operationId: "createSchedule",
       tags: ["Schedules"],
       summary: "Create a schedule",
-      description: "Create a cron schedule for an agent.",
+      description: `Creates a cron schedule for an agent. Requires \`schedules:write\`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.
+
+The write checks what a fire would: the version to run, the input, the actor, the connections (\`409\`) and the model. A fire that cannot start records a failed run.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -244,29 +275,43 @@ export const schedulesPaths = {
                 },
                 model_id_override: {
                   type: "string",
-                  description:
-                    "Override the persisted model on every run triggered by this schedule. It must be bound to an organization credential (a schedule never spends a member's own credential): a model each member serves with their own is a 409 `model_credential_required`. When unset, the effective model is the agent's model in the space, else the organization default, and the same rule applies to it.",
+                  description: `The model of every run this schedule fires; unset, the agent's model in the space, else the organization default. The model used must be served by an organization credential (\`409 model_credential_required\`): a schedule never spends a member's own credential.`,
                 },
                 version_override: {
                   type: "string",
-                  description:
-                    "Which agent definition every run triggered by this schedule executes: `draft`, `published`, or a version spec (exact version, dist-tag, or semver range). Omitting it is identical to `published` (latest published version; the working copy is opt-in via `draft` only). `draft` requires WRITE authority on the agent at THIS write — `403 draft_not_writable` otherwise — and is not re-checked at fire time, the way `connection_overrides` are frozen here too. The selected definition (manifest + prompt) is resolved at each fire — a schedule inheriting (`published`) on a never-published agent skips the fire and logs a warning until a version is published or `draft` is selected.",
+                  description: `Which definition every fire runs: \`draft\`, \`published\` (the default: latest published version) or a version spec (exact version, dist-tag or semver range).
+
+\`draft\` requires write authority on the agent, checked at this write only (\`403 draft_not_writable\`). The definition is resolved at each fire; one that no longer resolves records a failed run.`,
                 },
                 connection_overrides: {
                   type: "object",
-                  description: `Per-integration connection sets frozen on the schedule row. Map of sets: \`{ "@scope/integration": ["<connection_id>", ...] }\`, 0..${MAX_CONNECTIONS_PER_INTEGRATION} per integration, always an ARRAY; \`[]\` fires without the integration (see the set schema). Resolved through the cascade \`IntegrationAgentResolution\` describes: this field is the launch-override layer of every fire, and a fire takes no fallback: when the caller writes for itself, the server names the one own connection its fallback binds for each integration the set leaves unpicked that no admin pin or enforced org default governs (an imposed set takes no fallback), and stores it (a write for another member stores none: it may name only a connection shared in the space, and when none is named and the member has not pinned one, a fire binds their one own connection, or is refused over several and disables the schedule, see 409). Under an admin pin or an enforced org default the governing set is an imposed floor, bound whole at every fire whatever the set says: the set names additions only (naming only imposed connections, or \`[]\` meaning no addition, changes nothing), and a connection outside the floor is accepted only when the admin pin allows additions, \`override_outranked\` otherwise (see 409); a floor plus additions above ${MAX_CONNECTIONS_PER_INTEGRATION} is refused too (\`connection_set_too_large\`). The set is stored as named, imposed ids included: the dashboard writes the additions only. Stored on \`package_schedules.connection_overrides\` and replayed on every fire. Ids that are not uuids, and a key that names no integration the fired agent declares, are refused here: 400 \`validation_failed\`, an \`errors[]\` item on \`connection_overrides.<id>\` (\`code: undeclared_connection_override\` for the key). \`[]\` on an integration the agent marks \`required\` adds nothing under an admin pin or an enforced org default and is accepted there; where nothing imposes a set it is refused as \`required_integration_unbound\` (see 409).`,
+                  description: `Connection sets frozen on the schedule: \`{ "@scope/integration": ["<connection_id>", ...] }\`, 0 to ${MAX_CONNECTIONS_PER_INTEGRATION} ids per integration, always an array. \`[]\` fires without the integration. This is the launch-override layer of every fire (cascade: \`IntegrationAgentResolution\`).
+
+A fire takes no fallback. So when the caller writes for itself, the server stores, for each integration the set leaves unpicked and nothing imposes, the one own connection it would bind. A write for another member stores none and may name only shared connections; a fire then binds the member's one own connection, or is refused over several and disables the schedule.
+
+Under an admin pin or an enforced org default, the imposed set is bound whole at every fire:
+
+- this field names additions only; \`[]\`, or naming only imposed ids, changes nothing;
+- an id outside the imposed set needs a pin that allows additions (\`override_outranked\`);
+- more than ${MAX_CONNECTIONS_PER_INTEGRATION} in all is \`connection_set_too_large\`.
+
+An id that is not a uuid, or a key naming no integration the fired agent declares (\`undeclared_connection_override\`), is a \`400 validation_failed\` on \`connection_overrides.<id>\`. \`[]\` on a \`required\` integration that nothing imposes is a \`409\` (\`required_integration_unbound\`).`,
                   additionalProperties: connectionIdSetJsonSchema,
                 },
                 dependency_overrides: {
                   type: "object",
-                  description:
-                    'Per-dependency version overrides frozen on the schedule row. Shape: `{ "@scope/dep": "draft" | "<semver|dist-tag>" }`; keys may name a declared skill OR integration. Forwarded to each fired run so it resolves dependencies exactly as the schedule froze them. Each value must be `draft` or a resolvable version spec (semver range, exact version, or dist-tag); the protected tags `latest` and `published` are refused at this write rather than failing at every fire. A `draft` entry requires WRITE authority on THAT dependency, proved at THIS write (`403 draft_not_writable` naming it) and never re-checked at fire time — the authority belongs to the principal who wrote the schedule, frozen exactly as `connection_overrides` are. A key that names no declared skill or integration of the effective manifest is a `400 validation_failed` with an `errors[]` item `undeclared_dependency_override` on `dependency_overrides.<id>`, and it is raised BEFORE the authority gate — a typo is a malformed request, not a missing grant.',
+                  description: `Version overrides of dependencies, frozen on the schedule: \`{ "@scope/dep": "draft" | "<version or dist-tag>" }\`. Keys name a declared skill or integration.
+
+- A value is \`draft\` or a version spec (semver range, exact version or dist-tag). \`latest\` and \`published\` are refused.
+- \`draft\` requires write authority on that dependency, checked at this write only (\`403 draft_not_writable\`).
+- A key the fired definition does not declare is a \`400 validation_failed\` (\`undeclared_dependency_override\` on \`dependency_overrides.<id>\`), raised before the authority check.`,
                   additionalProperties: { type: "string" },
                 },
                 actor: {
                   type: "object",
-                  description:
-                    "Execution identity for runs this schedule fires. Provide exactly one of `userId` (an org member) or `endUserId` (an end-user of this space). Omit to default to the calling identity. The actor must be able to run agents in this space (the check every fire repeats) — else `400`. Requires `schedules:write`; naming ANOTHER member (`userId` other than the caller's) also requires the org role owner or admin on the user's own credential (an API key or a third-party OAuth client is refused), and naming an end user other than the caller takes an API key or the `api-keys:create` permission in the space — else `403 forbidden` with `param: actor`.",
+                  description: `Who the fired runs act as: exactly one of \`userId\` (a member) or \`endUserId\` (an end-user of the space). Default: the caller. It must be able to run agents in the space (\`400 schedule_actor_invalid\`).
+
+Naming another member takes the org role owner or admin on the user's own credential (never an API key or a third-party OAuth client). Naming an end-user other than the caller takes an API key or \`api-keys:create\`. Else \`403 forbidden\` with \`param: actor\`.`,
                   properties: {
                     userId: { type: "string" },
                     endUserId: { type: "string" },
@@ -337,7 +382,7 @@ export const schedulesPaths = {
         },
         "400": {
           description:
-            "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), invalid input, agent has file inputs (cannot be scheduled), or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
+            "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), an input that does not match the agent's schema (`validation_failed`) or sets a locked field (`locked_input_field`), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -358,7 +403,7 @@ export const schedulesPaths = {
         "404": {
           $ref: "#/components/responses/NoPublishedVersion",
           description:
-            "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents).",
+            "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override`.",
         },
         "409": scheduleConnectionNotChosen,
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
@@ -384,8 +429,9 @@ export const schedulesPaths = {
       operationId: "updateSchedule",
       tags: ["Schedules"],
       summary: "Update a schedule",
-      description:
-        "Update a cron schedule (expression, timezone, enabled state, or input). Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. A schedule whose actor is ANOTHER platform member than the caller lends that member's connections to every run, so any patch of it — whatever the fields, enabling and disabling included — requires the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (else `403 forbidden`); schedules running as the caller or as an end user need `schedules:write` only.",
+      description: `Updates a schedule: name, expression, timezone, enabled state, input, overrides or actor. Requires \`schedules:write\`. Merge semantics (RFC 7396): an absent field is unchanged, \`null\` clears a nullable one.
+
+A schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (\`403 forbidden\`). A schedule running as an end-user takes an API key or \`api-keys:create\`.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -432,8 +478,9 @@ export const schedulesPaths = {
                 },
                 actor: {
                   type: "object",
-                  description:
-                    "Re-point the schedule's execution identity. Provide exactly one of `userId` (an org member) or `endUserId` (an end-user of this space). Omit to leave the actor unchanged — it cannot be cleared. Changing the actor resets frozen `connection_overrides` unless this patch also supplies them. Requires `schedules:write`; changing it to ANOTHER member (`userId` other than the caller's) also requires the org role owner or admin on the user's own credential (an API key or a third-party OAuth client is refused), and changing it to an end user other than the caller takes an API key or the `api-keys:create` permission in the space — else `403 forbidden` with `param: actor`. A schedule already running as another member, or as an end user, takes the matching authority for any patch, this field included.",
+                  description: `Changes who the fired runs act as: exactly one of \`userId\` or \`endUserId\`. Omit to keep the actor; it cannot be cleared. Changing it resets \`connection_overrides\` unless this patch also sends them.
+
+The authority rules are those of create. A schedule already running as another member, or as an end-user, takes the matching authority for any patch.`,
                   properties: {
                     userId: { type: "string" },
                     endUserId: { type: "string" },
@@ -492,15 +539,21 @@ export const schedulesPaths = {
         // carrying `input` or `version_override` additionally runs the same
         // `assertScheduleTargetValid` the create route does, so repointing or
         // revalidating onto a never-published agent gets `no_published_version`
-        // here too. The shared component's description names both.
-        "404": { $ref: "#/components/responses/NoPublishedVersion" },
+        // here too. The description names both.
+        "404": {
+          $ref: "#/components/responses/NoPublishedVersion",
+          description:
+            "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `input`, `version_override`, `connection_overrides` or `dependency_overrides` and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`.",
+        },
         // `must_choose_connection` / `override_outranked` / `auth_serves_no_selected_tool` need the
         // schedule to stay enabled; `override_connection_unavailable` on another member's schedule (an owner/admin
         // write) is judged on every write, disabled or not; the concurrent-write one can be raised
         // by any patch.
         "409": {
           ...scheduleConnectionNotChosen,
-          description: `${scheduleConnectionNotChosen.description} — Or \`schedule_modified_concurrently\`: the schedule was written since this patch read it (\`updated_at\` moved: another patch, a connection delete or unshare, the removal of the pin or org default that alone named one of its connection sets, a fire disabling it for an actor who lost access or for its own connection choice, the actor's removal from the organization, or a lock on one of its input fields); nothing was written — reload the schedule and retry.`,
+          description: `${scheduleConnectionNotChosen.description}
+
+Or \`schedule_modified_concurrently\`: the schedule was written since this patch read it (another patch, a connection deleted or unshared, the removal of a pin or org default, a fire disabling it, the actor leaving the organization, or a field lock). Nothing was written; reload and retry.`,
         },
         "412": { $ref: "#/components/responses/PreconditionFailed" },
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
@@ -511,8 +564,7 @@ export const schedulesPaths = {
       operationId: "deleteSchedule",
       tags: ["Schedules"],
       summary: "Delete a schedule",
-      description:
-        "Permanently delete a cron schedule. A schedule whose actor is ANOTHER platform member than the caller requires the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (else `403 forbidden`), on top of `schedules:delete`.",
+      description: `Deletes a schedule. Requires \`schedules:delete\`. One running as another member also takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (\`403 forbidden\`).`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -538,8 +590,7 @@ export const schedulesPaths = {
       operationId: "listScheduleRuns",
       tags: ["Schedules"],
       summary: "List runs for a schedule",
-      description:
-        "List recent runs triggered by a specific schedule. Takes `schedules:read` AND a run read permission: the rows are runs, so `runs:read` lists the ones the caller launched — including the runs of the caller's own schedules — and `runs:read-all` the whole space. A credential holding `schedules:read` alone is rejected with 403.",
+      description: `The runs this schedule fired, newest first. Takes \`schedules:read\` and a run read permission: \`runs:read\` lists those the caller can read as its own, \`runs:read-all\` every one in the space. \`schedules:read\` alone is a \`403\`. An unknown schedule id gives an empty list.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

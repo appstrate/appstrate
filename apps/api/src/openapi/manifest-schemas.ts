@@ -64,9 +64,9 @@ export const manifestSchemas = {
     'Agent manifest (AFPS agent, `type: "agent"`). Appstrate\'s extensions live under `_meta` keys of ' +
       'the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). ' +
       SEMVER_RULES +
-      " `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an " +
+      "\n\n`dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an " +
       "integration go in `integrations_configuration`, whose every key must also be a key of " +
-      "`dependencies.integrations`. The `SKILL.md` of a skill under `dependencies.skills` is in " +
+      "`dependencies.integrations`.\n\nThe `SKILL.md` of a skill under `dependencies.skills` is in " +
       "the agent's system prompt from the start of the run; with `on_demand: true` in " +
       "`skills_configuration`, whose every key must also be a key of `dependencies.skills`, the " +
       "agent is given its name and description, and reads it when it needs it.",

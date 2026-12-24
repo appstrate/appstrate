@@ -74,7 +74,7 @@ export const REQUEST_LEVEL_PROBLEMS = [
   {
     status: 503,
     code: "shutting_down",
-    when: "an unsafe method reaches an instance that is stopping; retry after `Retry-After`",
+    when: "an unsafe method reaches an instance that is stopping; retry after `Retry-After`. The calls of the runs it is finishing are served until the last seconds",
   },
 ] as const;
 

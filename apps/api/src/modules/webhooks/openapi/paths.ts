@@ -139,7 +139,7 @@ export const webhooksPaths = {
       tags: ["Webhooks"],
       summary: "List webhooks",
       description:
-        "List webhooks the caller may read. Every page is filtered by level: `webhooks:read` reveals space-level rows, `org-webhooks:read` org-level ones, so holding one half yields a shorter page rather than a 403. The default filter returns the org-level rows; `spaceId` adds the rows pinned to that space (and takes its permission from that space); `all=true` spans every space in the org and therefore requires `org-webhooks:read`. A credential confined to spaces sees no org-level row, by id either (404), and is refused `all=true` (403).",
+        "List webhooks the caller may read. Every page is filtered by level: `webhooks:read` reveals space-level rows, `org-webhooks:read` org-level ones, so holding one half yields a shorter page rather than a 403. The default filter returns the org-level rows; `spaceId` adds the rows pinned to that space (and takes its permission from that space); `all=true` spans every space in the org and therefore requires `org-webhooks:read`. A credential bound to one space (an API key) gets that space's webhooks, whatever `spaceId` and `all` say. A credential confined to spaces sees no org-level row, by id either (404); one that is not bound to a single space is refused `all=true` (403).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -264,6 +264,7 @@ export const webhooksPaths = {
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       requestBody: {
+        required: true,
         content: {
           "application/json": {
             schema: {
@@ -410,7 +411,7 @@ export const webhooksPaths = {
       tags: ["Webhooks"],
       summary: "Rotate webhook secret",
       description:
-        "Stage a new signing secret and open a dual-signature delivery window. During the window, every delivery is signed with BOTH the previous and new secrets in a space-separated `webhook-signature` header (Standard Webhooks multi-signature spec) so consumers can migrate without dropping events. After `rotationWindowEndsAt`, the next delivery promotes the new secret inline and the previous one is retired.",
+        "Stage a new signing secret and open a dual-signature delivery window. During the window, every delivery is signed with BOTH the previous and new secrets in a space-separated `webhook-signature` header (Standard Webhooks multi-signature spec) so consumers can migrate without dropping events. After `rotationWindowEndsAt`, the previous secret is retired. Rotating again during the window replaces the new secret with another one; the original keeps signing.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

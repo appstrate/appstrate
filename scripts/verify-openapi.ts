@@ -29,6 +29,8 @@
  *    → ProblemDetail, or the media type its NON_PROBLEM_ERROR_BODIES exemption names
  * 6c. Extensible code lists — a response list item's `code` takes `x-extensible-enum`, never
  *    `enum`, and `x-extensible-enum` never sits beside `enum`
+ * 6d. Descriptions — every operation has one, and no description of the spec holds a paragraph
+ *    longer than the documentation allows (scripts/lib/markdown.ts)
  * 7. Shared-type ↔ OpenAPI response required-field comparison — for each registered
  *    (spec-schema ↔ @appstrate/shared-types interface) pair, asserts the two agree on which
  *    fields are guaranteed, in BOTH directions: every type-required field is required in the
@@ -74,6 +76,7 @@ import {
   checkErrorResponseBodies,
   type ErrorBodyExemptions,
 } from "./lib/openapi-error-responses.ts";
+import { checkDescriptions } from "./lib/openapi-descriptions.ts";
 import { checkExtensibleCodeLists } from "./lib/openapi-extensible-codes.ts";
 import { collectModuleOpenApi, discoverWorkspaceModuleDirs } from "./lib/module-openapi.ts";
 import { openSharedTypes, type TypeShape } from "./lib/ts-interface-required-keys.ts";
@@ -1212,7 +1215,8 @@ const STATUS_SIGNALS: readonly [RegExp, ...string[]][] = [
   [/\brequire(?:PackageContent|ForkSource)Read\s*\(/, "404"],
   [/\bassertIsIntegration\s*\(/, "404", "409"],
   [/\bassertIfMatch\s*\(/, "412"],
-  [/\b(?:parseBody|readJsonBody|parseListPagination|parseListLimit)\s*\(/, "400"],
+  // Not Hono's `c.req.parseBody()`, which reads a form and refuses nothing.
+  [/(?<!\breq\.)\b(?:parseBody|readJsonBody|parseListPagination|parseListLimit)\s*\(/, "400"],
   [/\b(?:runLaunchIdempotency|idempotency)\s*\(/, "409", "422"],
   [/\brateLimit(?:ed|AgentLaunch|By[A-Za-z]+|Mcp)?\s*\(/, "429"],
   [/\bthrow (?:invalidRequest|validationFailed)\s*\(/, "400"],
@@ -1450,6 +1454,65 @@ function extractRouterRegistrations(
   return out;
 }
 
+/** The entries of the nearest `for (const <ident> of [A, "/b"])` ahead of a call, if it binds `ident`. */
+function loopedPaths(ident: string, before: string): { lit?: string; ref?: string }[] | null {
+  const loops = [
+    ...before.matchAll(new RegExp(`for \\(const ${ident} of \\[([^\\]]*)\\]\\)`, "g")),
+  ];
+  const entries = loops
+    .at(-1)?.[1]
+    ?.split(",")
+    .map((entry) => entry.trim());
+  return (
+    entries
+      ?.filter(Boolean)
+      .map((entry) => (/^["'`]/.test(entry) ? { lit: entry.slice(1, -1) } : { ref: entry })) ?? null
+  );
+}
+
+/** Error statuses a `<router>.use(pattern, …)` guard adds to every endpoint its pattern covers. */
+type RouterGuard = { pattern: string; statuses: Set<string> };
+
+/**
+ * Extract the guards a router mounts on a path pattern. Unlike a route registration they also hold
+ * for a router mounted later under the same prefix, whichever file declares it: the limiter
+ * `routes/internal.ts` puts on `/internal/*` answers the run LLM proxy's routes too.
+ */
+function extractRouterGuards(slice: string, fullSrc: string, file: string): RouterGuard[] {
+  const out: RouterGuard[] = [];
+  const idents = honoInstanceIdents(fullSrc);
+  if (idents.length === 0) return out;
+  const re = new RegExp(
+    `\\b(?:${idents.join("|")})\\.use\\s*\\(\\s*(?:["'\`]([^"'\`]*)["'\`]|([A-Za-z_$][\\w$]*))`,
+    "g",
+  );
+  for (const m of slice.matchAll(re)) {
+    const callText = extractCallText(slice, m.index + m[0].indexOf("("));
+    const statuses = callText ? inferRequiredStatuses(callText) : new Set<string>();
+    if (statuses.size === 0) continue;
+    const looped = m[2] ? loopedPaths(m[2], slice.slice(0, m.index)) : null;
+    const resolved = looped
+      ? looped.flatMap(({ lit, ref }) => resolvePathArg(lit, ref, fullSrc, file) ?? [])
+      : resolvePathArg(m[1], m[2], fullSrc, file);
+    if (!resolved || resolved.length < (looped?.length ?? 1)) {
+      unresolvedTemplatedRoutes.push({ file, verb: "use", raw: m[1] ?? m[2] ?? "<unknown>" });
+      continue;
+    }
+    for (const pattern of resolved) out.push({ pattern, statuses });
+  }
+  return out;
+}
+
+/** Whether a Hono `use` pattern (`/internal/*`, `/api/x/{id}/*`) covers a documented path. */
+function patternCovers(pattern: string, specPath: string): boolean {
+  if (pattern === "*" || pattern === "/*") return true;
+  const wildcard = pattern.endsWith("/*");
+  const want = (wildcard ? pattern.slice(0, -2) : pattern).split("/");
+  const have = specPath.split("/");
+  if (wildcard ? have.length < want.length : have.length !== want.length) return false;
+  return want.every((part, i) => part === have[i] || part.startsWith("{"));
+}
+
 /**
  * Normalise a Hono path to the OpenAPI equivalent.
  *  - `:id`              → `{id}`
@@ -1593,6 +1656,13 @@ function recordRouteStatuses(ep: string, statuses: Set<string>): void {
   codeRouteStatuses.set(ep, existing);
 }
 
+const routerGuards: RouterGuard[] = [];
+function recordRouterGuards(guards: RouterGuard[], prefix = ""): void {
+  for (const { pattern, statuses } of guards) {
+    routerGuards.push({ pattern: normaliseHonoPath(joinMountPath(prefix, pattern)), statuses });
+  }
+}
+
 // 4a. Direct `app.METHOD("path", ...)` calls in index.ts
 for (const m of indexSrc.matchAll(
   new RegExp(`app\\.(${ROUTE_VERB_PATTERN})\\s*\\(\\s*["']([^"']+)["']`, "g"),
@@ -1718,6 +1788,7 @@ for (const mount of mounts) {
     scope = body;
   }
 
+  recordRouterGuards(extractRouterGuards(scope, src, mount.file), mount.prefix);
   for (const reg of extractRouterRegistrations(scope, src, mount.file)) {
     const fullPath = normaliseHonoPath(joinMountPath(mount.prefix, reg.path));
     for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1755,6 +1826,7 @@ if (existsSync(modulesDir)) {
       // Same sanctioned whole-file skip as 4b (see SKIP_FILES' own comment for
       // why a widened skip still fails, at §5b).
       if (SKIP_FILES.has(rel.replace(/\.ts$/, ""))) continue;
+      recordRouterGuards(extractRouterGuards(src, src, rel));
       for (const reg of extractRouterRegistrations(src, src, rel)) {
         const fullPath = normaliseHonoPath(reg.path);
         for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1776,6 +1848,7 @@ for (const { name, srcDir } of discoverWorkspaceModuleDirs(workspaceModulesDir))
     const src = readFileSync(filePath, "utf8");
     if (!src.includes("new Hono")) continue; // only files that define a router
     const rel = name + "/src/" + filePath.slice(srcDir.length + 1);
+    recordRouterGuards(extractRouterGuards(src, src, rel));
     for (const reg of extractRouterRegistrations(src, src, rel)) {
       const fullPath = normaliseHonoPath(reg.path);
       for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1783,6 +1856,12 @@ for (const { name, srcDir } of discoverWorkspaceModuleDirs(workspaceModulesDir))
         recordRouteStatuses(ep, reg.statuses);
       }
     }
+  }
+}
+
+for (const { pattern, statuses } of routerGuards) {
+  for (const ep of specEndpoints) {
+    if (patternCovers(pattern, ep.slice(ep.indexOf(" ") + 1))) recordRouteStatuses(ep, statuses);
   }
 }
 
@@ -2242,6 +2321,26 @@ if (codeListGaps.length === 0) {
   for (const gap of codeListGaps) console.log(`    - ${gap}`);
   console.log(
     `\n  Declare the values with \`extensibleEnum()\` (apps/api/src/openapi/extensible-enum.ts).`,
+  );
+}
+
+// ═══════════════════════════════════════════════════
+// 6d. Descriptions (scripts/lib/openapi-descriptions.ts)
+// ═══════════════════════════════════════════════════
+
+console.log(`\n  6d. Descriptions`);
+console.log(`  ----------------`);
+
+const descriptionGaps = checkDescriptions(openApiSpec);
+if (descriptionGaps.length === 0) {
+  console.log(`  OK — every operation has a description, and every description is in paragraphs.`);
+} else {
+  exitCode = 1;
+  console.log(`\n  Missing or unreadable descriptions (${descriptionGaps.length}):`);
+  for (const gap of descriptionGaps) console.log(`    - ${gap}`);
+  console.log(
+    `\n  Say what the operation does, then what is surprising: one idea per paragraph, separated ` +
+      `by a blank line, and a list for parallel cases.`,
   );
 }
 

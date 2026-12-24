@@ -412,19 +412,12 @@ export const responses = {
    */
   RunAdmissionConflict: {
     description:
-      "`idempotency_in_progress` — a request with the same `Idempotency-Key` is already being " +
-      "processed; wait and retry. Or `org_deleting` — the organization's deletion is reserved, " +
-      "so no new work is admitted and a retry will not succeed. Or `missing_integration_connection` — " +
-      "a declared integration blocks the launch: `errors[]` carries one item per integration " +
-      "(`field: integrations.<id>`), and a `must_choose_connection` item lists " +
-      "`candidate_connections` to pick from via `connection_overrides`. What does not block is " +
-      "a `warnings[]` item of the success response (see LaunchWarnings). Or `model_credential_required` — " +
-      "no connection of the model's configuration serves it for the caller (the organization has none that serves it, and the caller has no usable personal one). " +
-      "Or `sandbox_backend_missing` — the run would carry an integration that runs locally " +
-      "(`@appstrate/sandbox` among them: bound to a connection, or needing none, and active in the " +
-      "space) and this instance has no sandbox backend; judged once its connections resolve, before " +
-      "any credential is decrypted, no run is created. A non-required one the run starts without " +
-      "needs no sandbox.",
+      "The run cannot start now.\n\n" +
+      "- `idempotency_in_progress`: a request with the same `Idempotency-Key` is still being processed. Wait, then retry.\n" +
+      "- `org_deleting`: the organization is being deleted. A retry will not succeed.\n" +
+      "- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n" +
+      "- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n" +
+      "- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
       "application/problem+json": {
@@ -591,13 +584,10 @@ export const responses = {
    */
   NoPublishedVersion: {
     description:
-      "Resource not found. On `PATCH /api/schedules/{id}`, most commonly the schedule id itself " +
-      "does not exist (or belongs to another space) — that check runs first. Both writes " +
-      "also answer 404 when the target agent does not exist, or has no published version " +
-      "(`no_published_version`): on `POST` always, on `PATCH` when the patch carries `input` or " +
-      "`version_override`. A schedule with no `version_override` fires the PUBLISHED manifest, " +
-      "so a never-published agent is refused at the write rather than 404ing on every tick; pin " +
-      'the working copy with `version_override: "draft"` to schedule it anyway.',
+      "Resource not found, or the target agent has no published version (`no_published_version`). " +
+      "A schedule with no `version_override` fires the published manifest, so a never-published " +
+      "agent is refused at the write rather than failing on every tick; pin the working copy with " +
+      '`version_override: "draft"` to schedule it anyway.',
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -614,18 +604,12 @@ export const responses = {
   },
   ViewAsRefused: {
     description:
-      "The `X-View-As` role preview was refused. `invalid_view_as` — the header does not parse " +
-      "(bad grammar, unknown key, `space` without `role`). `view_as_unsupported` — the credential " +
-      "cannot carry a persona: only a cookie session and the CLI/instance token authenticate the " +
-      "user themselves; every other credential carries a ceiling of its own and no session to " +
-      "narrow. The other refusals reuse the " +
-      "statuses already documented on this operation: `403 view_as_forbidden` when the real org " +
-      "role is not owner/admin or the role is not grantable by the caller in that space, and " +
-      "`404 view_as_not_found` when the space is not in the organization, the custom role does " +
-      "not exist, or the organization named alongside the persona is not the caller's. Those four " +
-      'codes are the complete set that means "drop the preview" — a plain `not_found` under an ' +
-      "active persona is the previewed role's own wall, not a refusal of the persona. A refused " +
-      "preview is never answered with the caller's real permissions.",
+      "The `X-View-As` role preview was refused. A refused preview is never answered with the caller's real permissions.\n\n" +
+      "- `400 invalid_view_as`: the header does not parse (bad grammar, unknown key, `space` without `role`).\n" +
+      "- `400 view_as_unsupported`: the credential cannot carry a preview. Only a cookie session and the CLI or instance token can.\n" +
+      "- `403 view_as_forbidden`: the caller is not an owner or admin, or could not grant that role in that space.\n" +
+      "- `404 view_as_not_found`: the space is not in the organization, the custom role does not exist, or the caller does not belong to the named organization.\n\n" +
+      "These four codes mean that the preview must be dropped. A plain `not_found` during a preview is an answer to the previewed role, and the preview stands.",
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },

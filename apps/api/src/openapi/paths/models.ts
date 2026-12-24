@@ -80,7 +80,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Create a custom model",
       description:
-        "Create a new custom LLM model in a model configuration (`config_id`, `GET /api/model-configs`): the configuration's connections serve it. One row per `(config_id, modelId)` — a second create for a pair the organization already holds is refused with `409 model_already_added`, unless it is a managed (`aliased`) model.",
+        "Create a new custom LLM model in a model configuration (`config_id`, `GET /api/model-configs`): the configuration's connections serve it. One row per `(config_id, modelId)` — a second create for a pair the organization already holds is refused with `409 model_already_added`, unless it is a managed (`aliased`) model. The organization's first model becomes its default when an organization connection serves it.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -184,7 +184,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Apply a configuration's model choice in one transaction",
       description:
-        "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none. Every entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written. Connections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
+        "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none.\n\nEvery entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written.\n\nConnections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/IdempotencyKey" },
@@ -285,7 +285,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. `idempotency_in_progress` — a request with the same `Idempotency-Key` is still running.",
+            "`idempotency_in_progress` — a request with the same `Idempotency-Key` is still running.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -428,7 +428,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Search OpenRouter models",
       description:
-        "Search available models on OpenRouter. Results include the capabilities OpenRouter publishes (context window, max tokens, input modalities, reasoning); one it does not publish is `null`. Rate limited to 10 requests per minute.",
+        "Search available models on OpenRouter. Results include the capabilities OpenRouter publishes (context window, max tokens, input modalities, reasoning); one it does not publish is `null`. At most 50 results. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         {
@@ -555,7 +555,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Test model configuration inline",
       description:
-        "Test a model configuration without saving it first by checking its credential. `ok: true` means the credential is usable. The model itself is not part of the check, so `ok: true` does not establish that the provider serves this model with that credential. A subscription credential (OAuth) is validated offline from its token, with no request to the provider (`latency` is 0). An API key is checked with one lightweight request to the provider: its model listing, or, for a provider whose listing answers any key, a minimal completion on a model of the provider's offer. The check uses `api_key` when given, the credential's stored key otherwise. A built-in credential is refused (403), and an organization credential of a configuration provided by members (`provided_by: members`) with `409 model_config_provided_by_members`: it serves nothing, and its key is not spent. Rate limited to 5 requests per minute.",
+        "Test a model configuration without saving it first by checking its credential. `ok: true` means the credential is usable. The model itself is not part of the check, so `ok: true` does not establish that the provider serves this model with that credential. A subscription credential (OAuth) is validated offline from its token, with no request to the provider (`latency` is 0). An API key is checked with one lightweight request to the provider: its model listing, or, for a provider whose listing answers any key, a minimal completion on a model of the provider's offer. The check uses `api_key` when given, the credential's stored key otherwise.\n\nA built-in credential is refused (403), and an organization credential of a configuration provided by members (`provided_by: members`) with `409 model_config_provided_by_members`: it serves nothing, and its key is not spent. Rate limited to 5 requests per minute.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -706,7 +706,8 @@ export const modelsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Models"],
       summary: "Delete a custom model",
-      description: "Delete a custom model. Built-in models cannot be deleted.",
+      description:
+        "Delete a custom model. Built-in models cannot be deleted. The organization default is cleared when it named this model. An unknown id also answers `204`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -749,7 +750,7 @@ export const modelsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "`model_credential_required` — no organization connection of the model's configuration serves it, so there is nothing of the organization's to test.",
+            "`model_credential_required` — no organization connection of the model's configuration serves it, so there is nothing of the organization's to test. `model_provider_unregistered` — this instance no longer registers the provider of the model's configuration.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

@@ -36,16 +36,16 @@ import {
 } from "../parameters.ts";
 
 const inlineDependencyAuthorization =
-  " Caller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.";
+  "\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.";
 
 const runConnectionOverrides = {
   type: "object",
-  description: `Per-integration connection sets for THIS run. Map of sets: \`{ "@scope/integration": ["<connection_id>", ...] }\` — 0..${MAX_CONNECTIONS_PER_INTEGRATION} connections per integration, each carrying its own authKey; \`[]\` runs without the integration (see the set schema). Always an ARRAY, even for a single id. Resolved through the cascade \`IntegrationAgentResolution\` describes: this field is its launch-override layer. Under an admin pin or an enforced org default the governing set is an imposed floor, bound whole whatever the override says: the override names additions only, and one naming only imposed connections (or \`[]\`, meaning no addition) changes nothing. The set is stored as named, imposed ids included: the dashboard writes the additions only. It may name a connection outside the floor only when the admin pin allows additions (\`additional_connections_allowed\` of the readiness verdict; an enforced org default never does); otherwise it is refused with \`override_outranked\` — drop it or choose within the set. The run binds the floor then the additions, each carrying its own \`source\`; a union above ${MAX_CONNECTIONS_PER_INTEGRATION} is refused with \`connection_set_too_large\`. Resolved at kickoff, persisted on \`runs.connection_overrides\` and snapshotted into \`runs.resolved_connections\` so the spawn loader + MITM credentials refresh honour the same set. A namespace bound to more than one connection exposes a REQUIRED \`connection\` argument on each of its tools, enumerating the connection labels. Ids that are not uuids, and a key that names no integration the agent declares, are refused at the write (\`lib/launch-schemas.ts\`): 400 \`validation_failed\`, an \`errors[]\` item on \`connection_overrides.<id>\` (\`code: undeclared_connection_override\` for the key). A set is judged by the resolver, not at the write: \`[]\` on an integration the agent marks \`required\` adds nothing under an admin pin or an enforced org default and is accepted there, and is \`required_integration_unbound\` where nothing imposes a set. A set that cannot bind answers 409 \`missing_integration_connection\`, whose per-integration \`errors[].code\` is \`override_connection_unavailable\` (an id not accessible to the actor), \`override_outranked\`, \`connection_set_too_large\` or \`required_integration_unbound\` (\`source: run_override\`).`,
+  description: `Connections to use for THIS run, per integration: \`{ "@scope/integration": ["<connection_id>", ...] }\`. Each set holds 0 to ${MAX_CONNECTIONS_PER_INTEGRATION} connections and is always an array; \`[]\` runs without the integration. This is the launch layer of the cascade \`IntegrationAgentResolution\` describes.\n\nUnder an admin pin or an enforced organization default, the imposed connections are all bound whatever you send:\n\n- your set can only add to them;\n- naming only imposed connections, or \`[]\`, changes nothing;\n- adding one needs an admin pin that allows it (\`additional_connections_allowed\` in the readiness verdict); an enforced organization default never does. Otherwise: \`override_outranked\`.\n\nThe run binds the imposed connections, then yours; more than ${MAX_CONNECTIONS_PER_INTEGRATION} in all is \`connection_set_too_large\`. The set is stored with the run. An integration bound to several connections gives each of its tools a required \`connection\` argument listing their labels.\n\nAn id that is not a uuid, or a key naming no integration the agent declares, is \`400 validation_failed\` with an \`errors[]\` item on \`connection_overrides.<id>\` (\`undeclared_connection_override\` for the key).\n\n\`[]\` on a \`required\` integration is accepted where something is imposed, and is \`required_integration_unbound\` otherwise. A set that cannot bind answers \`409 missing_integration_connection\`; each \`errors[].code\` is \`override_connection_unavailable\` (not accessible to the actor), \`override_outranked\`, \`connection_set_too_large\` or \`required_integration_unbound\`.`,
   additionalProperties: connectionIdSetJsonSchema,
 } as const;
 
 const inlineRunPermission =
-  " **Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
+  "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
 
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
 const runSinkUnauthorized = {
@@ -322,36 +322,16 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Execute an agent",
       description:
-        "Start an agent run (fire-and-forget — the response does not wait for execution). Returns `201` + the created run resource — same shape as `GET /runs/{id}` — including the resolved `model_label` / `model_source`. Rate-limited to 20/min. " +
-        "The body is JSON. File-typed input fields (`format: uri` + `contentMediaType` in the " +
-        "agent's input schema) accept either of two forms: " +
-        "(1) an `upload://upl_xxx` reference from `createUpload` — stage the bytes first by " +
-        "PUTting them to the signed URL (see `createUpload` for the step-by-step recipe); or " +
-        "(2) an inline RFC 2397 data URI `data:<mime>;name=<filename>;base64,<payload>` with up " +
-        "to 4 MiB of decoded content (`name` is optional) — the single-call path for JSON-only " +
-        "clients such as MCP. Inline bytes are written to the run workspace as a file and " +
-        "the payload is stripped from the persisted run input (the stored value keeps only a " +
-        "`data:<mime>;name=<doc>;base64,` marker). Declared binary MIMEs are verified by " +
-        "magic-byte sniffing in both forms. " +
-        "Send `rerun_from` instead of `input` to replay a previous run's input — same files, " +
-        "new overrides — without re-uploading. " +
-        "Send `previous_response_id` beside `input` to continue a finished run of this agent: the " +
-        "new run is the next turn of its conversation. " +
-        "The effective model is resolved at run creation with precedence: request `modelId` > " +
-        "agent model setting > org default model > system default. Without an explicit `modelId`, " +
-        "a change to the org default model between triggers applies to the next run — send " +
-        "`modelId` to pin a specific model per run. " +
-        "A run against a published version assembles its bundle from stored artifacts before " +
-        "the run starts, so a bad artifact fails the trigger rather than the run: `422 " +
-        "dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the " +
-        "stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by " +
-        "`AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no " +
-        "longer match the integrity hash recorded at publish time — republish the package). " +
-        "No run row is created in any of those cases. " +
-        "The body is closed: an unknown field, or a field whose type does not match, is a " +
-        "`400` rather than a silently ignored value, and a malformed JSON body is a `400` " +
-        "rather than an input-less run. Send no body at all for a run whose input resolves " +
-        "entirely from stored values.",
+        "Start a run of an agent. The response does not wait for the run to end: it answers `201` with the created run, in the shape of `GET /api/runs/{id}`, plus the launch's `warnings`. At most 20 launches a minute per agent and caller, counted with `POST /api/responses`.\n\n" +
+        "**Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. Send no body when the whole input comes from stored values.\n\n" +
+        "**Files.** A file field (`format: uri` + `contentMediaType` in the agent's input schema) takes:\n" +
+        "- an `upload://upl_xxx` reference from `createUpload` (PUT the bytes to its signed URL first);\n" +
+        "- an `appfile://file_xxx` reference to an existing file;\n" +
+        "- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\n" +
+        "Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n" +
+        "**Replay or continue.** `rerun_from` replays a previous run's input instead of `input`. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
+        "**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n" +
+        "**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -367,7 +347,11 @@ const canonicalRunsPaths = {
           required: false,
           schema: { type: "string" },
           description:
-            "Which agent definition to execute: `draft` (the live editor working copy), `published` (the latest published version), or a version spec (exact version, dist-tag, or semver range). Omitted means the latest published version, and returns `404 no_published_version` when nothing is published. `draft` requires WRITE authority on the package — the type's `write` permission in the package's home space — and answers `403 draft_not_writable` otherwise: a working copy runs for the people who author it, everybody else runs what they published. The run object's `version_ref` states which definition executed. Ignored for system agents.",
+            "Which definition of the agent to run. The run's `version_ref` says which one ran.\n\n" +
+            "- Omitted, or `published`: the latest published version. `404 no_published_version` when there is none.\n" +
+            "- `draft`: the author's working copy, reserved to callers who may write the agent in its home space (`403 draft_not_writable` otherwise).\n" +
+            "- Any other value: an exact version, a dist-tag or a semver range.\n\n" +
+            "A system agent has a single definition: every value but `draft` runs it.",
         },
       ],
       requestBody: {
@@ -379,24 +363,33 @@ const canonicalRunsPaths = {
                 input: {
                   type: "object",
                   description:
-                    "Run input values, validated against the agent's input schema. File fields " +
-                    "take `upload://upl_xxx` references (from `createUpload`), " +
-                    "`appfile://file_xxx` references (an existing file, under its container " +
-                    "ACL. " +
-                    FILE_BY_ID_READ +
-                    "), " +
-                    "or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded).",
+                    "Run input values, validated against the agent's input schema. A file field takes one of:\n\n" +
+                    "- `upload://upl_xxx`: a file uploaded with `createUpload`.\n" +
+                    "- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n" +
+                    "- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\n" +
+                    FILE_BY_ID_READ,
                 },
                 rerun_from: {
                   type: "string",
                   description:
-                    "Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The caller must be able to read that run and what it was given: 404 when the run is not one the caller may replay in this space (its own with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own runs only). It must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. A run that continued another (`previous_response_id`) is replayed as a continuation of that same run, under the refusals of `previous_response_id`.",
+                    "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n" +
+                    "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
+                    "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
+                    "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
+                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`.",
                 },
                 previous_response_id: {
                   type: "string",
                   minLength: 1,
                   description:
-                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Mutually exclusive with `rerun_from` (400 if both are sent). Refused, in this order and before any run is created or file consumed: 404 when the run is not one the caller may continue in this space (its own with a right to read runs, any other with `runs:read-all` and `agents:read`); 409 `previous_run_agent_mismatch` when it is not a run of this agent; 409 `previous_run_not_finished`; 409 `previous_run_version_mismatch` when this launch resolves to another version than that run's `version_ref`, which the message says how to ask for; 409 `previous_run_context_unavailable` when that run or one it continues was deleted, holds no stored transcript, was executed outside the platform, or is one the caller may not continue. A run may be continued more than once: each continuation is its own branch. The files of its earlier turns are given back when the caller may read them; one that cannot be is left out and never fails the launch.",
+                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once; each continuation is its own branch.\n\n" +
+                    "Refused in this order, before a run is created or a file consumed:\n" +
+                    "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
+                    "- `409 previous_run_agent_mismatch`: a run of another agent;\n" +
+                    "- `409 previous_run_not_finished`;\n" +
+                    "- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n" +
+                    "- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\n" +
+                    "The files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch.",
                 },
                 modelId: {
                   type: "string",
@@ -412,7 +405,7 @@ const canonicalRunsPaths = {
                 dependency_overrides: {
                   type: "object",
                   description:
-                    'Per-run dependency version overrides. Flat map: `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`. By default every skill in the agent\'s closure resolves against PUBLISHED versions honoring its manifest pin; an entry here overrides that for a single run — `"draft"` pulls the dependency\'s mutable working copy (the skill edit loop: edit → run → observe, no republish) and requires WRITE authority on THAT dependency (`403 draft_not_writable` naming it otherwise: an unpublished definition runs for its author, whichever package declared it), any other value replaces the pin with that spec. Run-scoped only (never stored in the manifest) and recorded on the run object so a run that consumed draft bytes is never mistaken for a reproducible one. An unsatisfiable pin (including a never-published dependency) returns 422 `dependency_unresolved` before the run starts — pass an override or publish the dependency to fix it. A key that names no declared skill or integration of the effective manifest is a `400 validation_failed` with an `errors[]` item `undeclared_dependency_override` on `dependency_overrides.<id>`, and it is raised BEFORE the authority gate — a typo is a malformed request, not a missing grant.',
+                    'Dependency versions for this run only: `{ "@scope/dependency": "draft" | "<semver or dist-tag>" }`. By default every skill resolves to a published version matching the manifest\'s pin.\n\n- `draft` uses the dependency\'s working copy, to edit and test without publishing. It needs write rights on that dependency (else `403 draft_not_writable`).\n- Any other value replaces the pin for this run.\n\nThe overrides are recorded on the run, not in the manifest. A pin nothing satisfies, a never-published dependency included, is `422 dependency_unresolved`. A key naming no declared skill or integration is `400 validation_failed` (`undeclared_dependency_override` on `dependency_overrides.<id>`), checked before rights.',
                   additionalProperties: { type: "string" },
                 },
               },
@@ -515,7 +508,14 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "Agent readiness validation failed (empty prompt, missing skill, or inactive integration)",
+            "The launch is refused as written:\n" +
+            "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
+            "- `invalid_request`: `rerun_from` sent with `input` or `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n" +
+            "- `locked_input_field`: the input sets a locked field;\n" +
+            "- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n" +
+            "- `model_not_configured`, `model_credential_missing`;\n" +
+            "- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n" +
+            "- `invalid_idempotency_key`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -539,13 +539,20 @@ const canonicalRunsPaths = {
         },
         "404": {
           description:
-            "`agent_not_found` when this space holds no placement for the agent (homed here, holding a row here, or system), and `agent_not_active_in_space` when it holds one that is switched OFF — an execution refusal, raised by this door and not by the reads: `GET /api/packages/agents/{scope}/{name}` still answers 200 with `active: false`. Switch it back on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces`.",
+            "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id` is not found.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: agentNotActiveContent,
         },
         "409": {
           description:
-            "Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), the run to continue cannot be continued by this launch (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable` — see `previous_response_id`), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox)",
+            "The launch conflicts with the current state:\n" +
+            "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
+            "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
+            "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`: see `rerun_from`;\n" +
+            "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
+            "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
+            "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
+            "- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },
@@ -584,7 +591,11 @@ const canonicalRunsPaths = {
             },
           },
         },
-        "429": { $ref: "#/components/responses/RateLimited" },
+        "429": {
+          $ref: "#/components/responses/RateLimited",
+          description:
+            "`rate_limited`: more than 20 launches a minute. `org_run_rate_limited` or `org_run_concurrency_exceeded`: an organization limit on launches per minute or on runs at once.",
+        },
         "500": {
           description:
             "Unexpected server error (`internal_error`), or the stored bundle's bytes no longer match their recorded integrity hash (`bundle_integrity_mismatch`) — corruption or tampering at rest; retrying will not help, republish the version or contact the operator",
@@ -604,7 +615,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "List the visible runs of one agent in the selected space, newest first. Supports status and text or run-number search, with `startingAfter` pagination and a default limit of 20.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -646,7 +657,8 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Delete all runs for an agent",
       description:
-        "Delete all completed runs for an agent. Requires both `runs:delete` and `runs:read-all`: the deletion spans every run of the agent in the space, including colleagues' and end-users', so it takes the space-wide read as well as the mutation. Bulk mutation — returns a documented operation result ({ deleted_count }), not a 204.",
+        "Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.\n\n" +
+        "Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. Answers `{ deleted_count }`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -679,7 +691,7 @@ const canonicalRunsPaths = {
         // so the activation gate is not mounted here.
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "Running runs exist",
+          description: "`run_in_progress`: a run of this agent is still `pending` or `running`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -687,8 +699,8 @@ const canonicalRunsPaths = {
                 type: "about:blank",
                 title: "Conflict",
                 status: 409,
-                detail: "Cannot delete runs while agent has active runs",
-                code: "conflict",
+                detail: "1 run(s) still running",
+                code: "run_in_progress",
                 request_id: "req_abc123",
               },
             },
@@ -704,7 +716,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Execute an inline agent (no persisted package)",
       description:
-        "Run an agent defined entirely in the request body. The platform creates a shadow `packages` row (ephemeral = true), runs it through the standard pipeline, and returns `201` + the created run resource (same shape as `GET /runs/{id}`; the shadow package id is the resource's `packageId`). Stream progress via `GET /api/realtime/runs/{id}`. The body is closed: an unknown field is a `400`, never a silently dropped value — `dependency_overrides` in particular is NOT honoured on this surface and is refused rather than ignored." +
+        "Run an agent defined entirely in the request body. The platform creates a temporary (ephemeral) package, launches it like any agent, and returns `201` with the run (same shape as `GET /api/runs/{id}`; `packageId` is the temporary package). Follow it with `GET /api/realtime/runs/{id}`.\n\nAn unknown body field is a `400`; `dependency_overrides` is not accepted here." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -890,7 +902,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "Invalid manifest, oversized payload, wildcard URI when disallowed, or schema validation failure",
+            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from`, `previous_response_id` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -915,6 +927,14 @@ const canonicalRunsPaths = {
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": { $ref: "#/components/responses/RunAdmissionConflict" },
+        "410": {
+          description: "`upload_expired`: a referenced upload has expired; stage a new one.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
         "413": {
           description:
             "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap " +
@@ -933,7 +953,7 @@ const canonicalRunsPaths = {
         },
         "422": {
           description:
-            "Same Idempotency-Key used with a different method, URL or body (`idempotency_conflict`), or a pinned dependency's bundle cannot be assembled from stored artifacts: a dependency pin resolves to no published version (`dependency_unresolved`), the stored archive or manifest is malformed or exceeds limits (`bundle_invalid`), or the bundle fails the signature policy (`bundle_signature_invalid`)",
+            "Same Idempotency-Key used with a different method, URL or body (`idempotency_conflict`), or a dependency's bundle cannot be assembled from stored artifacts: a pin resolves to no published version (`dependency_unresolved`), a published archive is missing or corrupt (`version_artifact_unavailable`) or too large once expanded (`package_archive_unreadable`), the archive or manifest is malformed (`bundle_invalid`), or the bundle fails the signature policy (`bundle_signature_invalid`)",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: {
             "application/problem+json": {
@@ -962,7 +982,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
-        "Dry-run validator. Runs the same preflight as `POST /api/runs/inline` — manifest shape, input against the manifest schema, and integration readiness — but never inserts a shadow package, never fires the pipeline, and never consumes run credits. Returns `200 { valid: true, warnings }` on success (`warnings`: the integrations the run would start without), `400` problem+json for validation failures (with the accumulated validation errors). Lets developers iterate on a manifest without leaving run history behind.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
+        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -1075,7 +1095,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs across the space (global view)",
       description:
-        "Org + space scoped paginated list. Supports filtering by `user=me` (self-owned, also implicit for end-user impersonation), `kind` (all, package, inline), `status`, text or run-number search (`q`), a date range, and the chat session that launched the run. Every filter composes: `user=me` narrows to the caller's own runs and the remaining filters still apply on top of it. Inline runs surface via `package_ephemeral: true` on each row.",
+        "The runs of the selected space that the caller may see, newest first, one page at a time: their own with `runs:read`, everyone's with `runs:read-all` (an end-user sees only its own). Filters compose. Inline runs carry `package_ephemeral: true`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1096,7 +1116,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs across the organization's spaces",
       description:
-        "Read-only list of the runs of every space of the organization where the caller reads runs, in one page ordered by start time. Each space contributes what its own role grants there: every run where the caller holds `runs:read-all`, the caller's own runs where they hold `runs:read` only, nothing elsewhere. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: it is `null` on a registered agent's run where the caller lacks `agents:read`. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page. " +
+        "Read-only list of the runs of every space of the organization where the caller reads runs, in one page ordered by start time. Each space contributes what its own role grants there: every run where the caller holds `runs:read-all`, the caller's own runs where they hold `runs:read` only, nothing elsewhere.\n\nEach row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: it is `null` on a registered agent's run where the caller lacks `agents:read`. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...runListQueryParameters],
       responses: {
@@ -1113,7 +1133,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Add up the runs of a filter across the organization's spaces",
       description:
-        "What the runs `GET /api/orgs/{orgId}/runs` lists for the same caller and the same filters add up to, whatever their number: how many, how many still go or failed, their cost and their tool calls. Takes that list's filters; `limit`, `startingAfter` and `fields` are rejected with `400`, as is any other query parameter. A sub-run that matches counts as a run of its own. When no run matches, `total`, `active`, `failed` and `tool_call_count` are 0, `cost` and `cost_pricing_status` are null. " +
+        "What the runs `GET /api/orgs/{orgId}/runs` lists for the same caller and the same filters add up to, whatever their number: how many, how many still go or failed, their cost and their tool calls. Takes that list's filters; `limit`, `startingAfter` and `fields` are rejected with `400`, as is any other query parameter. A sub-run that matches counts as a run of its own. When no run matches, `total`, `active`, `failed` and `tool_call_count` are 0, `cost` and `cost_pricing_status` are null.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...runFilterQueryParameters],
       responses: {
@@ -1220,7 +1240,7 @@ const canonicalRunsPaths = {
       operationId: "getRun",
       tags: ["Runs"],
       summary: "Get run status/result (optionally long-poll until terminal)",
-      description: `Get run details including status, result, input, and duration.\n\nPass \`?wait=<seconds>\` (or \`?wait=true\` for the maximum) to long-poll: the server holds the request until the run reaches a terminal status (\`success\`, \`failed\`, \`timeout\`, \`cancelled\`) or the wait elapses, then returns the current run object exactly as the plain call does. The wait is capped at **${MAX_WAIT_SECONDS} seconds** — deliberately below the 60 s idle timeouts that ship as defaults in common reverse proxies (nginx \`proxy_read_timeout\`, ALB idle timeout) so the long poll always completes with a real response instead of a proxy 504; values above the cap are clamped. A response with a non-terminal \`status\` simply means the wait timed out — issue the same call again to keep waiting. One long poll replaces N sleep+getRun round-trips, which is the recommended completion-wait pattern for MCP clients (the SSE stream is not reachable through the MCP server).\n\n**Concurrency bound:** each identity (user or API key) may hold at most **10** concurrent waits across all runs. Beyond the cap the request degrades to the immediate no-wait response (\`wait\` is ignored) — a non-terminal \`status\` means poll again, and capacity self-heals as earlier waits resolve.`,
+      description: `One run: status, result, input, duration, cost and the rest of the run object.\n\n**Waiting for the end.** \`?wait=<seconds>\` (or \`?wait=true\` for the maximum) holds the request until the run ends (\`success\`, \`failed\`, \`timeout\`, \`cancelled\`) or the wait elapses, then answers the run as it stands. A non-terminal \`status\` means the wait timed out: call again.\n\n**Limits.** The wait is capped at **${MAX_WAIT_SECONDS} seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without \`wait\`.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1237,7 +1257,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run in any space of the organization",
       description:
-        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: where the caller holds `runs:read-all` there every run, where they hold `runs:read` only their own runs, and `input` is `null` on a registered agent's run where they lack `agents:read` there. The run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there. " +
+        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: any run with `runs:read-all` there, the caller's own with `runs:read` only. `input` is `null` on a registered agent's run where they lack `agents:read`.\n\nThe run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there.\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -1253,7 +1273,14 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run's transcript",
       description:
-        "One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. What the assistant wrote is served whole. A tool call's `arguments` and its `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value is replaced by `{ __truncated: true, reason: \"size\", bytes, limit, preview }`; a caller given the `system` and `user` messages reads the call whole with `tool_call_id`. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel=\"next\"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.",
+        'One page of the run\'s transcript, in order, in the list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. A reasoning part carries no signature.\n\n' +
+        '**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n' +
+        '**Cuts.** What the assistant wrote is served whole. A tool call\'s `arguments` and `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n' +
+        "**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n" +
+        "- Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.\n" +
+        "- On a system agent's run nobody is served them, although `input` still is to a reader of agent content.\n" +
+        "- A caller not served the `user` message gets no `compaction` steps either, since their summary restates the task.\n\n" +
+        "Rate limit: 120 per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1330,7 +1357,9 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get where a run and the runs it launched stand",
       description:
-        "Where a run stands now, and where every run launched below it stands (its child runs, and theirs), in one small answer: status, elapsed time, the last lines each run logged, when its transcript last grew, and the tool it is calling. Use it to say what a run in progress is doing, or which of its child runs is late or silent. It returns at once and is not a way to wait for a run to end: calling it in a loop does not bring the end sooner. A run's result is on `GET /api/runs/{id}`, and all it did on `GET /api/runs/{id}/transcript`. Only the runs the caller may read are listed. Rate-limited to 120/min per identity.",
+        "Where a run stands now, and every run launched below it (its child runs, and theirs): status, elapsed time, the last lines each logged, when its transcript last grew, and the tool it is calling. Only runs the caller may read are listed.\n\n" +
+        "Use it to say what a run is doing, or which child is late or silent. It returns at once and is not a way to wait: to wait, use `GET /api/runs/{id}?wait`. The result is on `GET /api/runs/{id}`, the full record on `GET /api/runs/{id}/transcript`.\n\n" +
+        "Rate limit: 120 per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1487,7 +1516,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Cancel a run",
       description:
-        "Cancel a running or pending run. Returns the updated run resource — same shape as `GET /runs/{id}` — read after the terminal pipeline ran, so `status` is `cancelled` and cost/duration reflect the final state.",
+        "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1569,7 +1598,8 @@ const canonicalRunsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "Run not cancellable (already completed/failed)",
+          description:
+            "`not_cancellable`: the run has already ended, or ended by itself while being cancelled.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1577,8 +1607,8 @@ const canonicalRunsPaths = {
                 type: "about:blank",
                 title: "Conflict",
                 status: 409,
-                detail: "Run has already completed and cannot be cancelled",
-                code: "conflict",
+                detail: "This run cannot be cancelled",
+                code: "not_cancellable",
                 request_id: "req_def456",
               },
             },
@@ -1598,7 +1628,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Create a remote-backed run (caller executes the agent)",
       description:
-        "Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of on the platform. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
+        "Create a run whose agent executes on the caller's host (CLI, GitHub Action, self-hosted runner) instead of on the platform. The response carries the URLs and the secret of the run's event sink. The host signs its events with that secret and sends them to `POST /api/runs/{id}/events`; they move the run from `pending` to `running`, then to its end. No other route returns the secret: only a retry with the same `Idempotency-Key` does. The organization's limits on launches per minute and on runs at once apply, as for any run.\n\nThe runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.\n\nA remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.\n\n**Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`." +
         inlineDependencyAuthorization,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2072,9 +2102,11 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Extend the sink expiry for a long-running remote run",
       description:
-        "Pushes `sink_expires_at` out to `now() + ttl_seconds`, clamped to `REMOTE_RUN_SINK_MAX_TTL_SECONDS`, and bumps `last_heartbeat_at` (the column the stall watchdog reads). Extendable sinks are the open ones (not closed, not already expired) on a run in the caller's org and space that the caller may READ: `runs:read` is the runs they launched, `runs:read-all` the whole space. Anything else returns 404 rather than confirming the run exists.",
+        "Set the expiry of a remote run's event sink to `ttl_seconds` from now (at most `REMOTE_RUN_SINK_MAX_TTL_SECONDS`), and count as a heartbeat, so the run is not failed as stalled.\n\n" +
+        "Requires `agents:run`, on a run of this space that the caller may read (their own with `runs:read`, any with `runs:read-all`) and whose sink is still open. Anything else is a `404`. Rate limit: 30 per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       requestBody: {
@@ -2126,7 +2158,7 @@ const canonicalRunsPaths = {
       summary: "Run MCP server of a remote run (HMAC)",
       description:
         RUN_TOOLS_MCP_DESCRIPTION +
-        " Mounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (the platform's own run loop calls these tools in-process).",
+        "\n\nMounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (the platform's own run loop calls these tools in-process).",
       parameters: [
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },

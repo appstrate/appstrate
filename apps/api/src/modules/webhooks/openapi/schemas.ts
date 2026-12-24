@@ -12,7 +12,7 @@ const sharedCreateProps = {
     type: "array",
     minItems: 1,
     description:
-      "`credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx.",
+      "`credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: https://docs.appstrate.com/features/webhooks",
     items: eventItems,
   },
   packageId: { type: ["string", "null"] },

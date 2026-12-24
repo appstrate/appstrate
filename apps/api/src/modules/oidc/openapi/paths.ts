@@ -218,7 +218,7 @@ const spaceLevelClientRequest = {
     allowSignup: {
       type: "boolean",
       description:
-        "When `true`, a successful OIDC login creates the `end_users` row on the fly (JIT provisioning). When `false` (default, secure-by-default), unknown end-users are rejected with an OAuth `access_denied` error — admins must pre-create them via `POST /api/end-users` first.",
+        "When `true`, a person who signs in for the first time becomes an end-user of the space. When `false` (the default), a person who is not an end-user yet is refused with the OAuth error `access_denied`: create them first with `POST /api/end-users`.",
     },
   },
   additionalProperties: false,
@@ -258,7 +258,7 @@ const updateClientRequest = {
     allowSignup: {
       type: "boolean",
       description:
-        "Unified signup opt-in. Instance: allows brand-new BA users platform-wide. Org: brand-new BA users + auto-join to the referenced org with `signupRole`. Space: brand-new BA users + JIT `end_users` provisioning.",
+        "Whether people without an account may sign up through this client. With an `org` client, whoever signs in without being a member also joins the organization with `signupRole`; with a `space` client, they become an end-user of the space. An `instance` client only creates the account.",
     },
     signupSpaceAssignments: {
       type: "array",
@@ -300,7 +300,7 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "Register an OAuth client",
       description:
-        "Register a new OAuth 2.1 client. Polymorphic across `org` (org-scoped, dashboard users) and `space` (space-scoped, end-users) levels. The plaintext `clientSecret` is returned exactly once. A `referencedSpaceId` naming a PERSONAL space is refused: a personal space belongs to one member and is removed when they leave, so a client pinned to it would outlive the space its end-users signed in to.",
+        "Register an OAuth 2.1 client. `clientSecret` is returned in this response only. Requires `oauth-clients:write`. Rate-limited to 10 requests/minute.\n\n- An `org` client signs in members of the organization. It needs Team SSO switched on (`dashboard_sso_enabled`), else `403`.\n- A `space` client signs in the end-users of one team space. A `referencedSpaceId` naming a personal space is refused.\n- `isFirstParty` skips the consent screen. Only an organization owner or admin may set it, else `403`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/IdempotencyKey" },
@@ -348,7 +348,7 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "List OAuth clients",
       description:
-        "List every OAuth client visible to the current organization — both org-level clients pinned to the org and space-level clients pinned to any TEAM space the org owns. Personal spaces are excluded: none can hold a client, and enumerating them would name a member's private space to the other administrators.",
+        "Every OAuth client of the organization: its `org` clients, and the `space` clients of its team spaces. A personal space holds none.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -367,6 +367,8 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["OAuth Clients"],
       summary: "Get OAuth client",
+      description:
+        "One OAuth client of the organization, without its secret, which is shown only at creation and rotation. A client of another organization is a `404`. Requires `oauth-clients:read`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "clientId", in: "path", required: true, schema: { type: "string" } },
@@ -395,7 +397,7 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "Update OAuth client",
       description:
-        "Update the redirect URIs, post-logout redirect URIs, scopes, `disabled` flag, or `isFirstParty` flag. Client type and pinned references are immutable.",
+        "Update the redirect URIs, post-logout redirect URIs, scopes, `disabled`, `isFirstParty`, `allowSignup` and, for an `org` client, the sign-up role and space assignments. An absent field is left unchanged. The name, the level and the pinned organization or space cannot change. Requires `oauth-clients:write`; setting `isFirstParty` also needs an organization owner or admin. An `org` client needs Team SSO switched on. Rate-limited to 10 requests/minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "clientId", in: "path", required: true, schema: { type: "string" } },
@@ -428,6 +430,8 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["OAuth Clients"],
       summary: "Delete OAuth client",
+      description:
+        "Delete the client: applications that use it can no longer sign people in. Requires `oauth-clients:delete`. Allowed while Team SSO is off. Rate-limited to 10 requests/minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "clientId", in: "path", required: true, schema: { type: "string" } },
@@ -449,6 +453,8 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["OAuth Clients"],
       summary: "List supported OAuth scopes",
+      description:
+        "The scopes this instance knows, those of its enabled modules included: the values a client's `scopes` may take. Requires `oauth-clients:read`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -479,6 +485,8 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["OAuth Clients"],
       summary: "Rotate client secret",
+      description:
+        "Issue a new client secret, returned once. The previous secret stops working immediately. Requires `oauth-clients:write`, and Team SSO switched on for an `org` client. Rate-limited to 5 requests/minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "clientId", in: "path", required: true, schema: { type: "string" } },
@@ -581,7 +589,7 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "OAuth 2.1 token endpoint",
       description:
-        "Exchanges an authorization `code` (+ PKCE verifier) for an access + refresh token, or refreshes an existing token. Rate-limited to 30 req/min/IP. RFC 8707 `resource` required.",
+        "Exchanges an authorization `code` (+ PKCE verifier) for an access + refresh token, or refreshes an existing token. Rate-limited to 20 requests/minute per IP. RFC 8707 `resource` required.",
       requestBody: {
         required: true,
         content: {
@@ -677,6 +685,8 @@ export const oidcPaths = {
       security: [],
       tags: ["OAuth Clients"],
       summary: "RFC 7662 token introspection",
+      description:
+        "Whether a token is active, and its claims when it is. For a confidential client, which authenticates with HTTP Basic (its id and secret). A token that is expired, revoked or unknown answers `active: false` and nothing else.",
       requestBody: {
         required: true,
         content: {
@@ -684,7 +694,17 @@ export const oidcPaths = {
             schema: {
               type: "object",
               required: ["token"],
-              properties: { token: { type: "string" }, token_type_hint: { type: "string" } },
+              properties: {
+                token: { type: "string", description: "An access token or a refresh token." },
+                token_type_hint: {
+                  type: "string",
+                  description: "`access_token` or `refresh_token`; any other value is ignored.",
+                },
+                client_id: {
+                  type: "string",
+                  description: "The id sent with HTTP Basic, when repeated here.",
+                },
+              },
             },
           },
         },
@@ -715,7 +735,12 @@ export const oidcPaths = {
           },
         },
         "400": {
-          description: "Malformed request (missing/invalid `token` parameter).",
+          description:
+            "`invalid_request`: the `token` is missing. `invalid_client`: the client sent its secret another way than HTTP Basic.",
+          content: oauthError,
+        },
+        "401": {
+          description: "`invalid_client`: the client's id or secret is missing or wrong.",
           content: oauthError,
         },
       },
@@ -729,6 +754,8 @@ export const oidcPaths = {
       security: [],
       tags: ["OAuth Clients"],
       summary: "RFC 7009 token revocation",
+      description:
+        "Revoke a token of the client that asks. A confidential client authenticates with HTTP Basic (its id and secret), a public client sends its `client_id` alone. An access token in JWT form cannot be revoked: it stays valid until it expires.",
       requestBody: {
         required: true,
         content: {
@@ -736,7 +763,18 @@ export const oidcPaths = {
             schema: {
               type: "object",
               required: ["token"],
-              properties: { token: { type: "string" }, token_type_hint: { type: "string" } },
+              properties: {
+                token: { type: "string", description: "An access token or a refresh token." },
+                token_type_hint: {
+                  type: "string",
+                  description: "`access_token` or `refresh_token`; any other value is ignored.",
+                },
+                client_id: {
+                  type: "string",
+                  description:
+                    "The client that asks. Required of a public client; a confidential one sends its id with HTTP Basic.",
+                },
+              },
             },
           },
         },
@@ -807,6 +845,8 @@ export const oidcPaths = {
       security: [],
       tags: ["OAuth Clients"],
       summary: "OAuth 2.0 Authorization Server Metadata (RFC 8414)",
+      description:
+        "The addresses and abilities of this instance's authorization server, for a client that configures itself. Served at the root of the origin, not under `/api`.",
       responses: { "200": authorizationServerMetadata },
     },
   },
@@ -849,7 +889,7 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "Clear session + RP-initiated logout redirect",
       description:
-        "Clears the Better Auth session cookie and, if `post_logout_redirect_uri` is one of the client's `postLogoutRedirectUris`, redirects there. Otherwise redirects to `/`: a `redirect_uris` entry is not a post-logout URI, and a client that registered itself (DCR, CIMD) is never redirected to.",
+        "Clears the session cookie and, if `post_logout_redirect_uri` is one of the client's `postLogoutRedirectUris`, redirects there. Otherwise redirects to `/`: a `redirect_uris` entry is not a post-logout URI, and a client that registered itself (DCR, CIMD) is never redirected to.",
       parameters: [
         { name: "client_id", in: "query", required: false, schema: { type: "string" } },
         {
@@ -1170,7 +1210,7 @@ export const oidcPaths = {
       security: [],
       summary: "Request a device + user code (RFC 8628 §3.2)",
       description:
-        "Initiates a device-authorization grant. The CLI calls this first and receives a short `user_code` to display plus an opaque `device_code` to poll `/api/auth/cli/token` with. Accepts both `application/x-www-form-urlencoded` (RFC 8628 §3.2, preferred) and `application/json` — the server normalizes form-urlencoded bodies to JSON before Better Auth's `deviceAuthorization()` plugin sees them. Clients are gated by `validateClient` — only OAuth clients registered with the device-code grant are accepted.",
+        "Initiates a device-authorization grant. The CLI calls this first and receives a short `user_code` to display plus an opaque `device_code` to poll `/api/auth/cli/token` with. Accepts `application/x-www-form-urlencoded` (RFC 8628 §3.2, preferred) and `application/json`. Only a client registered with the device-code grant is accepted.",
       requestBody: {
         required: true,
         content: {
@@ -1314,7 +1354,7 @@ export const oidcPaths = {
       security: [],
       summary: "Revoke a CLI refresh token family",
       description:
-        "Revoke a CLI refresh token's family. Idempotent. Per RFC 7009 §2.2 the response is uniform (`{ revoked: true }`) even when the token is unknown or client-mismatched — the underlying hit/miss discriminator is kept in the audit log only, so a caller cannot probe token validity through the response shape.",
+        "Revoke a CLI refresh token's family. Idempotent. The answer is `{ revoked: true }` even when the token is unknown or belongs to another client (RFC 7009 §2.2), so it says nothing about a token's validity.",
       requestBody: {
         required: true,
         content: formOrJson(cliRevokeBody),
@@ -1490,7 +1530,9 @@ export const oidcPaths = {
       operationId: "deviceActivateSubmit",
       "x-appstrate-space": { kind: "organization" },
       security: [],
-      summary: "Normalize a submitted user_code and redirect to the consent panel",
+      summary: "Submit the code typed on the verification page",
+      description:
+        "Receives the form of the page, puts the code in its canonical form (capitals, no dash) and redirects to the page that asks for confirmation. It approves nothing.",
       requestBody: deviceForm("The code typed on the page, with or without its dash."),
       responses: {
         "303": { description: "Redirect to `GET /activate?user_code=...`." },
@@ -1515,13 +1557,13 @@ export const oidcPaths = {
       summary: "Approve a pending device authorization",
       requestBody: deviceForm("The code the page was confirming."),
       description:
-        "Delegates to Better Auth's `/api/auth/device/approve`. The realm/level guard registered by `oidcGuardsPlugin` enforces that the approving user's realm matches the target client's level — a cross-audience approval is rejected with 403.",
+        "Receives the confirmation form and lets the device sign in as the person whose session sends it. An account that may not use the client that asked (an end user on a dashboard client, for example) is refused with the `400` page.",
       responses: {
         "200": { description: "Approved: the success page.", content: htmlPage },
         "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
         "400": {
           description:
-            "Approval failed — expired, already processed, realm mismatch (HTML error page).",
+            "Approval failed: no session, a code that expired or was already used, or an account that may not use this client (HTML error page).",
           content: htmlPage,
         },
         "403": {
@@ -1539,11 +1581,12 @@ export const oidcPaths = {
       "x-appstrate-space": { kind: "organization" },
       security: [],
       summary: "Deny a pending device authorization",
+      description:
+        "Receives the confirmation form and refuses the sign-in: the waiting device is told `access_denied`. The refusal page is shown even when the code is unknown or already used.",
       requestBody: deviceForm("The code the page was confirming."),
       responses: {
         "200": { description: "Denied: the refusal page.", content: htmlPage },
         "303": { description: "Redirect to `/activate` when no `user_code` was sent." },
-        "400": { $ref: "#/components/responses/ValidationError" },
         "403": {
           description: "CSRF check failed (HTML error page).",
           content: htmlPage,

@@ -268,7 +268,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "Request+response body of PUT /agents/{scope}/{name}/input-settings; the SPA reads the same two fields off AgentDetail.input, which IS registered",
   FileConstraintsMap: "AFPS schema-wrapper sub-schema (structural map)",
   RunListRow:
-    "`Run` with only `id` guaranteed (`?fields=` projection of the run lists); its properties are Run's, which IS registered",
+    "`Run` without its three detail-only fields and with only `id` guaranteed (`?fields=` projection of the run lists); its properties are Run's, which IS registered",
   UIHintsMap: "AFPS schema-wrapper sub-schema (structural map)",
   // Error + auth/credential wire with no SPA shared-type consumer.
   ProblemDetail: "RFC 9457 error envelope; never read through a shared-type",

@@ -10,14 +10,18 @@ import { SPACE_ID_RE } from "@appstrate/db/ids";
  */
 /** The closing sentences of every list spanning the spaces of an organization (`/api/orgs/{orgId}/…`). */
 export const ORG_READ_REACH =
-  "A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.";
+  "**Which spaces.** A space where the caller holds no role contributes nothing: a `closed` space they have not joined, a `private` space they are not a member of. A credential bound to one space reaches that space only. Send no `X-Space-Id`: the path names the organization. An end user is refused with `403`.";
 
 /** How every door naming a file by id (reads, delete, keep, run inputs) reaches it. */
 export const FILE_BY_ID_REACH =
-  "The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404).";
+  "**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n" +
+  "- A session or an organization-wide token reaches every space where it holds a role.\n" +
+  "- An API key or a token bound to one space reaches that space.\n" +
+  "- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\n" +
+  "Any other file answers the same `404` as an unknown id.";
 
 /** {@link FILE_BY_ID_REACH} for a door that reads the file: the grant it asks there. */
-export const FILE_BY_ID_READ = `${FILE_BY_ID_REACH} Reading it needs \`files:read\` in the file's space.`;
+export const FILE_BY_ID_READ = `${FILE_BY_ID_REACH}\n\nReading a file needs \`files:read\` in the file's space, and access to what holds it: its run (the launcher, or \`runs:read-all\`) or its chat (the owner). A file that nothing holds is its creator's; \`runs:read-all\` also opens the outputs of deleted runs.`;
 
 /** A list filter taking one package id (`packageIdFilter`, `lib/list-query.ts`). */
 export function packageIdQueryParameter(name: string, description: string) {
@@ -184,19 +188,14 @@ export const parameters = {
     in: "header" as const,
     required: false,
     description:
-      "Unique key for idempotent requests (max 255 chars). Prevents duplicate resource creation on retries. Scoped to the " +
-      "organization, the space and the authenticated caller — the member or end-user, the API key or OAuth client, the auth " +
-      "method — so the same key sent by another caller is a new request, never a replay. Only a request that executed — a " +
-      "2xx — is stored, for 24 hours. A repeat by the same caller with the same method, URL and body re-serves that " +
-      "response with " +
-      "`Idempotent-Replayed: true`: current permissions are checked again, a run is re-read under current visibility, " +
-      "and its `warnings` items carry no bearer connect link (`connect_url`, " +
-      "`expiresAt`, `packageId`). A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged " +
-      "again, so a `409 missing_integration_connection` retried after connecting launches the run. While a response is stored, " +
-      "the same key with a different method, URL or body is `422 idempotency_conflict`; a concurrent duplicate is " +
-      "`409 idempotency_in_progress`. This operation honours the header because it declares this parameter — operations that " +
-      "do not declare it refuse the header with `400 idempotency_not_supported` rather than silently ignoring it (see the " +
-      "“Idempotency” section of the API description).",
+      "A unique key for this request, 255 characters at most, so that a retry does not create the resource twice.\n\n" +
+      "**Scope.** The key belongs to the organization, the space and the authenticated caller: the member or end user, the API key or OAuth client, and the authentication method. The same key sent by another caller is a new request, never a replay.\n\n" +
+      "**Replay.** Only a 2xx response is stored, for 24 hours. A repeat by the same caller with the same method, URL and body receives that response with `Idempotent-Replayed: true`. Current permissions are checked again, a run is read again under current visibility, and its `warnings` items carry no bearer connect link (`connect_url`, `expiresAt`, `packageId`).\n\n" +
+      "**After a refusal.** A 4xx or a 5xx is never stored: the key is released and a retry is judged again, so a `409 missing_integration_connection` retried after connecting launches the run.\n\n" +
+      "**Refusals of the key itself:**\n\n" +
+      "- `422 idempotency_conflict`: a response is stored under this key for a different method, URL or body.\n" +
+      "- `409 idempotency_in_progress`: the first request is still running.\n" +
+      "- `400 idempotency_not_supported`: the operation does not declare this header (see “Idempotency” in the API description).",
     schema: { type: "string", maxLength: 255 },
   },
   ConnectOffers: {
@@ -249,38 +248,20 @@ export const parameters = {
     in: "header" as const,
     required: false,
     description:
-      'Preview the API as a lesser role ("view as"). One value, `;`-separated `key=value` pairs; ' +
-      "whitespace around the separators is tolerated and nothing else is:\n\n" +
-      "- `org_role` (required) — `member` or `guest`. Previewing `owner`/`admin` is refused.\n" +
-      "- `space` (optional) — a `spc_` space id. Must be paired with `role`.\n" +
-      `- \`role\` (optional) — the textual form of a space-role reference: \`preset:<preset_role>\` (\`<${SPACE_ROLE_PRESETS.join("|")}>\`) or \`custom:<custom_role_id>\` (a \`srl_\` id). ` +
-      "Must be paired with `space`.\n\n" +
+      'Preview the API as a lesser role ("view as"). One value of `key=value` pairs separated by `;`. Spaces around the separators are accepted, nothing else is.\n\n' +
+      "- `org_role` (required): `member` or `guest`. Previewing `owner` or `admin` is refused.\n" +
+      "- `space` (optional, with `role`): a `spc_` space id.\n" +
+      `- \`role\` (optional, with \`space\`): a space role, as \`preset:<preset_role>\` (\`<${SPACE_ROLE_PRESETS.join("|")}>\`) or \`custom:<custom_role_id>\` (a \`srl_\` id).\n\n` +
       "Example: `org_role=member; space=spc_…; role=preset:viewer`.\n\n" +
-      "The persona is enforced server-side: `permissions`, the space role and every listing are " +
-      "the persona's, and a write the persona cannot make is refused exactly as it would be for a " +
-      "real holder of that role. The authenticated identity and the audit actor stay the real " +
-      "caller; audit rows carry the persona under `after.viewAs`.\n\n" +
-      "Refusals — never a silent fall-back to the caller's real permissions: `400 invalid_view_as` " +
-      "(header does not parse), `400 view_as_unsupported` (the credential is not one that can " +
-      "carry a persona — only a cookie session and the CLI/instance token, which authenticate the " +
-      "user themselves, can), `403 view_as_forbidden` " +
-      "(the real org role is not owner/admin, or the role is not one the caller could grant in " +
-      "that space), " +
-      "`404 view_as_not_found` (the space is not in the org, the custom role does not exist, or " +
-      "the organization named alongside the persona is not one the caller belongs to). A 404 " +
-      "carrying `view_as_not_found` means the PREVIEW died and must be dropped; a plain " +
-      "`404 not_found` under an active persona is the previewed role's own wall and leaves the " +
-      "preview standing.\n\n" +
-      "On `GET /api/orgs` and `GET /api/me/orgs` — the two listings exempt from `X-Org-Id` — the " +
-      "`X-Org-Id` header names the organization the persona applies to; every other row in those " +
-      "listings stays the caller's real role. Sending the persona without it is `400 " +
-      "invalid_view_as`, and naming an organization the caller is not a member of is " +
-      "`404 view_as_not_found`: a " +
-      "listing that answered with real permissions while the client believed it was previewing " +
-      "would be the failure this feature exists to prevent.\n\n" +
-      "The Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the same value as the `view_as` " +
-      "QUERY parameter instead: `EventSource` cannot send headers.\n\n" +
-      "Every response produced under a validated persona carries `X-View-As-Active: 1`.",
+      "**Effect.** `permissions`, the space role and every list are those of the previewed role, and a write that role cannot make is refused as it would be for somebody who holds it. The authenticated identity and the author in the audit log stay the real caller; audit entries carry the preview under `after.viewAs`. Every response of a valid preview carries `X-View-As-Active: 1`.\n\n" +
+      "**Refusals.** A refused preview is never answered with the caller's real permissions.\n\n" +
+      "- `400 invalid_view_as`: the header does not parse.\n" +
+      "- `400 view_as_unsupported`: the credential cannot carry a preview. Only a cookie session and the CLI or instance token can.\n" +
+      "- `403 view_as_forbidden`: the caller is not an owner or admin, or could not grant that role in that space.\n" +
+      "- `404 view_as_not_found`: the space is not in the organization, the custom role does not exist, or the caller does not belong to the named organization.\n\n" +
+      "These codes mean that the preview must be dropped. A plain `404 not_found` during a preview is an answer to the previewed role, and the preview stands.\n\n" +
+      "**Without an organization in the route.** On `GET /api/orgs` and `GET /api/me/orgs`, `X-Org-Id` names the organization the preview applies to, and the other rows keep the caller's real role. A preview sent without it is `400 invalid_view_as`.\n\n" +
+      "**Event streams.** `/api/realtime/*` and `/api/orgs/{orgId}/realtime` take the same value in the `view_as` query parameter, because `EventSource` cannot send headers.",
     schema: { type: "string", example: "org_role=member; space=spc_…; role=preset:viewer" },
   },
   XSpaceId: {
