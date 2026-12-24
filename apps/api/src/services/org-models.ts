@@ -18,6 +18,7 @@ import {
   listCatalogModels,
   lookupCatalogDialect,
   lookupCatalogModel,
+  modelGeneration,
   piProviderOf,
 } from "./model-catalog.ts";
 import {
@@ -520,12 +521,14 @@ export async function listOrgModels(
     mapSystem: (id, def): OrgModelInfo => {
       const defaults = resolveCatalogDefaults(def.providerId, def.modelId, "bundled");
       const metadata = resolveModelMetadata(def, def.modelId, defaults);
+      const dialect = resolvePiDialect(def.providerId, def.modelId, "bundled");
       return {
         id,
         ...metadata,
         generation: generationOf(defaults, {
           providerId: def.providerId,
           apiShape: def.apiShape,
+          dialect,
           reasoning: metadata.reasoning,
           aliased: def.aliased === true,
         }),
@@ -533,7 +536,7 @@ export async function listOrgModels(
         providerId: def.providerId,
         provider_name: getModelProvider(def.providerId)?.displayName ?? null,
         pi_provider: resolvePiProvider(def.providerId),
-        pi_dialect: resolvePiDialect(def.providerId, def.modelId, "bundled"),
+        pi_dialect: dialect,
         base_url: def.baseUrl,
         modelId: def.modelId,
         enabled: def.enabled !== false,
@@ -556,6 +559,7 @@ export async function listOrgModels(
       const providerId = row.configProviderId;
       const defaults = resolveCatalogDefaults(providerId, row.modelId);
       const metadata = resolveModelMetadata(row, row.modelId, defaults);
+      const dialect = resolvePiDialect(providerId, row.modelId);
       const outcome = outcomes.get(row.id)!;
       return {
         id: row.id,
@@ -563,6 +567,7 @@ export async function listOrgModels(
         generation: generationOf(defaults, {
           providerId,
           apiShape: def.apiShape,
+          dialect,
           reasoning: metadata.reasoning,
           aliased: row.aliased,
         }),
@@ -570,7 +575,7 @@ export async function listOrgModels(
         providerId,
         provider_name: def.displayName,
         pi_provider: resolvePiProvider(providerId),
-        pi_dialect: resolvePiDialect(providerId, row.modelId),
+        pi_dialect: dialect,
         base_url: effectiveBaseUrl(def, row.configBaseUrl),
         modelId: row.modelId,
         enabled: row.enabled,
@@ -1125,7 +1130,7 @@ export interface ResolvedModel extends Pick<
    * a gateway. The key every runtime channel carries — never the Appstrate id.
    */
   piProvider: string | null;
-  /** The Pi dialect of the catalog's record; `null` for a model it does not record. */
+  /** The Pi dialect the catalog finds for it ({@link lookupCatalogDialect}), or `null`. */
   dialect: PiModelDialect | null;
   /** Request controls supported by the backing model in the catalog. */
   generation?: ModelGenerationCapabilities;
@@ -1250,12 +1255,13 @@ export function resolveCatalogDefaults(
 }
 
 /**
- * What decides the controls of a model: its provider and API, its declared
- * reasoning, and whether it is an alias.
+ * What decides the controls of a model: its provider, API and dialect, its
+ * declared reasoning, and whether it is an alias.
  */
 interface GenerationSubject {
   providerId: string;
   apiShape: string;
+  dialect: PiModelDialect | null;
   reasoning: boolean | null;
   aliased: boolean;
 }
@@ -1263,22 +1269,25 @@ interface GenerationSubject {
 /**
  * The controls of a model the catalog has no record of: the reasoning levels Pi
  * takes, and what its `off` sends, for the model a run builds for it
- * ({@link buildPiModel}). Its temperature support stays unknown.
+ * ({@link buildPiModel}). Its temperature support stays unknown unless its
+ * dialect is known.
  */
 function unrecordedGeneration({
   providerId,
   apiShape,
+  dialect,
   reasoning,
 }: GenerationSubject): ModelGenerationCapabilities {
   const model = buildPiModel({
     id: "",
-    dialect: null,
+    dialect,
     apiShape,
     piProvider: resolvePiProvider(providerId),
     // Required by the builder; nothing derived here reads it.
     baseUrl: "",
     reasoning,
   });
+  if (dialect) return modelGeneration(model);
   const levels = new Set<string>(piReasoningLevels(model));
   const off = piReasoningOff(model);
   return {
@@ -1311,7 +1320,7 @@ function resolvePiProvider(providerId: string): string | null {
   return def ? piProviderOf(def) : null;
 }
 
-/** The Pi dialect of the provider's record of `modelId` — what every model builder is handed. */
+/** The Pi dialect of `modelId` ({@link lookupCatalogDialect}) — what every model builder is handed. */
 function resolvePiDialect(
   providerId: string,
   modelId: string,
@@ -1326,10 +1335,11 @@ function buildSystemResolvedModel(def: ModelDefinition): ResolvedModel {
   // The bundled registry alone: the platform pays for a system model.
   const defaults = resolveCatalogDefaults(def.providerId, def.modelId, "bundled");
   const metadata = resolveModelMetadata(def, def.modelId, defaults);
+  const dialect = resolvePiDialect(def.providerId, def.modelId, "bundled");
   return {
     providerId: def.providerId,
     piProvider: resolvePiProvider(def.providerId),
-    dialect: resolvePiDialect(def.providerId, def.modelId, "bundled"),
+    dialect,
     apiShape: def.apiShape,
     baseUrl: def.baseUrl,
     modelId: def.modelId,
@@ -1338,6 +1348,7 @@ function buildSystemResolvedModel(def: ModelDefinition): ResolvedModel {
     generation: generationOf(defaults, {
       providerId: def.providerId,
       apiShape: def.apiShape,
+      dialect,
       reasoning: metadata.reasoning,
       aliased: def.aliased === true,
     }),
@@ -1366,11 +1377,12 @@ export function credentialPayer(ownerUserId: string | null | undefined): {
 function buildResolvedModel(head: ModelHead, serving: ServingCredentials): ResolvedModel {
   const defaults = resolveCatalogDefaults(serving.providerId, head.modelId);
   const metadata = resolveModelMetadata(head, head.modelId, defaults);
+  const dialect = resolvePiDialect(serving.providerId, head.modelId);
   const aliased = head.aliased === true;
   return {
     providerId: serving.providerId,
     piProvider: resolvePiProvider(serving.providerId),
-    dialect: resolvePiDialect(serving.providerId, head.modelId),
+    dialect,
     apiShape: serving.apiShape,
     baseUrl: serving.baseUrl,
     modelId: head.modelId,
@@ -1379,6 +1391,7 @@ function buildResolvedModel(head: ModelHead, serving: ServingCredentials): Resol
     generation: generationOf(defaults, {
       providerId: serving.providerId,
       apiShape: serving.apiShape,
+      dialect,
       reasoning: metadata.reasoning,
       aliased,
     }),

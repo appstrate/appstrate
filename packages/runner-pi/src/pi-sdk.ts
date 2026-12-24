@@ -44,6 +44,7 @@ export type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
+  Context,
   KnownApi,
   Model,
   Transport,

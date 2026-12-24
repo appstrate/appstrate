@@ -184,6 +184,38 @@ describe("loadModel — catalog fallback", () => {
     expect((await offOf("openrouter", "vendor/unlisted-model", true))?.off).toBe("disables");
   });
 
+  it("gives a Claude behind a gateway the controls Anthropic's own has", async () => {
+    const controlsOf = async (providerId: string, modelId: string, reasoning: boolean) => {
+      const cred = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId,
+        apiKey: "sk-test",
+      });
+      const model = await seedOrgModel({
+        orgId: ctx.orgId,
+        configId: cred.configId!,
+        modelId,
+        reasoning,
+      });
+      const resolved = (await loadModel(ctx.orgId, model.id, null))!;
+      const listed = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === model.id)!;
+      expect(listed.generation).toEqual(resolved.generation!);
+      expect(listed.pi_dialect).toEqual(resolved.dialect);
+      return resolved.generation;
+    };
+    const own = await controlsOf("anthropic", "claude-sonnet-5-5", true);
+    expect(own).toMatchObject({
+      temperature: "unsupported",
+      reasoning: { levels: { off: "unsupported", max: "supported" } },
+    });
+    const gateway = "anthropic-compatible";
+    expect(await controlsOf(gateway, "ca.anthropic.claude-sonnet-5-5", true)).toEqual(own);
+    expect(await controlsOf(gateway, "claude-sonnet-5-5", false)).toMatchObject({
+      temperature: "unsupported",
+      reasoning: { supported: "unsupported", levels: { off: "supported", low: "unsupported" } },
+    });
+  });
+
   // Regression for #544: `org_models.id` is a uuid column. A non-UUID id (e.g.
   // a human-readable model name) used to make Postgres throw
   // `invalid input syntax for type uuid`, surfacing as a 500. loadModel now

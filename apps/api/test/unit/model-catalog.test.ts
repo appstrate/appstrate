@@ -9,14 +9,16 @@ import { describe, expect, it } from "bun:test";
 import { classifyTokenPricing } from "@appstrate/afps-runtime/runner";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import type { Api, Model } from "@appstrate/runner-pi";
-import { getPiModel } from "@appstrate/runner-pi/pi-model";
+import { buildPiModel, getPiModel } from "@appstrate/runner-pi/pi-model";
 import codexModule, { PRO_PLAN_MODEL_IDS } from "@appstrate/module-codex";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import coreProvidersModule from "../../src/modules/core-providers/index.ts";
 import {
   describeKnownModel,
   listCatalogModels,
+  lookupCatalogDialect,
   lookupCatalogModel,
+  modelGeneration,
   piProviderOf,
   restrictsToOffer,
   toCatalogEntry,
@@ -67,6 +69,87 @@ describe("offer", () => {
     expect(
       lookupCatalogModel(provider("fireworks-ai"), "accounts/fireworks/models/kimi-k2p6"),
     ).toBeNull();
+  });
+});
+
+describe("lookupCatalogDialect through a gateway", () => {
+  const dialectOf = (modelId: string, providerId = "anthropic-compatible") =>
+    lookupCatalogDialect(provider(providerId), modelId);
+
+  it("reads how a Claude thinks from Anthropic's record, however the gateway names it", () => {
+    const { name, thinkingLevelMap } = record(
+      "anthropic",
+      "claude-sonnet-5-5",
+      "anthropic-messages",
+    );
+    for (const id of [
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5@20260901",
+      "anthropic/claude-sonnet-5.5",
+      "ca.anthropic.claude-sonnet-5-5",
+      "us.anthropic.claude-sonnet-5-5-20260901-v1:0",
+    ]) {
+      expect({ id, dialect: dialectOf(id) }).toEqual({
+        id,
+        dialect: {
+          name,
+          thinkingLevelMap: thinkingLevelMap as Record<string, string | null>,
+          compat: { forceAdaptiveThinking: true, supportsTemperature: false },
+        },
+      });
+    }
+    expect(dialectOf("anthropic.claude-sonnet-5-20260601-v1:0")?.name).toBe(
+      record("anthropic", "claude-sonnet-5", "anthropic-messages").name,
+    );
+  });
+
+  // Pinned by name: which Claudes refuse a token budget is Anthropic's rule, read off Pi's records.
+  it("covers every Claude that refuses a token budget, and no older one", () => {
+    const covered = listCatalogModels(provider("anthropic"), "bundled")
+      .map((m) => m.id)
+      .filter((id) => dialectOf(id) !== null);
+    expect(covered.sort()).toEqual([
+      "claude-fable-5",
+      "claude-fable-5-1",
+      "claude-fable-5-2",
+      "claude-haiku-5-5",
+      "claude-opus-4-7",
+      "claude-opus-4-8",
+      "claude-opus-5",
+      "claude-opus-5-5",
+      "claude-sonnet-5",
+      "claude-sonnet-5-5",
+    ]);
+  });
+
+  it("gives each of them the controls it has at Anthropic", () => {
+    for (const { id, generation } of listCatalogModels(provider("anthropic"), "bundled")) {
+      const dialect = dialectOf(id);
+      if (!dialect) continue;
+      const served = buildPiModel({
+        id,
+        dialect,
+        apiShape: "anthropic-messages",
+        baseUrl: "",
+        reasoning: true,
+      });
+      expect({ id, generation: modelGeneration(served) }).toEqual({ id, generation });
+    }
+  });
+
+  it("knows nothing of another model, an unknown Claude, or another protocol", () => {
+    for (const id of [
+      "deepseek-v4-pro",
+      "my-model",
+      "claude-latest",
+      "claude-sonnet-99",
+      "claude-3-5-sonnet-20241022",
+      "claude-opus-4-20250514",
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    ]) {
+      expect({ id, dialect: dialectOf(id) }).toEqual({ id, dialect: null });
+    }
+    expect(dialectOf("claude-sonnet-5-5", "openai-compatible")).toBeNull();
   });
 });
 

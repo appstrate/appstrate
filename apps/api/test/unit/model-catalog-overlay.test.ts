@@ -34,9 +34,11 @@ import {
 import { seedTestModelProviders } from "../helpers/model-providers.ts";
 import { capturePayload, recordSpec } from "../../../../packages/runner-pi/src/pi-payload.ts";
 
-const anthropic = (coreProvidersModule.modelProviders!() as ModelProviderDefinition[]).find(
-  (p) => p.providerId === "anthropic",
-)!;
+const provider = (id: string) =>
+  (coreProvidersModule.modelProviders!() as ModelProviderDefinition[]).find(
+    (p) => p.providerId === id,
+  )!;
+const anthropic = provider("anthropic");
 const BUNDLED = "claude-sonnet-5-5";
 const NEXT = "claude-sonnet-9-next";
 const next = (over: Record<string, unknown> = {}) => ({
@@ -250,6 +252,17 @@ describe("the offer with a live catalog applied", () => {
     expect(lookupCatalogDialect(anthropic, NEXT, "bundled")).toBeNull();
     expect(listCatalogModels(anthropic, "bundled").map((m) => m.id)).not.toContain(NEXT);
     expect(lookupCatalogModel(anthropic, BUNDLED, "bundled")).not.toBeNull();
+  });
+
+  it("tells a gateway how a Claude newer than the bundled registry thinks", async () => {
+    const gateway = provider("anthropic-compatible");
+    const id = "claude-sonnet-9-1";
+    expect(lookupCatalogDialect(gateway, `ca.anthropic.${id}`)).toBeNull();
+    await apply([next({ id })]);
+    expect(lookupCatalogDialect(gateway, `ca.anthropic.${id}`)?.compat).toMatchObject({
+      forceAdaptiveThinking: true,
+    });
+    expect(lookupCatalogDialect(gateway, `ca.anthropic.${id}`, "bundled")).toBeNull();
   });
 
   // Summed usage carries tier bands (RUN_COST.md), so a subscription provider
