@@ -43,25 +43,28 @@ export function isSetAside(setAside: QuotaSetAside, realModelId: string): boolea
 /**
  * What the reply of a model call says of its connection's quota: a success lifts the set-aside
  * (not awaited), an exhausted quota is recorded before the caller sees the error, so that its next
- * call or launch is served by another connection. The reply is left whole.
+ * call or launch is served by another connection. Answers whether the quota is exhausted. The
+ * reply is left whole.
  */
 export async function observeQuota(
   ref: ModelConnectionRef,
   realModelId: string,
   response: Response,
-): Promise<void> {
+): Promise<boolean> {
   if (response.ok) {
     void liftQuotaSetAside(ref, realModelId);
-    return;
+    return false;
   }
   // No other status reports a quota: its body is not copied.
-  if (response.status !== 402 && response.status !== 429) return;
+  if (response.status !== 402 && response.status !== 429) return false;
   const quota = readExhaustedQuota({
     status: response.status,
     headers: response.headers,
     body: await readErrorReply(response),
   });
-  if (quota) await recordQuotaSetAside(ref, realModelId, quota);
+  if (!quota) return false;
+  await recordQuotaSetAside(ref, realModelId, quota);
+  return true;
 }
 
 /** Set a connection aside, for the model that was called or for all of them. */

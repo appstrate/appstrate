@@ -145,7 +145,7 @@ type Turn =
       promptTokens?: number;
     }
   | { hang: true }
-  | { status: number };
+  | { status: number; error?: { message: string; code: string } };
 
 interface ModelServer {
   origin: string;
@@ -183,7 +183,7 @@ function startModelServer(): ModelServer {
       const turn = state.turns.shift() ?? { text: "done" };
       if ("status" in turn) {
         return Response.json(
-          { error: { message: `refused (${turn.status})` } },
+          { error: turn.error ?? { message: `refused (${turn.status})` } },
           { status: turn.status },
         );
       }
@@ -1327,12 +1327,18 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     setInProcessRunTransport(scriptedTransport());
   });
 
-  /** A run on an aliased org model, served by the run llm-proxy from the scripted endpoint. */
+  /** A run on an org model, an alias by default, served by the run llm-proxy from the scripted endpoint. */
   async function proxiedRun({
     providerId,
     apiShape = "openai-completions",
     baseUrl = UPSTREAM,
-  }: { providerId?: string; apiShape?: ModelApiShape; baseUrl?: string } = {}) {
+    aliased = true,
+  }: {
+    providerId?: string;
+    apiShape?: ModelApiShape;
+    baseUrl?: string;
+    aliased?: boolean;
+  } = {}) {
     const providerKey = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       label: "Upstream",
@@ -1347,7 +1353,7 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       label: "House model",
       modelId: REAL,
       enabled: true,
-      aliased: true,
+      aliased,
       cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
     });
     const runId = await seedPendingRun({ inferenceRoute: "proxy", modelId: preset.id });
@@ -1357,10 +1363,10 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       apiShape,
       baseUrl,
       modelId: REAL,
-      aliased: true,
+      aliased,
       aliasId: preset.id,
     };
-    return { runId, plan, preset };
+    return { runId, plan, preset, configId: providerKey.configId! };
   }
 
   it("meters one proxy row on the run and keeps an alias's backing out of what the run records", async () => {
@@ -1398,6 +1404,39 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(JSON.stringify(logs)).not.toContain(`"model":"${REAL}"`);
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
+  });
+
+  it("succeeds on the organization's next key when the first one's quota is exhausted", async () => {
+    // Under an alias, Pi is told nothing of the provider's text.
+    const { runId, plan, configId } = await proxiedRun({ aliased: false });
+    await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      configId,
+      label: "Upstream 2",
+      apiShape: "openai-completions",
+      baseUrl: UPSTREAM,
+      apiKey: "sk-upstream-key-2",
+      createdAt: new Date("2099-01-01"),
+    });
+    // Pi retries no error of this text: the call that meets it must be the one that is answered.
+    model.turns.push(
+      {
+        status: 429,
+        error: {
+          message: "You exceeded your current quota, please check your plan and billing details.",
+          code: "insufficient_quota",
+        },
+      },
+      { text: "done" },
+    );
+
+    await launch(runId, plan);
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(model.requests.map((request) => request.authorization)).toEqual([
+      "Bearer sk-upstream-key",
+      "Bearer sk-upstream-key-2",
+    ]);
   });
 
   // Gemini's URL names the model, so the loop requests the backing itself.
