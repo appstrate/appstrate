@@ -242,7 +242,7 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
 /** The messages holding the tool call `id`, or its response. The entry of a step has no `parts`. */
 function holdsToolCall(id: string): SQL {
   const holds = (type: "tool_call" | "tool_call_response") =>
-    sql`${transcriptEntries.entry} @> ${JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] })}::jsonb`;
+    sql`${transcriptEntries.entry}::jsonb @> ${JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] })}::jsonb`;
   return or(holds("tool_call"), holds("tool_call_response"))!;
 }
 

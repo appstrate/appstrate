@@ -19,7 +19,6 @@ import type {
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import type { TokenBudget } from "./large-result/token-budget.ts";
-import { toolCallKeyOrderExtension } from "./tool-call-key-order.ts";
 import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
@@ -178,7 +177,6 @@ export async function createPiSession<S = PiAgentSession>(
       systemPrompt: options.systemPrompt,
       extensionFactories: [
         ...options.extensionFactories,
-        toolCallKeyOrderExtension,
         ...(options.toolBudget ? [contextReportExtension(options.toolBudget, model, sdk)] : []),
         ...temperatureExtension(options.temperature),
         ...(options.wireExtensionFactories ?? []),

@@ -673,16 +673,8 @@ async function runTurn(
   }
 }
 
-/** `value` as a `jsonb` column gives it back: keys by length, then by bytes. */
-function asJsonb<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(asJsonb) as T;
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
-      .map(([key, child]) => [key, asJsonb(child)]),
-  ) as T;
-}
+/** `value` as the store's `json` column gives it back. */
+const asStored = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 type Turn = Awaited<ReturnType<typeof runTurn>>;
 
@@ -2102,7 +2094,7 @@ describe("runPiChat against a stub provider", () => {
           ...turn,
           files: undefined,
           model,
-          history: [prompt, ...stored].map(asJsonb),
+          history: [prompt, ...stored].map(asStored),
           text: "et ensuite ?",
         });
         return { last, next: capture.bodies[0]!, stored };
@@ -2124,7 +2116,6 @@ describe("runPiChat against a stub provider", () => {
         providerScript = (step) => (step === 1 ? { calls } : undefined);
       };
 
-      // `transcript_entries.entry` is `jsonb`, which gives an object's keys back in its own order.
       it("keeps the order of a call's arguments", async () => {
         mcpSurface = { tools: [tool("echo")] };
         mcpAnswer = () => says('{"zeta":1,"a":2}');
@@ -2238,7 +2229,7 @@ describe("runPiChat against a stub provider", () => {
           });
           expect(errored(stored)).toBe(false);
           expect(capture.bodies).toHaveLength(1);
-          history = [...history, prompt, ...stored].map(asJsonb);
+          history = [...history, prompt, ...stored].map(asStored);
           return capture.bodies[0]!;
         };
         const ended = await turn("demande-lui");
