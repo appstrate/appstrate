@@ -130,14 +130,14 @@ function gatewayClaudeDialect(
   const claudeId = CLAUDE_ID.exec(modelId)?.[0].replace(".", "-");
   const record = claudeId ? catalogRecord(ANTHROPIC, claudeId, scope) : undefined;
   if (!record?.thinkingLevelMap?.xhigh) return null;
-  const { forceAdaptiveThinking, supportsTemperature } = (record.compat ?? {}) as AnthropicCompat;
-  if (!forceAdaptiveThinking) return null;
+  const { reasoning, temperature } = modelGeneration(record);
+  if (!reasoning.adaptive) return null;
   return {
     name: record.name,
     thinkingLevelMap: record.thinkingLevelMap,
     compat: {
-      forceAdaptiveThinking,
-      ...(supportsTemperature === false && { supportsTemperature }),
+      forceAdaptiveThinking: true,
+      ...(temperature === "unsupported" && { supportsTemperature: false }),
     },
   };
 }

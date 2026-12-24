@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { classifyTokenPricing } from "@appstrate/afps-runtime/runner";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import type { Api, Model } from "@appstrate/runner-pi";
-import { getPiModel } from "@appstrate/runner-pi/pi-model";
+import { buildPiModel, getPiModel } from "@appstrate/runner-pi/pi-model";
 import codexModule, { PRO_PLAN_MODEL_IDS } from "@appstrate/module-codex";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import coreProvidersModule from "../../src/modules/core-providers/index.ts";
@@ -18,6 +18,7 @@ import {
   listCatalogModels,
   lookupCatalogDialect,
   lookupCatalogModel,
+  modelGeneration,
   piProviderOf,
   restrictsToOffer,
   toCatalogEntry,
@@ -119,6 +120,21 @@ describe("lookupCatalogDialect through a gateway", () => {
       "claude-sonnet-5",
       "claude-sonnet-5-5",
     ]);
+  });
+
+  it("gives each of them the controls it has at Anthropic", () => {
+    for (const { id, generation } of listCatalogModels(provider("anthropic"), "bundled")) {
+      const dialect = dialectOf(id);
+      if (!dialect) continue;
+      const served = buildPiModel({
+        id,
+        dialect,
+        apiShape: "anthropic-messages",
+        baseUrl: "",
+        reasoning: true,
+      });
+      expect({ id, generation: modelGeneration(served) }).toEqual({ id, generation });
+    }
   });
 
   it("knows nothing of another model, an unknown Claude, or another protocol", () => {
