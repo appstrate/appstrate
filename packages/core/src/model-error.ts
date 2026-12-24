@@ -172,7 +172,11 @@ function readProviderError(text: string) {
         : undefined,
     message: typeof sentence === "string" ? sentence.trim() || undefined : undefined,
     // Google words a throttle as it would a dead account: "check your plan and billing details".
-    isGoogleThrottle: code === 429 && error["status"] === "RESOURCE_EXHAUSTED",
+    // A quota of 0 is one: the key's plan does not include the model, and no wait changes that.
+    isGoogleThrottle:
+      code === 429 &&
+      error["status"] === "RESOURCE_EXHAUSTED" &&
+      !(typeof sentence === "string" && /\blimit: 0\b/.test(sentence)),
   };
 }
 

@@ -48,22 +48,30 @@ describe("classifyModelError", () => {
     });
   });
 
-  it("tells Google's throttle from a dead account by its structured status alone", () => {
+  it("tells Google's throttle from a dead account by its structured status, a quota of 0 apart", () => {
     const PROSE = "You exceeded your current quota, please check your plan and billing details.";
     const google = (error: Record<string, unknown>) =>
       JSON.stringify({
         error: { code: 429, message: PROSE, status: "RESOURCE_EXHAUSTED", ...error },
       });
-    for (const status of [undefined, 429]) {
-      expect(classifyModelError({ message: google({}), status })).toEqual({
-        category: "rate_limited",
-        retryable: true,
+    const quota = (limit: number) =>
+      google({
+        message: `${PROSE} \n* Quota exceeded for metric: free_tier_requests, limit: ${limit}, model: gemini-4-carbon`,
       });
+    for (const message of [google({}), quota(20)]) {
+      for (const status of [undefined, 429]) {
+        expect(classifyModelError({ message, status })).toEqual({
+          category: "rate_limited",
+          retryable: true,
+        });
+      }
     }
     for (const message of [
       `429 ${JSON.stringify({ error: { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" } })}`,
       google({ status: "FAILED_PRECONDITION", message: `RESOURCE_EXHAUSTED: ${PROSE}` }),
       google({ code: 403 }),
+      quota(0),
+      nestedByGoogleClient(quota(0)),
       nestedByGoogleClient(google({ status: "FAILED_PRECONDITION" })),
       `429 RESOURCE_EXHAUSTED ${PROSE}`,
     ]) {
