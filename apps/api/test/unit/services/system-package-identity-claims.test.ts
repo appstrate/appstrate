@@ -384,6 +384,13 @@ const CASES: Record<string, Case> = {
     accountId: "vps.example.com",
     source_doc: "the platform's own credential bag — services/connect/provisioning.ts",
   },
+  // Same source, for the same reason: the database server's host.
+  "@appstrate/sql": {
+    authKey: "direct",
+    source: { host: "db.example.com", port: "5432", database: "app", username: "reader" },
+    accountId: "db.example.com",
+    source_doc: "the platform's own credential bag — the fields the user entered",
+  },
   // Slack has no usable userinfo endpoint: every Web API method answers HTTP
   // 200 with `{"ok": false}` on a bad token, so the manifest declares none and
   // identity is read straight off the `oauth.v2.access` token response — the
