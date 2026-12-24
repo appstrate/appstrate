@@ -217,6 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The billing module now uses Stripe API version `2026-12-16.endive` with stripe-node 23.4 (#2786). Recreate the billing webhook endpoint in Stripe at that version when you deploy: an endpoint keeps the version it was created with, and events are rendered at the endpoint's version.
 - A run that answers before its sandbox has started no longer logs `integration tool source failed to start` (#2808): its end stopped the start, nothing failed. An optional integration that fails to start is still logged.
 - `enabled: false` on a model of `SYSTEM_PROVIDER_KEYS` now applies wherever the model is named, as for a disabled model of an organization: launching a run or saving a schedule with it is refused, a schedule, an agent or an organization default already set to it falls back to the next model, the LLM proxy refuses it, and it cannot be set as the default model (`409 model_disabled`).
+- On Docker, the sidecar of a run may use one CPU, up from half of one, so a run's sandbox starts sooner (#2724). Memory and process limits do not change. Plan for it on a host that runs many sandboxes at once: each sidecar can take twice the CPU it could.
 
 ### Dashboard
 
