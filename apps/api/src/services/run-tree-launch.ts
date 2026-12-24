@@ -36,7 +36,11 @@ import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
-import { resolveRunContinuation } from "./run-continuation.ts";
+import {
+  resolveRunContinuation,
+  type RunContinuation,
+  type SavedAgentLaunch,
+} from "./run-continuation.ts";
 import {
   inlineDefinition,
   launchRun,
@@ -345,6 +349,26 @@ function imposeApiAccess(
   return { ...manifest, integrations_configuration: configuration };
 }
 
+/** The conversation a child joins, of `saved` or, without it, of an inline run. */
+async function childContinuation(
+  { caller, parent }: LaunchContext,
+  held: Awaited<ReturnType<typeof runnerPermissions>>,
+  { previousResponseId }: ChildRunRequest,
+  saved?: SavedAgentLaunch,
+): Promise<RunContinuation | undefined> {
+  if (previousResponseId === undefined) return undefined;
+  return resolveRunContinuation(
+    { orgId: caller.orgId, spaceId: parent.spaceId },
+    {
+      saved,
+      previousRunId: previousResponseId,
+      // Beside what its actor may continue: the runs its parent launched itself.
+      mayContinue: (run) =>
+        run.originRunId === caller.runId || continuesRun(held, parent.actor, run),
+    },
+  );
+}
+
 async function launchNamedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
@@ -384,20 +408,10 @@ async function launchNamedChild(
     agent,
     request.version,
   );
-  const continuation =
-    request.previousResponseId === undefined
-      ? undefined
-      : await resolveRunContinuation(
-          { orgId, spaceId },
-          {
-            agent: effective,
-            overrideVersionLabel,
-            previousRunId: request.previousResponseId,
-            // Beside what its actor may continue: the runs it launched itself.
-            mayContinue: (run) =>
-              run.originRunId === caller.runId || continuesRun(held, actor, run),
-          },
-        );
+  const continuation = await childContinuation(launch, held, request, {
+    agent: effective,
+    overrideVersionLabel,
+  });
   const definition = await savedAgentDefinition({
     agent: effective,
     overrideVersionLabel,
@@ -425,6 +439,7 @@ async function launchInlineChild(
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
   await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, held);
+  const continuation = await childContinuation(launch, held, request);
 
   const parentScope: RunTreeScope = {
     integrationVersions: parent.resolvedIntegrationVersions ?? {},
@@ -494,6 +509,7 @@ async function launchInlineChild(
   );
   return launchRun(childDoor(launch, held, treeLaunch(launch, request, parentScope)), definition, {
     input: request.input,
+    continuation,
   });
 }
 

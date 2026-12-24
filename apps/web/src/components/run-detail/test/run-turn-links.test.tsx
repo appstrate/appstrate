@@ -106,12 +106,8 @@ describe("NextTurnLinks", () => {
     });
   });
 
-  it("asks nothing for a run nothing can continue: still going, inline, or run elsewhere", () => {
-    for (const over of [
-      { status: "running" },
-      { package_ephemeral: true },
-      { runOrigin: "remote" },
-    ] as Partial<EnrichedRun>[]) {
+  it("asks nothing for a run nothing can continue: still going, or run elsewhere", () => {
+    for (const over of [{ status: "running" }, { runOrigin: "remote" }] as Partial<EnrichedRun>[]) {
       const queryClient = client();
       links(queryClient, run(over));
       expect(queryOn(queryClient, PATH).reads).toBe(false);
@@ -122,6 +118,12 @@ describe("NextTurnLinks", () => {
     const html = answered([turn]);
     expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2"');
     expect(textOf(html)).toBe("Poursuivi par le run #42");
+  });
+
+  it("links an inline run without its number, which is always the first", () => {
+    const html = answered([{ ...turn, runNumber: 1, package_ephemeral: true }]);
+    expect(html).toContain('/runs/run_2"');
+    expect(textOf(html)).toBe("Poursuivi par un autre run");
   });
 
   it("links each when it was continued more than once, and counts the ones it leaves out", () => {

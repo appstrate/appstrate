@@ -716,7 +716,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Execute an inline agent (no persisted package)",
       description:
-        "Run an agent defined entirely in the request body. The platform creates a temporary (ephemeral) package, launches it like any agent, and returns `201` with the run (same shape as `GET /api/runs/{id}`; `packageId` is the temporary package). Follow it with `GET /api/realtime/runs/{id}`.\n\nAn unknown body field is a `400`; `dependency_overrides` is not accepted here." +
+        "Run an agent defined entirely in the request body. The platform creates a temporary (ephemeral) package, launches it like any agent, and returns `201` with the run (same shape as `GET /api/runs/{id}`; `packageId` is the temporary package). Follow it with `GET /api/realtime/runs/{id}`.\n\n`previous_response_id` continues a finished inline run: the new run is the next turn of its conversation, and does what its own `prompt` says.\n\nAn unknown body field is a `400`; `dependency_overrides` is not accepted here." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -776,6 +776,18 @@ const canonicalRunsPaths = {
                     "Per-run temperature/reasoning override, same contract as " +
                     "`POST /api/agents/{scope}/{name}/run`. Omitted properties inherit the " +
                     "manifest's model settings.",
+                },
+                previous_response_id: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once; each continuation is its own branch.\n\n" +
+                    "Refused in this order, before a run is created or a file consumed:\n" +
+                    "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
+                    "- `409 previous_run_agent_mismatch`: a run of a saved agent;\n" +
+                    "- `409 previous_run_not_finished`;\n" +
+                    "- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\n" +
+                    "The files of earlier turns are given back to the run as on `runAgent`.",
                 },
               },
               additionalProperties: false,
@@ -902,7 +914,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from`, `previous_response_id` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
+            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -982,7 +994,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
-        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
+        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -1030,6 +1042,11 @@ const canonicalRunsPaths = {
                   description:
                     "Same field as `POST /api/runs/inline` — validated for shape, never applied; " +
                     "no run is created.",
+                },
+                previous_response_id: {
+                  type: "string",
+                  minLength: 1,
+                  description: "Same field as `POST /api/runs/inline`, under the same refusals.",
                 },
               },
               additionalProperties: false,
@@ -1084,6 +1101,15 @@ const canonicalRunsPaths = {
           content: inlineRunForbiddenContent,
         },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
         "429": { $ref: "#/components/responses/RateLimited" },
         "500": { $ref: "#/components/responses/InternalServerError" },
       },

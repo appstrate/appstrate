@@ -214,6 +214,22 @@ This run continues the conversation above: follow the instructions given there a
     expect(after.task).toContain("follow the instructions given there again");
   });
 
+  it("ends with the prompt of a run whose prompt is its request, even one asked before", () => {
+    const entries = transcript(task(render({})));
+    for (const template of ["Answer {{question}}.", "Now in verse."]) {
+      const { task: text, systemPrompt } = render(
+        {},
+        { template, continues: { known: readKnownContext(entries, PIN), promptIsRequest: true } },
+      );
+      expect(text).toContain(
+        "This run continues the conversation above: what to do now is at the end of this message. What it does not state again has not changed.",
+      );
+      expect(text).not.toContain("instructions");
+      expect(text).toEndWith(`\n\n---\n\n${template}`);
+      expect(systemPrompt).toBe(render({}).systemPrompt);
+    }
+  });
+
   describe("the files of earlier runs", () => {
     const UPLOADS = [
       { name: "july.csv", path: "./files/july.csv", size: 3, type: "text/csv" },

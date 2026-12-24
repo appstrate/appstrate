@@ -17,6 +17,7 @@ import {
   launchAgentRun,
   launchInlineRun,
   readRunInRequestSpace,
+  requestedContinuation,
 } from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
 import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
@@ -109,8 +110,7 @@ export const runAgentBodySchema = z
  *
  * `.strict()`, like the three other launch surfaces. Undeclared here, so a 400:
  * `dependency_overrides`, the manifest this body carries stating its own
- * versions; `rerun_from` and `previous_response_id`, which name a run of a
- * saved agent.
+ * versions; `rerun_from`, which replays a run of a saved agent.
  */
 const inlineRunBodySchema = z
   .object({
@@ -132,6 +132,8 @@ const inlineRunBodySchema = z
      * rule itself, in `lib/launch-schemas.ts`.
      */
     connection_overrides: connectionOverridesSchema.optional(),
+    /** The finished inline run the new one continues; judged by `resolveRunContinuation`. */
+    previous_response_id: z.string().min(1).optional(),
   })
   .strict();
 
@@ -481,6 +483,7 @@ export function createRunsRouter() {
       const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
+      await requestedContinuation(c, body.previous_response_id);
       const { agent, warnings } = await runInlinePreflight({
         orgId,
         spaceId,

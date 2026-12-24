@@ -7035,6 +7035,8 @@ export interface paths {
          * Execute an inline agent (no persisted package)
          * @description Run an agent defined entirely in the request body. The platform creates a temporary (ephemeral) package, launches it like any agent, and returns `201` with the run (same shape as `GET /api/runs/{id}`; `packageId` is the temporary package). Follow it with `GET /api/realtime/runs/{id}`.
          *
+         *     `previous_response_id` continues a finished inline run: the new run is the next turn of its conversation, and does what its own `prompt` says.
+         *
          *     An unknown body field is a `400`; `dependency_overrides` is not accepted here.
          *
          *     Caller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.
@@ -7059,7 +7061,7 @@ export interface paths {
         put?: never;
         /**
          * Validate an inline manifest without firing a run
-         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness) without creating a package or a run, and without consuming credits.
+         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.
          *
          *     Returns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.
          *
@@ -12611,6 +12613,7 @@ export interface components {
          *     - `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).
          *     - `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.
          *     - `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.
+         *     - `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.
          */
         RunAdmissionConflict: {
             headers: {
@@ -39153,6 +39156,18 @@ export interface operations {
                     modelId?: string | null;
                     /** @description Per-run temperature/reasoning override, same contract as `POST /api/agents/{scope}/{name}/run`. Omitted properties inherit the manifest's model settings. */
                     generation?: components["schemas"]["ModelGenerationSettings"];
+                    /**
+                     * @description Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once; each continuation is its own branch.
+                     *
+                     *     Refused in this order, before a run is created or a file consumed:
+                     *     - `404`: the caller may not continue this run here (same rule as on `runAgent`);
+                     *     - `409 previous_run_agent_mismatch`: a run of a saved agent;
+                     *     - `409 previous_run_not_finished`;
+                     *     - `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.
+                     *
+                     *     The files of earlier turns are given back to the run as on `runAgent`.
+                     */
+                    previous_response_id?: string;
                 };
             };
         };
@@ -39251,7 +39266,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from`, `previous_response_id` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
+            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -39356,6 +39371,8 @@ export interface operations {
                     modelId?: string | null;
                     /** @description Same field as `POST /api/runs/inline` — validated for shape, never applied; no run is created. */
                     generation?: components["schemas"]["ModelGenerationSettings"];
+                    /** @description Same field as `POST /api/runs/inline`, under the same refusals. */
+                    previous_response_id?: string;
                 };
             };
         };
@@ -39406,6 +39423,15 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description `previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
         };

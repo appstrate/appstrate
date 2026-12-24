@@ -209,7 +209,8 @@ export async function launchRun(
     });
     signal?.throwIfAborted();
     if (inline) {
-      assertPromptFilesCoveredByInput(agent.prompt, parsed.input, inputSchema);
+      const givenBack = parsed.givenBackFiles?.map((file) => file.id);
+      assertPromptFilesCoveredByInput(agent.prompt, parsed.input, inputSchema, givenBack);
       const createdBy = actor.type === "user" ? actor.id : null;
       await insertShadowPackage({ orgId, createdBy, agent });
     }

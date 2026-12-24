@@ -37,6 +37,7 @@ import {
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedInlineAgent,
   seedOrgModelProviderKey,
   seedPackage,
   seedPublishedVersion,
@@ -59,6 +60,7 @@ import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import type { AgentManifest } from "../../../src/types/index.ts";
 import { START_RUN_WARNINGS_PHRASE } from "../../../src/lib/launch-warnings-text.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -1852,7 +1854,7 @@ describe("run trees", () => {
       );
     });
 
-    it("continues an earlier run of a named agent, and none for an inline child", async () => {
+    it("continues an earlier run of a named agent, and an inline run with an inline child", async () => {
       const parent = await hostedParent();
       const { id: previous } = await seedTurn(ctx, agentId, { originRunId: parent.id });
       const continuing = { previous_response_id: previous, wait: false };
@@ -1863,20 +1865,31 @@ describe("run trees", () => {
         previousRunId: previous,
         conversationId: previous,
       });
-      const refused = await callStartRun(parent.id, {
-        kind: "inline",
-        manifest: { display_name: "Child" },
-        prompt: "Résume.",
-        ...continuing,
-      });
-      expect(refused).toMatchObject({
+      const inline = (previousId: string) =>
+        callStartRun(parent.id, {
+          kind: "inline",
+          manifest: { display_name: "Child" },
+          prompt: "Résume.",
+          previous_response_id: previousId,
+          wait: false,
+        });
+      expect(await inline(previous)).toMatchObject({
         isError: true,
-        structuredContent: {
-          code: "invalid_argument",
-          error: expect.stringContaining(
-            "`previous_response_id` is only supported for kind:'agent'",
-          ),
-        },
+        structuredContent: { code: "previous_run_agent_mismatch" },
+      });
+      const shadow = await seedInlineAgent({
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        manifest: inlineAgentManifest() as unknown as AgentManifest,
+        prompt: "Liste.",
+      });
+      const { id: earlier } = await seedTurn(ctx, shadow, { originRunId: parent.id });
+      const child = await inline(earlier);
+      expect(child.isError).toBeUndefined();
+      expect(await rowOf(child.structuredContent.id as string)).toMatchObject({
+        previousRunId: earlier,
+        conversationId: earlier,
+        originRunId: parent.id,
       });
     });
 

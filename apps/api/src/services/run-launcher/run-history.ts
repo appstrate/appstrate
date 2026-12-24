@@ -28,14 +28,14 @@ class ConversationUnreadableError extends Error {
 const transcriptGone = (runId: string) =>
   new ConversationUnreadableError(
     `The conversation this run continues can no longer be read: run '${runId}' has no transcript ` +
-      "left. Launch the agent without `previous_response_id`, or continue an earlier run.",
+      "left. Launch without `previous_response_id`, or continue an earlier run.",
   );
 
 const conversationTooLong = () =>
   new ConversationUnreadableError(
     `The conversation this run continues holds more than ${HISTORY_MIB} MiB that no summary ` +
       "replaces, more than a model can read. Continue an earlier run of it, or start a new " +
-      "conversation: launch the agent without `previous_response_id`.",
+      "conversation: launch without `previous_response_id`.",
   );
 
 /**

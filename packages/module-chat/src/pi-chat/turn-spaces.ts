@@ -26,7 +26,7 @@ export interface TurnSpaces {
    * holds: it is reached through its container, not a space.
    */
   fileSpace(uri: string): Promise<string | undefined>;
-  /** The last run the conversation launched of each agent named `agent` (`lastAgentRuns`). */
+  /** The last run the conversation launched of each agent named `agent`, saved or inline (`lastAgentRuns`). */
   lastRuns(agent: string): Promise<AgentRun[]>;
 }
 

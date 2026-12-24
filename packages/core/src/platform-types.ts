@@ -220,6 +220,8 @@ export interface InlineRunBody {
   manifest?: unknown;
   prompt?: unknown;
   input?: Record<string, unknown>;
+  /** The finished inline run this one continues: `prompt` then says what is new. */
+  previous_response_id?: string;
   modelId?: string | null;
   generation?: ModelGenerationSettings;
   /** `appfile://` URIs mounted without a file field in the manifest. */

@@ -103,6 +103,7 @@ import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-pu
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
+import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
 
@@ -736,7 +737,14 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
-      ...(conversation ? { continues: conversation.continues } : {}),
+      ...(conversation
+        ? {
+            continues: {
+              ...conversation.continues,
+              promptIsRequest: isInlineShadowPackageId(host?.packageId ?? null),
+            },
+          }
+        : {}),
     });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));

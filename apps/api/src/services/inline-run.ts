@@ -27,7 +27,8 @@ import { invalidRequest, validationFailed } from "../lib/errors.ts";
  * `collectMountedFileIds`, which walks the DECLARED file fields
  * (`format:"uri"` + `contentMediaType`) via the same `collectFileRefs` logic the
  * consume path uses — not every `appfile://` string anywhere in the input JSON.
- * A URI in a plain string field counts as uncovered because it never mounts.
+ * A URI in a plain string field counts as uncovered because it never mounts. A run that continues
+ * another also mounts the files of its earlier turns: `givenBack`.
  *
  * `appfile://` only, by design: this runs AFTER `resolveRunInput`, which has
  * already rewritten any `upload://` input to a fresh `appfile://` id the model
@@ -41,8 +42,11 @@ export function assertPromptFilesCoveredByInput(
   prompt: string,
   input: unknown,
   inputSchema: JSONSchemaObject | undefined,
+  givenBack: readonly string[] = [],
 ): void {
-  const uncovered = uncoveredPromptFileIds(prompt, input, inputSchema);
+  const uncovered = uncoveredPromptFileIds(prompt, input, inputSchema).filter(
+    (id) => !givenBack.includes(id),
+  );
   if (uncovered.length === 0) return;
   throw promptFilesNotMountedError(uncovered);
 }
