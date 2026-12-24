@@ -3,9 +3,9 @@ import { afterAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
 import {
   formatDay,
-  formatDayTime,
   formatRelativeTime,
   formatScheduledAt,
+  formatTime,
   formatTimeUntil,
 } from "../format-date";
 
@@ -43,17 +43,14 @@ describe("formatDay", () => {
   });
 });
 
-describe("formatDayTime", () => {
-  it("names the day and the time in the reader's zone and language, without the year", async () => {
-    const local = new Date(2026, 11, 25, 20, 13);
-    const fr = plain(formatDayTime(local));
-    expect(fr).toStartWith("25 déc.");
-    expect(fr).toEndWith("20:13");
+describe("a moment in the reader's own zone", () => {
+  it("gives its day and its time apart, each in the interface's language", async () => {
+    const local = new Date(2026, 11, 25, 8, 13);
+    const read = () => [formatDay(local, "short", null), formatTime(local)].map(plain);
+    expect(read()).toEqual(["25 déc.", "08:13"]);
     await i18n.changeLanguage("en");
     try {
-      const en = plain(formatDayTime(local));
-      expect(en).toStartWith("Dec 25");
-      expect(en).toEndWith("8:13 PM");
+      expect(read()).toEqual(["Dec 25", "08:13 AM"]);
     } finally {
       await i18n.changeLanguage("fr");
     }

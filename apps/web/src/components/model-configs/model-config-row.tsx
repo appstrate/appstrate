@@ -43,7 +43,7 @@ import {
   type ProviderRegistryEntry,
 } from "../../hooks/use-model-provider-credentials";
 import type { OrgModelInfo } from "../../hooks/use-models";
-import { formatDayTime } from "../../lib/format-date";
+import { formatDay, formatTime } from "../../lib/format-date";
 import {
   configState,
   connectionSummary,
@@ -97,7 +97,7 @@ export function QuotaBadge({ until, scope }: NonNullable<ReturnType<typeof pendi
         scope === "connection"
           ? "modelConfigs.state.quotaExhausted"
           : "modelConfigs.state.quotaExhaustedForModel",
-        { date: formatDayTime(until) },
+        { day: formatDay(until, "short", null), time: formatTime(until) },
       )}
     </Badge>
   );
@@ -436,8 +436,14 @@ function ConnectionLine({
       ) : credential.suspended ? (
         <Badge variant="secondary">{t("modelConfigs.state.suspended")}</Badge>
       ) : quota ? (
-        // A sentence: on a narrow row it takes its own line, under the name.
-        <div className="order-last w-full @xl/row:order-none @xl/row:w-auto">
+        // A sentence: on a narrow row it takes its own line, aligned on the name (the place's `w-3`
+        // plus the row's `gap-x-3`).
+        <div
+          className={cn(
+            "order-last w-full @xl/row:order-none @xl/row:w-auto @xl/row:pl-0",
+            place !== null && "pl-6",
+          )}
+        >
           <QuotaBadge {...quota} />
         </div>
       ) : (
