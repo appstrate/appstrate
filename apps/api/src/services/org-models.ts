@@ -1060,8 +1060,8 @@ async function assertAliasServable(
 
 /**
  * The write half of {@link setDefaultModel}, inside the caller's transaction: refuses a disabled
- * row (read under its lock), then stores the pointer. `custom` says the id is one of the org's
- * rows (a system id is trusted via the registry). The dead-credential check is the caller's,
+ * model (a row is read under its lock), then stores the pointer. `custom` says the id is one of
+ * the org's rows (a system id is read from the registry). The dead-credential check is the caller's,
  * made before the transaction — it decrypts, which no transaction should wait on.
  */
 export async function writeDefaultModel(
@@ -1070,16 +1070,18 @@ export async function writeDefaultModel(
   modelDbId: string | null,
   custom: boolean,
 ): Promise<void> {
-  // `resolveModel` skips a switched-off row. `enabled` is read under the row
+  // `resolveModel` skips a switched-off model. A row's `enabled` is read under the
   // lock `updateOrgModel` takes before checking the pointer, so a concurrent
   // disable is either seen here or sees this pointer.
-  if (custom && modelDbId !== null) {
-    const [locked] = await tx
-      .select({ enabled: orgModels.enabled })
-      .from(orgModels)
-      .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
-      .for("update");
-    if (locked && !locked.enabled) {
+  if (modelDbId !== null) {
+    const [target] = custom
+      ? await tx
+          .select({ enabled: orgModels.enabled })
+          .from(orgModels)
+          .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
+          .for("update")
+      : [getSystemModels().get(modelDbId)];
+    if (target?.enabled === false) {
       throw conflict(
         "model_disabled",
         "A disabled model cannot be the default model. Enable it, or pick another model.",
@@ -1431,7 +1433,7 @@ export async function resolveModelCascade(
 
   // 3. System default.
   for (const [id, def] of getSystemModels()) {
-    if (def.isDefault && def.enabled !== false) {
+    if (def.isDefault) {
       const model = await loadModel(orgId, id, null);
       if (model) return { model, unavailableModelId };
     }
@@ -1491,7 +1493,7 @@ export async function loadModel(
   const systemDef = getSystemModels().get(modelDbId);
   if (systemDef) {
     // A built-in model is the platform's whoever calls, and already in memory.
-    return buildSystemResolvedModel(systemDef);
+    return systemDef.enabled === false ? null : buildSystemResolvedModel(systemDef);
   }
   const viaProxy = options?.viaProxy === true;
   return resolveModelCached(orgId, modelDbId, { kind: "payer", payerUserId, viaProxy }, () =>
