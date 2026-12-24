@@ -33,7 +33,11 @@ import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/per
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
-import { connectionOverridesSchema, dependencyOverridesSchema } from "../lib/launch-schemas.ts";
+import {
+  connectionOverridesSchema,
+  dependencyOverridesSchema,
+  runInputSchema,
+} from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
@@ -86,7 +90,7 @@ import { listServedEntries, runTranscriptWithheld } from "../services/state/tran
  */
 export const runAgentBodySchema = z
   .object({
-    input: z.record(z.string(), z.unknown()).optional(),
+    input: runInputSchema.optional(),
     /**
      * Replay a prior run's persisted input. Emptiness and the mutual exclusion
      * with `input` are checked in `resolveReplayedRun`, which owns the message
@@ -118,7 +122,7 @@ const inlineRunBodySchema = z
   .object({
     manifest: z.unknown().optional(),
     prompt: z.unknown().optional(),
-    input: z.record(z.string(), z.unknown()).optional(),
+    input: runInputSchema.optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     /**

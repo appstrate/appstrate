@@ -294,6 +294,13 @@ describe("what the Responses API refuses", () => {
       });
     });
 
+    it("a text, for one that declares no field and refuses the others", async () => {
+      const model = await seedServedAgent(api.ctx, "closed", {
+        input: { schema: { type: "object", properties: {}, additionalProperties: false } },
+      });
+      expect(await create({ model })).toMatchObject({ status: 400, code: "validation_failed" });
+    });
+
     describe("one that takes several fields", () => {
       const NAMED = /(?=.*`topic` \(required\))(?=.*`tone` \(required\)).*`depth`(?! \()/;
       const seedForm = () =>
@@ -317,6 +324,19 @@ describe("what the Responses API refuses", () => {
             message: expect.stringMatching(NAMED),
           });
         }
+      });
+
+      it("a text, by the name of a required field that `properties` do not list", async () => {
+        const model = await seedServedAgent(api.ctx, "loose", {
+          input: {
+            schema: { type: "object", properties: { q: TEXT }, required: ["q", "extra"] },
+          },
+        });
+        expect(await create({ model, input: "Hi" })).toMatchObject({
+          status: 400,
+          code: "invalid_request",
+          message: expect.stringContaining("`q` (required), `extra` (required)"),
+        });
       });
 
       it("the same text once the space holds a value for one and locks it", async () => {

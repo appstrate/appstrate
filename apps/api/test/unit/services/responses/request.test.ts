@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { ResponseCreateParamsBase } from "openai/resources/responses/responses";
+import { createAjv } from "@appstrate/core/ajv";
 import { ApiError } from "../../../../src/lib/errors.ts";
 import {
   createResponseBodySchema,
   parseCreateRequest,
   parseModel,
   readInput,
+  toAgentInput,
 } from "../../../../src/services/responses/request.ts";
 
 /** What the platform honours, and what it accepts because an agent does it anyway. */
@@ -241,5 +243,27 @@ describe("the input", () => {
       param: `input[${input.findIndex(({ type }) => type === "function_call_output")}]`,
     });
     expect(message).toContain("with `previous_response_id`");
+  });
+});
+
+describe("toAgentInput", () => {
+  it("compiles an agent's schema once for all the requests it judges", () => {
+    const compile = spyOn(Object.getPrototypeOf(createAjv()), "compile");
+    try {
+      const ask = () =>
+        toAgentInput(
+          {
+            id: "@scope/counter",
+            manifest: {
+              input: { schema: { type: "object", properties: { once: { type: "string" } } } },
+            },
+          } as unknown as Parameters<typeof toAgentInput>[0],
+          { results: [], message: "42", earlier: [] },
+        );
+      expect([ask(), ask()]).toEqual([{ once: "42" }, { once: "42" }]);
+      expect(compile).toHaveBeenCalledTimes(1);
+    } finally {
+      compile.mockRestore();
+    }
   });
 });

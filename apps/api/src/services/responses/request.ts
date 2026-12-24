@@ -7,11 +7,12 @@
 
 import { z } from "zod";
 import type { ErrorObject } from "ajv";
-import { createAjv } from "@appstrate/core/ajv";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
+import { compileCached } from "@appstrate/core/schema-validation";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
+import { runInputSchema } from "../../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../../types/index.ts";
 import type { ClientToolResult } from "../client-tool-results.ts";
 import { functionToolsSchema } from "./tools.ts";
@@ -298,20 +299,16 @@ export function readInput(
   return { results, message, earlier };
 }
 
-/** Without the coercion of a launch, which would take `"42"` for a number. */
-const ajv = createAjv();
-
-/** What `schema` holds against a value of its field `name`, whatever it says of the other fields. */
+/**
+ * What `schema` holds against a value of its field `name`, whatever it says of the other fields.
+ * Without the coercion of a launch, which would take `"42"` for a number.
+ */
 function fieldJudge(schema: JSONSchemaObject, name: string): (value: unknown) => ErrorObject[] {
-  try {
-    const validate = ajv.compile(schema);
-    return (value) => {
-      validate({ [name]: value });
-      return (validate.errors ?? []).filter(({ instancePath }) => instancePath !== "");
-    };
-  } finally {
-    ajv.removeSchema(schema);
-  }
+  const validate = compileCached(schema, { coerceTypes: false });
+  return (value) => {
+    if (validate({ [name]: value })) return [];
+    return (validate.errors ?? []).filter(({ instancePath }) => instancePath !== "");
+  };
 }
 
 function parseJson(text: string): unknown {
@@ -343,12 +340,17 @@ function fieldValue(schema: JSONSchemaObject, name: string, text: string): unkno
   return takesNoText || takesValue ? value : text;
 }
 
+/** The fields `schema` declares: a required one counts even where `properties` do not list it. */
+const declaredFields = (schema: JSONSchemaObject): string[] => [
+  ...new Set([...Object.keys(schema.properties ?? {}), ...(schema.required ?? [])]),
+];
+
 /**
  * The input a text makes for an agent that declares no `message`. Only what the schema declares
  * counts: a value or a lock stored for a field later must not change how a client's text is read.
  */
 function readText(agentId: string, schema: JSONSchemaObject, text: string) {
-  const declared = Object.keys(schema.properties ?? {});
+  const declared = declaredFields(schema);
   if (declared.length === 0) return { message: text };
   const isRequired = (name: string) => !!schema.required?.includes(name);
   // The request fills `history` itself.
@@ -356,8 +358,8 @@ function readText(agentId: string, schema: JSONSchemaObject, text: string) {
   const required = open.filter(isRequired);
   const [only, ...others] = required.length > 0 ? required : open;
   if (only !== undefined && others.length === 0) return { [only]: fieldValue(schema, only, text) };
-  const values = parseJson(text);
-  if (isPlainObject(values)) return values;
+  const values = runInputSchema.safeParse(parseJson(text));
+  if (values.success) return values.data;
   const names = declared.map((name) => `\`${name}\`${isRequired(name) ? " (required)" : ""}`);
   throw invalidRequest(
     `The text of \`input\` must be a JSON object of the fields agent '${agentId}' takes: ${names.join(", ")}`,
@@ -372,8 +374,8 @@ export function toAgentInput(
 ): Record<string, unknown> | undefined {
   if (message === undefined) return undefined;
   const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
-  const fields = schema.properties ?? {};
-  if (earlier.length > 0 && !Object.hasOwn(fields, "history")) {
+  const declared = declaredFields(schema);
+  if (earlier.length > 0 && !declared.includes("history")) {
     throw new ApiError({
       status: 400,
       code: "agent_has_no_history_input",
@@ -382,6 +384,6 @@ export function toAgentInput(
       param: "input",
     });
   }
-  const said = Object.hasOwn(fields, "message") ? { message } : readText(agent.id, schema, message);
+  const said = declared.includes("message") ? { message } : readText(agent.id, schema, message);
   return earlier.length > 0 ? { ...said, history: earlier } : said;
 }
