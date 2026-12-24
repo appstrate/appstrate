@@ -13,7 +13,7 @@ description: Install an Appstrate instance and the CLI, choose an infrastructure
 curl -fsSL https://get.appstrate.dev | bash
 ```
 
-This downloads the `appstrate` CLI binary for your OS and architecture, verifies its minisign signature and SHA-256 checksum, and puts it in `~/.local/bin` (added to your shell `PATH` unless you set `APPSTRATE_NO_MODIFY_PATH=1`). It does not need Bun on the host. Supported: macOS and Linux, on x64 and arm64. On Windows, run it inside WSL2.
+This downloads the `appstrate` CLI binary for your OS and architecture, verifies its minisign signature and SHA-256 checksum, and puts it in `~/.local/bin` (added to your shell `PATH` unless `APPSTRATE_NO_MODIFY_PATH=1` or `CI` is set). It does not need Bun on the host. Supported: macOS and Linux, on x64 and arm64. On Windows, run it inside WSL2.
 
 Then it depends on where you run it:
 
@@ -34,7 +34,14 @@ With `--yes` the tier is **Tier 2** (PostgreSQL + Redis) when Docker is reachabl
 | 2    | Same as Tier 1                                                                                        | PostgreSQL + Redis         | Filesystem         |
 | 3    | Same as Tier 1                                                                                        | PostgreSQL + Redis + MinIO | S3 (bundled MinIO) |
 
-The Docker sandbox backend (`SANDBOX_ADAPTER=docker`, the installer's default on the Docker tiers and an explicit choice on Tier 0) needs Docker Engine 29.7.1 or newer: an engine older than 29.7 writes an archive entry through a link out of its destination and 29.7.0 refuses that write, and the platform refuses to initialise the backend on either, so runs that execute code or use a local-source integration cannot start and the container reports itself unhealthy, which an orchestrator that gates a deployment on health counts as a failed deployment. Check `docker version` before you install or upgrade. Without that backend, the Docker tiers' services run on Docker Engine 20 or newer.
+The Docker sandbox backend (`SANDBOX_ADAPTER=docker`) is the installer's default on the Docker tiers and an explicit choice on Tier 0. It needs **Docker Engine 29.7.1 or newer**. Check `docker version` before you install or upgrade.
+
+On an older engine the platform refuses to initialise the backend:
+
+- Runs that execute code or use a local integration cannot start.
+- The container reports itself unhealthy, so an orchestrator that gates on health counts the deployment as failed.
+
+The reason: engines before 29.7 can write an archive entry through a link, outside its destination, and 29.7.0 refuses that write.
 
 Tier 2 is the recommended single-node production stack. The Docker tiers need at least 4 GB of available RAM, and every run that needs a sandbox starts its own containers with their own limits, so size the host for your expected concurrency. See [Progressive Infrastructure](/self-hosting/progressive-infrastructure) for what each tier adds.
 
@@ -59,14 +66,24 @@ For a manual Docker Compose setup (CI, Kubernetes preparation, custom orchestrat
 
 </Tabs>
 
-Whatever the route, the installer writes a `.env` with generated secrets (and, for Docker tiers, a `docker-compose.yml`) into the install directory, `~/appstrate` by default. It then waits for the healthcheck (up to 120 seconds on Docker tiers) and tries to open `http://localhost:3000` in your browser. The default port is 3000 (`--port` or `APPSTRATE_PORT` changes it). If it is taken, an install run with `--yes` picks the next free port, an install run with `--tier` but not `--yes` stops with an error, and an interactive install asks you for another port.
+`appstrate install` writes a `.env` with generated secrets (and, for Docker tiers, a `docker-compose.yml`) into the install directory, `~/appstrate` by default. It then waits for the healthcheck (up to 120 seconds on Docker tiers) and tries to open `http://localhost:3000` in your browser.
+
+The default port is 3000 (`--port` or `APPSTRATE_PORT` changes it). If it is taken:
+
+- With `--yes`, the installer picks the next free port.
+- With `--tier` and no `--yes`, it stops with an error.
+- In an interactive install, it asks for another port.
 
 ### Who can sign up
 
 How the first account is created depends on how you installed:
 
-- **Open instance** (Tier 0, or a Docker tier where you left the bootstrap email empty). Anyone who can reach the URL can sign up, and each new account creates its own organization.
-- **Invitation-only instance** (an unattended Docker install, or a bootstrap email given at the prompt or in `APPSTRATE_BOOTSTRAP_OWNER_EMAIL`). Public sign-up is off. The installer generates a single-use token, prints it with the claim URL at the end of the install, and stores it in `.env` as `AUTH_BOOTSTRAP_TOKEN`. Open `<APP_URL>/claim`, paste the token and enter your name, email and password to create the first owner. When you gave a bootstrap email, the claim accepts that address only. Everyone else joins by invitation. Re-running the installer on an existing install never mints a new token.
+- **Open instance** (Tier 0, or a Docker tier installed interactively with the bootstrap email left empty). Anyone who can reach the URL can sign up, and each new account creates its own organization.
+- **Invitation-only instance.** You get one with a Docker tier installed with `--yes` or `--tier`, or on any tier when you give a bootstrap email, at the prompt or in `APPSTRATE_BOOTSTRAP_OWNER_EMAIL`. Public sign-up is off.
+
+  The installer generates a single-use token, prints it with the claim URL at the end of the install, and stores it in `.env` as `AUTH_BOOTSTRAP_TOKEN`. Open `<APP_URL>/claim`, paste the token and enter your name, email and password to create the first owner. When you gave a bootstrap email, the claim accepts that address only.
+
+  Everyone else joins by invitation. Re-running the installer on an existing install never mints a new token.
 
 The full matrix of options (domain restrictions, platform admins, magic links) is in [`AUTH_MODES.md`](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md). Environment variables are listed in [Environment Variables](/self-hosting/environment-variables).
 
@@ -113,7 +130,7 @@ The CLI uses a device flow: it prints a code and a URL, you approve in the brows
 
 ### Coding agents and MCP clients
 
-`appstrate code sync` brings your spaces' skills into Claude Code and Codex, and your agents into Claude Code ([Skills and coding agents](/using-appstrate/skill)). Any MCP client can also connect to an organization's MCP endpoint ([MCP clients](/using-appstrate/mcp-clients)).
+`appstrate code sync` brings your spaces' skills into Claude Code and Codex, and the Claude Code plugin offers your agents as commands ([Skills and coding agents](/using-appstrate/skill)). Any MCP client can also connect to an organization's MCP endpoint ([MCP clients](/using-appstrate/mcp-clients)).
 
 ## Next steps
 

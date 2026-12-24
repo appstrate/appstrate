@@ -1,0 +1,75 @@
+---
+title: Which Connection a Run Uses
+description: How the platform chooses the accounts a run uses, how to share a connection, and how administrators impose one.
+---
+
+A run binds up to twenty connections per integration. Most of the time there is nothing to set up: you connected one account, and the run uses it.
+
+## The common cases
+
+| You have                                | The run                                                                 |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| One connection of your own              | Uses it                                                                 |
+| Several of your own, and none chosen    | Is refused (`must_choose_connection`): pick one                         |
+| None, and the agent requires it         | Is refused (`not_connected`): connect an account                        |
+| None, and the agent does not require it | Starts without the integration, and the launch answer carries a warning |
+
+A refused launch answers `409 missing_integration_connection`. It lists, for each integration, the reason (`not_connected`, `needs_reconnection`, `insufficient_scopes`, `must_choose_connection`...) and the candidate connections. Check an agent beforehand with `GET /api/agents/{scope}/{name}/connection-readiness`.
+
+For your own product's users, connect accounts to an [end-user](/features/end-users). The run then uses the end-user's connection.
+
+## Choose a connection
+
+Where an administrator imposes nothing, the first of these that names connections wins:
+
+1. A **launch override**: `connection_overrides` in the run request, or saved on a schedule.
+2. A **member pin**, your own choice for one agent (`PUT /api/me/integration-pins/{agentPackageId}/integrations/{integrationPackageId}`).
+3. A **soft default** for the integration (`enforce: false`).
+4. The **fallback**: your single own connection on an auth that serves the selected tools.
+
+A connection that a pin or a default names must still be within reach. If it was deleted or unshared, the run fails with `pinned_connection_unavailable`. The platform never switches to another account silently.
+
+## Share a connection
+
+A connection is private until its owner shares it into a space. A shared connection is never picked on its own: a pin, a default or an override must name it.
+
+`PUT /api/integrations/{scope}/{name}/connections/{connectionId}/access` replaces the whole access, with `all_team_spaces` and `space_ids` (team spaces chosen one by one). `PUT` and `DELETE` on `.../shares/{spaceId}` add and withdraw one team space.
+
+- Only an organization owner or admin can turn `all_team_spaces` on, for current and future team spaces.
+- `all_team_spaces` stands alone. With a non-empty `space_ids` it is a `400`, and turning it on withdraws every chosen share.
+- While it is on, adding or withdrawing one team space is refused with `409 space_covered_by_axis`.
+- Personal spaces cannot receive a share.
+- An end-user's connection is never shared (`409 end_user_connection_not_shareable`).
+- Withdrawing a share is refused with `409 connection_pinned` while an admin pin or an organization default of that space names the connection.
+
+When a connection stops being shared into a space, the enabled schedules there that name it are disabled (`disabled_reason: connection_unshared`), and their overrides are kept. The owner's own schedules and pins are affected too once the owner cannot use the connection there either. The same happens when an OAuth client stops reaching a space: the connections it made stop working there.
+
+## Impose connections (administrators)
+
+Two settings impose a set of connections. The set is always bound, whole, whatever an override or a member pin says.
+
+| Setting          | Applies to               | How to set it                                                    |
+| ---------------- | ------------------------ | ---------------------------------------------------------------- |
+| Admin pin        | One agent                | `PUT /api/integrations/{packageId}/pins/{agentPackageId}`        |
+| Enforced default | Every agent of the space | `PUT /api/integrations/{packageId}/default` with `enforce: true` |
+
+Only shared connections can be imposed, so an administrator cannot take over a member's private account.
+
+A pin can be open or closed, with `allow_additional_connections` (default `false`). The dashboard offers **Exactly these connections** (closed) or **These connections, plus the user's** (open). When open, the run's own selection is added to the imposed set. When closed, an override that names another connection is refused (`override_outranked`). An enforced default is always closed.
+
+While a set is closed, saving a member pin answers `409 connection_additions_blocked`.
+
+## Settings for the whole organization
+
+An organization administrator can set a pin or a default once for every team space.
+
+| Setting              | Route                                                            |
+| -------------------- | ---------------------------------------------------------------- |
+| Organization pin     | `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}` |
+| Organization default | `PUT /api/org-integrations/{scope}/{name}/default`               |
+
+Both take the same body as the space route, and may only name connections shared with every team space. `GET` on the same paths reads the setting, the connections it may name, and the spaces that replace it.
+
+A team space uses its own pin or default when it has one, and the organization's otherwise. A personal space uses only its own. `GET /api/integrations/{packageId}/default` returns the default in force in a space, with its `level` (`space` or `organization`).
+
+To return a space to the organization's setting, delete its own. For several spaces at once, use `POST .../default/reset` or `POST .../pins/{agentPackageId}/reset` with `{ "space_ids": [...] }`. The reset applies to all of them or to none.

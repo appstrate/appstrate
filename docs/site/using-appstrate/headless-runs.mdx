@@ -1,0 +1,158 @@
+---
+title: Headless and CI runs
+description: Run agents and call the API from a CI job or a script with an API key, on the instance or on your own host.
+---
+
+This page is for a machine where nobody types `appstrate login`: a CI runner, a server, a script. The [CLI](/using-appstrate/cli) authenticates there with an [API key](/features/api-keys). `appstrate run` and `appstrate api` accept one. The other commands, `openapi` and `whoami` among them, still need a profile.
+
+## Authenticate with an API key
+
+| Variable             | Meaning                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPSTRATE_API_KEY`  | An `apst_` API key. Same as `--api-key`, and the flag wins when both are set. It replaces the profile's session entirely.             |
+| `APPSTRATE_INSTANCE` | Base URL of the instance. When unset, the active profile's instance is used.                                                          |
+| `APPSTRATE_SPACE_ID` | Id of the space (`spc_...`). A platform run does not need it. A remote run with integrations through the instance (the default) does. |
+| `APPSTRATE_ORG_ID`   | Organization id. Never needed: the key carries its own.                                                                               |
+
+A key is pinned to one organization and one space. Follow these rules:
+
+- With an API key, the organization and the space come only from these two variables, never from the active profile.
+- Leave both unset for a platform run.
+- For a remote run, set the space alone.
+- When you set one, use the value the key is pinned to. A space that disagrees with the key is a `403`.
+- An empty value counts as unset.
+
+## Scopes the key needs
+
+Give the key the narrowest list that covers what you run.
+
+| You run                                   | Scopes                                                                              |
+| ----------------------------------------- | ----------------------------------------------------------------------------------- |
+| A platform run                            | `agents:run` to launch, `runs:read` to follow the run                               |
+| A remote run of a package id (`--local`)  | `agents:read` (bundle and run configuration), `agents:run` (register the run)       |
+| ... whose agent depends on a skill        | `skills:read` as well: the bundle carries the skill                                 |
+| ... whose agent depends on an integration | `integrations:read` as well: the bundle carries the integration                     |
+| A remote run of a bundle path             | `agents:run` and `agents:write`: the run is registered with its manifest and prompt |
+| A remote run that uses integrations       | `credential-proxy:call`                                                             |
+| A remote run with `--model-source preset` | `models:read` to list the presets, `llm-proxy:call` to call the model               |
+
+The last two scopes are explained in [LLM proxy and credential proxy](#llm-proxy-and-credential-proxy).
+
+## Call the API with an API key
+
+```bash
+export APPSTRATE_API_KEY=apst_...
+export APPSTRATE_INSTANCE=https://appstrate.example.com   # optional when a profile exists
+appstrate api GET /api/agents
+```
+
+- The key replaces the profile credential. The keyring is not read and no profile is needed.
+- `--api-key <key>` does the same as the variable and wins over it. Other local users can see a command-line argument, so prefer the variable.
+- The instance is `APPSTRATE_INSTANCE`, else the profile's. With neither, the command stops.
+- No `X-Org-Id` or `X-Space-Id` is sent: the key's organization and space apply. Your own `-H` headers still pass through.
+- **An exported `APPSTRATE_API_KEY` switches every `appstrate api` call to the key.** If you exported it for `appstrate run`, `api` in the same shell stops using your login. Unset it to go back to your profile.
+
+## Platform run or remote run
+
+A **platform run** executes on the instance, in its sandbox, as if you had clicked Run in the dashboard. It is the default for a package id, and `--remote` selects it explicitly.
+
+A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment. You get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run with its input and streams signed events back. The run then shows in the dashboard with a **Remote** badge.
+
+|                      | Platform run                                                                                          | Remote run                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Command              | `appstrate run @scope/agent`                                                                          | `appstrate run @scope/agent --local`, or `appstrate run ./bundle.afps-bundle`                     |
+| Where the agent runs | The instance's sandbox                                                                                | Your host                                                                                         |
+| Model                | The instance's. Only `--model <preset id>` is accepted                                                | Your own provider key (`env`), or the instance's models through the LLM proxy (`preset`)          |
+| Integrations         | The platform's connections                                                                            | `--integrations remote` (default, through the credential proxy), `local` (a creds file) or `none` |
+| Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when one is set | Your host's network                                                                               |
+| Reporting            | Native. `--report`, `--report-fallback` and `--sink-ttl` are refused                                  | `--report auto` by default: on when the run has credentials for an instance                       |
+| Exit code            | `0` on `success`, `1` otherwise, including a transcript that could not be read to the end             | The final status does not set the exit code. Read `status` in the `--output` file                 |
+
+Use a platform run when the agent should behave exactly as it does in the dashboard. A CI step that triggers a production agent and waits for its result is the typical case.
+
+Use a remote run when the agent has to act on the machine that runs the CLI (the files of a checkout, local tools), when it must use your own LLM key, or while you iterate on a bundle with `--snapshot`.
+
+## Integrations in a remote run
+
+A remote run can use these integrations:
+
+- Integrations that only make `api_call` requests, with no MCP server of their own.
+- Remote MCP integrations without authentication (`source.kind: "remote"` without `auths`, Streamable HTTP). The CLI connects to the server itself and exposes the tools the agent selects, minus `hidden_tools`. If the server cannot be reached, the run starts without it and the agent is told.
+- The [platform tools](/features/tools#platform-tools) of `@appstrate/platform`, when the run reports to an instance. The CLI reaches the run's MCP server there, each request signed with the run secret. A run that reports to no instance starts without them.
+
+Authenticated remote MCP integrations and `local` MCP servers are skipped. `--integrations none` wires no integration at all.
+
+On an instance with `SANDBOX_EGRESS=closed`, the instance refuses to register a remote run of an agent that declares a sandbox integration (`@appstrate/sandbox` among them): `409 sandbox_egress_unenforceable`. The platform cannot close your machine's network. Run that agent as a platform run ([network policy](/features/sandbox-and-sidecar#network-policy)).
+
+## Flags of a remote run
+
+- `--model-source env|preset`: your own provider key, or the instance's model presets through the LLM proxy. The automatic choice is `preset` for a package id with `--integrations remote`, and `env` otherwise. With `env`, `--model` and `--model-api` name the model and its protocol. The key comes from `--llm-api-key` or from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MISTRAL_API_KEY`.
+- `--integrations remote|local|none`: through the credential proxy (the default), from a `--creds-file`, or none.
+- `--report auto|true|false`: whether the run is registered on the instance. Without registration, integration calls are made outside a run, which a space with direct connection access turned off refuses (`403 credential_proxy_closed`).
+- `--sink-ttl <seconds>`: how long the run may keep reporting, for a run that outlives the default (see [Run liveness](/features/run-liveness)).
+- `--run-id <id>`: a platform run sends it as its [`Idempotency-Key`](/api/idempotency), so repeating the command replays the first launch instead of starting a second run.
+
+`appstrate run --help` lists every flag, and the [CLI README](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-run) covers the rest of the command.
+
+With `--model-source preset`, the CLI lists the presets with the run's own credential: the API key when there is one, else the profile's session. A key therefore needs no `appstrate login` (Preview). A job that brings its own LLM key passes `--model-source env`.
+
+When you run a package id with `--local`, the CLI also reads the space's run configuration for that agent (model, generation settings, stored input values) and applies it under your flags. Pass `--no-inherit` in CI so that a change made in the dashboard cannot alter a pipeline.
+
+## LLM proxy and credential proxy
+
+A remote run's loop runs on your machine, so the CLI reaches the organization's models and the space's connections through two routes of the instance. The GitHub Action uses the same ones. They exist for remote runs and are not an API to build on.
+
+- With `--integrations remote`, every `api_call` of an integration goes through the **credential proxy**. It adds the connection's credential on the platform and checks the target against the integration's `authorized_uris`.
+- With `--model-source preset`, model calls go through the **LLM proxy**. It resolves the organization's model preset, adds the provider key and meters the usage. With `--model-source env`, the CLI calls your provider directly.
+
+A remote run addresses one connection per integration. When the space binds several connections to one integration, the run is refused with `remote_binds_one_connection`: name one with `--connection`, or run the agent on the platform.
+
+The CLI never holds a provider key or an integration credential that the instance stores. A key with `llm-proxy:call` spends the organization's model budget, and one with `credential-proxy:call` uses the space's connected accounts. Give these scopes only to keys that run agents remotely. A key created without an explicit `scopes` list carries both when its creator holds them. Both proxies are [rate-limited](/self-hosting/rate-limits).
+
+## CI examples
+
+### Trigger a platform run
+
+This GitHub Actions job starts an agent on the instance and fails when the run does:
+
+```yaml
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install the CLI
+        run: |
+          curl -fsSL https://get.appstrate.dev | APPSTRATE_NO_LAUNCH=1 bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run the agent on the instance
+        env:
+          APPSTRATE_API_KEY: ${{ secrets.APPSTRATE_API_KEY }}
+          APPSTRATE_INSTANCE: https://appstrate.example.com
+        run: |
+          appstrate run @acme/triage \
+            --input-file ./input.json \
+            --run-id "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --json --output result.json
+```
+
+The key needs `agents:run` and `runs:read`. With `--json` the CLI prints events as JSON lines, starting with an `appstrate.remote.triggered` line that carries the run id. The step ends with exit code `1` when the run did not succeed. If the CLI receives SIGINT, SIGTERM or SIGHUP while the run is in flight, it detaches and the run carries on.
+
+### Run the agent on the CI runner
+
+The same job as a remote run, with your own model key:
+
+```yaml
+- name: Run the agent on this runner
+  env:
+    APPSTRATE_API_KEY: ${{ secrets.APPSTRATE_API_KEY }}
+    APPSTRATE_INSTANCE: https://appstrate.example.com
+    APPSTRATE_SPACE_ID: spc_xxx
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  run: |
+    appstrate run @acme/triage --local \
+      --model-source env --no-inherit \
+      --input-file ./input.json \
+      --output result.json
+```
+
+`APPSTRATE_SPACE_ID` is the space the key is pinned to: a run on your host names it when it registers itself and calls the credential proxy. The key needs the [scopes](#scopes-the-key-needs) of a remote run of a package id. The run appears on the instance as a remote run. Do not rely on the exit code to detect a failed agent: read `status` in `result.json`.

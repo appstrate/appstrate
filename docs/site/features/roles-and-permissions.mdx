@@ -42,7 +42,7 @@ An organization can have several owners and always keeps at least one. See [Orga
 | `admin`    | Run the space        | Every space-level permission.                                                                                                                                                                                                                                                       |
 | `builder`  | Author and operate   | Everything except space settings, space members and API keys.                                                                                                                                                                                                                       |
 | `operator` | Use what is built    | Read agents and skills, **run** agents, read and cancel your own runs, read files, schedules and memory, browse the integration catalog and manage your own connections, call the credential proxy on your own connections (`credential-proxy:call-own`), read and write end-users. |
-| `runner`   | Launch, nothing else | Run agents and see only your own runs, their files and memory. A runner cannot read an agent's content, skills, schedules or end-users.                                                                                                                                             |
+| `runner`   | Launch, nothing else | Run agents, cancel and see only your own runs, read their files and memory, browse the integration catalog and manage your own connections. A runner cannot read an agent's content, skills, schedules or end-users.                                                                |
 | `viewer`   | Look                 | The read permissions of `operator`.                                                                                                                                                                                                                                                 |
 
 `runner` and `viewer` are not ordered: a runner launches what it cannot read, a viewer reads what it cannot launch. `chat:read` and `mcp:read` go to all five presets, `chat:write` and `mcp:invoke` to all but `viewer` (see [Chat](/using-appstrate/chat) and [MCP server](/using-appstrate/mcp-clients)). `webhooks:*` goes to `admin` and `builder` (see [Webhooks](/features/webhooks)).
@@ -67,20 +67,21 @@ Modules add more: `org-webhooks`, `oauth-clients` and `access-grants` (owners an
 
 ### Space level
 
-| Resource           | Actions                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `agents`           | `read`, `write`, `configure`, `delete`, `run`, `share`                                           |
-| `skills`           | `read`, `write`, `delete`, `share`                                                               |
-| `integrations`     | `read`, `write`, `delete`, `install`, `uninstall`, `configure`, `connect`, `disconnect`, `share` |
-| `runs`             | `read`, `read-all`, `cancel`, `delete`                                                           |
-| `files`            | `read`, `delete`                                                                                 |
-| `schedules`        | `read`, `write`, `delete`                                                                        |
-| `persistence`      | `read`, `delete`                                                                                 |
-| `end-users`        | `read`, `write`, `delete`                                                                        |
-| `api-keys`         | `read`, `create`, `revoke`                                                                       |
-| `space-settings`   | `write`                                                                                          |
-| `space-members`    | `read`, `invite`, `remove`, `change-role`                                                        |
-| `credential-proxy` | `call`, `call-own`                                                                               |
+| Resource              | Actions                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `agents`              | `read`, `write`, `configure`, `delete`, `run`, `share`                                           |
+| `skills`              | `read`, `write`, `delete`, `share`                                                               |
+| `integrations`        | `read`, `write`, `delete`, `install`, `uninstall`, `configure`, `connect`, `disconnect`, `share` |
+| `runs`                | `read`, `read-all`, `cancel`, `delete`                                                           |
+| `files`               | `read`, `delete`                                                                                 |
+| `schedules`           | `read`, `write`, `delete`                                                                        |
+| `persistence`         | `read`, `delete`                                                                                 |
+| `end-users`           | `read`, `write`, `delete`                                                                        |
+| `api-keys`            | `read`, `create`, `revoke`                                                                       |
+| `space-settings`      | `write`                                                                                          |
+| `space-members`       | `read`, `invite`, `remove`, `change-role`                                                        |
+| `credential-proxy`    | `call`, `call-own`                                                                               |
+| `connection-requests` | `read`, `write`                                                                                  |
 
 Notes on the less obvious ones:
 
@@ -90,7 +91,8 @@ Notes on the less obvious ones:
 - `credential-proxy:call` reaches every connection usable in the space and a run's own connections. `credential-proxy:call-own` is the narrower grant, limited to the caller's own connections outside a run, and `call` implies it. A `viewer` holds neither.
 - `model-provider-credentials:connect` lets a member attach a personal model credential, `write` manages the organization's.
 - `agents:run` alone gives a summary view of an agent (identity, input form, integrations), without its prompt or skills.
-- Showing the Studio's screens in the interface is not a permission but a display attribute of the role, `shows_studio` (display only, not an API barrier): without it the REST API and MCP clients answer the same permissions, and the chat keeps working. Every preset shows the Studio, and a custom role does unless its **Show the Studio** box (`shows_studio`, on by default) is cleared.
+- `connection-requests` asks members of the space to connect an integration and follows their answers. Creating or cancelling a request takes the dashboard session, and API keys never carry these permissions.
+- Showing the Studio's screens is not a permission. It is a display attribute of the role, `shows_studio`, and not an API barrier: without it, the REST API, MCP clients and the chat answer the same permissions. Every preset shows the Studio, and a custom role does unless its **Show the Studio** box is cleared.
 - Editing a package is governed by its **home space**, not by the space you are browsing from. See [Library and sharing](/features/library).
 
 ## Custom roles
@@ -134,7 +136,7 @@ An API key's `scopes` are a ceiling on its creator's standing in its space, and 
 
 ## Previewing a role
 
-An owner or admin can preview the platform as a lesser role before assigning it. The web app has a **Preview a role** action in the roles and members settings. Over HTTP the preview is the `X-View-As` header on a cookie session (`view_as` query parameter on [realtime](/features/realtime) streams). It only restricts: your identity does not change, writes still happen, and the audit trail records the persona. API keys and tokens cannot carry a preview.
+An owner or admin can preview the platform as a lesser role before assigning it. The web app has a **Preview a role** action in the roles and members settings. Over HTTP the preview is the `X-View-As` header on a cookie session (`view_as` query parameter on [realtime](/features/realtime) streams). It only restricts: your identity does not change, writes still happen, and the audit trail records the persona. A CLI or instance token can carry the header too. API keys and third-party OAuth tokens cannot (`400 view_as_unsupported`).
 
 ## Rules that sit on top
 

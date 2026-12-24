@@ -6,9 +6,16 @@
   "pages": [
     "how-integrations-work",
     "catalog",
-    "custom-integrations",
+    "connecting-accounts",
+    "oauth-clients",
+    "which-connection",
+    "agent-access",
     "remote-tool-approvals",
+    "usage",
+    "custom-integrations",
+    "mcp-integrations",
     "llm-models",
+    "model-selection",
     "personal-agents"
   ]
 }
