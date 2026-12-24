@@ -453,6 +453,10 @@ export const connectionActionsSchema = {
     "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space).",
 } as const;
 
+/** The `reconnect_blocked_by` value no change of rights lifts, on every list carrying the field. */
+export const unidentifiedAccountDescription =
+  "`unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it.";
+
 export const spaceIdSchema = {
   type: ["string", "null"],
   description: "The one space a space-scoped connection lives in; `null` for an org-scoped one.",
@@ -620,6 +624,11 @@ const listedIntegrationConnectionSchema = {
   ...integrationConnectionSchema,
   properties: {
     ...integrationConnectionSchema.properties,
+    reconnect_blocked_by: {
+      type: ["string", "null"],
+      enum: ["unidentified_account", "this_space", null],
+      description: `Why \`allowed_actions\` lacks \`reconnect\`; \`null\` when it holds it. ${unidentifiedAccountDescription} \`this_space\`: the renewal cannot start from the request space: the caller lacks \`integrations:connect\` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see \`reconnect_space_id\` of \`GET /api/me/connections\`). Present only on a row the caller owns.`,
+    },
     lastUsedAt: {
       type: ["string", "null"],
       format: "date-time",
@@ -637,7 +646,7 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error: {
     type: ["string", "null"],
     description:
-      "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
+      "The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
   },
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
@@ -749,6 +758,7 @@ export const integrationClientsListSchema = {
           "default_in_use",
           "system_client_ref",
           "available",
+          "server_changed",
           "client_id",
           "client_id_fingerprint",
           "last_refresh_error",
@@ -772,6 +782,11 @@ export const integrationClientsListSchema = {
             type: "boolean",
             description:
               "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise.",
+          },
+          server_changed: {
+            type: "boolean",
+            description:
+              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
           },
           client_id: {
             type: ["string", "null"],
@@ -960,7 +975,7 @@ const oauthClientCreateBodySchema = {
 const oauthClientUpdateBodySchema = {
   type: "object",
   description:
-    "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
+    "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. Sending a `client_secret`, or `token_endpoint_auth_method: none`, saves the credentials for the authorization server the integration declares now; no other edit does. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
   properties: {
     client_secret: {
       type: "string",
@@ -1117,13 +1132,13 @@ const toolCatalogEntrySchema = {
       type: "string",
       enum: ["available", "missing", "pending", "blocked"],
       description:
-        "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.",
+        "What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.",
     },
     unblocked_status: {
       type: "string",
       enum: ["available", "missing", "pending"],
       description:
-        "What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.",
+        "What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.",
     },
     block_level: {
       type: "string",
@@ -1392,7 +1407,9 @@ const CONNECT_LOGIN_502 =
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
+  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`) or, when that server issued another `client_id`, which cannot be edited, registers a new client and makes it the default. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
+const PKCE_UNSUPPORTED_403 =
+  "The authorization server of a remote MCP integration does not list PKCE S256 in its metadata: `authorization_server_pkce_unsupported`. If it supports S256 without listing it, an integration whose OAuth client an administrator registers connects once its auth declares `code_challenge_methods_supported` with `S256`.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -1410,6 +1427,12 @@ const connectLogin502Headers = {
 } as const;
 const problemJson = {
   "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+} as const;
+const SAVE_CREDENTIALS_503 = {
+  description:
+    "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) did not answer within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemJson,
 } as const;
 /** Where a block applies. */
 const toolPolicyLevelSchema = {
@@ -1526,7 +1549,7 @@ export const toolPolicyViewSchema = {
     tools: {
       type: "array",
       description:
-        "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+        "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks, against every connection's listing (`organization_status` says whether the tool waits for a decision); for a space, those and the space's blocks. Declared tools first.",
       items: toolPolicyToolSchema,
     },
   },
@@ -1863,7 +1886,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Propose an integration manifest from a remote MCP server URL",
       description:
-        'Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a server speaking only the SSE transport is refused), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site\'s raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL\'s origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL\'s GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta["dev.appstrate/auth"].required`); once such a document is found, its authorization server\'s metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request\'s `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.',
+        'Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a server speaking only the SSE transport is refused), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site\'s raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it; with a pre-registered client, unless the auth declares `code_challenge_methods_supported` with `S256`, for a server that supports S256 without listing it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL\'s origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL\'s GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta["dev.appstrate/auth"].required`); once such a document is found, its authorization server\'s metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request\'s `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2416,6 +2439,7 @@ export const integrationsPaths = {
             },
           },
         },
+        "503": SAVE_CREDENTIALS_503,
       },
     },
   },
@@ -2456,6 +2480,7 @@ export const integrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "503": SAVE_CREDENTIALS_503,
       },
     },
     delete: {
@@ -2810,7 +2835,7 @@ export const integrationsPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": {
-          description: `Insufficient permissions; \`oauth_client_choice_forbidden\` for a \`client_ref\` from a caller who does not manage the OAuth clients of the target; or ${UNUSABLE_OAUTH_CLIENT_403}`,
+          description: `Insufficient permissions; \`oauth_client_choice_forbidden\` for a \`client_ref\` from a caller who does not manage the OAuth clients of the target; or ${UNUSABLE_OAUTH_CLIENT_403} ${PKCE_UNSUPPORTED_403}`,
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
@@ -2825,7 +2850,7 @@ export const integrationsPaths = {
         "429": { $ref: "#/components/responses/RateLimited" },
         "503": {
           description:
-            "`authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
+            "`authorization_server_unreachable` — the authorization server's metadata (RFC 8414) or, for an auto-provisioned client, the remote MCP server that names it, did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. With a registered client, only when the integration leaves out an endpoint that this metadata would name. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2944,12 +2969,13 @@ export const integrationsPaths = {
         },
         "403": {
           description:
-            "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. An authorization server that does not advertise PKCE S256 (`authorization_server_pkce_unsupported`) is named on the page.",
+            "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. One refusal is named on the page. " +
+            PKCE_UNSUPPORTED_403,
           content: htmlErrorPage,
         },
         "409": {
           description:
-            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
+            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
           content: htmlErrorPage,
         },
         "410": {
@@ -2969,7 +2995,7 @@ export const integrationsPaths = {
         },
         "503": {
           description:
-            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. This refusal only occurs on an auth whose client is auto-provisioned, so the link is used up and the page says so.",
+            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. With an auto-provisioned client, the remote MCP server that names it counts too, and the link is used up. With a registered client, only when the integration leaves out an endpoint that the server's metadata would name, and the link can be opened again. The page says which.",
           content: htmlErrorPage,
         },
       },
@@ -3122,8 +3148,8 @@ export const integrationsPaths = {
         },
         "403": {
           description:
-            "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. An authorization server that does not advertise PKCE S256 keeps its own code, `authorization_server_pkce_unsupported`. " +
-            CONNECT_LOGIN_403,
+            "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. One refusal keeps its own code. " +
+            `${PKCE_UNSUPPORTED_403} ${CONNECT_LOGIN_403}`,
           content: hostedSubmitProblemJson,
         },
         "404": {
@@ -3142,7 +3168,7 @@ export const integrationsPaths = {
         "503": {
           ...connectRunResponses["503"],
           content: hostedSubmitProblemJson,
-          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`); it only occurs on an auth whose client is auto-provisioned, so the page session ends, with \`connect_session_ended: true\`. ${connectRunResponses["503"].description}`,
+          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`). With an auto-provisioned client, the remote MCP server that names it counts too, and the page session ends, with \`connect_session_ended: true\`. With a registered client, only when the integration leaves out an endpoint that the server's metadata would name, and the form can be submitted again. ${connectRunResponses["503"].description}`,
         },
       },
     },

@@ -33,7 +33,7 @@
  */
 
 import type { RunEvent } from "@afps-spec/types";
-import { boundTranscriptEntry, TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
+import { fitTranscriptEntry } from "@appstrate/core/transcript";
 
 import { transcriptEntryEvent, transcriptStep } from "../events/transcript.ts";
 
@@ -119,14 +119,13 @@ export async function finalizeThrownFailure(opts: FinalizeThrownFailureOptions):
   await emit(
     transcriptEntryEvent(
       runId,
-      boundTranscriptEntry(
+      fitTranscriptEntry(
         transcriptStep("error", "error", {
           ...resultError.context,
           message: resultError.message,
           ...(resultError.code !== undefined ? { code: resultError.code } : {}),
         }),
-        TRANSCRIPT_PART_BYTE_LIMIT,
-      ),
+      ).entry,
       now,
     ),
   );

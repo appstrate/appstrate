@@ -7,6 +7,7 @@ const classify = (overrides: Partial<Parameters<typeof classifyRunResults>[0]> =
   classifyRunResults({
     status: "success",
     output: null,
+    finalMessage: null,
     expectedDocumentCount: 0,
     loadedDocumentCount: 0,
     hasRunMemory: false,
@@ -22,6 +23,13 @@ describe("run results classification", () => {
   it("counts the documents the server reports before any is loaded", () => {
     expect(classify({ expectedDocumentCount: 2 })).toMatchObject({
       shouldRenderDocuments: true,
+      hasProduction: true,
+    });
+  });
+
+  it("counts the message a run ended on when it returned no output", () => {
+    expect(classify({ finalMessage: "Which dates?" })).toMatchObject({
+      hasFinalMessage: true,
       hasProduction: true,
     });
   });

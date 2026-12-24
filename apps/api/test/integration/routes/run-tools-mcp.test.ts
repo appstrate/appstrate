@@ -857,6 +857,18 @@ describe("run MCP server", () => {
       });
     });
 
+    it("serves a signed request whatever its Origin, a cookie beside it included", async () => {
+      const run = await seedRemoteRun();
+      const headers = (body: string) => ({
+        ...signed(SECRET)(body),
+        Cookie: ctx.cookie,
+        Origin: "https://elsewhere.test",
+      });
+      const result = await callTool(path(run.id), headers, "log", { level: "info", message: "m" });
+      expect(result.isError).toBeUndefined();
+      expect(await runTranscript(run.id)).toHaveLength(1);
+    });
+
     it("answers 429 past the per-minute budget of one run", async () => {
       const run = await seedRemoteRun();
       const limited = limitedApp();

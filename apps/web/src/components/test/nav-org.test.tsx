@@ -60,6 +60,24 @@ function navFor(
   );
 }
 
+/** The groups as read: each heading, then the visible label of each of its entries. */
+function groupsOf(html: string): [heading: string, ...entries: string[]][] {
+  const text = (markup: string) => markup.replace(/<[^>]*>/g, "").trim();
+  return html
+    .split(/<div[^>]*data-sidebar="group"[^>]*>/)
+    .slice(1)
+    .map((group) => [
+      text(group.match(/<div[^>]*data-sidebar="group-label"[^>]*>.*?<\/div>/s)?.[0] ?? ""),
+      ...[...group.matchAll(/<(a|button)[^>]*data-sidebar="menu-button"[^>]*>.*?<\/\1>/gs)].map(
+        (m) => text(m[0]),
+      ),
+    ]);
+}
+
+/** The opening tag of the link named `name`. */
+const linkNamed = (html: string, name: string) =>
+  [...html.matchAll(/<a[^>]*>/g)].map((m) => m[0]).find((a) => a.includes(`aria-label="${name}"`));
+
 describe("the main navigation", () => {
   it("draws no Construire heading over a role that reaches none of its entries", () => {
     const html = navFor(["runs:read", "files:read"]);
@@ -67,35 +85,51 @@ describe("the main navigation", () => {
     expect(html).not.toContain("Construire");
   });
 
-  it("ends Construire with Planifications, after Intégrations, and keeps Activité for what happened", () => {
-    const html = navFor([
-      "agents:read",
-      "skills:read",
-      "integrations:read",
-      "schedules:read",
-      "files:read",
-      "runs:read",
-    ]);
-    const at = (label: string) => html.indexOf(`<span>${label}</span>`);
-    const order = [
-      "Activité",
-      "Fichiers",
-      "Runs",
+  const EVERYTHING = [
+    "agents:read",
+    "skills:read",
+    "integrations:read",
+    "schedules:read",
+    "files:read",
+    "runs:read",
+    "spaces:read",
+    "space-settings:write",
+  ];
+
+  it("reads the same three groups in one space and in « Tous les espaces »", () => {
+    for (const overview of [false, true]) {
+      expect(groupsOf(navFor(EVERYTHING, undefined, overview))).toEqual([
+        ["Activité", "Dashboard", "Fichiers", "Runs"],
+        ["Construire", "Agents", "Skills", "Intégrations", "Planifications", "Catalogue"],
+        ["Réglages", "Espace", "Organisation"],
+      ]);
+    }
+  });
+
+  it("draws Construire with the Catalogue alone for a role that reaches it and no page there", () => {
+    expect(groupsOf(navFor(["runs:read", "spaces:read"]))).toContainEqual([
       "Construire",
-      "Agents",
-      "Skills",
-      "Intégrations",
-      "Planifications",
-    ].map((label) =>
-      label === "Activité" || label === "Construire" ? html.indexOf(label) : at(label),
-    );
-    expect(order.every((position) => position >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+      "Catalogue",
+    ]);
+  });
+
+  it("opens the organization's catalogue, whatever the space", () => {
+    for (const overview of [false, true]) {
+      expect(navFor(["spaces:read"], undefined, overview)).toContain('href="/o/acme/catalogue"');
+    }
+  });
+
+  it("opens the organization's settings from « Organisation », named in full, for every role", () => {
+    for (const overview of [false, true]) {
+      const html = navFor(["runs:read"], undefined, overview);
+      expect(groupsOf(html)).toContainEqual(["Réglages", "Organisation"]);
+      expect(linkNamed(html, "Paramètres de l'organisation")).toContain('href="/o/acme/settings"');
+    }
   });
 });
 
 describe("the navigation while the permissions load", () => {
-  it("holds the place of its three groups, the space's settings included", () => {
+  it("holds the place of its three groups and of every row they may hold", () => {
     // The space listing has not answered.
     const queryClient = new QueryClient();
     queryClient.setQueryData(["orgs"], [{ id: "org_1", slug: "acme", role: "member" }]);
@@ -105,7 +139,11 @@ describe("the navigation while the permissions load", () => {
       </SidebarProvider>,
       { spanning: false, readSpace: false, spaceId: "spc_a", queryClient },
     );
-    expect(html.match(/data-sidebar="group"/g)).toHaveLength(3);
+    const rows = html
+      .split('data-sidebar="group"')
+      .slice(1)
+      .map((group) => group.match(/data-sidebar="menu-skeleton"/g)?.length);
+    expect(rows).toEqual([3, 5, 2]);
     expect(html).not.toContain('data-sidebar="group-label"');
   });
 });
@@ -175,22 +213,16 @@ describe("the space's settings entry", () => {
     "webhooks:read",
     "end-users:read",
   ];
-  // The link reads « Réglages » under its group « Espace », named in full for who does not see it.
+  // The link reads « Espace » under its group « Réglages », named in full for who does not see it.
   const ENTRY = `aria-label="Réglages de l'espace"`;
   const activeLinks = (html: string) =>
     [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
 
-  it("sits in a group « Espace » after Construire, headed as the others", () => {
+  it("leads to the space's settings, its pages under its « ⋯ » and not in the sidebar", () => {
     const html = navFor([...ADMIN, "agents:read"]);
-    const entry = html.indexOf(ENTRY);
-    const heading = html.lastIndexOf('data-sidebar="group-label"', entry);
-    expect(heading).toBeGreaterThan(html.indexOf("<span>Agents</span>"));
-    expect(html.slice(heading, entry)).toMatch(/^[^>]*>Espace<\/div>/);
-    const link = html.slice(entry, html.indexOf("</a>", entry));
-    expect(link).toContain("<span>Réglages</span>");
-    // Its pages sit under its « ⋯ », not in the sidebar.
+    expect(groupsOf(html).slice(-1)).toEqual([["Réglages", "Espace", "Organisation"]]);
+    expect(linkNamed(html, "Réglages de l'espace")).toContain('href="/o/acme/s/spc_a/settings"');
     expect(html).not.toContain("<span>Webhooks</span>");
-    expect(html).toContain('href="/o/acme/s/spc_a/settings"');
   });
 
   it("opens its pages from a « ⋯ » revealed under a mouse, always there on touch", () => {
@@ -208,8 +240,8 @@ describe("the space's settings entry", () => {
     // Webhooks is the one page a personal space keeps.
     expect(navFor(ADMIN, [{ ...testSpace("spc_a", ADMIN), personal: true }])).toContain(ENTRY);
     expect(navFor(["agents:read"])).not.toContain(ENTRY);
-    // Its heading goes with it: it would head nothing.
-    expect(navFor(["agents:read"])).not.toContain(">Espace</div>");
+    // The organization's entry stays under the heading.
+    expect(groupsOf(navFor(["agents:read"])).slice(-1)).toEqual([["Réglages", "Organisation"]]);
     expect(navFor(["agents:read"])).not.toContain("Pages des réglages");
   });
 
@@ -290,14 +322,13 @@ describe("the space's settings entry in « Tous les espaces »", () => {
 
   it("is one button opening a menu, with no page of its own", () => {
     const html = navFor(["agents:read"], spaces, true);
-    const button = html.match(/<button[^>]*>(?:(?!<\/button>).)*Réglages d'un espace/s)?.[0];
+    const button = html.match(/<button[^>]*aria-label="Réglages d'un espace"[^>]*>/)?.[0];
     expect(button).toContain('aria-haspopup="menu"');
     expect(button).toContain('data-sidebar="menu-button"');
     expect(html).not.toContain('href="/o/acme/s/all/settings"');
     expect(html).not.toContain("Réglages de l'espace");
-    // Under the same heading « Espace » as in a space.
-    const heading = html.lastIndexOf('data-sidebar="group-label"', html.indexOf(ENTRY));
-    expect(html.slice(heading)).toMatch(/^[^>]*>Espace<\/div>/);
+    // In the same place, under the same label, as in a space.
+    expect(groupsOf(html).slice(-1)).toEqual([["Réglages", "Espace", "Organisation"]]);
   });
 
   it("lists the spaces that qualify, each leading to its settings, its pages judged by its own grants", () => {

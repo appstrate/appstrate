@@ -50,7 +50,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall, isTerminalRunStatus } from "./run-call.ts";
+import { isRunCall, isTerminalRunStatus, runCallOf } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -578,9 +578,8 @@ export function activityCounts(
 }
 
 /**
- * What a call's detail shows: its output (`toolOutputOf`), and what its failure says. A flagged failure is
- * text in a chat's transcript and an MCP result in a run's, both read through `outcomePayloadOf`;
- * its output is left out once its message says it.
+ * What a call's detail shows: its output (`toolOutputOf`), and what its failure says, read through
+ * `outcomePayloadOf`; a flagged failure's output is left out once its message says it.
  */
 export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: string } {
   const response = item.response;
@@ -755,7 +754,12 @@ export function preparingText(item: PreparingCallsItem, t: TranscriptTranslate):
 /** How a call is named on its line and in a search. */
 export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
   return showCall(
-    { toolName: item.name, args: item.arguments, presentation: item.presentation },
+    {
+      toolName: item.name,
+      args: item.arguments,
+      presentation: item.presentation,
+      packageId: runCallOf(item)?.packageId,
+    },
     t,
   );
 }

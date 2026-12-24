@@ -191,14 +191,17 @@ describe("offerScopeOf", () => {
     }
   });
 
-  it("offers a run launch's readiness links, never a link in the run's result", () => {
-    const scope = offerScopeOf("start_run", {});
-    const refused = scope({ status: 409, body: { errors: [refusal(PLATFORM)] } });
-    expect(refused.offers).toEqual([{ connect_url: PLATFORM }]);
-    const done = scope({ id: "run_1", status: "success", done: true, result: refusal(STRANGER) });
-    expect(done.offers).toEqual([]);
-    expect(JSON.stringify(done.redacted)).not.toContain(STRANGER);
-  });
+  it.each(["start_run", "continue_run"])(
+    "offers the readiness links of a %s launch, never a link in the run's result",
+    (tool) => {
+      const scope = offerScopeOf(tool, {});
+      const refused = scope({ status: 409, body: { errors: [refusal(PLATFORM)] } });
+      expect(refused.offers).toEqual([{ connect_url: PLATFORM }]);
+      const done = scope({ id: "run_1", status: "success", done: true, result: refusal(STRANGER) });
+      expect(done.offers).toEqual([]);
+      expect(JSON.stringify(done.redacted)).not.toContain(STRANGER);
+    },
+  );
 
   it("passes a result the platform marked relayed on verbatim, with no card", () => {
     const upstream = { content: [{ type: "text", text: "x" }], connect_url: STRANGER };

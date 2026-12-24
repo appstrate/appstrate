@@ -143,19 +143,32 @@ function createRateLimitMiddleware(config: RateLimiterConfig) {
   };
 }
 
+/** The API key of the request, else its user. */
+function authIdentity(c: Context<AppEnv>): string {
+  const apiKeyId = c.get("apiKeyId");
+  return apiKeyId ? `apikey:${apiKeyId}` : c.get("user").id;
+}
+
 /**
  * Authenticated rate limiter keyed by user ID or API key.
  */
 export const rateLimit = createRateLimitMiddleware({
   category: "auth",
-  extractKey: (c) => {
-    const user = c.get("user");
-    const apiKeyId = c.get("apiKeyId");
-    const identity = apiKeyId ? `apikey:${apiKeyId}` : user.id;
-    return `${c.req.method}:${limiterPath(c)}:${identity}`;
-  },
+  extractKey: (c) => `${c.req.method}:${limiterPath(c)}:${authIdentity(c)}`,
   emitHeaders: true,
 });
+
+/**
+ * A caller's budget of launches of the saved agent `agentId` reads off the request. Every route
+ * that launches one spends the same bucket: a second door must not double the limit.
+ */
+export function rateLimitAgentLaunch(agentId: (c: Context<AppEnv>) => string) {
+  return createRateLimitMiddleware({
+    category: "auth",
+    extractKey: (c) => `POST:/api/agents/${agentId(c)}/run:${authIdentity(c)}`,
+    emitHeaders: true,
+  })(20);
+}
 
 /**
  * Rate limiter for the inbound MCP server (`/api/mcp/o/:org`).

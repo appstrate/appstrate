@@ -176,6 +176,27 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
   return out;
 }
 
+/** A stored response never changes: its answer is read out of its content once. */
+const shownAnswers = new WeakMap<object, string | null>();
+
+/**
+ * The agent's answer the platform showed the person as it is, off a launch's stored response;
+ * `null` for any other. The platform alone decides it: `shownToUser`, beside the response's content.
+ * Never blank: a frame is not drawn around nothing.
+ */
+export function shownAnswerOf(response: unknown): string | null {
+  const stored = asRecordOrNull(response);
+  if (stored?.shownToUser !== true) return null;
+  let answer = shownAnswers.get(stored);
+  if (answer === undefined) {
+    const result = asRecordOrNull(asRecordOrNull(unwrapMcpResult(stored))?.result);
+    const message = result?.message;
+    answer = typeof message === "string" && message.trim() ? message : null;
+    shownAnswers.set(stored, answer);
+  }
+  return answer;
+}
+
 const filePageSchema = z.object({
   data: z.array(z.looseObject({ id: z.string() })),
   hasMore: z.boolean(),

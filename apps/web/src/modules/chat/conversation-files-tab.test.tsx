@@ -51,6 +51,8 @@ let api: Record<string, File[]>;
 let agents: { id: string; display_name: string }[];
 /** While set, a read it holds waits. */
 let hold: { holds: (query: Query) => boolean; until: Promise<unknown> } | null;
+/** How many wait so. */
+let held: number;
 let get: ReturnType<typeof spyOn>;
 let unmount = () => {};
 const slugs = orgSlugStore.getState();
@@ -59,6 +61,7 @@ afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   agents = [];
   hold = null;
+  held = 0;
   get = spyOn(client, "GET").mockImplementation((async (
     path: string,
     { params }: { params: { query?: Query } },
@@ -69,7 +72,11 @@ beforeEach(() => {
     }
     if (path !== FILES) return { data: { object: "list", data: [] }, response };
     const query = params.query ?? {};
-    if (hold?.holds(query)) await hold.until;
+    if (hold?.holds(query)) {
+      held += 1;
+      await hold.until;
+      held -= 1;
+    }
     const kept = (api[String(query.context_chat_session_id)] ?? []).filter(
       (file) =>
         (!query.purpose || file.purpose === query.purpose) &&
@@ -140,13 +147,18 @@ async function open({ spaces = ["spc_a"] } = {}) {
     spaces.map((id) => testSpace(id, ["chat:read", "files:read"])),
   );
   unmount = tab.unmount;
-  // A while, not until idle: some tests hold a read open.
-  const settle = (ms = 10) => act(() => Bun.sleep(ms));
-  await settle();
+  /** Until no read is on its way but the held ones. */
+  const settled = async () => {
+    for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
+      await act(() => Bun.sleep(1));
+      idle = tab.queryClient.isFetching() > held ? 0 : idle + 1;
+    }
+  };
+  await settled();
   const drawn = (tag: string) => tab.elements().find(({ tagName }) => tagName === tag)!;
   return {
     ...tab,
-    settle,
+    settled,
     text: () => drawn("MAIN").textContent ?? "",
     readers: () => drawn("OUTPUT").textContent,
     waits: () =>
@@ -157,20 +169,23 @@ async function open({ spaces = ["spc_a"] } = {}) {
         .buttons()
         .filter(({ attributes }) => attributes.get("aria-pressed") === "true")
         .map(nameOf),
-    /** Types in the search field and lets it pause. */
-    type: async (value: string, ms = 350) => {
+    /** Types in the search field, and lets it pause. */
+    search: async (value: string) => {
       await tab.type(value);
-      await settle(ms);
-      // The read the pause started answers.
-      await settle();
+      await act(() => Bun.sleep(350));
+      await settled();
+    },
+    clear: async () => {
+      await tab.type("");
+      await settled();
     },
     press: async (label: string) => {
       await tab.press(label);
-      await settle();
+      await settled();
     },
     show: async (view: Partial<View>) => {
       await act(async () => setView((current) => ({ ...current, ...view })));
-      await settle();
+      await settled();
     },
   };
 }
@@ -193,10 +208,10 @@ describe("the files of a conversation", () => {
     const frames = createChatSessionInvalidator(() => tab.queryClient);
     api.chs_1 = [produced("nouveau.md"), ...api.chs_1!];
     await act(async () => frames.schedule("chs_2"));
-    await tab.settle();
+    await tab.settled();
     expect(asked()).toHaveLength(before);
     await act(async () => frames.schedule("chs_1"));
-    await tab.settle();
+    await tab.settled();
     frames.dispose();
     expect(asked().slice(before)).toEqual([WHOLE, { ...WHOLE, purpose: "agent_output" }]);
     expect(tab.text()).toContain("nouveau.md");
@@ -302,8 +317,8 @@ describe("a large list", () => {
   it("asks the server for a search once the typing pauses, and for a filter at once", async () => {
     api = { chs_1: [...many(10), attached("releve.pdf")] };
     const tab = await open();
-    await tab.type("rel", 20);
-    await tab.type(" releve ");
+    await tab.type("rel");
+    await tab.search(" releve ");
     expect(asked()).toEqual([WHOLE, { ...WHOLE, q: "releve" }]);
     expect(tab.text()).toContain("releve.pdf");
     expect(tab.text()).toContain(TODAY);
@@ -313,7 +328,7 @@ describe("a large list", () => {
     expect(tab.pressed()).toEqual(["Joints"]);
     // Neither moves what the replies and the count read.
     expect(tab.readers()).toBe("replies:11 count:11");
-    await tab.type("", 10);
+    await tab.clear();
     expect(asked()[3]).toEqual({ ...WHOLE, purpose: "user_upload" });
     await tab.press("Tous");
     expect(asked()).toHaveLength(4);
@@ -325,7 +340,7 @@ describe("a large list", () => {
     const tab = await open();
     await tab.press("Joints");
     expect(tab.text()).toContain(i18n.t("chat:context.files.noneAttached"));
-    await tab.type("zzz");
+    await tab.search("zzz");
     expect(tab.text()).toContain(i18n.t("chat:context.files.noMatch"));
     unmount();
     api = { chs_1: many(11).map((file) => ({ ...file, purpose: "user_upload" as const })) };
@@ -340,22 +355,22 @@ describe("a large list", () => {
     let answer = () => {};
     const until = new Promise<void>((resolve) => (answer = resolve));
     hold = { holds: ({ q, purpose }) => q === "note-3" || purpose === "agent_output", until };
-    await tab.type("note-3");
+    await tab.search("note-3");
     expect(tab.text()).toContain("note-5.md");
-    await tab.type("", 10);
+    await tab.clear();
     await tab.press("Produits");
     expect(tab.text()).not.toContain("note-5.md");
     expect(tab.waits()).toBe(true);
     expect(tab.field()).toBeDefined();
     answer();
-    await tab.settle();
+    await tab.settled();
     expect(tab.text()).toContain("note-5.md");
   });
 
   it("keeps the search under the file it opened, and drops it with the conversation", async () => {
     api = { chs_1: many(11), chs_2: many(12, "autre") };
     const tab = await open();
-    await tab.type("note-3");
+    await tab.search("note-3");
     await tab.show({ covered: true });
     await tab.show({ covered: false });
     expect(tab.field()!.value).toBe("note-3");
@@ -368,7 +383,7 @@ describe("a large list", () => {
     expect(tab.waits()).toBe(true);
     expect(tab.readers()).toBe("replies:0 count:undefined");
     answer();
-    await tab.settle();
+    await tab.settled();
     expect(tab.text()).toContain("autre-5.md");
     expect(asked().at(-1)).toEqual({ ...WHOLE, context_chat_session_id: "chs_2" });
   });

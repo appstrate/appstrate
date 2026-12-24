@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Studio sidebar's group « Espace », after Activité and Construire. In a space, « Réglages »
- * (named « Réglages de l'espace ») opens the space's settings and its « ⋯ » lists their pages;
- * under « Tous les espaces », « Réglages d'un espace » opens a menu of the spaces: a mouse click on
- * one opens its settings, a key or a touch its submenu of pages. Nothing in the chat. A settings
- * page holds its title in the content, the header band the trail alone.
+ * The Studio sidebar's group « Réglages », after Activité and Construire: « Espace », then
+ * « Organisation ». In a space, « Espace » (named « Réglages de l'espace ») opens the space's
+ * settings and its « ⋯ » lists their pages; under « Tous les espaces » (named « Réglages d'un
+ * espace ») it opens a menu of the spaces: a mouse click on one opens its settings, a key or a
+ * touch its submenu of pages. Nothing in the chat. A settings page holds its title in the content, the header band the trail alone.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -18,6 +18,8 @@ const PAGES = ["Général", "Membres", "Clés API", "Webhooks", "Utilisateurs fi
 const sidebar = (page: Page) => page.locator("#app-sidebar");
 const entry = (page: Page) =>
   sidebar(page).getByRole("link", { name: "Réglages de l'espace", exact: true });
+const organizationEntry = (page: Page) =>
+  sidebar(page).getByRole("link", { name: "Paramètres de l'organisation", exact: true });
 const pagesButton = (page: Page) =>
   sidebar(page).getByRole("button", { name: "Pages des réglages de l'espace", exact: true });
 const spacesButton = (page: Page) =>
@@ -26,19 +28,22 @@ const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name
 /** The open menu listing a space's pages. */
 const pagesMenu = (page: Page) => page.getByRole("menu").filter({ has: menuItem(page, "Général") });
 
-/** The sidebar's groups are Activité, Construire and Espace, the last holding the entry. */
-async function expectSpaceGroupLast(page: Page, role: "link" | "button", name: string) {
+/** The sidebar's groups are Activité, Construire and Réglages: `space`'s entry, the organization's. */
+async function expectSettingsGroupLast(page: Page, space: Locator) {
   await expect(sidebar(page).locator('[data-sidebar="group-label"]')).toHaveText([
     "Activité",
     "Construire",
-    "Espace",
+    "Réglages",
   ]);
-  const space = sidebar(page)
+  const group = sidebar(page)
     .locator('[data-sidebar="group"]')
     .filter({
-      has: page.locator('[data-sidebar="group-label"]').getByText("Espace", { exact: true }),
+      has: page.locator('[data-sidebar="group-label"]').getByText("Réglages", { exact: true }),
     });
-  await expect(space.getByRole(role, { name, exact: true })).toHaveCount(1);
+  const entries = group.locator('[data-sidebar="menu-button"]');
+  await expect(entries).toHaveText(["Espace", "Organisation"]);
+  await expect(entries.first().and(space)).toHaveCount(1);
+  await expect(entries.last().and(organizationEntry(page))).toHaveCount(1);
 }
 
 /** The page's one h1 is in the content; the header band holds the trail, no element in its slots. */
@@ -73,8 +78,8 @@ test("in a space the entry opens the settings and its « ⋯ » lists their page
   await page.goto(at.studio("agents"));
   await expect(entry(page)).toHaveAttribute("href", at.studio("settings"));
   await expect(entry(page)).not.toHaveAttribute("data-active", "true");
-  await expectSpaceGroupLast(page, "link", "Réglages de l'espace");
-  await expect(entry(page)).toHaveText("Réglages");
+  await expectSettingsGroupLast(page, entry(page));
+  await expect(organizationEntry(page)).toHaveAttribute("href", at.settings());
   await expect(spacesButton(page)).toHaveCount(0);
 
   // From the keyboard, pointer away: Tab reveals the « ⋯ », Enter opens its pages, Échap returns.
@@ -189,7 +194,7 @@ test("under « Tous les espaces » a mouse click on a space opens its settings, 
   orgOnlyClient,
 }) => {
   const { at, target, spaceItem } = await openAllSpaces(page, browserCtx, orgOnlyClient);
-  await expectSpaceGroupLast(page, "button", "Réglages d'un espace");
+  await expectSettingsGroupLast(page, spacesButton(page));
   await expect(entry(page)).toHaveCount(0);
   await expect(pagesButton(page)).toHaveCount(0);
 
@@ -286,5 +291,6 @@ test("the chat carries no settings entry, in a space or under « Tous les espace
     await expect(composer, space).toBeVisible();
     await expect(entry(page), space).toHaveCount(0);
     await expect(spacesButton(page), space).toHaveCount(0);
+    await expect(organizationEntry(page), space).toHaveCount(0);
   }
 });

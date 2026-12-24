@@ -9,6 +9,7 @@
 
 import {
   createMcpHttpClient,
+  headerParameters,
   isRequestTimeout,
   sanitiseToolDescriptor,
   stripReservedResultMeta,
@@ -37,6 +38,7 @@ import { ApiError, conflict, notFound, type ResolutionFieldError } from "../../l
 import { logger } from "../../lib/logger.ts";
 import { isProxyRefusal, proxyProblem } from "../../lib/proxy-status.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { trackAudit } from "../audit.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import {
   assertIntegrationActive,
@@ -103,6 +105,8 @@ interface SanitisedTool {
   reduced: ToolDescriptorReduction[];
   /** Of the descriptor as listed, before sanitising: what the organization approves. */
   fingerprint: string;
+  /** Of the descriptor as listed too: the parameters a call mirrors as headers. */
+  mirrored: AppstrateTool["inputSchema"];
 }
 
 interface ReadCatalog {
@@ -387,8 +391,8 @@ export async function withMcpSession<T>(
 function boundedCatalog(tools: SanitisedTool[], truncated: boolean): ReadCatalog {
   const encoder = new TextEncoder();
   let bytes = 0;
-  for (const [index, { tool }] of tools.entries()) {
-    bytes += encoder.encode(JSON.stringify(tool)).byteLength;
+  for (const [index, { tool, mirrored }] of tools.entries()) {
+    bytes += encoder.encode(JSON.stringify([tool, mirrored])).byteLength;
     if (bytes > MAX_CATALOG_BYTES) return { tools: tools.slice(0, index), truncated: true };
   }
   return { tools, truncated };
@@ -496,6 +500,20 @@ function withheldDetail(integrationId: string, { name, reason }: WithheldTool): 
   }
 }
 
+function catalogKeyOf(
+  input: Pick<RemoteToolsInput, "scope" | "integrationId">,
+  manifest: IntegrationManifest,
+  { connectionId, url }: Pick<ResolvedRemote, "connectionId" | "url">,
+): string {
+  return remoteCatalogKey({
+    orgId: input.scope.orgId,
+    connectionId,
+    integrationId: input.integrationId,
+    version: manifest.version,
+    url,
+  });
+}
+
 /**
  * The tools the caller's connection offers (without one: an unauthenticated integration's, an
  * optional connection's, or a `serverRead`'s with nothing in reach), from the server's cached
@@ -523,13 +541,7 @@ export async function listRemoteTools(
   const manifest = streamableRemote(input.integrationId, input.manifest);
   const { connectionId, url, access } =
     input.resolved ?? (await resolveRemoteConnection(input, manifest));
-  const key = remoteCatalogKey({
-    orgId: input.scope.orgId,
-    connectionId,
-    integrationId: input.integrationId,
-    version: manifest.version,
-    url,
-  });
+  const key = catalogKeyOf(input, manifest, { connectionId, url });
   if (input.fresh) catalogCache.invalidate(key);
   let snapshotFailure: unknown;
   let described = catalogCache.peek(key);
@@ -547,6 +559,7 @@ export async function listRemoteTools(
             listed.tools.map((tool) => ({
               ...sanitiseToolDescriptor(tool),
               fingerprint: toolDefinitionFingerprint(tool),
+              mirrored: headerParameters(tool.inputSchema),
             })),
             listed.truncated,
           );
@@ -575,7 +588,11 @@ export async function listRemoteTools(
       return catalog;
     };
     try {
-      described = await untilAborted(catalogCache.get(key, load), input.signal);
+      // Tracked whole: it may outlive the request, and writes its snapshot after its journal row.
+      described = await untilAborted(
+        catalogCache.get(key, () => trackAudit(load())),
+        input.signal,
+      );
     } catch (err) {
       if (snapshotFailure !== undefined) {
         throw snapshotFailure;
@@ -724,16 +741,24 @@ export async function callRemoteTool(
     const withheld = catalog.withheld.find((tool) => tool.name === input.name);
     if (withheld) throw withheldToolRefusal(input, withheld);
   }
-  // Set once the session is open: a failure after it is the `tools/call` exchange's. No tool
-  // definition was listed on this client, so the SDK validates no output and raises no -32602
-  // of its own after the call: one caught here is the server's.
+  // Unread, the call goes without them: a server that requires them refuses it before the tool
+  // runs, and the client lists the tools and sends it again.
+  const mirrored = catalogCache
+    .peek(catalogKeyOf(input, manifest, resolved))
+    ?.tools.find(({ tool }) => tool.name === input.name)?.mirrored;
+  // Set once the session is open: a failure after it is the `tools/call` exchange's. This client
+  // is given no output schema, so the SDK validates no output and raises no -32602 of its own
+  // after the call: one caught here is the server's.
   let calling = false;
   const result = await withMcpSession(
     { ...input, connectionId, timeoutMs: timeouts.callMs },
     url,
     (client, signal) => {
       calling = true;
-      return client.callTool({ name: input.name, arguments: input.arguments }, { signal });
+      return client.callTool(
+        { name: input.name, arguments: input.arguments },
+        { signal, ...(mirrored ? { headerParameters: mirrored } : {}) },
+      );
     },
     (err, receivedStatus) =>
       mcpServerFailure(err, {

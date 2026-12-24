@@ -168,7 +168,7 @@ The OAuth 2.1 / OIDC protocol endpoints themselves (`/api/auth/oauth2/authorize`
 An **access grant** is something a person has let act for them outside the browser. There are two kinds, each kept in its own storage and read through one shape (`services/access-grants.ts`):
 
 - **CLI session** (`crf_…`) — a refresh-token family of `cli_refresh_tokens`, backing `appstrate login` (RFC 8628 device flow, `auth/cli-plugin.ts`). Its head row carries the device metadata (`device_name`, `user_agent`, `created_ip`, `last_used_ip`, `last_used_at`), captured at issuance only, so the row stays a stable identity for the device. It acts in every org of its owner.
-- **MCP client grant** (`mcg_…`) — one per (user, OAuth client, MCP endpoint), `services/mcp-grants.ts`. Its tokens live in Better Auth's `oauth_refresh_tokens` / `oauth_access_tokens`; `oauth_grant_states` holds its revocation watermark, its last issuance (`last_issued_at`) and its last use (`last_used_at`, `last_used_ip`). The access token is a JWT verified without a database read, so the `oidc-jwt` strategy checks the watermark on every request bound to an MCP resource: a JWT issued at or before it is refused, which makes a revocation take effect on the client's next request instead of when its token expires. A grant is listed while it holds a live refresh token, or while an access token issued without one may still be valid (access tokens live one hour); a grant whose org or space is gone is not.
+- **MCP client grant** (`mcg_…`) — one per (user, OAuth client, MCP endpoint), `services/mcp-grants.ts`. Its tokens live in Better Auth's `oauth_refresh_tokens` / `oauth_access_tokens`; `oauth_grant_states` holds its revocation watermark, its last issuance (`last_issued_at`) and its last use (`last_used_at`, `last_used_ip`). The access token is a JWT verified without a database read, so the `oidc-jwt` strategy checks the watermark on every request bound to an MCP resource: a JWT issued at or before it is refused, which makes a revocation take effect on the client's next request instead of when its token expires. A grant is listed while it holds a live refresh token, or while an access token issued without one may still be valid (access tokens live one hour); a grant whose org or space is gone is not. `read_only` says whether none of its live authorizations carries `mcp:invoke`, read from the scopes of their refresh tokens; it is `null` for a grant that holds none, since the scopes of an access token issued alone are not recorded, and for a CLI session.
 
 `accessGrantsPlugin` hooks `/oauth2/token`, where those tokens are issued. Before the request it notes when the authority it presents was established: the code's issuance (`verification.created_at`, found by the code's digest, which is why `storeTokens` is set explicitly to the provider's default) or, for a refresh, the request's start. After the tokens are minted, `admitMcpTokenIssuance` records the issuance and refuses the response with `invalid_grant` when the grant's watermark is at or after that instant: a code given before a revocation, or a refresh that read its token before the revocation deleted it. Issuance, member exit, password change and grant revocation take the same per-user transaction lock before writing OAuth rows. Issuance also withdraws every resource revoked since the authorization from the returned refresh token, including resources other than the JWT audience.
 
@@ -251,7 +251,7 @@ Validation happens at resolve time and never throws: a missing, malformed, or un
 
 ## Enabling OAuth for a space
 
-**Admin UI:** Studio sidebar, one space selected › Workspace › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
+**Admin UI:** Studio sidebar, one space selected › Settings › Space › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
 
 **Headless:** `POST /api/oauth/clients` with an admin API key carrying `oauth-clients:write` and the `X-Org-Id` header set. The body is a discriminated union on `level`:
 
@@ -382,9 +382,15 @@ Corollary: `markClientSelfService` writes `level` and `self_service` and nothing
 
 ### What the consent screen promises
 
-For `org` and `space` clients the listed scopes are a real ceiling — an `org` token's claim is intersected with the live role, a `space` token gets exactly the claim. For an `instance` client (which is what every self-service registrant is) the token carries `actor_type: "user"`, `scopesToPermissions` returns an empty set and the pipeline writes no `scopeCeiling`: the request is served with whatever the user's live org role allows, inside the one MCP resource the token is bound to. A token bound to a space resource (`/api/mcp/o/:org/s/:space`) is the exception: its ceiling is the API-key scope allowlist, the cap a space API key carries, so organization-only permissions stay out of its reach. The consent page says so explicitly for that level instead of letting the scope list imply a cap it does not have.
+What the listed scopes limit depends on the token:
 
-Making that a real ceiling — minting instance tokens with the consented scope claim as `scopeCeiling` — would also change the CLI and the dashboard SPA, which are instance clients too. That is a product decision, not a bug fix, and is deliberately not taken here.
+- **`org` and `space` clients**: the list is a ceiling. An `org` token's claim is intersected with the live role, a `space` token gets exactly the claim.
+- **A token bound to an MCP resource** (the only kind a self-registered client can obtain): its two scopes bind (`docs/architecture/RBAC_PERMISSIONS_SPEC.md` §7.3). The page says "lecture seule" for `mcp:read` alone and names the user's role with `mcp:invoke` as well; without `mcp:read`, the token serves no MCP request and the page says nothing. A token bound to a space resource (`/api/mcp/o/:org/s/:space`) is also held to the API-key scope allowlist, so organization-only permissions stay out of its reach.
+- **Any other `instance` token** (CLI, dashboard SPA, an operator's client): it carries `actor_type: "user"` and no `scopeCeiling`, so the request is served with whatever the user's live role allows. The page says that the list does not restrict it.
+
+A self-registered client chooses its own name, so the page also shows what it cannot choose freely: the host the authorization code goes to, the host serving its metadata document (CIMD), and a warning when the code goes to a program of the user's device (a loopback redirect or a private-use scheme). Hosts are shown in their ASCII form.
+
+Everything on the page is read from the query `/oauth2/authorize` validated and signed. `isSignedAuthorizationRequest` (`auth/api.ts`) checks the signature and its expiry before anything is rendered or approved; any other query gets an error page.
 
 ## Security notes
 

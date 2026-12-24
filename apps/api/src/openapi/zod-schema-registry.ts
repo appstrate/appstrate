@@ -101,6 +101,9 @@ import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 // --- Run launch schemas (routes/runs.ts) ---
 import { runAgentBodySchema } from "../routes/runs.ts";
 
+// --- Responses API schemas (services/responses/request.ts) ---
+import { createResponseBodySchema } from "../services/responses/request.ts";
+
 // --- Remote-run schemas (routes/runs-remote.ts) ---
 import { CreateRemoteRunBodySchema, ExtendSinkBodySchema } from "../routes/runs-remote.ts";
 import { CloudEventEnvelopeSchema } from "../routes/runs-events.ts";
@@ -252,6 +255,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/agents/{scope}/{name}/run",
     jsonSchema: toJsonSchema(runAgentBodySchema),
     description: "Execute an agent",
+  },
+  {
+    method: "POST",
+    path: "/api/responses",
+    jsonSchema: toJsonSchema(createResponseBodySchema),
+    description: "Create a response",
   },
   {
     method: "POST",

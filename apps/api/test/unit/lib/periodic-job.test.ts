@@ -12,6 +12,7 @@ import {
   type PeriodicJob,
 } from "../../../src/lib/periodic-job.ts";
 import { connectionCallsRetentionJob } from "../../../src/services/connection-calls-retention.ts";
+import { notificationsRetentionJob } from "../../../src/services/notifications-retention.ts";
 import { credentialRefreshJob } from "../../../src/services/credential-refresh-sweep.ts";
 import { inlineCompactionJob } from "../../../src/services/inline-compaction.ts";
 import { pairingCleanupJob } from "../../../src/services/model-providers/pairing-cleanup-worker.ts";
@@ -200,6 +201,7 @@ describe("a job the queue hands to one process", () => {
     const jobs = [
       inlineCompactionJob,
       connectionCallsRetentionJob,
+      notificationsRetentionJob,
       personalSpaceSweeperJob,
       credentialRefreshJob,
       pairingCleanupJob,
@@ -207,6 +209,7 @@ describe("a job the queue hands to one process", () => {
     expect(jobs.map((job) => "cron" in job && [job.name, job.schedulerId, job.cron])).toEqual([
       ["inline-compaction", "inline-compaction-daily", "0 3 * * *"],
       ["connection-calls-retention", "connection-calls-retention-daily", "37 3 * * *"],
+      ["notifications-retention", "notifications-retention-daily", "23 4 * * *"],
       ["personal-space-sweeper", "personal-space-sweeper-hourly", "17 * * * *"],
       ["credential-refresh-scan", "credential-refresh-scan", "43 * * * *"],
       ["oauth-model-pairing-cleanup", "oauth-model-pairing-cleanup", "*/15 * * * *"],

@@ -82,6 +82,17 @@ export function versionRefOf(overrideVersionLabel: string | undefined): string {
   return overrideVersionLabel ?? VERSION_SELECTOR_DRAFT;
 }
 
+/**
+ * `runs.version_ref` of a run of the loaded definition itself: `latest`, its latest published version,
+ * while the draft has not moved since that publication, else `"draft"`.
+ */
+export function draftVersionRef(
+  { updatedAt = new Date() }: Pick<LoadedPackage, "updatedAt">,
+  latest: { version: string; createdAt: Date } | null,
+): string {
+  return latest && updatedAt <= latest.createdAt ? latest.version : VERSION_SELECTOR_DRAFT;
+}
+
 type VersionRow = Omit<VersionDetail, "content">;
 
 interface ResolvedRunAgent {

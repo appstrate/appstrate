@@ -343,6 +343,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         'space_id', NEW.space_id,
         'schedule_id', NEW.schedule_id,
         'root_run_id', NEW.root_run_id,
+        'previous_response_id', NEW.previous_run_id,
+        'conversation_id', NEW.conversation_id,
         -- Bound the error text: the whole NOTIFY payload must stay under
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the
         -- finalize transaction — orphaning the run in 'running'. 2 000 bytes
@@ -444,6 +446,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           OR OLD.space_id IS DISTINCT FROM NEW.space_id
           OR OLD.schedule_id IS DISTINCT FROM NEW.schedule_id
           OR OLD.root_run_id IS DISTINCT FROM NEW.root_run_id
+          OR OLD.previous_run_id IS DISTINCT FROM NEW.previous_run_id
+          OR OLD.conversation_id IS DISTINCT FROM NEW.conversation_id
           OR OLD.error IS DISTINCT FROM NEW.error
           OR OLD.started_at IS DISTINCT FROM NEW.started_at
           OR OLD.completed_at IS DISTINCT FROM NEW.completed_at

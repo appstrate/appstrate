@@ -67,6 +67,25 @@ export function toolResponsePart(
   return { type: "tool_call_response", id, response, is_error: false, ...extra };
 }
 
+/** A run's stored response: `answer` is the agent's own, which the platform showed the person. */
+export function runResponse(
+  run: { id: string; packageId?: string; status?: string; files?: unknown[] },
+  answer: { text: string; shown: boolean },
+) {
+  const payload = {
+    packageId: "@acme/digest",
+    status: "success",
+    ...run,
+    done: true,
+    result: { message: answer.text },
+    warnings: [],
+  };
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    ...(answer.shown ? { shownToUser: true } : {}),
+  };
+}
+
 export function toolEntry(id: string, parts: ToolResponseFixture[]): Entry {
   return { id, turn_id: "trn_1", kind: "message", role: "tool", parts };
 }

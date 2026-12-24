@@ -12,13 +12,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   httpStatusOf,
   invalidResultOf,
+  isMcpProtocolError,
   isRequestTimeout,
   jsonRpcErrorOf,
   mcpMethodOf,
+  ProtocolErrorCode,
   toolCallEnd,
   type AppstrateMcpClient,
   type AppstrateTool,
   type CallToolResult,
+  walkPages,
 } from "@appstrate/mcp-transport";
 import { untilAborted } from "@appstrate/runner-pi";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -33,6 +36,7 @@ import { templateHost } from "@appstrate/afps-runtime/resolvers";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import { egressFetchImpl, isCleartextToUntrustedHost } from "../../lib/egress-host-guard.ts";
 import { ApiError, type ResolutionFieldError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
@@ -129,46 +133,53 @@ class McpCredentialRejectedError extends Error {
   }
 }
 
-/** Bounds a server answering `nextCursor` forever with empty pages. */
+/** Pages read of one server's list. */
 const MAX_LISTED_PAGES = 20;
 
 /**
- * A server's `tools/list`, page by page, within the bounds above. `invalid` names the entries the
- * listing rejected (`readToolListPage`), each logged with its reason.
+ * A server's `tools/list`, page by page ({@link walkPages}), within the bounds above. `invalid`
+ * names the entries the listing rejected (`readToolListPage`), each logged with its reason.
  */
 export async function listToolPages(
   client: AppstrateMcpClient,
   signal: AbortSignal,
   integrationId: string,
 ): Promise<{ tools: AppstrateTool[]; truncated: boolean; invalid: string[] }> {
-  const tools: AppstrateTool[] = [];
-  const invalid: string[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_LISTED_PAGES; page++) {
-    const res = await client.listToolsPage({ ...(cursor ? { cursor } : {}), signal });
-    for (const { name, reason } of res.excluded) {
+  const tools = new Map<string, AppstrateTool>();
+  const invalid = new Set<string>();
+  const pages = walkPages(
+    "tools/list",
+    (cursor) => client.listToolsPage({ ...(cursor !== undefined ? { cursor } : {}), signal }),
+    (page) => [...page.tools, ...page.excluded].map(({ name }) => name),
+  );
+  let read = 0;
+  let truncated = false;
+  for await (const page of pages) {
+    for (const { name, reason } of page.excluded) {
       logger.warn("credential-proxy: MCP tool definition rejected", {
         integrationId,
         name: untrustedText(name),
         reason,
       });
-      invalid.push(name);
+      invalid.add(name);
     }
-    for (const tool of res.tools) {
+    for (const tool of page.tools) {
       // A name the platform cannot record (`observedToolNameSchema`) is dropped.
-      if (observedToolNameSchema.safeParse(tool.name).success) tools.push(tool);
+      if (observedToolNameSchema.safeParse(tool.name).success) tools.set(tool.name, tool);
       else
         logger.warn("credential-proxy: MCP tool name out of bounds, dropped", {
           length: tool.name.length,
         });
     }
-    cursor = res.nextCursor;
-    if (!cursor || tools.length >= OBSERVED_TOOLS_MAX_COUNT) break;
+    if (++read === MAX_LISTED_PAGES || tools.size >= OBSERVED_TOOLS_MAX_COUNT) {
+      truncated = page.nextCursor !== undefined;
+      break;
+    }
   }
   return {
-    tools: tools.slice(0, OBSERVED_TOOLS_MAX_COUNT),
-    truncated: tools.length > OBSERVED_TOOLS_MAX_COUNT || !!cursor,
-    invalid,
+    tools: [...tools.values()].slice(0, OBSERVED_TOOLS_MAX_COUNT),
+    truncated: truncated || tools.size > OBSERVED_TOOLS_MAX_COUNT,
+    invalid: [...invalid],
   };
 }
 
@@ -695,6 +706,45 @@ export function isCredentialRejection(err: unknown): boolean {
 /** JSON-RPC "Invalid params": to a `tools/call`, the server refused its arguments or tool name. */
 const JSON_RPC_INVALID_PARAMS = -32602;
 
+/** A page address shown whole or not at all: a cut one leads nowhere. */
+const MAX_PAGE_URL_CHARS = 2_048;
+
+/**
+ * What two errors no retry clears ask for: a client capability, or a page the user has to open. Its
+ * address is the server's own text: only an `https:` one is relayed, with no user part, which could
+ * pass for its host.
+ */
+function serverRequirement(err: unknown): string {
+  if (!isMcpProtocolError(err)) return "";
+  if (err.code === ProtocolErrorCode.MissingRequiredClientCapability) {
+    return (
+      " The server requires a client capability the platform does not have: the same call gets the " +
+      "same answer, whatever the connection."
+    );
+  }
+  if (err.code === ProtocolErrorCode.UrlElicitationRequired) {
+    const elicitations = isPlainObject(err.data) ? err.data.elicitations : undefined;
+    const page = (Array.isArray(elicitations) ? elicitations : [])
+      .map((entry: unknown) => (isPlainObject(entry) ? URL.parse(String(entry.url)) : null))
+      .find(
+        (url) =>
+          url?.protocol === "https:" &&
+          !url.username &&
+          !url.password &&
+          url.href.length <= MAX_PAGE_URL_CHARS,
+      );
+    return (
+      " The user has to complete a step on a page of the provider before this call can succeed; " +
+      "until then it gets the same answer." +
+      (page
+        ? " The server gives this address, which the platform did not check; only the user may " +
+          `decide to open it: ${page.href}`
+        : "")
+    );
+  }
+  return "";
+}
+
 /** What an exchange carries, which decides what a 401 or 403 asks for. */
 export type RemoteAccess =
   | { kind: "connection" }
@@ -820,7 +870,7 @@ export function mcpServerFailure(
   const rpc = jsonRpcErrorOf(err);
   if (rpc) {
     const mcpError = { code: rpc.code, message: untrustedText(rpc.message) };
-    const detail = `${server} answered JSON-RPC error ${rpc.code}; \`mcp_error.message\` is its own text.`;
+    const detail = `${server} answered JSON-RPC error ${rpc.code}; \`mcp_error.message\` is its own text.${serverRequirement(err)}`;
     // The server answered valid HTTP carrying a JSON-RPC error: refused params are the
     // caller's request (`http_request_error`), any other error the server's (`http_protocol_error`).
     return rpc.code === JSON_RPC_INVALID_PARAMS && input.toolCall
@@ -844,12 +894,9 @@ export function mcpServerFailure(
           headers: protocolError,
         });
   }
-  // The SDK's refusal of a malformed answer (a `tools/list` entry its schema rejects): its text,
-  // sanitised to one bounded line, names the member at fault.
-  const malformed = invalidResultOf(findCause(err, (e) => invalidResultOf(e) !== undefined));
-  if (malformed !== undefined) {
-    return gatewayFault(`${server} answered a malformed result: ${malformed}`, protocolError);
-  }
+  // It answered, with something the client cannot take as the result.
+  const unusable = invalidResultOf(findCause(err, (e) => invalidResultOf(e) !== undefined));
+  if (unusable !== undefined) return gatewayFault(`${server} ${unusable}`, protocolError);
   return gatewayFault(`${server} ${input.failed ?? "did not answer"}.`, protocolError);
 }
 

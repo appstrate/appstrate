@@ -58,8 +58,8 @@ function render({
   queryClient.setQueryData(
     [
       "get",
-      "/api/notifications/unread-count",
-      { params: { header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" } } },
+      "/api/orgs/{orgId}/notifications/unread-count",
+      { params: { path: { orgId: "org_1" } } },
     ],
     { count: unreadNotifications },
   );

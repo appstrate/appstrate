@@ -10,7 +10,7 @@ duplicating the detail.
 - [**SIDECAR.md**](./SIDECAR.md) — Sidecar protocol. The credential-isolating MCP server of a run's sandbox, which injects secrets the agent's code never sees.
 - [**INTEGRATIONS_RUNTIME.md**](./INTEGRATIONS_RUNTIME.md) — AFPS integrations runtime: per-integration runner containers, MITM credential proxy, remote Streamable HTTP MCP transport, and the platform credential proxy (`/api/credential-proxy/*`: who may call it, what a call reaches, its call journal).
 - [**RUN_COST.md**](./RUN_COST.md) — Run cost tracking. The `llm_usage` ledger and single `computeRunSpend` read path.
-- [**RUN_TREES.md**](./RUN_TREES.md) — Child runs launched by the `start_run` tool: tree membership (`root_run_id`), the living-descendant cap and its lock, the scope an inline child may hold, deadlines and subtree cancellation.
+- [**RUN_TREES.md**](./RUN_TREES.md) — Child runs launched by the `start_run` tool: tree membership (`root_run_id`), the living-descendant cap and its lock, the scope an inline child may hold, deadlines and subtree cancellation. Also how a run continues an earlier one (`previous_response_id`).
 
 ## Tenancy & data
 
@@ -21,6 +21,7 @@ duplicating the detail.
 ## Clients
 
 - [**CHAT.md**](./CHAT.md) — Chat and transcripts: the transcript shared with runs, the context a turn starts with, pinned skills.
+- [**RESPONSES_API.md**](./RESPONSES_API.md) — Saved agents behind OpenAI's Responses API (`/api/responses`): what of a run each field gives, the parameters refused, what a client that leaves does to its run.
 - [**CODE_SYNC.md**](./CODE_SYNC.md) — `appstrate code sync`: the skills of an organization in Claude Code and Codex.
 
 ## Models & providers

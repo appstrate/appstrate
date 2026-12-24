@@ -224,6 +224,8 @@ describe("deferOrgResolution in auth pipeline", () => {
     expect(resolution!.deferOrgResolution).toBe(true);
     expect(resolution!.authMethod).toBe("oauth2-instance");
     expect(resolution!.permissions).toEqual([]);
+    // No MCP audience: a scope claim naming no MCP scope narrows nothing.
+    expect(resolution!.scopeCeiling).toBeUndefined();
     // No org context on instance resolution
     expect(resolution!.orgId).toBeUndefined();
     expect(resolution!.orgRole).toBeUndefined();

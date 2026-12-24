@@ -6,7 +6,15 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
+import {
+  BookOpenIcon,
+  EyeIcon,
+  FileTextIcon,
+  PlayIcon,
+  PlugIcon,
+  Trash2Icon,
+  ZapIcon,
+} from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { showCall, subjectIconSrc } from "@appstrate/ui/transcript/tool-presentation";
 import { isPanelLookup } from "../src/ui/conversation-tools.ts";
@@ -314,6 +322,10 @@ describe("showCall — any other tool", () => {
     expect(
       showCall({ toolName: "start_run", args: { manifest: { display_name: "Tri du jour" } } }, t),
     ).toMatchObject({ label: "start_run", idText: "Tri du jour" });
+    expect(showCall({ toolName: "continue_run", args: { agent: "triage" } }, t)).toMatchObject({
+      idText: "triage",
+      Icon: PlayIcon,
+    });
     // The tool's own name: the namespace (never holding `__`) is a lossy cut of the package id.
     expect(
       showCall(

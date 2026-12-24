@@ -123,10 +123,15 @@ const MARKDOWN_COMPONENTS = { a: MarkdownLink, code: MarkdownCode, img: Markdown
 const REMARK_PLUGINS = [remarkGfm];
 
 export function MarkdownText() {
-  return <Markdown />;
+  return <Markdown reveal />;
 }
 
-function Markdown() {
+/** A text that arrives whole, drawn at once: the reveal would open on an empty block. */
+export function WholeMarkdownText() {
+  return <Markdown reveal={false} />;
+}
+
+function Markdown({ reveal }: { reveal: boolean }) {
   return (
     <MarkdownTextPrimitive
       remarkPlugins={REMARK_PLUGINS}
@@ -156,7 +161,7 @@ function Markdown() {
       // `minCommitMs` stays at its default (0): the animator only paints on a
       // commit, so a commit floor below the frame rate turns the reveal into
       // steps.
-      smooth={{ drainMs: 150, maxCharIntervalMs: 10 }}
+      smooth={reveal && { drainMs: 150, maxCharIntervalMs: 10 }}
       className={TRANSCRIPT_PROSE_CLASS}
       components={MARKDOWN_COMPONENTS}
       urlTransform={urlTransform}

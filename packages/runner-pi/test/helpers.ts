@@ -10,7 +10,7 @@ import { spyOn } from "bun:test";
 import type { InternalSink, PromptableSession, ToolWideningSession } from "../src/pi-runner.ts";
 import type { DrivableSession, TranscriptDriver } from "../src/transcript/driver.ts";
 import type { MeteredRequest, ModelRequestMeter, PiUsage } from "../src/transcript/usage.ts";
-import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { readTranscriptEntryEvent, TRANSCRIPT_ENTRY_EVENT } from "@appstrate/afps-runtime/events";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { PiRunner, type PiModelConfig, type PiRunnerOptions } from "../src/pi-runner.ts";
 import { buildPiModel } from "../src/pi-model.ts";
 import { LLM_PROXY_ROUTES } from "../src/llm-proxy-routes.ts";
-import type { EventSink } from "@appstrate/afps-runtime/interfaces";
+import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { RunResult } from "@appstrate/afps-runtime/runner";
 import {
@@ -119,17 +119,20 @@ export function createFakeSession(
 
 /**
  * Capture-all {@link EventSink}. Records every handled event and the
- * finalize argument for assertion.
+ * finalize argument for assertion. A transcript entry is answered with its id,
+ * its position in the transcript from 1, as the platform's store answers it.
  */
 interface CaptureSink extends EventSink {
   events: RunEvent[];
   finalized: RunResult | null;
   finalizeCalls: number;
-  handle: (event: RunEvent) => Promise<void>;
   finalize: (result: RunResult) => Promise<void>;
 }
 
-export function createCaptureSink(): CaptureSink {
+/** `receipt` answers an entry in place of its id at once: a store that is slow, stalls or fails. */
+export function createCaptureSink(
+  receipt: (entryId: string) => Promise<EventReceipt> = async (entryId) => ({ entryId }),
+): CaptureSink {
   const events: RunEvent[] = [];
   const sink: CaptureSink = {
     events,
@@ -137,6 +140,7 @@ export function createCaptureSink(): CaptureSink {
     finalizeCalls: 0,
     handle: async (event: RunEvent) => {
       events.push(event);
+      if (event.type === TRANSCRIPT_ENTRY_EVENT) return receipt(String(entriesOf(events).length));
     },
     finalize: async (result: RunResult) => {
       sink.finalized = result;
@@ -374,13 +378,15 @@ export function stubGatewayModel(
  * the model provider, and return every request it received. The stub answers
  * `respond(request)`, by default a non-retryable 400 that ends the run after
  * its first request. `cwd` and `agentDir` default to a scratch directory;
- * `context` overrides the run's {@link makeContext}.
+ * `context` overrides the run's {@link makeContext}, `sink` the capture it reports to.
  */
 export async function runAgainstStub(opts: {
   model: (origin: string) => PiModelConfig;
   respond?: (request: StubRequest) => Response | Promise<Response>;
   runner?: Partial<Omit<PiRunnerOptions, "model">>;
   context?: Partial<ExecutionContext>;
+  sink?: CaptureSink;
+  signal?: AbortSignal;
 }): Promise<{ requests: StubRequest[]; sink: CaptureSink }> {
   const scratch = await mkdtemp(join(tmpdir(), "runner-pi-stub-"));
   const requests: StubRequest[] = [];
@@ -399,7 +405,7 @@ export async function runAgainstStub(opts: {
       return respond(captured);
     },
   });
-  const sink = createCaptureSink();
+  const sink = opts.sink ?? createCaptureSink();
   try {
     const runner = new PiRunner({
       apiKey: "stub-key",
@@ -416,6 +422,7 @@ export async function runAgainstStub(opts: {
       bundle: makeTestBundle(makeBundlePackage("@test/stub-run", "0.0.0", "agent", {})),
       context: makeContext(opts.context),
       eventSink: sink,
+      ...(opts.signal ? { signal: opts.signal } : {}),
     });
     return { requests, sink };
   } finally {

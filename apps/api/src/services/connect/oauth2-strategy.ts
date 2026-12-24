@@ -17,10 +17,12 @@ import {
 } from "@appstrate/core/integration";
 import {
   initiateIntegrationOAuth,
+  OAuthCallbackError,
   performTokenRequest,
   RefreshError,
   resolveOAuthEndpoints,
   oauthEgressFetch,
+  servesClient,
   SsrfBlockedError,
   withOfflineAccess,
   type RefreshExchangeResult,
@@ -53,10 +55,13 @@ import {
 } from "../integration-connections.ts";
 import {
   assertClientAllowedByEnforcement,
+  authorizationServerUnreachable,
   requireUsableClient,
   resolveClientChoice,
   resolveConnectClient,
+  serverDiscoveryFetch,
   type IntegrationOAuthClientWithSecret,
+  type ResolvedConnectClient,
   type ResolvedOAuthConnect,
 } from "../oauth-clients.ts";
 import {
@@ -273,7 +278,7 @@ function tokenRequestRefusal(err: RefreshError): ApiError {
     err.oauthError === "insufficient_scope"
   ) {
     return connectionNotReady(
-      "The service refused this integration's OAuth request. Ask an administrator to check its grant type, fields and scopes.",
+      "The service refused this integration's OAuth request. Ask an administrator to check its grant type, fields, scopes and resource.",
     );
   }
   const { status } = err;
@@ -300,6 +305,52 @@ function grantRefusal(err: unknown): unknown {
   return err;
 }
 
+function serverLabel(issuer: string | null | undefined, tokenEndpoint: string): string {
+  return issuer ? `${issuer} (token endpoint on ${tokenEndpoint})` : tokenEndpoint;
+}
+
+/** The 503 of a flow that needs what the authorization server's metadata did not answer. */
+const metadataUnanswered = ({ integrationId, authKey }: ConnectContext) =>
+  authorizationServerUnreachable(
+    integrationId,
+    authKey,
+    "its metadata (RFC 8414) did not answer; retry shortly",
+  );
+
+/**
+ * Refuse a client whose credentials were entered for another server than the auth declares. A token
+ * endpoint nothing names is left to the flow, which refuses it by itself.
+ */
+async function assertClientOfServer(
+  ctx: ConnectContext,
+  auth: AfpsManifestAuth,
+  { authorizationServer, serverMetadata }: ResolvedOAuthConnect,
+  { clientRef, registeredAt }: ResolvedConnectClient,
+): Promise<void> {
+  if (!registeredAt) return;
+  const issuer = auth.issuer ?? authorizationServer?.issuer;
+  let tokenEndpoint = auth.token_endpoint;
+  if (!tokenEndpoint) {
+    const metadata =
+      serverMetadata ??
+      (await resolveOAuthEndpoints({ issuer, fetchImpl: serverDiscoveryFetch() }));
+    if (metadata.metadataUnreachable) throw metadataUnanswered(ctx);
+    ({ tokenEndpoint } = metadata);
+  }
+  if (!tokenEndpoint || servesClient(registeredAt, { issuer, tokenEndpoint })) return;
+  throw new ApiError({
+    status: 409,
+    code: "oauth_client_server_changed",
+    title: "OAuth Client Server Changed",
+    detail:
+      `The credentials of OAuth client '${clientRef}' were entered for the authorization server ` +
+      `${serverLabel(registeredAt.issuer, registeredAt.tokenOrigin)}, but '${ctx.integrationId}' ` +
+      `auth '${ctx.authKey}' now uses ${serverLabel(issuer, tokenEndpoint)}: they are not sent there. ` +
+      `An administrator checks the new server, then saves the client's credentials again or, when ` +
+      `that server issued another client_id, registers a new client and makes it the default.`,
+  });
+}
+
 /**
  * The OAuth client of a connect: the caller's choice, else the space's default. A reconnect the
  * default cannot serve (unresolvable, or refused by `assertReconnectClientReach`) goes through the
@@ -323,6 +374,7 @@ async function connectClientFor(
       choice,
     );
     const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    await assertClientOfServer(ctx, auth, resolved, client);
     if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
     return { resolved, client };
   };
@@ -333,6 +385,8 @@ async function connectClientFor(
     return await pick();
   } catch (refusal) {
     if (!(refusal instanceof ApiError)) throw refusal;
+    // No other client brings the server back.
+    if (refusal.code === "authorization_server_unreachable") throw refusal;
     const current = await connectionOwnClientRef(ctx.scope, ctx.target.id);
     if (!current) throw refusal;
     try {
@@ -399,7 +453,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
     const tokenEndpoint = resolved.tokenEndpoint ?? auth.token_endpoint;
     // A server chosen per connection takes no declared resource.
     const resource = perConnection ? resolved.resource : (resolved.resource ?? auth.resource);
-    const metadata = resolved.serverMetadata;
     const result = await initiateIntegrationOAuth(oauthStateStore, {
       packageId: ctx.integrationId,
       authKey: ctx.authKey,
@@ -408,10 +461,11 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       ...(tokenEndpoint ? { tokenEndpoint } : {}),
       clientId,
       clientRef,
-      scopes: withOfflineAccess(opts.scopes ?? [], metadata?.scopesSupported),
+      scopes: withOfflineAccess(opts.scopes ?? [], resolved.serverMetadata?.scopesSupported),
       ...(oauthMeta?.scope_separator ? { scopeSeparator: oauthMeta.scope_separator } : {}),
       ...(resource ? { resource } : {}),
-      ...(metadata?.issuer !== undefined
+      // MCP authorization 2026-07-28: S256 whatever the manifest declares.
+      ...(getRemoteSource(manifest) !== null
         ? { codeChallengeMethodsSupported: ["S256"] }
         : auth.code_challenge_methods_supported
           ? { codeChallengeMethodsSupported: auth.code_challenge_methods_supported }
@@ -434,6 +488,11 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         ? { authorizationServer: resolved.authorizationServer }
         : {}),
       ...(variables ? { variables } : {}),
+    }).catch((err: unknown) => {
+      if (err instanceof OAuthCallbackError && err.kind === "transient") {
+        throw metadataUnanswered(ctx);
+      }
+      throw err;
     });
     return { redirectUrl: result.authUrl, state: result.state };
   }
@@ -651,8 +710,8 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           : {}),
       });
     } catch (err) {
-      // Every other throw is the request refused before sending (a malformed grant, an
-      // incoherent client); only the egress guard's refusal of a built request is also unsent.
+      // Every other throw is the request refused before sending (a malformed grant, an incoherent
+      // client), as is the egress guard's. A client saved again since it was picked counts as sent.
       if (err instanceof RefreshError && !(err.cause instanceof SsrfBlockedError)) {
         ctx.onGrantPresented?.();
       }

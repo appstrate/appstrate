@@ -6,7 +6,13 @@
  */
 
 import { RUN_ROUTE_RATE_PER_MIN } from "../../middleware/rate-limit.ts";
-import { jsonRpcErrorContent, mcpTransportResponses, problemContent } from "../responses.ts";
+import {
+  MCP_TRANSPORT_400_DESCRIPTION,
+  mcpTransport400Content,
+  mcpTransportResponses,
+  mcpUnknownMethod,
+  problemContent,
+} from "../responses.ts";
 
 export const RUN_TOOLS_MCP_DESCRIPTION =
   "Model Context Protocol server (Streamable HTTP, stateless) serving the tools of the " +
@@ -20,7 +26,7 @@ export const RUN_TOOLS_MCP_DESCRIPTION =
   "requests a minute per run, one JSON-RPC message per request: a batch (a JSON array) " +
   "is refused with 400 (`-32600`).";
 
-/** What the MCP transport and the platform's request pipeline answer on either mount. */
+/** What the MCP transport and the platform's request pipeline answer. */
 export const runToolsMcpResponses = {
   "200": {
     description:
@@ -37,20 +43,21 @@ export const runToolsMcpResponses = {
   },
   "400": {
     description:
-      "`application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`), an " +
-      "invalid JSON-RPC message (`-32700`/`-32600`), a batch (`-32600`), or an unsupported " +
-      "`MCP-Protocol-Version` header (`-32000`). `application/problem+json`: a request the " +
-      "platform refuses before the transport.",
-    content: {
-      ...jsonRpcErrorContent,
-      ...problemContent,
-    },
+      `\`application/json\`: ${MCP_TRANSPORT_400_DESCRIPTION}. \`application/problem+json\`: a ` +
+      "request the platform refuses before the transport.",
+    content: { ...mcpTransport400Content, ...problemContent },
   },
   ...mcpTransportResponses,
+  "404": {
+    description:
+      "`application/problem+json`: `not_found` — no run with this id, or a platform-origin run. " +
+      `\`application/json\`: ${mcpUnknownMethod.description}`,
+    content: { ...mcpUnknownMethod.content, ...problemContent },
+  },
   "429": { $ref: "#/components/responses/RateLimited" },
 } as const;
 
-/** The GET (and every other non-POST verb) of either mount. */
+/** The GET, as every other non-POST verb. */
 export const runToolsMcpMethodNotAllowed = {
   description: "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
   headers: { Allow: { schema: { type: "string", example: "POST" } } },

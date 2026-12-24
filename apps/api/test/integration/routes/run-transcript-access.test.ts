@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { createNotifyTriggers } from "@appstrate/db/notify";
+import { DEFAULT_TOOL_RESULT_BYTE_LIMIT } from "@appstrate/core/bounded-content";
 import type { PublicTranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -101,8 +102,8 @@ describe("a run's transcript, by who reads it", () => {
     return run.id;
   }
 
-  async function page(reader: TestContext, runId: string): Promise<Served> {
-    const res = await app.request(`/api/runs/${runId}/transcript`, {
+  async function page(reader: TestContext, runId: string, query = ""): Promise<Served> {
+    const res = await app.request(`/api/runs/${runId}/transcript${query}`, {
       headers: authHeaders(reader),
     });
     expect(res.status).toBe(200);
@@ -237,6 +238,79 @@ describe("a run's transcript, by who reads it", () => {
     expect(await read("tool_call_id=call_none")).toBe(0);
     // Empty reads as absent, as `after` does.
     expect(await read("tool_call_id=")).toBe(5);
+  });
+
+  describe("a tool call over the reader's limit", () => {
+    const args = { body: "a".repeat(5_000) };
+    const response = { content: [{ type: "text", text: "r".repeat(90_000) }] };
+    const cut = { __truncated: true, limit: DEFAULT_TOOL_RESULT_BYTE_LIMIT };
+    const bounded = {
+      arguments: { ...cut, bytes: JSON.stringify(args).length },
+      response: { ...cut, bytes: JSON.stringify(response).length },
+    };
+
+    async function seedCall(reader: TestContext, pkg: { id: string }): Promise<string> {
+      const { id: runId } = await seedRun({
+        packageId: pkg.id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: reader.user.id,
+        status: "success",
+      });
+      await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [
+        {
+          kind: "message",
+          role: "assistant",
+          parts: [
+            { type: "text", content: "t".repeat(5_000) },
+            { type: "tool_call", id: "call_1", name: "docs__write", arguments: args },
+          ],
+          finish_reason: "tool_call",
+        },
+        {
+          kind: "message",
+          role: "tool",
+          parts: [{ type: "tool_call_response", id: "call_1", response, is_error: false }],
+        },
+        { kind: "step", type: "log", level: "info", data: { message: "l".repeat(5_000) } },
+      ]);
+      return runId;
+    }
+
+    const call = ({ json }: Served) => {
+      const list = JSON.parse(json) as Array<{ parts?: Array<Record<string, unknown>> }>;
+      const parts = list.flatMap((entry) => entry.parts ?? []);
+      return {
+        text: parts.find((part) => part.type === "text")?.content,
+        arguments: parts.find((part) => part.type === "tool_call")?.arguments,
+        response: parts.find((part) => part.type === "tool_call_response")?.response,
+      };
+    };
+
+    it("is served bounded on every path, the rest of the entries as stored", async () => {
+      const runId = await seedCall(operator, await seedAgent({ orgId: ctx.orgId }));
+      for (const door of [
+        await page(operator, runId),
+        await streamed(operator, runId),
+        await followed(operator, ["runs:read", "agents:read"], runId),
+      ]) {
+        expect(call(door)).toMatchObject({ text: "t".repeat(5_000), ...bounded });
+        expect(JSON.parse(door.json).at(-1).data.message).toHaveLength(5_000);
+      }
+    });
+
+    it("is served whole when it is named, to a reader given the run's messages alone", async () => {
+      const agent = await seedAgent({ orgId: ctx.orgId });
+      const system = await seedAgent({ id: "@system/agent-x", orgId: null, source: "system" });
+      for (const [reader, pkg, expected] of [
+        [operator, agent, { arguments: args, response }],
+        [runner, agent, bounded],
+        [operator, system, bounded],
+      ] as const) {
+        const named = await page(reader, await seedCall(reader, pkg), "?tool_call_id=call_1");
+        expect(call(named)).toMatchObject(expected);
+      }
+    });
   });
 
   it("gives a reader of the agent's content everything", async () => {

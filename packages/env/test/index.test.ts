@@ -23,6 +23,7 @@ const TRACKED = [
   "FILE_MAX_BYTES",
   "FILE_RETENTION_DAYS",
   "CONNECTION_CALLS_RETENTION_DAYS",
+  "NOTIFICATIONS_RETENTION_DAYS",
   "RUN_MAX_FILES",
   "WORKSPACE_MAX_FILES_BYTES",
   "EGRESS_ALLOW_INTERNAL_HOSTS",
@@ -31,7 +32,6 @@ const TRACKED = [
   "SANDBOX_ADAPTER",
   "MODEL_RETRY_ENABLED",
   "MODEL_COMPACTION_ENABLED",
-  "TOOL_RESULT_BYTE_LIMIT",
   "AFPS_SIGNATURE_POLICY",
   "MODEL_CATALOG_URL",
   "TRUSTED_ORIGINS",
@@ -720,12 +720,7 @@ describe("run-loop knobs and signature policy defaults", () => {
   beforeEach(() => {
     s = snap();
     setBaseEnv();
-    for (const k of [
-      "MODEL_RETRY_ENABLED",
-      "MODEL_COMPACTION_ENABLED",
-      "TOOL_RESULT_BYTE_LIMIT",
-      "AFPS_SIGNATURE_POLICY",
-    ])
+    for (const k of ["MODEL_RETRY_ENABLED", "MODEL_COMPACTION_ENABLED", "AFPS_SIGNATURE_POLICY"])
       delete process.env[k];
     _resetCacheForTesting();
   });
@@ -735,60 +730,55 @@ describe("run-loop knobs and signature policy defaults", () => {
     _resetCacheForTesting();
   });
 
-  it("defaults: Pi loops on, no tool-result cap override, signature policy warn", () => {
+  it("defaults: Pi loops on, signature policy warn", () => {
     const env = getEnv();
     expect(env.MODEL_RETRY_ENABLED).toBe(true);
     expect(env.MODEL_COMPACTION_ENABLED).toBe(true);
-    expect(env.TOOL_RESULT_BYTE_LIMIT).toBeUndefined();
     expect(env.AFPS_SIGNATURE_POLICY).toBe("warn");
   });
 
   it("parses the operator's values", () => {
     process.env.MODEL_RETRY_ENABLED = "false";
-    process.env.TOOL_RESULT_BYTE_LIMIT = "16384";
     const env = getEnv();
     expect(env.MODEL_RETRY_ENABLED).toBe(false);
-    expect(env.TOOL_RESULT_BYTE_LIMIT).toBe(16_384);
-  });
-
-  it("fails boot on an invalid TOOL_RESULT_BYTE_LIMIT", () => {
-    process.env.TOOL_RESULT_BYTE_LIMIT = "12.5";
-    expect(() => getEnv()).toThrow(/TOOL_RESULT_BYTE_LIMIT/);
   });
 });
 
-describe("CONNECTION_CALLS_RETENTION_DAYS", () => {
-  let s: Snap;
+describe.each(["CONNECTION_CALLS_RETENTION_DAYS", "NOTIFICATIONS_RETENTION_DAYS"] as const)(
+  "%s",
+  (key) => {
+    let s: Snap;
 
-  beforeEach(() => {
-    s = snap();
-    setBaseEnv();
-    delete process.env.CONNECTION_CALLS_RETENTION_DAYS;
-    _resetCacheForTesting();
-  });
+    beforeEach(() => {
+      s = snap();
+      setBaseEnv();
+      delete process.env[key];
+      _resetCacheForTesting();
+    });
 
-  afterEach(() => {
-    restore(s);
-    _resetCacheForTesting();
-  });
+    afterEach(() => {
+      restore(s);
+      _resetCacheForTesting();
+    });
 
-  it("defaults to 90 days, a blank value included", () => {
-    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(90);
-    process.env.CONNECTION_CALLS_RETENTION_DAYS = "";
-    _resetCacheForTesting();
-    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(90);
-  });
+    it("defaults to 90 days, a blank value included", () => {
+      expect(getEnv()[key]).toBe(90);
+      process.env[key] = "";
+      _resetCacheForTesting();
+      expect(getEnv()[key]).toBe(90);
+    });
 
-  it("takes the operator's window", () => {
-    process.env.CONNECTION_CALLS_RETENTION_DAYS = "365";
-    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(365);
-  });
+    it("takes the operator's window", () => {
+      process.env[key] = "365";
+      expect(getEnv()[key]).toBe(365);
+    });
 
-  it.each(["0", "-1", "1.5", "3651"])("fails boot on %s", (value) => {
-    process.env.CONNECTION_CALLS_RETENTION_DAYS = value;
-    expect(() => getEnv()).toThrow(/CONNECTION_CALLS_RETENTION_DAYS/);
-  });
-});
+    it.each(["0", "-1", "1.5", "3651"])("fails boot on %s", (value) => {
+      process.env[key] = value;
+      expect(() => getEnv()).toThrow(key);
+    });
+  },
+);
 
 describe("EGRESS_ALLOW_INTERNAL_HOSTS", () => {
   let s: Snap;

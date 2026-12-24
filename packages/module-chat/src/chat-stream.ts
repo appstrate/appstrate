@@ -26,8 +26,7 @@ import { parseFileUri } from "@appstrate/core/file-uri";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
 import {
-  boundTranscriptEntry,
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  fitTranscriptEntry,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -87,7 +86,8 @@ import {
   readableSpaceIds,
   type ChatPlatformDeps,
 } from "./platform-services.ts";
-import type { TurnSpaces } from "./pi-chat/mcp-tools.ts";
+import type { TurnSpaces } from "./pi-chat/turn-spaces.ts";
+import { lastAgentRuns } from "./run-reconcile.ts";
 import { turnCapabilities } from "./capabilities.ts";
 import { mintTurnId, SESSION_ID_PATTERN } from "./session-id.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
@@ -369,6 +369,7 @@ export async function handleChatStream(
         const fileId = parseFileUri(uri);
         return fileId ? fileSpaceId(orgId, fileId, { chatSessionId, personalSpaceId }) : undefined;
       },
+      lastRuns: (agent) => lastAgentRuns({ orgId, sessionId: chatSessionId }, agent),
     };
     // Detailing a space records nothing: it lists what the caller can use there, and only an act,
     // a read or a search result ties a space to the conversation. Beyond the spaces the
@@ -599,10 +600,7 @@ ${contextBlock}`;
         throw invalidRequest("The message carries nothing to send.", "message");
       }
       // The model reads the entry as the store keeps it, now and on every later turn.
-      const entry = boundTranscriptEntry(
-        userEntry.entry,
-        TRANSCRIPT_PART_BYTE_LIMIT,
-      ) as UserEntryBody;
+      const entry = fitTranscriptEntry(userEntry.entry).entry as UserEntryBody;
       const position = await storeUserEntry(deps.transcript, {
         orgId,
         sessionId: chatSessionId,

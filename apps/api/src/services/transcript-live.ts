@@ -13,6 +13,10 @@
  * handed to the store. A subscriber subscribes to the live channel BEFORE it asks, and the host
  * publishes the answer on the channel its deltas take, after the deltas already in the snapshot,
  * so a late subscriber misses no piece: a delta it holds twice is told apart by its `seq`.
+ *
+ * A message is published only once every message before it is settled, so a subscriber that joins
+ * while one is being stored never sees the next first: that one's entry is readable by then. What
+ * the model writes meanwhile goes out as one `partial`. The first message of a turn waits for none.
  */
 
 import {
@@ -124,11 +128,12 @@ export interface TranscriptLiveHost {
   /** A piece of the message in progress; the first one starts a message. */
   delta(delta: LoopDelta): void;
   /**
-   * The message in progress is being stored: its snapshot is dropped and its key returned (none
-   * when no message streamed). Called when its entry is handed to the store, which stamps the key
-   * on the entry (`message`): the stored entry retires the message in progress.
+   * The message in progress is being stored: its snapshot is dropped and its key returned, one
+   * drawn now when nothing of it streamed. Called when its entry is handed to the store, which
+   * stamps the key on the entry (`message`): the stored entry retires the message in progress. The
+   * next message is held until `settled` is called with the key, so every key must be settled.
    */
-  endMessage(): string | undefined;
+  endMessage(): string;
   /**
    * The message `key` is over, once the store answered: stored (its `entry` is readable) or not
    * (the write failed: no entry will retire it).
@@ -146,13 +151,18 @@ export async function openTranscriptLive(
   const pubsub = await getPubSub();
   const channel = liveChannel(owner);
   let current: TranscriptPartial | null = null;
+  /** The messages handed to the store and not settled: while there is one, `current` is held. */
+  const storing = new Set<string>();
   const send = (frame: TranscriptLiveFrame) => publish(pubsub, channel, JSON.stringify(frame));
-  const settled = (key: string) =>
+  const sendSnapshot = () => {
+    if (current && storing.size === 0) send({ event: "partial", data: current });
+  };
+  const settled = (key: string) => {
     send({ event: "settled", data: { turn_id: turnId, message: key } });
+    if (storing.delete(key)) sendSnapshot();
+  };
 
-  const stopAnswering = await listen(pubsub, snapshotChannel(owner), () => {
-    if (current) send({ event: "partial", data: current });
-  });
+  const stopAnswering = await listen(pubsub, snapshotChannel(owner), sendSnapshot);
 
   return {
     delta(piece) {
@@ -168,11 +178,12 @@ export async function openTranscriptLive(
         ...(piece.name ? { name: piece.name } : {}),
       };
       current = applyTranscriptDelta(current, data);
-      send({ event: "delta", data });
+      if (storing.size === 0) send({ event: "delta", data });
     },
     endMessage() {
-      const key = current?.message;
+      const key = current?.message ?? crypto.randomUUID();
       current = null;
+      storing.add(key);
       return key;
     },
     settled,

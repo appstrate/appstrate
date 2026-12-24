@@ -40,6 +40,29 @@ describe("registerDynamicClient (RFC 7591)", () => {
     expect(captured!.body.scope).toBe("read write");
   });
 
+  // MCP authorization (2026-07-28), client registration: `native` for a client on the user's own
+  // machine, `web` for a remote one. Omitted, the server assumes `web` (OIDC registration §2).
+  it("states the application_type its redirect URI calls for", async () => {
+    const registered = async (redirectUri: string) => {
+      let body: Record<string, unknown> = {};
+      await registerDynamicClient({
+        registrationEndpoint: "https://as/register",
+        redirectUri,
+        clientName: "X",
+        fetchImpl: (async (_url: string, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body));
+          return jsonResponse({ client_id: "c" });
+        }) as unknown as typeof fetch,
+      });
+      return body.application_type;
+    };
+    expect(await registered("https://app.example.com/api/integrations/callback")).toBe("web");
+    expect(await registered("http://localhost:3000/api/integrations/callback")).toBe("native");
+    expect(await registered("http://127.0.0.1:3000/api/integrations/callback")).toBe("native");
+    expect(await registered("http://[::1]:3000/api/integrations/callback")).toBe("native");
+    expect(await registered("https://localhost.example.com/callback")).toBe("web");
+  });
+
   it("registers for the refresh_token grant when requested", async () => {
     let body: Record<string, unknown> = {};
     const fetchImpl = (async (_url: string, init?: RequestInit) => {

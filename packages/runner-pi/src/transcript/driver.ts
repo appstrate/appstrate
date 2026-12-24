@@ -15,12 +15,11 @@
  *    {@link TranscriptDriverOptions.requests} meter sees, and each message Pi settles.
  *
  * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
- * budget, then each part at `TRANSCRIPT_PART_BYTE_LIMIT`.
+ * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`).
  */
 
 import {
-  boundTranscriptEntry,
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  fitTranscriptEntry,
   type TranscriptDelta as TranscriptStreamDelta,
   type TranscriptEntryBody,
   type TranscriptStepLevel,
@@ -96,13 +95,13 @@ export interface TranscriptDriverOptions {
   onEntry: (entry: TranscriptEntryBody, source?: object) => void | Promise<void>;
   /** Each live delta. Absent: none is built. */
   onDelta?: (delta: TranscriptDelta) => void;
-  /** The loop's usage, after each model request that reported tokens and each `agent_end`. */
+  /** The loop's usage, after each model request that reported tokens; at `agent_end`, if not yet. */
   onUsage?: (snapshot: UsageSnapshot) => void | Promise<void>;
   /** A stop was requested (a cancel, a deadline): an aborted message that follows is no failure. */
   stopRequested?: () => boolean;
   /** What a call of `toolName` with `args` is known to be when made; stamped on its `tool_call` part. */
   toolCallStamp?: (toolName: string, args: unknown) => ToolCallStamp | undefined;
-  /** What the response to call `toolCallId` records of Pi's `result`. Default: the result itself. */
+  /** What the response to call `toolCallId` records of Pi's `result`. Default: what its model reads. */
   toolResponse?: (
     toolName: string,
     result: unknown,
@@ -183,6 +182,7 @@ export interface DrivableSession {
 interface PiContentBlock {
   type: string;
   text?: string;
+  textSignature?: string;
   thinking?: string;
   thinkingSignature?: string;
   redacted?: boolean;
@@ -196,6 +196,7 @@ interface PiMessage {
   stopReason?: string;
   errorMessage?: string;
   model?: string;
+  providerThinkingLevel?: string;
   usage?: PiUsage;
 }
 interface PiAssistantMessageEvent {
@@ -255,7 +256,8 @@ type _PiEventConforms = Conforms<
 > &
   Conforms<AssistantMessage, PiMessage> &
   Conforms<VendorContent, PiContentBlock> &
-  HasKey<AssistantMessage, "errorMessage"> &
+  HasKey<AssistantMessage, "errorMessage" | "providerThinkingLevel"> &
+  HasKey<Extract<VendorContent, { type: "text" }>, "textSignature"> &
   HasKey<Extract<VendorContent, { type: "thinking" }>, "thinkingSignature" | "redacted"> &
   HasKey<VendorEvent<"tool_execution_end">, "parentToolCallId"> &
   HasKey<VendorCompactionResult, "usage" | "estimatedTokensAfter">;
@@ -272,6 +274,11 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
   return Array.isArray(message.content)
     ? message.content.filter((block): block is PiContentBlock => isRecord(block))
     : [];
+}
+
+/** What the model reads of Pi's `result`: its content, never the `details` Pi keeps beside it. */
+function modelResult(result: unknown): unknown {
+  return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
 }
 
 export function createTranscriptDriver(
@@ -329,15 +336,17 @@ export function createTranscriptDriver(
     ) {
       outputDeferrals = 0;
     }
-    const bounded = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
-    return track(() => options.onEntry(bounded, source));
+    const fitted = fitTranscriptEntry(entry).entry;
+    return track(() => options.onEntry(fitted, source));
   };
   const emitStep = (
     type: TranscriptStepType,
     level: TranscriptStepLevel,
     data: Record<string, unknown>,
   ): Promise<void> => emitEntry(transcriptStep(type, level, data));
+  let usageReported = false;
   const reportUsage = (): void => {
+    usageReported = true;
     const onUsage = options.onUsage;
     if (onUsage) void track(() => onUsage({ usage: usage.total(), cost: usage.cost() }));
   };
@@ -353,6 +362,7 @@ export function createTranscriptDriver(
     countedRequests.add(request);
     if (!request.usage) return;
     usage.add(request.usage);
+    usageReported = false;
     if ((request.usage.input ?? 0) > 0 || (request.usage.output ?? 0) > 0) reportUsage();
   };
   options.requests?.subscribe(countRequest);
@@ -373,7 +383,14 @@ export function createTranscriptDriver(
     contentBlocks(message).flatMap((block): AssistantPart[] => {
       switch (block.type) {
         case "text":
-          return block.text ? [{ type: "text", content: block.text }] : [];
+          if (!block.text) return [];
+          return [
+            {
+              type: "text",
+              content: block.text,
+              ...(block.textSignature ? { signature: block.textSignature } : {}),
+            },
+          ];
         case "thinking": {
           const content = block.thinking ?? "";
           if (!content && !block.redacted && !block.thinkingSignature) return [];
@@ -435,6 +452,7 @@ export function createTranscriptDriver(
           parts,
           ...(finishReason ? { finish_reason: finishReason } : {}),
           ...(typeof model === "string" && model ? { model } : {}),
+          ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
           ...(ownUsage ? { usage: ownUsage } : {}),
           ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
           ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
@@ -459,7 +477,7 @@ export function createTranscriptDriver(
         event.result,
         isError,
         event.toolCallId,
-      ) ?? { response: event.result };
+      ) ?? { response: modelResult(event.result) };
       void emitEntry({
         kind: "message",
         role: "tool",
@@ -557,7 +575,7 @@ export function createTranscriptDriver(
       case "agent_end": {
         const last = event.messages?.findLast((message) => message.role === "assistant");
         if (last) latch(last);
-        reportUsage();
+        if (!usageReported) reportUsage();
         return;
       }
       // A tool's own nested calls (`ctx.executeTool`) are not calls of the model's message.

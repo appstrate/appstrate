@@ -198,6 +198,37 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
       one(m, "u", policy([["u", FP_A]]), [snap({ u: {} }), snap({ u: { fp: FP_B } })]),
     ).toMatchObject({ status: "available", modified: true });
   });
+  it("one connection listing a definition nobody approved: pending for the organization, usable through the other", () => {
+    const listings = [snap({ u: {} }), snap({ u: { fp: FP_B } })];
+    for (const snapshots of [listings, listings.toReversed()]) {
+      expect(one(m, "u", policy([["u", FP_A]]), snapshots)).toMatchObject({
+        status: "available",
+        organization_status: "pending",
+        // Lifting a block makes it callable again: the review is not the way back.
+        unblocked_status: "available",
+      });
+    }
+    const approvals: [string, string][] = [
+      ["u", FP_A],
+      ["u", FP_B],
+    ];
+    expect(one(m, "u", policy(approvals), listings).organization_status).toBe("available");
+    expect(one(m, "u", policy([["u", FP_A]], ["u"]), listings)).toMatchObject({
+      status: "blocked",
+      organization_status: "pending",
+    });
+    expect(one(m, "u", policy([["u", FP_A]], [], ["u"]), listings).organization_status).toBe(
+      "blocked",
+    );
+  });
+  it("a listing without the tool, or of a declared tool holding no approval, waits for nobody", () => {
+    expect(
+      one(m, "u", policy([["u", FP_A]]), [snap({ u: {} }), snap({ d: {} })]).organization_status,
+    ).toBe("available");
+    expect(
+      one(m, "d", policy(), [snap({ d: {} }), snap({ d: { fp: FP_B, changed: true } })]),
+    ).toMatchObject({ organization_status: "available", modified: true });
+  });
   it("an approved definition the server no longer lists leaves the tool pending", () => {
     expect(one(m, "u", policy([["u", FP_B]]), [snap({ u: {} })]).status).toBe("pending");
   });

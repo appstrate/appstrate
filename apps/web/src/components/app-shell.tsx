@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { lazy, Suspense, useEffect } from "react";
-import { Link, useLocation } from "react-router";
-import { LibraryBig, Menu, PanelLeft, Settings, X, type LucideIcon } from "lucide-react";
+import { useLocation } from "react-router";
+import { Menu, PanelLeft, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { NavOrg } from "@/components/nav-org";
 import { NavUser } from "@/components/nav-user";
@@ -18,7 +18,6 @@ import { SidebarTips } from "@/components/sidebar-tips";
 import { useUnreadRunCount } from "@/hooks/use-run-reads";
 import { useUnreadCount } from "@/hooks/use-notifications";
 import { usePendingInvitationCount } from "@/hooks/use-invitations";
-import { useOrgPath } from "@/hooks/use-scope";
 import { useCanReach } from "@/hooks/use-can-reach";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
@@ -31,9 +30,6 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
   SidebarTrigger,
   useSidebar,
 } from "@appstrate/ui/components/sidebar";
@@ -45,18 +41,6 @@ const APP_SIDEBAR_ID = "app-sidebar";
 const ChatSidebar = lazy(() =>
   import("../modules/chat/chat-sidebar").then((m) => ({ default: m.ChatSidebar })),
 );
-
-/** A footer entry: a link into the Organization shell, never the page on screen. */
-function FooterEntry({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
-  return (
-    <SidebarMenuItem>
-      <SidebarMenuButton render={<Link to={to} />}>
-        <Icon />
-        <span>{label}</span>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  );
-}
 
 /** One frame, mounted across a product switch; only its content follows the product. */
 export function AppSidebar({ product }: { product: "studio" | "chat" }) {
@@ -70,8 +54,6 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
   }, [key, state, setOpenMobile]);
   const canReach = useCanReach();
   const ready = usePermissions().ready;
-  const orgPath = useOrgPath();
-  const catalogueReachable = canReach("/o/:org/catalogue");
 
   return (
     <Sidebar id={APP_SIDEBAR_ID} className={KEYBOARD_VIEWPORT_CLASS}>
@@ -101,7 +83,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
         </SidebarHeader>
         <ProductTabs />
         {/* Leave room for a search field and its results. In a short viewport the whole sidebar
-          can scroll to the navigation below the list. */}
+          can scroll to the foot below the list. */}
         <SidebarContent className={cn("gap-0", product === "chat" && "min-h-64 overflow-hidden")}>
           {product === "chat" ? (
             // A refused chat route says so in the page; the list would only fetch what the caller cannot read.
@@ -115,21 +97,13 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
               )
             )
           ) : (
-            <>
-              <NavOrg />
-              <SidebarCredits />
-            </>
+            <NavOrg />
           )}
         </SidebarContent>
         <SidebarFooter className="gap-0 p-0">
           {/* Desktop only: a phone's drawer keeps its whole height for the navigation. */}
-          {!isMobile && <SidebarTips />}
-          <SidebarMenu className="px-2 pb-2" hidden={!catalogueReachable}>
-            <FooterEntry to={orgPath("catalogue")} icon={LibraryBig} label={t("nav.catalogue")} />
-          </SidebarMenu>
-          <SidebarMenu className="px-2 pb-2">
-            <FooterEntry to={orgPath("settings")} icon={Settings} label={t("nav.settings")} />
-          </SidebarMenu>
+          {!isMobile && <SidebarTips product={product} />}
+          <SidebarCredits />
           <div className="border-sidebar-border border-t p-2">
             <NavUser variant="row" />
           </div>
@@ -161,7 +135,7 @@ function SidebarOpener({ className }: { className?: string }) {
   const { names } = useContextNames();
   const spanning = useSpansSpaces();
   const unreadRuns = useUnreadRunCount({ spanning });
-  const { data: notificationCount } = useUnreadCount({ spanning });
+  const { data: notificationCount } = useUnreadCount();
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
   const pendingInvitations = usePendingInvitationCount();
   let label = names ? t("nav.toggleSidebarIn", { current: names }) : t("nav.toggleSidebar");

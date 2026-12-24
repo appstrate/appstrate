@@ -16,6 +16,7 @@
 import type { Context, Next } from "hono";
 import { parseTraceparent } from "@appstrate/afps-runtime/transport";
 import { runWithTraceContext } from "@appstrate/core/logger";
+import { isResponsesPath } from "../services/responses/error.ts";
 import type { AppEnv } from "../types/index.ts";
 
 /**
@@ -53,6 +54,8 @@ export function requestId() {
     }
 
     c.header("Request-Id", id);
+    // Where OpenAI's clients read it.
+    if (isResponsesPath(c.req.path)) c.header("x-request-id", id);
     if (trace && inbound) {
       // Echo the validated header back so a curl --verbose round-trip
       // confirms the platform participates in the trace. Routes that

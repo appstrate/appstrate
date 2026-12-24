@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How long a chat turn's `start_run` waits for its run: never past the turn's deadline, less the
- * reserve of the closing reply. The end of a run still going then wakes the conversation
- * (`run-wake.ts`), so a launch is never refused for lack of time.
+ * How long a run tool of a chat turn (`start_run`, `continue_run`) waits for its run: never past
+ * the turn's deadline, less the reserve of the closing reply. The end of a run still going then
+ * wakes the conversation (`run-wake.ts`), so a launch is never refused for lack of time.
  */
 
 import { CHAT_TURN_SAFETY_MARGIN_MS } from "@appstrate/core/chat-turn-metadata";

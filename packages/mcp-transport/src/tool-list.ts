@@ -3,10 +3,11 @@
 
 /**
  * One reading of a `tools/list` page, shared by every host and by the server sync, so the sync
- * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
- * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
- * ({@link RunToolSchema}), valid `x-mcp-header` declarations (SEP-2243: MUST exclude), and an
- * `outputSchema` that compiles. Any other is excluded with its reason.
+ * never proposes a tool a run on the platform then drops. In either era, an entry is kept only when
+ * a run can serve it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model
+ * can be given ({@link RunToolSchema}), and valid `x-mcp-header` declarations (SEP-2243: MUST
+ * exclude). Any other is excluded with its reason. A client that validates results also excludes,
+ * in its `listTools()`, a tool whose `outputSchema` does not compile.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because
@@ -17,7 +18,6 @@
 import { ToolSchema } from "@modelcontextprotocol/core";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { z } from "zod";
-import { compileOutputSchema } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
@@ -57,9 +57,8 @@ export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknow
     if (fault === undefined) page.tools.push(entry as AppstrateTool);
     else page.excluded.push({ name: entry.name, reason: sanitiseDetail(fault) });
   }
-  if (typeof result.nextCursor === "string" && result.nextCursor !== "") {
-    page.nextCursor = result.nextCursor;
-  }
+  // Opaque: an empty string is a cursor like any other.
+  if (typeof result.nextCursor === "string") page.nextCursor = result.nextCursor;
   return page;
 }
 
@@ -71,10 +70,7 @@ function definitionFault(entry: Record<string, unknown>): string | undefined {
       .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
       .join("; ");
   }
-  const headerFault = xMcpHeaderFault(entry.inputSchema);
-  if (headerFault !== undefined || parsed.data.outputSchema === undefined) return headerFault;
-  const compiled = compileOutputSchema(parsed.data.outputSchema);
-  return compiled.ok ? undefined : `outputSchema does not compile: ${compiled.error}`;
+  return xMcpHeaderFault(entry.inputSchema);
 }
 
 const X_MCP_HEADER_KEY = "x-mcp-header";
@@ -109,6 +105,28 @@ const OBJECT_VALUED_KEYWORDS = new Set([
   "$defs",
   "definitions",
 ]);
+
+/**
+ * `inputSchema` reduced to the parameters declaring `x-mcp-header`, all a call reads of it to
+ * mirror them (SEP-2243). Taken from the schema as listed: sanitising can drop the declarations.
+ */
+export function headerParameters(
+  inputSchema: AppstrateTool["inputSchema"],
+): AppstrateTool["inputSchema"] {
+  const reduce = (schema: unknown): Record<string, unknown> | undefined => {
+    if (!isPlainObject(schema)) return undefined;
+    if (X_MCP_HEADER_KEY in schema) {
+      return { type: schema.type, [X_MCP_HEADER_KEY]: schema[X_MCP_HEADER_KEY] };
+    }
+    if (!isPlainObject(schema.properties)) return undefined;
+    const kept = Object.entries(schema.properties).flatMap(([name, property]) => {
+      const reduced = reduce(property);
+      return reduced ? [[name, reduced]] : [];
+    });
+    return kept.length > 0 ? { type: "object", properties: Object.fromEntries(kept) } : undefined;
+  };
+  return { ...reduce(inputSchema), type: "object" };
+}
 
 /** The first violated `x-mcp-header` constraint of a schema, or `undefined` when it has none. */
 function xMcpHeaderFault(inputSchema: unknown): string | undefined {

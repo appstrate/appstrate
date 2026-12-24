@@ -11,6 +11,7 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { ModelErrorCategory, ModelErrorReason } from "@appstrate/core/model-error";
 import type { RunStatus } from "@appstrate/core/run-status";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 import { organizations } from "./organizations.ts";
@@ -74,7 +75,24 @@ export type RunAlertStatus = (typeof runAlertStatusValues)[number];
  * recipient's list no longer holds (switched off in the space, deleted).
  */
 export interface NotificationPayloads {
-  run_failed: { packageId: string | null; agent_name: string | null; status: RunAlertStatus };
+  run_failed: {
+    packageId: string | null;
+    agent_name: string | null;
+    status: RunAlertStatus;
+    /** `runs.error`, cut. This field and the ones below are absent when not recorded. */
+    error?: string | null;
+    /** The run's `model_error` as the API serves it, its message cut. */
+    model_error?: {
+      reason?: ModelErrorReason;
+      category: ModelErrorCategory;
+      retryable: boolean;
+      status: number | null;
+      message: string | null;
+    } | null;
+    /** How many failures of the agent this notice stands for; the rest describes the latest. */
+    failures?: number;
+    first_failed_at?: string;
+  };
   /** Sent by the agent of `runId` from inside the run (the `notify` tool). */
   agent_message: {
     packageId: string | null;
@@ -100,6 +118,9 @@ export interface NotificationPayloads {
     packageId: string;
     /** The integration's display name stamped at write time. */
     integration_name: string;
+    /** The first tools pending at write time, sorted; absent, with the count, when not recorded. */
+    tools?: string[];
+    tools_count?: number;
   };
   /** A server asked one of the recipient's connections for scopes it does not hold (step-up). */
   connection_scopes_requested: {
@@ -161,19 +182,10 @@ export const notifications = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // The bell only ever queries unread rows (count, unread feed), so a
-    // single PARTIAL index keyed
-    // `(org, space, recipient_type, recipient_id, created_at DESC, id DESC)
-    // WHERE read_at IS NULL` backs every hot read: the (org, space, recipient)
-    // prefix serves the unread count, the created_at/id tail serves the unread
-    // keyset feed. The recipient is one (type, id) tuple, so this is a single
-    // composite seek — no bitmap-OR.
-    //
-    // A non-partial twin would only serve the `unread=false` (full-history)
-    // list, which has no consumer today (the bell never reads read rows), and
-    // it would cost maintenance on the fan-out write path. A paged full-history
-    // feed needs it, paired with a retention policy. The rare `unread=false`
-    // call seq-scans + sorts — fine at a recipient's row counts.
+    // The unread rows of a recipient, per space: the unread count and the unread
+    // list, the few rows of the latter sorted after the seek. Partial, so it holds
+    // only what is still unread. The recipient is one (type, id) tuple, so this is
+    // a single composite seek per space — no bitmap-OR.
     index("idx_notifications_unread")
       .on(
         table.orgId,
@@ -185,27 +197,25 @@ export const notifications = pgTable(
       )
       .where(sql`${table.readAt} IS NULL`),
     // Backs the run_id FK ON DELETE CASCADE + by-run lookups
-    // (`markRunNotificationsRead`: opening a run reads its notification).
+    // (`markRunRead`: opening a run reads its failure notice).
     index("idx_notifications_run").on(table.runId),
-    // Recipient-keyed, NON-partial (migration 0050). The partial index above
-    // cannot serve the two delete-by-recipient callers — member removal
-    // (`services/organizations.ts`) and end-user deletion
-    // (`services/end-users.ts`) — because neither carries `read_at IS NULL`
-    // (they must remove read rows too), and the planner cannot prove a partial
-    // index's predicate from a query that does not state it. Without this,
-    // both seq-scan the whole table inside a transaction already holding the
-    // member / end-user row lock.
+    // One recipient's rows, read or not, newest first: a page of the full
+    // history is a range scan that stops at its limit. No `space_id`: the
+    // history spans spaces, and a column between the recipient and `created_at`
+    // would break the order; the spaces outside the reach are filtered out.
     //
-    // Column ORDER is deliberate and differs from the partial index's prefix:
-    // member removal is org-wide and does NOT filter `space_id`, so
-    // `space_id` goes LAST. That way member removal seeks on the first
-    // three columns and end-user deletion seeks on all four. All four
-    // predicates are equality, so only prefix-ability matters.
-    index("idx_notifications_recipient").on(
+    // NULLS FIRST is what `ORDER BY … DESC` means in Postgres. Drizzle's
+    // `desc()` alone writes NULLS LAST, an order the planner never matches to
+    // that ORDER BY, even on NOT NULL columns.
+    //
+    // Member removal (`services/organizations.ts`) and end-user deletion (`services/end-users.ts`)
+    // depend on its first three columns to delete by recipient.
+    index("idx_notifications_feed").on(
       table.orgId,
       table.recipientType,
       table.recipientId,
-      table.spaceId,
+      table.createdAt.desc().nullsFirst(),
+      table.id.desc().nullsFirst(),
     ),
     // Space-LEADING, single column (migration 0055). `space_id` is the FK
     // target of `ON DELETE CASCADE`, and Postgres indexes only the REFERENCED
@@ -215,27 +225,42 @@ export const notifications = pgTable(
     // is partial on `read_at IS NULL` (the cascade removes read rows too) and
     // both are org-LEADING, while the cascade's only qual is `space_id`.
     //
-    // Same class as `idx_notifications_recipient` (0050), which covered the
-    // member / end-user deletes and stopped there. And the same cost: the
-    // scan runs inside the transaction that already took `FOR UPDATE` on the
-    // organizations row, so its duration is lock hold time, not just a slow
-    // statement.
+    // That scan would run inside the transaction that already took `FOR UPDATE`
+    // on the organizations row, so its duration is lock hold time, not just a
+    // slow statement.
     //
     // One column, not a composite: the cascade states `space_id` and nothing
     // else, and every other read path here is already org-leading.
     index("idx_notifications_space").on(table.spaceId),
-    // At most one notification of a given type per (run, recipient). For
-    // `run_failed` it is defense-in-depth against a double fan-out (the
-    // fan-out path is already exactly-once, finalizeRun CAS winner). For
-    // `agent_message` it is the rule itself: an agent's `notify` reaches each
-    // recipient once per run, and a second call inserts nothing.
+    // At most one notification of a given type per (run, recipient): the rule of
+    // `agent_message`, an agent's `notify` reaching each recipient once per run.
+    // `run_failed` does not rely on it: its `run_id` moves to the latest failure,
+    // and what counts a run once is its new `run_reads` row (`writeRunFinished`).
     uniqueIndex("uq_notifications_run_recipient_type")
       .on(table.runId, table.recipientType, table.recipientId, table.type)
       .where(sql`${table.runId} IS NOT NULL`),
-    // One unread tools-review notice per (recipient, integration): the organization decides an
-    // integration's tools, and a catalog that keeps changing does not stack rows.
+    // One unread failure notice per (recipient, space, agent), counting its failures; rows without a
+    // count are outside it. A run without an agent groups with nothing: NULLs are distinct here.
+    uniqueIndex("uq_notifications_run_failed_unread")
+      .on(
+        table.recipientType,
+        table.recipientId,
+        table.spaceId,
+        sql`(${table.payload}->>'packageId')`,
+      )
+      .where(
+        sql`${table.type} = 'run_failed' AND ${table.readAt} IS NULL AND ${table.payload}->>'failures' IS NOT NULL`,
+      ),
+    // One unread tools-review notice per (organization, recipient, integration): each organization
+    // decides an integration's tools, a system one's included, and a catalog that keeps changing
+    // refreshes the row, never stacks one.
     uniqueIndex("uq_notifications_tools_review_unread")
-      .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'packageId')`)
+      .on(
+        table.orgId,
+        table.recipientType,
+        table.recipientId,
+        sql`(${table.payload}->>'packageId')`,
+      )
       .where(sql`${table.type} = 'integration_tools_review' AND ${table.readAt} IS NULL`),
     // One unread step-up notice per (recipient, connection): a server that keeps asking does not
     // stack rows; the connection's row lists what it asked for.

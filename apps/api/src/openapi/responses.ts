@@ -58,33 +58,38 @@ export const inlineRunForbiddenContent = {
   },
 } as const;
 
-/** The `content` of a JSON-RPC 2.0 error with `id: null`. */
-export const jsonRpcErrorContent = {
-  "application/json": {
-    schema: {
-      type: "object",
-      description: "A JSON-RPC 2.0 error envelope.",
-      properties: {
-        jsonrpc: { type: "string", enum: ["2.0"] },
-        id: { type: "null" },
-        error: {
-          type: "object",
-          properties: {
-            code: { type: "integer" },
-            message: { type: "string" },
-            data: {},
+/**
+ * The `content` of a JSON-RPC 2.0 error whose `id` is `id`; without one, of an error naming no
+ * request (JSON-RPC in MCP 2026-07-28: `id` is absent, not `null`).
+ */
+function jsonRpcErrorContent(id?: { readonly type: string | readonly string[] }) {
+  return {
+    "application/json": {
+      schema: {
+        type: "object",
+        description: "A JSON-RPC 2.0 error envelope.",
+        properties: {
+          jsonrpc: { type: "string", enum: ["2.0"] },
+          ...(id ? { id } : {}),
+          error: {
+            type: "object",
+            properties: {
+              code: { type: "integer" },
+              message: { type: "string" },
+              data: {},
+            },
+            required: ["code", "message"],
           },
-          required: ["code", "message"],
         },
+        required: id ? ["jsonrpc", "id", "error"] : ["jsonrpc", "error"],
       },
-      required: ["jsonrpc", "id", "error"],
     },
-  },
-} as const;
+  };
+}
 
 /** A refusal the MCP SDK transport answers itself: a JSON-RPC 2.0 error with `id: null`. */
 function jsonRpcTransportError(description: string) {
-  return { description, content: jsonRpcErrorContent } as const;
+  return { description, content: jsonRpcErrorContent({ type: "null" }) };
 }
 
 /** The body of an MCP Streamable HTTP POST. */
@@ -107,10 +112,20 @@ export const jsonRpcRequestBody = {
   },
 } as const;
 
-/** The refusals of an MCP Streamable HTTP POST that no tool reaches. */
+/** A 2026-07-28 request for a method the server lacks. */
+export const mcpUnknownMethod = {
+  description:
+    "2026-07-28 requests only: the method is not one this server handles (`-32601`), as a " +
+    "JSON-RPC error carrying the request's `id`.",
+  content: jsonRpcErrorContent({ type: ["string", "number"] }),
+};
+
+/** What the MCP transport answers itself on a dual-era endpoint, before any tool runs. */
 export const mcpTransportResponses = {
+  "404": mcpUnknownMethod,
   "406": jsonRpcTransportError(
-    "`Accept` does not list both `application/json` and `text/event-stream` (`-32000`).",
+    "2025-era requests only: `Accept` does not list both `application/json` and " +
+      "`text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`.",
   ),
   "413": {
     description:
@@ -119,35 +134,29 @@ export const mcpTransportResponses = {
     content: problemContent,
   },
   "415": jsonRpcTransportError("`Content-Type` is not `application/json` (`-32000`)."),
-} as const;
+};
 
 /**
- * The same refusals on an endpoint that also serves MCP 2026-07-28, plus that leg's own: it
- * requires no `Accept` and answers an unknown method with HTTP 404.
+ * The transport's 400, both eras. The error carries the request's `id` when the body holds one
+ * the transport could read, `null` otherwise.
  */
-export const mcpDualEraTransportResponses = {
-  ...mcpTransportResponses,
-  "404": {
-    description:
-      "2026-07-28 requests only: the method is not one this server handles (`-32601`), as a " +
-      "JSON-RPC error carrying the request's `id`.",
-    content: {
-      "application/json": {
-        schema: {
-          ...jsonRpcErrorContent["application/json"].schema,
-          properties: {
-            ...jsonRpcErrorContent["application/json"].schema.properties,
-            id: { type: ["string", "number"] },
-          },
-        },
-      },
-    },
-  },
-  "406": jsonRpcTransportError(
-    "2025-era requests only: `Accept` does not list both `application/json` and " +
-      "`text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`.",
-  ),
-} as const;
+export const MCP_TRANSPORT_400_DESCRIPTION =
+  "the MCP transport's JSON-RPC error, with the request's `id` when it could be read and `null` " +
+  "otherwise — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch " +
+  "(`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header " +
+  "(`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees " +
+  "with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` " +
+  "envelope (`-32602`)";
+
+export const mcpTransport400Content = jsonRpcErrorContent({ type: ["string", "number", "null"] });
+
+/** The refusal of a cookie request whose `Origin` is not trusted, ahead of its authentication. */
+export const MCP_UNTRUSTED_ORIGIN_DESCRIPTION =
+  "an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), " +
+  "`null` included, on a request that carries a cookie and no bearer token: a JSON-RPC error " +
+  "(`-32000`) without an `id`, sent before the credentials are read. No other request is concerned";
+
+export const mcpUntrustedOriginContent = jsonRpcErrorContent();
 
 /**
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.

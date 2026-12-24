@@ -4,6 +4,7 @@ import { useCallback, useMemo, useEffect, useState } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "zustand";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
@@ -28,12 +29,14 @@ import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
 import { scopeHeader } from "../lib/scoping-headers";
-import { replayVersion } from "../lib/version-selector";
+import { replayLaunch } from "../lib/run-launch";
+import { turnReplayRefusal } from "../lib/run-turns";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import { agentsKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
+import { RunMessageNotice } from "../components/run-detail/run-message-notice";
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
@@ -44,6 +47,8 @@ import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
 import { SubRunsPill } from "../components/sub-runs-pill";
 import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
+import { NextTurnLinks } from "../components/run-detail/next-turn-links";
+import { PreviousTurnLine } from "../components/previous-turn-line";
 import {
   transcriptCounts,
   transcriptItems,
@@ -55,6 +60,7 @@ import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
+import { authStore } from "../stores/auth-store";
 import { packageRest } from "../lib/addresses";
 
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
@@ -89,6 +95,7 @@ function RunDetailBody() {
   const spaceId = useCurrentSpaceId();
   const { can, ready: permissionsReady } = usePermissions();
   const canReadAgent = can("agents:read");
+  const viewerId = useStore(authStore, (s) => s.user?.id);
   // A run PROVES the agent was active here once; it does not prove it still is.
   // Deactivating is an ordinary, reversible gesture now, so "Relancer" answers
   // to the same gate as the detail page's Run button and the card's launcher —
@@ -176,7 +183,8 @@ function RunDetailBody() {
   const memoryLoading = memoriesLoading || pinnedLoading;
   const runMemoryCount = (runMemories?.length ?? 0) + (runPinned?.length ?? 0);
   const hasRunMemory = runMemoryCount > 0;
-  const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
+  const hasDurableResults =
+    hasOutput || !!run?.final_message || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
@@ -218,7 +226,12 @@ function RunDetailBody() {
   if (error || !run || !inTree) {
     return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
-  const rerunRefusal = agent ? agentLaunchRefusal(agent) : null;
+  // The server replays an input for who may read it, or launched the run.
+  const inputUnreadable = !canReadAgent && run.userId !== viewerId;
+  const rerunRefusal = agent
+    ? (agentLaunchRefusal(agent) ??
+      (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
+    : null;
 
   const enrichedRun = inTree.run;
   const knownAgent = qc
@@ -305,6 +318,8 @@ function RunDetailBody() {
             ) : (
               <RunOriginLink run={enrichedRun} />
             )}
+            <PreviousTurnLine run={enrichedRun} />
+            <NextTurnLinks run={enrichedRun} />
           </>
         }
         actions={
@@ -320,14 +335,7 @@ function RunDetailBody() {
               if (canReadAgent) setRerunRequested(true);
               // The API conceals resolved input from runners: replay that
               // snapshot server-side, keeping its parameters.
-              else
-                launcher.launch(
-                  {
-                    rerun_from: run.id,
-                    version: replayVersion(run.version_ref, agent?.home_writable),
-                  },
-                  spaceId,
-                );
+              else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
             }}
             onCancel={() => cancelRun.mutate({ id: runId!, spaceId: run.spaceId })}
           />
@@ -339,15 +347,9 @@ function RunDetailBody() {
           open={rerunOpen}
           onClose={() => setRerunRequested(false)}
           agent={agent}
-          onSubmit={(input) => {
-            // Re-run the SAME definition the original run executed, as far as
-            // this caller may: `version_ref` is "draft" or a concrete semver,
-            // and only an author replays a draft (see `replayVersion`).
-            launcher.launch(
-              { input, version: replayVersion(run.version_ref, agent.home_writable) },
-              spaceId,
-            );
-          }}
+          onSubmit={(input) =>
+            launcher.launch(replayLaunch(run, agent.home_writable, input), spaceId)
+          }
           isPending={launcher.isPending}
           initialInput={(run.input as Record<string, unknown>) ?? undefined}
         />
@@ -358,6 +360,8 @@ function RunDetailBody() {
         packageId={packageId}
         integrationEntries={agent?.dependencies.integrations}
       />
+
+      <RunMessageNotice runId={run.id} />
 
       <div className="overflow-visible" data-run-detail-surface>
         <DetailTabPanel value="overview">

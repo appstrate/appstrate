@@ -7,6 +7,7 @@ import { scopedWhere, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { runModelErrorWire, type RunModelError } from "@appstrate/shared-types";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
@@ -19,9 +20,9 @@ import { notifyRunFinished } from "./notifications.ts";
 // Per recipient, in `run_reads`: a finished run is unread for its recipient
 // until they open it. Every reader goes through `unreadRunCondition` (a run's
 // `unread`, an agent's and a schedule's `unread_count`, `?unread=true`); every
-// writer is below. Reading a run also reads its failure notice, when the bell
-// had one: opening the run is how a failure is
-// acknowledged, wherever it was seen.
+// writer is below. Reading a run also reads the failure notice it is the latest
+// run of: opening that run is how the failures it counts are acknowledged,
+// wherever they were seen.
 
 /** Match the caller's own `run_reads` rows by their recipient tuple. */
 function recipientFilter(actor: Actor): SQL {
@@ -39,11 +40,8 @@ function recipientFilter(actor: Actor): SQL {
  *    spec §3.4), which is why those are its recipients, and it bounds the row
  *    count.
  *
- * `run.ephemeral` is `packages.ephemeral` (chat, playground, direct inline
- * call); a null join (shadow package already gone) is not ephemeral.
- * `run.launchedByChat` is `runs.origin_chat_session_id`: a conversation
- * launched the run. `run.childOfRun` is `runs.root_run_id`: its parent run did.
- * The recipients are the same either way: what such a run skips is the
+ * A null join (shadow package already gone) is not ephemeral. An ephemeral,
+ * chat-launched or child run has the same recipients: what it skips is the
  * automatic fan-out (`recordRunFinished`), not a message its agent chose to send.
  *
  * Bounded race: a member removed between this read and the insert gets a row
@@ -60,6 +58,8 @@ export async function resolveRunRecipients(
     packageId: string | null;
     agentName: string | null;
     status: RunStatus;
+    error: string | null;
+    modelError: RunModelError | null;
     ephemeral: boolean;
     launchedByChat: boolean;
     childOfRun: boolean;
@@ -73,6 +73,10 @@ export async function resolveRunRecipients(
       packageId: runs.packageId,
       agentName: runs.agentName,
       status: runs.status,
+      error: runs.error,
+      modelErrorCategory: runs.modelErrorCategory,
+      modelErrorStatus: runs.modelErrorStatus,
+      modelErrorMessage: runs.modelErrorMessage,
       packageEphemeral: packages.ephemeral,
       originChatSessionId: runs.originChatSessionId,
       rootRunId: runs.rootRunId,
@@ -93,6 +97,13 @@ export async function resolveRunRecipients(
     packageId: row.packageId,
     agentName: row.agentName,
     status: row.status,
+    error: row.error,
+    modelError: runModelErrorWire({
+      terminalError: row.error,
+      category: row.modelErrorCategory,
+      status: row.modelErrorStatus,
+      message: row.modelErrorMessage,
+    }),
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
     childOfRun: row.rootRunId !== null,
@@ -117,7 +128,7 @@ export async function resolveRunRecipients(
  * terminal run calls it on the transaction that writes the terminal status
  * (`finalizeRun`, `createFailedRun`): a client that sees the run finished finds
  * its read state, so opening it marks it read. The primary key makes a re-fire
- * a no-op.
+ * a no-op: only the recipients it is new for are notified.
  *
  * An ephemeral run records nothing: its result is already in front of the
  * caller, so it is neither unread nor announced. Neither does a run a
@@ -148,7 +159,7 @@ async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx):
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
   if (target.run.ephemeral || target.run.launchedByChat || target.run.childOfRun) return;
-  await executor
+  const recorded = await executor
     .insert(runReads)
     .values(
       target.recipients.map((r) => ({
@@ -159,8 +170,9 @@ async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx):
         recipientId: r.id,
       })),
     )
-    .onConflictDoNothing();
-  await notifyRunFinished(scope, target.run, target.recipients, executor);
+    .onConflictDoNothing()
+    .returning({ type: runReads.recipientType, id: runReads.recipientId });
+  await notifyRunFinished(scope, target.run, recorded, executor);
 }
 
 /**
@@ -179,7 +191,10 @@ export function unreadRunCondition(actor: Actor | null): SQL<boolean> {
   )`;
 }
 
-/** Both updates see one snapshot, including when a concurrent finalization creates a new run and notice. */
+/**
+ * Without `runId`, the notices read are those of the runs this statement read: a run that fails
+ * meanwhile takes over its agent's unread notice, which then stays unread with it.
+ */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
   const reads = db.$with("read_runs").as(
     db
@@ -211,7 +226,9 @@ async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string):
             }),
             eq(notifications.type, "run_failed"),
             isNull(notifications.readAt),
-            ...(runId ? [eq(notifications.runId, runId)] : []),
+            runId
+              ? eq(notifications.runId, runId)
+              : inArray(notifications.runId, db.select({ runId: reads.runId }).from(reads)),
           ],
         }),
       ),

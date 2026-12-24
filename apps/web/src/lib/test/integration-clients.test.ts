@@ -18,6 +18,7 @@ import {
   integrationClientModalValue,
   oauthClientCreateBody,
   oauthClientFormState,
+  oauthClientUpdateBody,
   orgDefaultChoices,
   normalizeClientAccess,
   spaceDefaultBody,
@@ -479,6 +480,33 @@ describe("access", () => {
   });
 });
 
+describe("oauthClientUpdateBody", () => {
+  const PUBLIC = client("pub", { token_endpoint_auth_method: "none", has_client_secret: false });
+  const form = { clientSecret: "", publicClient: false, redirectUri: "" };
+  const CB = "https://x.example.test/cb";
+
+  it("sends a confidential client's secret only once typed", () => {
+    expect(oauthClientUpdateBody(client("a"), { ...form, redirectUri: CB })).toEqual({
+      redirect_uri: CB,
+    });
+    expect(oauthClientUpdateBody(client("a"), { ...form, clientSecret: "shh" })).toEqual({
+      redirect_uri: null,
+      client_secret: "shh",
+    });
+  });
+
+  it("saves a public client's credentials, except with an edit of its redirect URI alone", () => {
+    const declared = { token_endpoint_auth_method: "none", client_secret: "" } as const;
+    const moved = { ...form, publicClient: true, redirectUri: CB };
+    const all = { redirect_uri: CB, ...declared };
+    expect(oauthClientUpdateBody(PUBLIC, moved)).toEqual({ redirect_uri: CB });
+    // It becomes public, is saved as it is, or its server changed.
+    expect(oauthClientUpdateBody(client("a"), moved)).toEqual(all);
+    expect(oauthClientUpdateBody({ ...PUBLIC, redirect_uri: CB }, moved)).toEqual(all);
+    expect(oauthClientUpdateBody({ ...PUBLIC, server_changed: true }, moved)).toEqual(all);
+  });
+});
+
 describe("oauthClientCreateBody", () => {
   const chosen: ReachAccess = {
     all_team_spaces: false,
@@ -575,6 +603,7 @@ describe("oauthClientFormState", () => {
     clientId: "",
     clientSecret: "",
     publicClient: false,
+    serverChanged: false,
   };
 
   it("starts on the platform when a ref is offered, on own credentials otherwise", () => {
@@ -620,5 +649,18 @@ describe("oauthClientFormState", () => {
   it("never offers the platform on an edit and keeps an untouched secret", () => {
     const state = oauthClientFormState({ ...base, mode: "edit", origin: "own", clientId: "id" });
     expect(state).toMatchObject({ offered: false, adopting: false, secretMissing: false });
+  });
+
+  it("requires the secret again on an edit once the server changed, unless the client is public", () => {
+    const edit = {
+      ...base,
+      mode: "edit" as const,
+      origin: "own" as const,
+      clientId: "id",
+      serverChanged: true,
+    };
+    expect(oauthClientFormState(edit).secretMissing).toBe(true);
+    expect(oauthClientFormState({ ...edit, clientSecret: "shh" }).secretMissing).toBe(false);
+    expect(oauthClientFormState({ ...edit, publicClient: true }).secretMissing).toBe(false);
   });
 });

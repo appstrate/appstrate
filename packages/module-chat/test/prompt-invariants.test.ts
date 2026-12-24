@@ -98,6 +98,33 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("fire-and-forget");
   });
 
+  it("sends a follow-up to `continue_run`, in the words the trials chose, to whoever may run", () => {
+    const rule =
+      "When the user's message answers an agent, or follows up on what it did, call `continue_run`. `start_run` is for an agent not used yet in this conversation, or for a new task.";
+    for (const persona of [FULL, REDUCED]) expect(persona.split(rule)).toHaveLength(2);
+    const inline = "An inline run cannot be continued: to follow up on one, launch another";
+    expect(FULL).toContain(`${rule} ${inline}`);
+    expect(REDUCED).not.toContain(inline);
+  });
+
+  it("has a result presented when it comes back, never one the user has read", () => {
+    for (const persona of [FULL, REDUCED]) {
+      expect(persona).toContain("When a successful run's answer comes back to you, deliver it");
+      expect(persona).toContain("Never repeat an answer the user has already read.");
+      expect(persona).not.toContain("After a successful `start_run`");
+    }
+  });
+
+  it("tells an inline run how to end by who reads its answer, and shows one the user reads", () => {
+    expect(FULL).toContain('with `answer_to: "user"`, it has no `output` tool');
+    expect(FULL).toContain('with `answer_to: "you"`, it returns the result with `output`');
+    expect(FULL).toContain('launched together with `wait: 0` and `answer_to: "you"`');
+    expect(FULL).toContain('"answer_to": "user"');
+    for (const told of ['`answer_to: "user"`', '"answer_to": "user"']) {
+      expect(REDUCED).not.toContain(told);
+    }
+  });
+
   it("shows the task-specific identity in the example, the rule being the tool descriptions'", () => {
     expect(FULL).toContain('"display_name": "Analyse des 3 derniers e-mails"');
     expect(FULL).not.toContain("manifest.display_name");
@@ -124,7 +151,6 @@ describe("full persona invariants", () => {
   it("keeps the fan-out deliverable contract (a published file AND a short output)", () => {
     expect(FULL).toContain("publish its findings with `publish_file`");
     expect(FULL).toMatch(/short summary naming that file/);
-    expect(FULL).toContain("launched together with `wait: 0`");
   });
 
   it("gives work on common material to one lead run, whose children share its workspace", () => {
@@ -491,6 +517,7 @@ describe("the persona without agent runs", () => {
   it("names no way to launch a run", () => {
     for (const taught of [
       "start_run",
+      "continue_run",
       "runAgent",
       "runInline",
       'kind:"agent"',

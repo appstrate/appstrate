@@ -31,6 +31,7 @@ import {
   packageDistTags,
   spaceMembers,
   spaceRoles,
+  uploads,
   user as userTable,
 } from "@appstrate/db/schema";
 import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
@@ -949,4 +950,28 @@ export async function seedInvitation(
     })
     .returning();
   return inv!;
+}
+
+// ─── Uploads ──────────────────────────────────────────────
+
+/** A file `ctx`'s user uploaded and no launch consumed yet, bytes stored; its `upload://` URI. */
+export async function seedUpload(
+  ctx: { orgId: string; defaultSpaceId: string; user: { id: string } },
+  { name, text, mime = "text/plain" }: { name: string; text: string; mime?: string },
+): Promise<string> {
+  const id = prefixedId("upl");
+  const body = Buffer.from(text);
+  await storage.uploadFile("uploads", `${id}/${name}`, body);
+  await db.insert(uploads).values({
+    id,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    createdBy: ctx.user.id,
+    storageKey: `uploads/${id}/${name}`,
+    name,
+    mime,
+    size: body.byteLength,
+    expiresAt: new Date(Date.now() + 900_000),
+  });
+  return `upload://${id}`;
 }

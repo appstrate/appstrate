@@ -36,8 +36,15 @@ function orgFixture(permissions: string[]): Org {
   };
 }
 
-function renderPage(org: Org): string {
+function renderPage(org: Org, ownGrants?: Grant[]): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  if (ownGrants) {
+    queryClient.setQueryData($api.queryOptions("get", "/api/auth/access-grants", {}).queryKey, {
+      object: "list",
+      data: ownGrants,
+      hasMore: false,
+    });
+  }
   queryClient.setQueryData(["orgs"], [org]);
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": org.id } } })
@@ -101,6 +108,7 @@ describe("the reader's own apps here", () => {
     last_used_ip: null,
     target: { orgId: "org_apps", org_name: "Apps", spaceId: null, space_name: null },
     session_count: 1,
+    read_only: false,
     lastUsedAt: null,
     createdAt: "2026-12-01T00:00:00Z",
   };
@@ -121,5 +129,21 @@ describe("the reader's own apps here", () => {
       "mcg_1",
       "mcg_2",
     ]);
+  });
+
+  it("says an app only reads ahead of its origin, and nothing of one that acts or is unknown", () => {
+    const local: Grant = { ...base, client_registration: "dynamic" };
+    const org = orgFixture([]);
+    const origin = i18n.t("settings:accessGrants.originLocal");
+    const sessions = i18n.t("settings:accessGrants.sessionCount", { count: 2 });
+    expect(renderPage(org, [{ ...local, read_only: true }])).toContain(
+      `>Lecture seule · ${origin}<`,
+    );
+    expect(renderPage(org, [{ ...local, read_only: true, session_count: 2 }])).toContain(
+      `>Lecture seule · ${origin} · ${sessions}<`,
+    );
+    for (const read_only of [false, null]) {
+      expect(renderPage(org, [{ ...local, read_only }])).toContain(`>${origin}<`);
+    }
   });
 });

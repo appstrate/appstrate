@@ -17,6 +17,7 @@ import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
 import type { SharedSandbox } from "../run-loop/shared-sandbox.ts";
 import type { HostedRunTreeScope } from "../run-tree.ts";
+import type { RunContinuation } from "../run-continuation.ts";
 
 // --- Background run (decoupled from client) ---
 
@@ -36,6 +37,8 @@ export interface ExecuteAgentInBackgroundInput {
   deadlineAt?: number;
   /** The launch's `warning` steps, stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
+  /** The conversation the run continues: what its loop starts from. */
+  continuation?: RunContinuation;
   /**
    * Grace (ms) added to `plan.timeout` for the platform's safety net. Production leaves this
    * unset (the runner owns the primary, boot-excluded budget; the platform default folds in the
@@ -135,6 +138,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
         ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
         ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
+        ...(input.continuation ? { continuation: input.continuation } : {}),
         ...timeoutGrace,
         ...(input.inProcess ? { deps: input.inProcess } : {}),
       });

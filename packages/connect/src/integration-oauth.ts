@@ -16,8 +16,8 @@
  *   - `resource` (RFC 8707) is sent on both the authorize URL and the token
  *     request — some IdPs only honour it on one of the two.
  *   - `code_challenge_methods_supported`: manifest > discovered > `["S256"]`, S256
- *     preferred over `plain`, `[]` disables PKCE — except on an MCP server with
- *     metadata, which must advertise S256 (`OAuth2Strategy.begin`).
+ *     preferred over `plain`, `[]` disables PKCE — except on a remote MCP server,
+ *     where the caller imposes S256 (`OAuth2Strategy.begin`).
  *   - `issuer` (optional) enables discovery-first endpoint resolution
  *     (RFC 8414 / OIDC). Discovery is best-effort; explicit endpoints always
  *     override the discovered ones.
@@ -29,6 +29,7 @@
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
 import type { Actor, OAuthClientResolver, OAuthStateRecord, OAuthStateStore } from "./types.ts";
+import { servesClient } from "./client-server.ts";
 import { OAuthCallbackError } from "./oauth.ts";
 import { randomBase64Url, sha256Base64Url } from "./pkce.ts";
 import { exchangeAuthorizationCode } from "./token-exchange.ts";
@@ -205,17 +206,19 @@ export async function initiateIntegrationOAuth(
     authorizationEndpoint: input.authorizationEndpoint,
     tokenEndpoint: input.tokenEndpoint,
   });
+  // Metadata that did not answer may on a retry; an endpoint nothing names is the manifest's to add.
+  const missingEndpoint = endpoints.metadataUnreachable ? "transient" : "misconfigured";
   if (!endpoints.authorizationEndpoint) {
     throw new OAuthCallbackError(
       "No authorization_endpoint resolved (declare it on the auth or supply a discoverable issuer)",
-      "transient",
+      missingEndpoint,
       integrationSubjectIdSentinel(input.packageId, input.authKey),
     );
   }
   if (!endpoints.tokenEndpoint) {
     throw new OAuthCallbackError(
       "No token_endpoint resolved (declare it on the auth or supply a discoverable issuer)",
-      "transient",
+      missingEndpoint,
       integrationSubjectIdSentinel(input.packageId, input.authKey),
     );
   }
@@ -385,27 +388,12 @@ function mixUpRefusal(
   return null;
 }
 
-/**
- * Exchange the authorization code for tokens using the endpoints,
- * client credentials, and PKCE verifier we stored at initiate time.
- * Throws {@link OAuthCallbackError} with the same `kind` discrimination
- * across the connect surface so the routes layer can apply identical
- * UX (revoked → "please reconnect", transient → "retry").
- */
-export async function handleIntegrationOAuthCallback(
+/** The stored flow a response answers, {@link mixUpRefusal} passed; a refused one spends the state. */
+async function flowOfResponse(
   store: OAuthStateStore,
-  resolveClient: OAuthClientResolver,
-  code: string,
   state: string,
-  /**
-   * Injectable egress fetch, threaded into the token exchange. Defaults to the
-   * SSRF-guarded `oauthEgressFetch`. Tests inject a stub here rather than
-   * patching the global `fetch` — the guarded default resolves DNS, which
-   * would (correctly) fail-close on non-resolvable test hostnames.
-   */
-  fetchImpl?: typeof fetch,
-  response: IntegrationAuthorizationResponse = { redirectTag: null },
-): Promise<IntegrationOAuthCallbackResult> {
+  response: IntegrationAuthorizationResponse,
+) {
   const stateRow = await store.get(state);
   if (!stateRow) {
     throw new OAuthCallbackError(
@@ -431,6 +419,44 @@ export async function handleIntegrationOAuthCallback(
     await store.delete(state);
     throw new OAuthCallbackError(refusal, "issuer_mismatch", sentinel);
   }
+  return { stateRow, integration, sentinel };
+}
+
+/**
+ * End the flow an error response (RFC 6749 §4.1.2.1) answers. Throws when it is not from that
+ * flow's server: its `error` is then neither acted on nor shown (MCP authorization 2026-07-28).
+ */
+export async function handleIntegrationOAuthError(
+  store: OAuthStateStore,
+  state: string,
+  response: IntegrationAuthorizationResponse,
+): Promise<void> {
+  await flowOfResponse(store, state, response);
+  await store.delete(state);
+}
+
+/**
+ * Exchange the authorization code for tokens using the endpoints,
+ * client credentials, and PKCE verifier we stored at initiate time.
+ * Throws {@link OAuthCallbackError} with the same `kind` discrimination
+ * across the connect surface so the routes layer can apply identical
+ * UX (revoked → "please reconnect", transient → "retry").
+ */
+export async function handleIntegrationOAuthCallback(
+  store: OAuthStateStore,
+  resolveClient: OAuthClientResolver,
+  code: string,
+  state: string,
+  /**
+   * Injectable egress fetch, threaded into the token exchange. Defaults to the
+   * SSRF-guarded `oauthEgressFetch`. Tests inject a stub here rather than
+   * patching the global `fetch` — the guarded default resolves DNS, which
+   * would (correctly) fail-close on non-resolvable test hostnames.
+   */
+  fetchImpl?: typeof fetch,
+  response: IntegrationAuthorizationResponse = { redirectTag: null },
+): Promise<IntegrationOAuthCallbackResult> {
+  const { stateRow, integration, sentinel } = await flowOfResponse(store, state, response);
   const client = await resolveClient({
     clientRef: integration.clientRef,
     packageId: integration.packageId,
@@ -452,6 +478,14 @@ export async function handleIntegrationOAuthCallback(
     throw new OAuthCallbackError(
       "The OAuth client this connection was started with belongs to another authorization server",
       "issuer_mismatch",
+      sentinel,
+    );
+  }
+  if (!servesClient(client.registeredAt, integration)) {
+    await store.delete(state);
+    throw new OAuthCallbackError(
+      "The credentials of the OAuth client this connection was started with were entered for another authorization server",
+      "client_server_changed",
       sentinel,
     );
   }

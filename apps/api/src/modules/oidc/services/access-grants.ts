@@ -53,6 +53,8 @@ export interface AccessGrantDto {
   } | null;
   /** Live authorizations held under the grant. */
   session_count: number;
+  /** Whether an MCP grant only reads; `null` when unknown, and for a CLI session. */
+  read_only: boolean | null;
   lastUsedAt: string | null;
   createdAt: string;
 }
@@ -196,6 +198,7 @@ function cliDto(s: Awaited<ReturnType<typeof listSessionsForUser>>[number]): Acc
     last_used_ip: s.lastUsedIp ?? s.createdIp,
     target: null,
     session_count: 1,
+    read_only: null,
     lastUsedAt: s.lastUsedAt?.toISOString() ?? null,
     createdAt: s.createdAt.toISOString(),
   };
@@ -213,6 +216,7 @@ function mcpDto(g: McpGrant): AccessGrantDto {
     last_used_ip: g.lastUsedIp,
     target: { orgId: g.orgId, org_name: g.orgName, spaceId: g.spaceId, space_name: g.spaceName },
     session_count: g.sessionCount,
+    read_only: g.readOnly,
     lastUsedAt: g.lastUsedAt?.toISOString() ?? null,
     createdAt: g.createdAt.toISOString(),
   };

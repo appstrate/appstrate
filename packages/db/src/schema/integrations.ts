@@ -382,6 +382,13 @@ export const integrationOauthClients = pgTable(
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
     /**
+     * The authorization server an administrator entered this client's credentials for, the only one
+     * they are sent to (`servesClient`, `@appstrate/connect`): the declared issuer, if any, and the
+     * origin of the token endpoint. Both NULL: not recorded, nothing is refused.
+     */
+    registeredIssuer: text("registered_issuer"),
+    registeredTokenOrigin: text("registered_token_origin"),
+    /**
      * The RFC 6749 §5.2 `error` of the last refresh refused because of this client or its request,
      * cleared by the next successful refresh.
      */
@@ -445,6 +452,10 @@ export const integrationOauthClients = pgTable(
     check(
       "ioc_issuer_is_auto",
       sql`${table.issuer} IS NULL OR (${table.autoProvisioned} AND ${table.issuer} <> '')`,
+    ),
+    check(
+      "ioc_registered_server_is_manual",
+      sql`(${table.registeredIssuer} IS NULL AND ${table.registeredTokenOrigin} IS NULL) OR (${table.registeredTokenOrigin} IS NOT NULL AND ${table.systemClientRef} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
     index("idx_integration_oauth_clients_package").on(table.integrationId),
     index("idx_integration_oauth_clients_org_lookup").on(

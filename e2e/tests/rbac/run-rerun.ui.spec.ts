@@ -11,6 +11,12 @@
  * latest published version. `sent` below is what the scenarios turn on, read
  * through `URLSearchParams.get`: `null` means the param was ABSENT, which is
  * not the same wire act as sending `published`.
+ *
+ * Who does not read the agent replays their own runs only: the input of someone else's is not
+ * theirs to hand to a new run, and the button says so before the click.
+ *
+ * A run that continues another is replayed after that same run: launched with its
+ * input alone, it would open a conversation of its own.
  */
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
@@ -19,15 +25,18 @@ import { createAgentWithInputSchema } from "../../helpers/seed.ts";
 
 for (const scenario of [
   { role: "runner", ran: "1.2.3", sent: "1.2.3", inline: false },
-  // The case the rule exists for: a runner rerunning somebody's draft run.
+  // The case the rule exists for: a runner rerunning a run of somebody's draft.
   { role: "runner", ran: "draft", sent: null, inline: false },
+  { role: "runner", ran: "1.2.3", sent: null, inline: false, theirs: true },
   { role: "editor", ran: "1.2.3", sent: "1.2.3", inline: false },
   // The positive control opposite it: the author of the package does replay
   // their own draft, so the fallback is about authority and nothing else.
   { role: "editor", ran: "draft", sent: "draft", inline: false },
   { role: "editor", ran: "draft", sent: "draft", inline: true },
+  { role: "editor", ran: "1.2.3", sent: "1.2.3", inline: false, continues: "run_incident_41" },
 ]) {
-  test(`rerun: ${scenario.role}, ${scenario.ran}, inline=${scenario.inline}`, async ({
+  const { continues = null, theirs = false } = scenario;
+  test(`rerun: ${scenario.role}, ${scenario.ran}, inline=${scenario.inline}, continues=${continues}, theirs=${theirs}`, async ({
     authedPage: page,
     apiClient,
     browserCtx,
@@ -60,6 +69,7 @@ for (const scenario of [
           json: {
             id: runId,
             packageId,
+            userId: theirs ? "usr_someone_else" : browserCtx.auth.userId,
             agent_name: "Incident replay",
             status: "success",
             runNumber: 42,
@@ -69,6 +79,16 @@ for (const scenario of [
             version_ref: scenario.ran,
             file_counts: { input: 0, output: 0 },
             package_ephemeral: scenario.inline,
+            previous_response_id: continues,
+            previous_run: continues && {
+              id: continues,
+              runNumber: 41,
+              spaceId: browserCtx.org.defaultSpaceId,
+              packageId,
+              agent_name: "Incident",
+              package_ephemeral: false,
+            },
+            conversation_id: continues,
             cost: null,
             token_usage: null,
             result: null,
@@ -95,6 +115,10 @@ for (const scenario of [
       return;
     }
     await expect(rerun).toBeVisible();
+    if (theirs) {
+      await expect(rerun).toBeDisabled();
+      return;
+    }
     const request = page.waitForRequest(
       (req) => req.method() === "POST" && new URL(req.url()).pathname === launchPath,
     );
@@ -112,7 +136,12 @@ for (const scenario of [
     const sent = await request;
     expect(new URL(sent.url()).searchParams.get("version")).toBe(scenario.sent);
     expect(sent.postDataJSON()).toEqual(
-      scenario.role === "runner" ? { rerun_from: runId } : { input: { topic: "reviewed-input" } },
+      scenario.role === "runner"
+        ? { rerun_from: runId }
+        : {
+            input: { topic: "reviewed-input" },
+            ...(continues && { previous_response_id: continues }),
+          },
     );
   });
 }

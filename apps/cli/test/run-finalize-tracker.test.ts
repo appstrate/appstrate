@@ -18,6 +18,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { HttpSink } from "@appstrate/afps-runtime/sinks";
 import {
   RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
   transcriptEntryEvent,
   transcriptStep,
 } from "@appstrate/afps-runtime/events";
@@ -180,7 +181,7 @@ describe("attachFinalizeTracker", () => {
     expect(eventPosts).toHaveLength(1);
   });
 
-  it("reports the CLI's own events as transcript entries under runner protocol 2", async () => {
+  it("reports the CLI's own events as transcript entries under its runner protocol", async () => {
     const sink = newSink();
     await sink.handle(
       transcriptEntryEvent("run_wire", transcriptStep("log", "info", { message: "launched" })),
@@ -205,7 +206,7 @@ describe("attachFinalizeTracker", () => {
     });
 
     const posts = server.received.filter((r) => r.url === "/events");
-    expect(posts.map((r) => r.protocol)).toEqual(["2", "2", "2"]);
+    expect(posts.map((r) => r.protocol)).toEqual(Array(3).fill(RUNNER_PROTOCOL_VERSION));
     const envelopes = posts.map(
       (r) => JSON.parse(r.body) as { type: string; data: Record<string, unknown> },
     );

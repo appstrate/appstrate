@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The runs a conversation launched that ended without telling it, and how it is told.
+ * The runs a conversation launched: those that ended without telling it, and how it is told; those
+ * still going; the last one of an agent, to continue.
  *
  * A run is OWED to the conversation that launched it from its terminal status until the
  * conversation is told its end: `runs.chat_end_owed`, true from the launch and false in the
@@ -13,11 +14,25 @@
  * an exclusive container pair (`chk_files_single_container`).
  */
 
-import { and, asc, count, eq, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  min,
+  notLike,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
+import { INLINE_SHADOW_SCOPE, parseScopedName } from "@appstrate/core/naming";
 import { persistNotices } from "./persistence.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
 import type { RunNotice } from "./run-notice.ts";
@@ -118,6 +133,46 @@ export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id:
       ),
     )
     .orderBy(asc(runs.startedAt));
+}
+
+/** A run of a saved agent, as launching the one that continues it needs it. */
+export interface AgentRun {
+  id: string;
+  packageId: string;
+  spaceId: string;
+  /** What a launch names as `version` to run what this run ran. */
+  versionRef: string;
+  status: string;
+}
+
+/**
+ * The last run the conversation launched of each saved agent named `agent`, by its package name or
+ * its full id: several only when agents of two scopes share the name.
+ */
+export function lastAgentRuns(
+  { orgId, sessionId }: ConversationRef,
+  agent: string,
+): Promise<AgentRun[]> {
+  return db
+    .selectDistinctOn([runs.packageId], {
+      id: runs.id,
+      packageId: sql<string>`${runs.packageId}`,
+      spaceId: runs.spaceId,
+      versionRef: runs.versionRef,
+      status: runs.status,
+    })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        notLike(runs.packageId, `@${INLINE_SHADOW_SCOPE}/%`),
+        parseScopedName(agent)
+          ? eq(runs.packageId, agent)
+          : sql`split_part(${runs.packageId}, '/', 2) = ${agent}`,
+      ),
+    )
+    .orderBy(runs.packageId, desc(runs.startedAt), desc(runs.id));
 }
 
 /** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */

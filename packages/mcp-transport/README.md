@@ -61,7 +61,13 @@ A stateless endpoint builds a fresh server per POST. `parseMcpPost` reads the
 body once and tells whether a request asked for progress:
 
 ```ts
-import { parseMcpPost, serveDualEraPost } from "@appstrate/mcp-transport";
+import { parseMcpPost, serveDualEraPost, untrustedOriginRefusal } from "@appstrate/mcp-transport";
+
+// First, ahead of authentication and for every method.
+app.use(
+  "/mcp",
+  async (c, next) => untrustedOriginRefusal(c.req.raw, ["https://app.example.com"]) ?? next(),
+);
 
 app.post("/mcp", async (c) => {
   const body = await c.req.arrayBuffer();
@@ -69,7 +75,7 @@ app.post("/mcp", async (c) => {
     {
       tools,
       serverInfo: { name: "my-server", version: "1.0" },
-      options: {}, // resources, prompts, skills, instructions
+      options: {}, // resources, prompts, skills, tasks, instructions
       request: c.req.raw,
       body,
       post: parseMcpPost(body),
@@ -85,6 +91,15 @@ call with `callTool(args, { onProgress })` — which also turns the call's
 timeout into an idle timeout.
 
 ## API surface
+
+### `untrustedOriginRefusal(request, trustedOrigins)`
+
+The Origin rule of the Streamable HTTP transport, for an endpoint to mount ahead
+of its authentication. A request whose `Origin` header is present and not in
+`trustedOrigins` (`null` included) is answered 403, in a JSON-RPC error without
+`id`; any other returns `undefined`. An endpoint no web page calls passes `[]`,
+as the sidecar does. The platform mounts it in `applyAuthPipeline`
+(`apps/api/src/lib/auth-pipeline.ts`).
 
 ### `serveModernPost(post, logger)` / `serveDualEraPost(post, logger)`
 
@@ -112,6 +127,17 @@ unknown resource with `ResourceNotFoundError`, which goes out as `-32602`
 with `data.uri` on both eras (the provider contracts: `src/surface.ts`). On
 2026-07-28, out-of-band errors are logged: a request the SDK refused (4xx) at
 debug, any other as a fault.
+
+**Tasks.** With `options.tasks` (a `TaskStore`), a 2026-07-28 server declares
+`io.modelcontextprotocol/tasks` and answers `tasks/get`, `tasks/update` and
+`tasks/cancel` from the store. A tool called by a request that declares the
+extension receives `extra.createTask(context)` and may return its handle in
+place of a result; for any other request `createTask` is absent. The handle is
+not checked against the tool's `outputSchema`, which describes the task's own
+result once completed: the store must return one that conforms. The store is
+built per request, for one caller, and decides what that caller may reach: it
+answers `undefined` or `false` for any other task. A 2025 client is neither
+offered nor served tasks.
 
 ### `createInProcessPair(tools, options?)`
 
@@ -160,8 +186,7 @@ documents link here rather than restate it.
 **Tools.** `tools/list` pages are raw requests, never the SDK's `listTools()`
 (which answers `[]` to a server advertising no `tools` capability).
 `listTools()` walks every page, up to 64, and throws past that, or past 1 000
-tools or 8 MiB of descriptors; a server repeating its cursor throws too, never
-a partial list. It answers the usable `tools` and the `excluded` ones, each
+tools or 8 MiB of descriptors, never a partial list. It answers the usable `tools` and the `excluded` ones, each
 with a one-line reason naming what is wrong. One rule, in either era, since
 every reader (the platform's run loop and chat, the sidecar, the CLI, the
 server's tool sync) serves or proposes the tools to a run, whose local tools
@@ -172,10 +197,12 @@ with the wire's `inputSchema.$schema` string and without `execution`, which
 the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
 private), its `inputSchema.properties` and `required`, if any, are an object
 and an array of strings (JSON Schema's own constraint, which the model
-provider may enforce on the whole request), its `x-mcp-header` declarations
-are valid (SEP-2243) and its `outputSchema`, if any, compiles with the SDK's
-validator. `_meta` is not judged: sanitising drops one that is not an object.
-An entry without a name is skipped.
+provider may enforce on the whole request) and its `x-mcp-header` declarations
+are valid (SEP-2243). `listTools()` also excludes a tool whose `outputSchema`
+does not compile: the SDK would refuse each of its calls. A session that reads
+pages alone keeps it, and validates no result.
+`_meta` is not judged: sanitising drops one that is not an object. An entry
+without a name is skipped.
 
 **Limit: one entry can cost the whole list on 2026-07-28.** On a modern
 connection the SDK checks the page against its wire schema before any entry
@@ -183,20 +210,33 @@ is read, so a page holding one entry whose `inputSchema` root is not
 `type: "object"`, or whose `outputSchema` is not a JSON object (`true`, a
 string), fails `listTools()` as a whole: a host lists no tool of that server.
 The error is the SDK's `InvalidResult`, whose message names the entry at fault
-(`invalidResultOf` reads it as one bounded line). On a 2025 connection (every
+(`invalidResultOf` quotes it in one bounded line). On a 2025 connection (every
 stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
 such an entry is excluded alone.
 
-The definitions of the session's last complete `listTools()` are handed to
-each `callTool`, installed in one swap once the walk ends: a failed walk
-leaves them untouched, a call made mid-walk sees the previous set, and
-`listToolsPage()` only reads. The SDK validates the output against the tool's
-`outputSchema` in both eras, and on a modern connection mirrors `x-mcp-header`
-parameters. A modern call made before any listing gets both only through the
-SDK's own recovery, so list first (current consumers do). A
-`HeaderMismatch` (-32020) on a modern call refreshes the list and resends the
-call once. On a legacy connection -32020 is the server's own error and is
-never resent.
+A cursor is opaque, the empty string included: the walk reads only whether a
+page names one. The list ends at a page without `nextCursor`, at one that
+holds entries and brings no new name, which is left out, or at an empty one that
+names the cursor it was read with: a server that writes `nextCursor: ""` on its
+last page answers the empty cursor with its first page again. It also ends where
+the server refuses an empty cursor as invalid params (-32602); any other refused
+page fails the list. `listSkills()` and `listPrompts()` follow the same walk,
+exported as `walkPages`.
+
+A modern call mirrors the parameters its tool declares with `x-mcp-header`
+(SEP-2243), so it needs that declaration. The session learns it from any
+listing: `listToolsPage()` adds its page's tools, `listTools()` replaces the
+whole set in one swap once the walk ends (a failed walk leaves it untouched, a
+call made mid-walk sees the previous one). A session that lists nothing is
+handed it with the call: `callTool(..., { headerParameters })`, the tool's
+`headerParameters(inputSchema)`, taken before sanitising. A `HeaderMismatch`
+(-32020) on a modern call, its declaration missing or stale, lists the tools
+within the bounds above and resends the call once. On a legacy connection
+nothing is mirrored, and -32020 is the server's own error, never resent.
+
+From its first `listTools()`, a session also validates each result against the
+`outputSchema` its tool was listed with, through the SDK's own validator (one
+engine per schema: two tools may declare the same `$id`), in both eras. A session that only reads pages, or lists nothing, validates none.
 
 Credentials and egress belong to the injected `fetch` (the credential proxy):
 the SDK is never given an auth provider and leaves redirects to it. A fault
@@ -218,14 +258,36 @@ called as above, on the era the connection negotiated.
 ### `exposeTool(tool, { integrationId, namespace, isTaken })`
 
 Turns a listed third-party tool into the one its host serves: named
-`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
-`outputSchema` of any root shape as it is, descriptions and regular
-expressions aside), stamped with its integration. Neither schema keeps a
-`pattern` or a `patternProperties`: the agent loop validates a call's
-arguments in the process that hosts every run, where a third-party pattern
-that backtracks exponentially would stall them all. A dropped `pattern` is
-restated in its schema's `description`, and the server still enforces it. It answers `name_collision` instead when no free name is
-left. The definition was judged when its page was read: a host reports a
+`{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`), stamped with its
+integration. It answers `name_collision` instead when no free name is left.
+
+The model reads the `inputSchema` the server wrote, its descriptions bounded
+and each `pattern` restated in its `description`: a provider refuses the whole
+request over a regular expression outside the dialect it supports. The server
+validates the arguments (MCP: servers MUST validate all tool inputs). Before the
+call, the agent loop converts them (`"10"` to `10`, a lone value to a list) and
+checks them by the part of that schema it reads
+(`packages/runner-pi/src/mcp-forward.ts`):
+
+- types, enumerations, bounds, required names, properties, map values and list
+  items, at any depth;
+- a union of one schema and `null`; of any other union, the types alone;
+- a `$ref` to a definition under the root's `$defs` or `definitions`, alone in an
+  `allOf` included, for a bounded number of references in a row.
+
+The rest is left to the server, unconverted: any other `$ref` or `allOf`, a union
+beside `properties` or `items`, `items` without a `type`, `patternProperties`,
+`prefixItems`, `pattern`, `format`.
+
+Both schemas share 8 KiB. A tool over it is degraded, never dropped, and
+`reduced` names the steps taken:
+
+1. `output_schema`: the `outputSchema` is removed.
+2. `schema_documentation`: the input schema loses its documentation keywords.
+3. `input_schema`: an input schema still over the bound becomes
+   `{ type: "object" }`, and the tool's description says so.
+
+The definition was judged when its page was read: a host reports a
 `listTools()` exclusion as `invalid_definition`, its reason as the `detail`.
 Sanitising only drops, truncates or strips, so what it emits is still a
 definition the rule keeps. The sidecar's `McpHost` and the CLI's
@@ -241,8 +303,7 @@ first), both paginating by `pageSize`, `inProcessTransport`, `handlerFetch`,
 and `forgetProtocolEras()` to reset the per-endpoint era cache between tests.
 `modernMcpRequestInit(method, params, options)` is the 2026-07-28 request a
 test sends a server of its own (`_meta` and the mirrored headers), and
-`compileOutputSchema` the engine a served tool's `structuredContent` is
-checked with.
+`compileOutputSchema` the engine a tool's `structuredContent` is checked with.
 
 ### Re-exports from the SDK
 

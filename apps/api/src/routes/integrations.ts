@@ -58,6 +58,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import {
   handleIntegrationOAuthCallback,
+  handleIntegrationOAuthError,
   OAuthCallbackError,
   type IntegrationOAuthCallbackResult,
   type OAuthClientResolver,
@@ -978,12 +979,38 @@ async function connectScopes(
 /**
  * The authorization-server refusals a hosted-connect page names, with the dashboard's sentence for
  * their code: the cause is safe and useful to name to the person on the page. Every other
- * refusal's detail names operator artefacts, so it stays generic.
+ * refusal's detail names operator artefacts, so it stays generic. `reopen`: an administrator or
+ * time can lift it, so a link it left unspent is worth opening again.
  */
-const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, PopupKey> = new Map([
-  ["authorization_server_pkce_unsupported", "apiError.authorization_server_pkce_unsupported"],
-  ["authorization_server_unreachable", "apiError.authorization_server_unreachable"],
-]);
+const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, { sentence: PopupKey; reopen: boolean }> =
+  new Map([
+    [
+      "authorization_server_pkce_unsupported",
+      { sentence: "apiError.authorization_server_pkce_unsupported", reopen: false },
+    ],
+    [
+      "authorization_server_unreachable",
+      { sentence: "apiError.authorization_server_unreachable", reopen: true },
+    ],
+    [
+      "oauth_client_server_changed",
+      { sentence: "apiError.oauth_client_server_changed", reopen: true },
+    ],
+  ]);
+
+/** What the page of a refused `/connect/start` says: the cause when it is named, then the link's fate. */
+function connectRefusalText(
+  say: (key: PopupKey) => string,
+  refused: ApiError,
+  reusable: boolean,
+): string {
+  const named = NAMED_CONNECT_REFUSALS.get(refused.code);
+  if (!named) return say(reusable ? "connectPopup.notReadyReusable" : "connectPopup.notReadyNew");
+  if (!reusable) return `${say(named.sentence)} ${say("connectPopup.spentLink")}`;
+  return named.reopen
+    ? `${say(named.sentence)} ${say("connectPopup.reopenLink")}`
+    : say(named.sentence);
+}
 
 type HostedOAuthBegin =
   | { redirectUrl: string }
@@ -1258,40 +1285,9 @@ export function createIntegrationsRouter() {
     const error = c.req.query("error");
     const language = negotiatePopupLanguage(c);
     const say = (key: PopupKey) => popupText(language, key);
-    if (error) {
-      logger.warn("Integration OAuth callback received error", { error });
-      // Authorization-endpoint failure (user denied, unregistered redirect URI,
-      // unknown scope): the provider redirects back with `error` instead of
-      // `code`. Normalized to a code-shaped token before display — the query
-      // string is attacker-reachable, and a page that renders arbitrary text
-      // from it is a phishing surface even when the text is HTML-escaped.
-      const code = normalizeOAuthErrorCode(error);
-      return c.html(
-        popupHtmlError(
-          language,
-          code
-            ? popupText(language, "connectPopup.oauthError", { code })
-            : say("connectPopup.providerRefused"),
-          { state },
-          3000,
-        ),
-      );
-    }
-    if (!code || !state) {
-      return c.html(popupHtmlError(language, say("connectPopup.missingParams"), { state }, 3000));
-    }
-    let result: IntegrationOAuthCallbackResult;
-    try {
-      const iss = c.req.query("iss");
-      result = await handleIntegrationOAuthCallback(
-        oauthStateStore,
-        resolveCallbackClient,
-        code,
-        state,
-        undefined,
-        { redirectTag, ...(iss !== undefined ? { iss } : {}) },
-      );
-    } catch (err) {
+    const iss = c.req.query("iss");
+    const response = { redirectTag, ...(iss !== undefined ? { iss } : {}) };
+    const refused = (err: unknown) => {
       if (err instanceof OAuthCallbackError) {
         // Append the provider's OAuth error code (never its free-text
         // description — see `oauth-error-diagnostic.ts`). Without it every
@@ -1303,6 +1299,7 @@ export function createIntegrationsRouter() {
           revoked: "connectPopup.callbackRevoked",
           client_unavailable: "connectPopup.callbackClientUnavailable",
           client_rejected: "connectPopup.callbackClientRejected",
+          client_server_changed: "connectPopup.callbackClientServerChanged",
           misconfigured: "connectPopup.callbackMisconfigured",
           transient: "connectPopup.callbackTransient",
           issuer_mismatch: "connectPopup.callbackIssuerMismatch",
@@ -1325,6 +1322,47 @@ export function createIntegrationsRouter() {
       // generic sentence.
       logger.error("Integration OAuth callback threw", { err: String(err) });
       return c.html(popupHtmlError(language, say("connectPopup.callbackFailed"), { state }));
+    };
+    if (error) {
+      logger.warn("Integration OAuth callback received error", { error });
+      // Authorization-endpoint failure (user denied, unregistered redirect URI,
+      // unknown scope): the provider redirects back with `error` instead of
+      // `code`. Shown as the provider's only once the response is known to be
+      // from it, and normalized to a code-shaped token: the query string is
+      // attacker-reachable, and a page that renders arbitrary text from it is a
+      // phishing surface even when the text is HTML-escaped.
+      try {
+        await handleIntegrationOAuthError(oauthStateStore, state ?? "", response);
+      } catch (err) {
+        return refused(err);
+      }
+      const code = normalizeOAuthErrorCode(error);
+      return c.html(
+        popupHtmlError(
+          language,
+          code
+            ? popupText(language, "connectPopup.oauthError", { code })
+            : say("connectPopup.providerRefused"),
+          { state },
+          3000,
+        ),
+      );
+    }
+    if (!code || !state) {
+      return c.html(popupHtmlError(language, say("connectPopup.missingParams"), { state }, 3000));
+    }
+    let result: IntegrationOAuthCallbackResult;
+    try {
+      result = await handleIntegrationOAuthCallback(
+        oauthStateStore,
+        resolveCallbackClient,
+        code,
+        state,
+        undefined,
+        response,
+      );
+    } catch (err) {
+      return refused(err);
     }
 
     // Persist via the OAuth2 strategy. The exchange above reconstructed the
@@ -1873,12 +1911,12 @@ export function createIntegrationsRouter() {
       if ("refused" in begun) {
         // Named when its cause is safe and useful to show, else generic; with the refusal's own status.
         if (begun.reusable) await releaseJti(claims.jti);
-        const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
-        const message = named
-          ? `${say(named)}${begun.reusable ? "" : ` ${say("connectPopup.spentLink")}`}`
-          : say(begun.reusable ? "connectPopup.notReadyReusable" : "connectPopup.notReadyNew");
         return c.html(
-          popupHtmlError(language, message, completionDetail),
+          popupHtmlError(
+            language,
+            connectRefusalText(say, begun.refused, begun.reusable),
+            completionDetail,
+          ),
           begun.refused.status as ContentfulStatusCode,
         );
       }
@@ -2001,7 +2039,7 @@ export function createIntegrationsRouter() {
           const { code, title, status } = begun.refused;
           const named = NAMED_CONNECT_REFUSALS.get(code);
           const refusal = named
-            ? new ApiError({ status, code, title, detail: popupText("en", named) })
+            ? new ApiError({ status, code, title, detail: popupText("en", named.sentence) })
             : new ApiError({
                 status,
                 code: "connection_not_ready",

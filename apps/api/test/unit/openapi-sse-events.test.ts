@@ -12,20 +12,28 @@ import { tokenUsageSchema } from "@appstrate/core/token-usage";
 import { TRANSCRIPT_STREAM_EVENT_SCHEMAS } from "@appstrate/core/transcript";
 import { REALTIME_EVENT_SCHEMAS } from "@appstrate/shared-types";
 import { buildOpenApiSpec } from "../../src/openapi/index.ts";
+import {
+  outputItemSchema,
+  RESPONSE_EVENT_NAMES,
+  responseEventSchema,
+  responseObjectSchema,
+} from "../../src/services/responses/schema.ts";
 import { ORG_STREAM_CHANNELS, REALTIME_CHANNELS } from "../../src/services/realtime.ts";
 
 type Operation = {
   responses: Record<string, { content?: Record<string, { schema?: Record<string, unknown> }> }>;
 };
 const spec = buildOpenApiSpec() as unknown as {
-  paths: Record<string, { get?: Operation }>;
+  paths: Record<string, { get?: Operation; post?: Operation }>;
   components: { schemas: Record<string, unknown> };
 };
 
-/** Every GET answering `text/event-stream`, with the events it declares. */
+/** Every operation answering `text/event-stream`, with the events it declares: a proxy relays its upstream's. */
 const streams = Object.fromEntries(
   Object.entries(spec.paths).flatMap(([path, item]) => {
-    const schema = item.get?.responses["200"]?.content?.["text/event-stream"]?.schema;
+    if (path.includes("/llm-proxy/")) return [];
+    const responses = (item.get ?? item.post)?.responses;
+    const schema = responses?.["200"]?.content?.["text/event-stream"]?.schema;
     return schema ? [[path, schema["x-sse-events"] as Record<string, unknown> | undefined]] : [];
   }),
 );
@@ -34,7 +42,13 @@ const streams = Object.fromEntries(
 const EVENT_SCHEMAS: Record<string, z.ZodType> = {
   ...REALTIME_EVENT_SCHEMAS,
   ...TRANSCRIPT_STREAM_EVENT_SCHEMAS,
+  ...Object.fromEntries(RESPONSE_EVENT_NAMES.map((name) => [name, responseEventSchema(name)])),
 };
+/** The schemas several events of a response hold, published as components of their own. */
+const SHARED = new Map<unknown, string>([
+  [responseObjectSchema, "Response"],
+  [outputItemSchema, "ResponseOutputItem"],
+]);
 
 /** The conversion, written out apart from the spec's own helper. */
 function zodDerived(event: string): Record<string, unknown> {
@@ -42,6 +56,12 @@ function zodDerived(event: string): Record<string, unknown> {
     io: "output",
     unrepresentable: ({ zodSchema }) =>
       zodSchema === tokenUsageSchema.out ? { $ref: "#/components/schemas/TokenUsage" } : "throw",
+    override: ({ zodSchema, jsonSchema }) => {
+      const shared = SHARED.get(zodSchema);
+      if (!shared) return;
+      for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+      jsonSchema.$ref = `#/components/schemas/${shared}`;
+    },
   });
   return schema;
 }
@@ -60,6 +80,7 @@ describe("SSE event schemas in the OpenAPI spec", () => {
       "/api/orgs/{orgId}/realtime": [...ORG_STREAM_CHANNELS].sort(),
       "/api/realtime/changes": ["request_done", "resource_change"],
       "/api/realtime/transcript": ["delta", "entry", "partial", "settled"],
+      "/api/responses": [...RESPONSE_EVENT_NAMES].sort(),
     });
   });
 

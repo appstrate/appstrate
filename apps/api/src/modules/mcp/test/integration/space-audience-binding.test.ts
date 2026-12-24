@@ -100,7 +100,11 @@ describe("MCP audience binding of self-minted tokens", () => {
   });
 
   describe("a token bound to the organization AND one of its spaces", () => {
-    const instanceClaims = () => ({ sub: ctx.user.id, actor_type: "user", scope: "openid" });
+    const instanceClaims = () => ({
+      sub: ctx.user.id,
+      actor_type: "user",
+      scope: "openid mcp:read",
+    });
 
     for (const order of ["org first", "space first"] as const) {
       it(`is refused on both endpoints (${order})`, async () => {

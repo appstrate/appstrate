@@ -126,12 +126,20 @@ describe("social sign-in buttons", () => {
 });
 
 describe("renderConsentPage", () => {
+  const CONSENT = {
+    ...DEFAULT_PROPS,
+    clientName: "Acme",
+    clientLevel: "space",
+    mcpBound: false,
+    selfRegistered: null,
+    action: "/x",
+  } as const;
+
   it("escapes client name and scope list", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
+      ...CONSENT,
       clientName: `<img src=x>`,
       scopes: ["openid", "runs:read", `<evil>`],
-      clientLevel: "space",
       action: "/api/oauth/consent?state=x",
     }).value;
     expect(out).not.toContain(`<img src=x>`);
@@ -144,11 +152,8 @@ describe("renderConsentPage", () => {
 
   it("renders French labels for known permission-style scopes", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid", "agents:run", "integrations:connect"],
-      clientLevel: "space",
-      action: "/x",
     }).value;
     expect(out).toContain("Votre identité");
     expect(out).toContain("Lancer des agents pour vous");
@@ -157,40 +162,88 @@ describe("renderConsentPage", () => {
 
   it("introduces the scope list without naming the client a space", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid"],
-      clientLevel: "space",
-      action: "/x",
     }).value;
     expect(out).toContain("Accès demandé :");
     expect(out).not.toContain("Cette space");
   });
 
-  // An `instance` token carries `actor_type: "user"`: the scope claim grants
-  // nothing on its own (`scopesToPermissions` returns empty) and the pipeline
-  // writes no `scopeCeiling`, so the request runs on the user's live org role.
-  // Listing `mcp:invoke` and stopping there would read as a cap (issue #1351).
-  it("warns that the scope list is not a cap for an instance-level client", () => {
+  // An operator's `instance` client: its token is the user, whatever its claim
+  // names, so a list that stops at its scopes would read as a cap.
+  it("warns that the scope list is not a cap for an operator's instance client", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Claude Code",
-      scopes: ["mcp:read", "mcp:invoke"],
+      ...CONSENT,
+      clientName: "Admin",
+      scopes: ["openid"],
       clientLevel: "instance",
-      action: "/x",
     }).value;
     expect(out.replace(/\s+/g, " ")).toContain("elle agit avec vos propres droits");
+  });
+
+  const selfRegisteredPage = (
+    selfRegistered: { clientId: string; redirectUri: string },
+    scopes: string[] = ["mcp:read", "mcp:invoke"],
+  ) =>
+    renderConsentPage({
+      ...CONSENT,
+      clientName: "Claude Code",
+      scopes,
+      clientLevel: "instance",
+      mcpBound: true,
+      selfRegistered,
+    }).value.replace(/\s+/g, " ");
+  const DCR = { clientId: "kPzQwXyZ", redirectUri: "https://client.example/cb" };
+
+  it("says what each MCP scope of a self-registered client allows", () => {
+    const READ_ONLY = "Accès en lecture seule";
+    const FULL = "tout ce que votre rôle vous permet d&#39;y faire";
+    const read = selfRegisteredPage(DCR, ["openid", "mcp:read"]);
+    expect(read).toContain(READ_ONLY);
+    expect(read).not.toContain(FULL);
+    const invoke = selfRegisteredPage(DCR);
+    expect(invoke).toContain(FULL);
+    expect(invoke).not.toContain(READ_ONLY);
+    for (const scopes of [["openid"], ["openid", "mcp:invoke"]]) {
+      expect(selfRegisteredPage(DCR, scopes)).not.toContain('class="notice"');
+    }
+  });
+
+  it("names the host the code goes to, in ASCII, and the metadata document's", () => {
+    const dcr = selfRegisteredPage({
+      ...DCR,
+      redirectUri: "https://user@bücher.example:8443/cb?a=b",
+    });
+    expect(dcr).toContain("<dd>xn--bcher-kva.example</dd>");
+    expect(dcr).not.toContain("Application publiée par");
+    const cimd = selfRegisteredPage({ ...DCR, clientId: "https://publisher.example/client.json" });
+    expect(cimd).toContain("<dt>Application publiée par</dt> <dd>publisher.example</dd>");
+    expect(cimd).toContain("<dt>Accès transmis à</dt> <dd>client.example</dd>");
+  });
+
+  it.each([
+    ["http://127.0.0.1:53692/cb", "127.0.0.1"],
+    ["http://localhost/cb", "localhost"],
+    ["http://[::1]:1/cb", "[::1]"],
+    ["cursor://anysphere.cursor/cb", "cursor://anysphere.cursor"],
+    ["com.example.app:/cb", "com.example.app:"],
+  ])("warns that %s hands the code to a program of the device", (redirectUri, name) => {
+    const out = selfRegisteredPage({ ...DCR, redirectUri });
+    expect(out).toContain(`<dd>${name}</dd>`);
+    expect(out).toContain('class="warning"');
+  });
+
+  it("does not warn about a host elsewhere", () => {
+    expect(selfRegisteredPage(DCR)).not.toContain('class="warning"');
   });
 
   // `org` and `space` tokens DO carry the claim as a ceiling — the list is the
   // limit it looks like, so the notice would be a lie there.
   it.each(["org", "space"] as const)("omits that warning for a %s-level client", (level) => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid", "runs:read"],
       clientLevel: level,
-      action: "/x",
     }).value;
     expect(out).not.toContain("vos propres droits");
   });
@@ -235,6 +288,8 @@ describe("page branding + CSRF", () => {
       clientName: "Acme",
       scopes: ["openid"],
       clientLevel: "space",
+      mcpBound: false,
+      selfRegistered: null,
       action: "/api/oauth/consent",
       csrfToken: "tok_consent",
     }).value;
@@ -277,6 +332,8 @@ describe("page branding + CSRF", () => {
       clientName: "Acme",
       scopes: ["openid"],
       clientLevel: "space",
+      mcpBound: false,
+      selfRegistered: null,
       action: "/x",
       branding,
       csrfToken: "tok_test",

@@ -1,364 +1,209 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The bell lists the notification feed by KIND: a share names the sharer and
- * the package; a run that needs attention (it failed or timed out) names its
- * agent and status; an `agent_message` reads as the message its agent wrote.
- * A row leads to the page that marks it read: the run for a failed run, the
- * notification's own page for every other kind.
- *
- * Same no-DOM harness as the other component suites — `renderToStaticMarkup`
- * through the SPA's own i18n singleton, so the assertions read the bundle
- * strings the user sees.
+ * The bell's panel, drawn: each row says its kind, its space and what following it does; the head
+ * offers « Toutes · Non lues » and « Tout marquer comme lu », the foot the history.
  */
 
-import { describe, it, expect } from "bun:test";
-import i18n, { i18nReady } from "../../i18n.ts";
-import { QueryClient } from "@tanstack/react-query";
-import { $api } from "../../api/client.ts";
-import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
-import { NotificationContent } from "../notification-bell.tsx";
+import { describe, expect, it } from "bun:test";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+import { makeNotification } from "../../test/notification-fixture.ts";
+
+installSpaStorage({ location: { pathname: "/" } });
+
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { NotificationContent } = await import("../notification-bell.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces(["common", "agents"]);
 
-const PACKAGE_ID = "@acme/worker";
-/** The working space, where every fixture lives unless a test says otherwise. */
-const SPACE = "spc_here";
-const OTHER_SPACE = "spc_there";
+type Props = Parameters<typeof NotificationContent>[0];
 
-type Notifications = Parameters<typeof NotificationContent>[0]["notifications"];
+const MEMBER = ["agents:read", "runs:read", "integrations:read"];
 
-function renderList(
-  notifications: Notifications,
-  canReach: (target: string, spaceId: string | undefined) => boolean = () => true,
+function draw(
+  props: Partial<Props>,
+  { spanning = false, permissions = MEMBER }: { spanning?: boolean; permissions?: string[] } = {},
 ): string {
   return renderInSpace(
     <NotificationContent
-      unread={notifications.length}
-      notifications={notifications}
-      agentName={(id) => (id === PACKAGE_ID ? "Worker" : undefined)}
-      canReach={canReach}
-      onItemClick={() => {}}
+      unread={props.notifications?.length ?? 0}
+      notifications={[]}
+      filter="all"
+      onFilterChange={() => {}}
+      onLeave={() => {}}
       markAllRead={() => {}}
+      {...props}
     />,
-    { queryClient: new QueryClient(), spanning: false, spaceId: SPACE },
+    {
+      queryClient: memberSpaceClient([
+        testSpace("spc_a", permissions, "Studio"),
+        testSpace("spc_b", permissions, "Coffre"),
+      ]),
+      spanning,
+      readSpace: false,
+    },
   );
 }
 
-describe("NotificationContent", () => {
-  it("renders an `integration_tools_review` row as the integration to review, on its own page", () => {
-    const html = renderList([
-      {
-        id: "n20",
-        spaceId: SPACE,
-        type: "integration_tools_review",
-        runId: null,
-        payload: { packageId: "@acme/notion", integration_name: "Notion" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
+const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+const RUN = "agents/@acme/worker/runs/run_1";
 
-    expect(html).toContain("Outils à examiner : Notion");
-    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n20"`);
-    expect(html).not.toContain("Agent supprimé");
+describe("a row of the bell", () => {
+  it("says its kind and that it is unread, then its sender and message, its space and its action", () => {
+    const html = draw({ notifications: [makeNotification("agent_message")] });
+    const text = textOf(html);
+    expect(text).toContain("Message d'un agent, non lue");
+    expect(text).toContain("Factures prêtes");
+    expect(text).toContain("Worker · 12 factures attendent votre relecture.");
+    expect(text).toContain("Studio");
+    expect(text).toContain("Lire le message");
+    expect(html).toContain(`href="/o/acme/s/spc_a/${RUN}?notification=ntf_1"`);
   });
 
-  it("renders a failed run as its agent and status, linking to the run", () => {
-    const html = renderList([
-      {
-        id: "n3",
-        spaceId: SPACE,
-        type: "run_failed",
-        runId: "run_1",
-        payload: { packageId: PACKAGE_ID, agent_name: "Stamped", status: "failed" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain("Worker");
-    expect(html).not.toContain("Stamped");
-    expect(html).toContain(`href="/o/acme/s/${SPACE}/agents/${PACKAGE_ID}/runs/run_1"`);
-  });
-
-  it("names an agent the list no longer holds by the name stamped on the run", () => {
-    const html = renderList([
-      {
-        id: "n6",
-        spaceId: SPACE,
-        type: "run_failed",
-        runId: "run_3",
-        payload: { packageId: "@acme/switched-off", agent_name: "Hello World", status: "failed" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain("Hello World");
-    expect(html).not.toContain("@acme/switched-off<");
-  });
-
-  it("renders an `agent_message` row as the agent's title and message, linked to its run", () => {
-    const html = renderList([
-      {
-        id: "n7",
-        spaceId: SPACE,
-        type: "agent_message",
-        runId: "run_4",
-        payload: {
-          packageId: PACKAGE_ID,
-          agent_name: "Worker (stamped)",
-          title: "Factures prêtes",
-          message: "12 factures attendent votre relecture.",
-        },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain("Factures prêtes");
-    expect(html).toContain("12 factures attendent votre relecture.");
-    // The sender is named by the agent's display name; the row opens the message's
-    // own page, not the run: viewing the run does not read the message.
-    expect(html).toContain("Message de Worker");
-    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n7"`);
-    expect(html).not.toContain(`href="/o/acme/s/${SPACE}/agents/${PACKAGE_ID}/runs/run_4"`);
-  });
-
-  it("renders a `credential_needs_reconnection` row as the connection to reconnect, on its own page", () => {
-    const html = renderList([
-      {
-        id: "n12",
-        spaceId: SPACE,
-        type: "credential_needs_reconnection",
-        runId: null,
-        payload: {
-          packageId: "@acme/gmail",
-          integration_name: "Gmail",
-          label: "pierre@acme.test",
-          cause: "refresh_token_revoked",
-        },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain("Gmail : la connexion pierre@acme.test doit être reconnectée");
-    expect(html).toContain("Le fournisseur a révoqué l'accès");
-    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n12"`);
-  });
-
-  it("renders a `connection_scopes_requested` row as the connection to grant, on its own page", () => {
-    const html = renderList([
-      {
-        id: "n13",
-        spaceId: SPACE,
-        type: "connection_scopes_requested",
-        runId: null,
+  it("reads every sentence in the reader's language, never a key", async () => {
+    const payload = { packageId: "@acme/worker", agent_name: null, status: "failed" } as const;
+    const refused = { retryable: false, status: 401, message: "no" } as const;
+    const failures = [
+      { ...refused, category: "credential_unavailable" },
+      { ...refused, category: "rate_limited" },
+      { ...refused, category: "invalid_request" },
+      { ...refused, category: "invalid_request", reason: "runtime_version_too_old" },
+    ] as const;
+    const notifications = [
+      ...failures.map((model_error) =>
+        makeNotification("run_failed", { payload: { ...payload, error: "raw", model_error } }),
+      ),
+      makeNotification("run_failed", { payload: { ...payload, failures: 3 } }),
+      makeNotification("run_failed", { payload: { ...payload, status: "timeout" } }),
+      makeNotification("run_failed", { subject: null, payload: null, runId: null }),
+      makeNotification("agent_message"),
+      makeNotification("credential_needs_reconnection"),
+      makeNotification("connection_scopes_requested"),
+      makeNotification("connection_requested"),
+      makeNotification("integration_tools_review", {
         payload: {
           packageId: "@acme/notes",
           integration_name: "Notes",
-          connection_id: "conn_1",
-          label: "sam@notes.test",
+          tools: ["a", "b", "c"],
+          tools_count: 3,
         },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain(
-      "Notes : la connexion sam@notes.test a besoin de droits supplémentaires",
-    );
-    expect(html).toContain("Le service a refusé un appel faute de droits");
-    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n13"`);
-  });
-
-  it("names the sender of an `agent_message` from an unlisted agent by the name stamped on its run", () => {
-    const html = renderList([
-      {
-        id: "n9",
-        spaceId: SPACE,
-        type: "agent_message",
-        runId: "run_6",
-        payload: {
-          packageId: "@inline/r-1",
-          agent_name: "Contrôle des factures",
-          title: "Terminé",
-          message: "Rien à signaler.",
-        },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain("Message de Contrôle des factures");
-    expect(html).not.toContain("Message de @inline");
-  });
-
-  it("titles an `agent_message` row without a payload by its agent's label", () => {
-    const html = renderList([
-      {
-        id: "n8",
-        spaceId: SPACE,
-        type: "agent_message",
-        runId: "run_5",
-        payload: null,
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    const label = i18n.t("runs.deletedAgent", { ns: "agents" });
-    // The title, then the sender line.
-    expect(html.split(label)).toHaveLength(3);
-  });
-
-  // Notifications follow the session's ceiling: a caller can hold a failure
-  // notice of a run whose page would refuse them. It opens the notification's
-  // own page instead, which reads it.
-  it("opens the notification's page when the run's page is closed to the caller", () => {
-    const notifications: Notifications = [
-      {
-        id: "n4",
-        spaceId: SPACE,
-        type: "run_failed",
-        runId: "run_2",
-        payload: { packageId: PACKAGE_ID, agent_name: "Stamped", status: "timeout" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-      {
-        id: "n5",
-        spaceId: SPACE,
-        type: "agent_message",
-        runId: null,
-        payload: { packageId: PACKAGE_ID, agent_name: null, title: "Bob", message: "Salut." },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ];
-    const denied = renderList(notifications, () => false);
-    expect(denied).toContain("Worker");
-    expect(denied).toContain("Bob");
-    expect(denied).toContain(`href="/o/acme/s/${SPACE}/notifications/n4"`);
-    expect(denied).toContain(`href="/o/acme/s/${SPACE}/notifications/n5"`);
-    expect(denied).not.toContain(`href="/o/acme/s/${SPACE}/agents/`);
-  });
-
-  it("offers the next page only when the feed has one", () => {
-    const row: Notifications = [
-      {
-        id: "n6",
-        spaceId: SPACE,
-        type: "run_failed",
-        runId: "run_3",
-        payload: { packageId: PACKAGE_ID, agent_name: null, status: "failed" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ];
-    const list = (hasMore: boolean) =>
-      renderInSpace(
-        <NotificationContent
-          unread={1}
-          notifications={row}
-          agentName={() => "Worker"}
-          canReach={() => true}
-          onItemClick={() => {}}
-          markAllRead={() => {}}
-          hasMore={hasMore}
-          onLoadMore={() => {}}
-        />,
-        { queryClient: new QueryClient(), spanning: false, spaceId: SPACE },
-      );
-    expect(list(true)).toContain("Afficher plus");
-    expect(list(false)).not.toContain("Afficher plus");
-  });
-  describe("« Tous les espaces »", () => {
-    const rows: Notifications = [
-      {
-        id: "n10",
-        spaceId: OTHER_SPACE,
-        type: "run_failed",
-        runId: "run_10",
-        payload: { packageId: PACKAGE_ID, agent_name: null, status: "failed" },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-      {
-        id: "n11",
-        spaceId: OTHER_SPACE,
-        type: "agent_message",
-        runId: "run_11",
-        payload: { packageId: PACKAGE_ID, agent_name: null, title: "Prêt", message: "Fini." },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-      {
-        id: "n12",
-        spaceId: SPACE,
-        type: "agent_message",
-        runId: null,
-        payload: { packageId: PACKAGE_ID, agent_name: null, title: "Bob", message: "Salut." },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ];
-
-    function renderSpanning(): string {
-      const queryClient = new QueryClient();
-      const spacesKey = $api.queryOptions("get", "/api/spaces", {
-        params: { header: { "X-Org-Id": TEST_ORG.id } },
-      }).queryKey;
-      queryClient.setQueryData(spacesKey, {
-        object: "list",
-        data: [
-          { id: SPACE, name: "Studio", access: "member", permissions: [] },
-          { id: OTHER_SPACE, name: "Coffre", access: "member", permissions: [] },
-        ],
-        hasMore: false,
-      });
-      return renderInSpace(
-        <NotificationContent
-          unread={rows.length}
-          notifications={rows}
-          agentName={() => "Worker"}
-          canReach={() => true}
-          spanning
-          onItemClick={() => {}}
-          markAllRead={() => {}}
-        />,
-        { queryClient, spanning: true, spaceId: SPACE, readSpace: false },
-      );
+      }),
+    ].map((notification, i) => ({ ...notification, id: `ntf_${i}` }));
+    const read = () => textOf(draw({ notifications }));
+    const KEY = /\b(?:notifications|runs?|agents|common)[.:][a-zA-Z]+/;
+    expect(read()).toContain(i18n.t("agents:run.error.modelRefused"));
+    expect(read()).not.toMatch(KEY);
+    await i18n.changeLanguage("en");
+    try {
+      expect(read()).toContain(i18n.t("agents:run.error.modelRateLimited"));
+      expect(read()).not.toMatch(KEY);
+    } finally {
+      await i18n.changeLanguage("fr");
     }
+  });
 
-    it("names each row's space", () => {
-      const html = renderSpanning();
-      expect(html.split(">Coffre<")).toHaveLength(3);
-      expect(html.split(">Studio<")).toHaveLength(2);
-    });
+  it("draws its date once, on the grid its skeleton waits on", () => {
+    const grid = (html: string) => html.match(/class="(grid [^"]*)"/)?.[1];
+    const html = draw({ notifications: [makeNotification("run_failed")] });
+    expect(html.match(/<time /g)).toHaveLength(1);
+    expect(grid(html)).toBeDefined();
+    expect(grid(draw({ loading: true }))).toBe(grid(html));
+  });
 
-    it("opens every row under « Tous les espaces », naming no space: its run, or its own page", () => {
-      const html = renderSpanning();
-      expect(html).toContain(`href="/o/acme/s/all/agents/${PACKAGE_ID}/runs/run_10"`);
-      expect(html).toContain(`href="/o/acme/s/all/notifications/n11"`);
-      expect(html).toContain(`href="/o/acme/s/all/notifications/n12"`);
-      expect(html).not.toContain(`href="/o/acme/s/${OTHER_SPACE}/`);
-    });
+  it("stands beside a kind this build does not know, whose row opens its own page", () => {
+    const newer = { ...makeNotification("run_failed"), id: "ntf_9", type: "newer_kind" } as never;
+    const html = draw({ notifications: [newer, makeNotification("agent_message")] });
+    expect(html).toContain('href="/o/acme/s/spc_a/notifications/ntf_9"');
+    expect(textOf(html)).toContain("Factures prêtes");
+  });
 
-    it("opens a notification of another space in that space from a single space", () => {
-      const html = renderList(rows);
-      expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/agents/${PACKAGE_ID}/runs/run_10"`);
-      expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/notifications/n11"`);
-      // The working space's own row moves nowhere.
-      expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n12"`);
-    });
+  it("is one link, with nothing to press inside", () => {
+    const html = draw({ unread: 0, notifications: [makeNotification("run_failed")] });
+    const row = html.slice(html.indexOf("<ul"), html.indexOf("</ul>"));
+    expect(row.match(/<a /g)).toHaveLength(1);
+    expect(row).not.toContain("<button");
+  });
 
-    it("names no space with a space selected", () => {
-      const html = renderList(rows);
-      expect(html).not.toContain("Coffre");
-    });
+  it("drops « non lue », the dot and the emphasis once read", () => {
+    const read = { read_at: "2026-09-10T11:00:00.000Z" };
+    const unread = draw({ notifications: [makeNotification("run_failed")] });
+    const html = draw({ unread: 0, notifications: [makeNotification("run_failed", read)] });
+    expect(textOf(html)).toContain("Exécution échouée");
+    expect(textOf(html)).not.toContain("non lue");
+    const dot = /rounded-full[^"]* bg-destructive"/;
+    expect(unread).toMatch(dot);
+    expect(html).not.toMatch(dot);
+  });
+
+  it("leads to the notification's own page, promising no action, when the target is closed", () => {
+    const html = draw({ notifications: [makeNotification("run_failed")] }, { permissions: [] });
+    expect(html).toContain('href="/o/acme/s/spc_a/notifications/ntf_1"');
+    expect(html).not.toContain(RUN);
+    expect(textOf(html)).not.toContain("Voir l'exécution");
+  });
+
+  it("opens in the notification's own space from another one, and names it", () => {
+    const html = draw({ notifications: [makeNotification("run_failed", { spaceId: "spc_b" })] });
+    expect(html).toContain(`href="/o/acme/s/spc_b/${RUN}"`);
+    expect(textOf(html)).toContain("Coffre");
+  });
+
+  it("stays under « Tous les espaces » when opened from there", () => {
+    const notifications = [makeNotification("run_failed", { spaceId: "spc_b" })];
+    expect(draw({ notifications }, { spanning: true })).toContain(`href="/o/acme/s/all/${RUN}"`);
+  });
+
+  it("draws a notification whose package is gone", () => {
+    const gone = makeNotification("integration_tools_review", { subject: null, payload: null });
+    expect(textOf(draw({ notifications: [gone] }))).toContain("Outils à examiner");
+  });
+});
+
+describe("the bell's foot", () => {
+  it("leads to the history in every state of the panel", () => {
+    const states: Partial<Props>[] = [
+      {},
+      { filter: "unread" },
+      { loading: true },
+      { failed: true },
+      { notifications: [makeNotification("run_failed")] },
+    ];
+    for (const state of states) {
+      for (const spanning of [false, true]) {
+        const html = draw(state, { spanning });
+        expect(html).toMatch(
+          /href="\/o\/acme\/me\/notifications"[^>]*>Voir toutes les notifications</,
+        );
+      }
+    }
+  });
+});
+
+describe("the bell's head and its empty states", () => {
+  it("offers to mark all read only while something is unread", () => {
+    expect(draw({ unread: 2 })).toContain("Tout marquer comme lu");
+    expect(draw({ unread: 0 })).not.toContain("Tout marquer comme lu");
+  });
+
+  it("presses the filter in force", () => {
+    const pressed = (filter: Props["filter"]) =>
+      [...draw({ filter }).matchAll(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)/g)].map(
+        ([, label]) => label,
+      );
+    expect(pressed("all")).toEqual(["Toutes"]);
+    expect(pressed("unread")).toEqual(["Non lues"]);
+  });
+
+  it("tells nothing at all from nothing unread, and neither while the list loads or failed", () => {
+    const NONE = "Aucune notification";
+    const NONE_UNREAD = "Aucune notification non lue";
+    expect(draw({ filter: "unread" })).toContain(NONE_UNREAD);
+    expect(draw({})).toContain(NONE);
+    expect(draw({})).not.toContain(NONE_UNREAD);
+    expect(draw({ loading: true })).not.toContain(NONE);
+    expect(draw({ failed: true })).not.toContain(NONE);
   });
 });

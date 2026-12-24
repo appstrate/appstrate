@@ -63,7 +63,7 @@ test.describe("View as role", () => {
     // own links, so the dialog's space default is the one last worked in.)
     await page.goto(at.studio("agents"));
     await new Sidebar(page).switchSpace(elsewhere.name);
-    await page.getByRole("link", { name: "Paramètres", exact: true }).click();
+    await page.getByRole("link", { name: "Paramètres de l'organisation", exact: true }).click();
     await page.getByRole("link", { name: "Rôles", exact: true }).click();
 
     const dialog = await openViewAs(page, "view-as-button");

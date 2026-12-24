@@ -653,6 +653,73 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     }
   });
 
+  it("mirrors a declared parameter as a header on the run's first call, sent once", async () => {
+    const modern = startFakeMcpServer({
+      tools: [
+        {
+          name: "regional",
+          inputSchema: {
+            type: "object",
+            properties: { region: { type: "string", "x-mcp-header": "Region" } },
+          },
+        },
+      ],
+      era: "modern",
+    });
+    try {
+      const { sources, tool } = await openDirect(modern.url, "regional");
+      await tool.execute("c1", { region: "eu" });
+      await sources.close();
+      const sent = modern.requests.filter((r) => r.body.includes('"tools/call"'));
+      expect(sent.map((r) => r.headers.get("mcp-param-region"))).toEqual(["eu"]);
+    } finally {
+      modern.stop();
+    }
+  });
+
+  it.each<[string, FakeMcpServerOptions, RegExp]>([
+    [
+      "asks for input",
+      {
+        callResponse: (id) =>
+          Response.json({
+            jsonrpc: "2.0",
+            id,
+            result: {
+              resultType: "input_required",
+              inputRequests: { k: { method: "elicitation/create", params: { mode: "form" } } },
+            },
+          }),
+      },
+      /asked for more input before completing the call/,
+    ],
+    [
+      "requires a client capability",
+      { callError: { code: -32021, message: "Not supported" } },
+      /requires a client capability the platform does not have/,
+    ],
+    [
+      "sends the user to a page",
+      {
+        callError: {
+          code: -32042,
+          message: "Authorize first",
+          data: { elicitations: [{ mode: "url", url: "https://provider.example/grant?s=1" }] },
+        },
+      },
+      /The user has to complete a step .* https:\/\/provider\.example\/grant\?s=1/,
+    ],
+  ])("tells the model what a call waits for when the server %s", async (_case, answer, said) => {
+    const modern = startFakeMcpServer({ tools: ["search"], era: "modern", ...answer });
+    try {
+      const { sources, tool } = await openDirect(modern.url, "search");
+      await expect(tool.execute("c1", {})).rejects.toThrow(said);
+      await sources.close();
+    } finally {
+      modern.stop();
+    }
+  });
+
   it("journals a call past its own deadline as a timeout, not as cancelled", async () => {
     const { code, start } = UNREADABLE_TOOL_ANSWERS.find((answer) => answer.timesOut)!;
     const other = start("search");

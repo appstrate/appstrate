@@ -19,6 +19,7 @@ import type {
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import type { TokenBudget } from "./large-result/token-budget.ts";
+import { toolCallKeyOrderExtension } from "./tool-call-key-order.ts";
 import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
@@ -144,7 +145,13 @@ interface PiSessionOptions<S> {
 export async function createPiSession<S = PiAgentSession>(
   options: PiSessionOptions<S>,
 ): Promise<S> {
-  const { sdk, cwd, agentDir, model } = options;
+  const { sdk, cwd, agentDir } = options;
+  // A session rebuilt from a transcript holds no system message: folding them all into the
+  // leading prompt keeps that prompt in its place, on the conversation's every turn.
+  const model = {
+    ...options.model,
+    compat: { ...options.model.compat, supportsMidConvoSystemMessages: false },
+  };
   const step = options.step ?? (<T>(_step: PiSessionStep, work: Promise<T>) => work);
 
   const modelRuntime = await step(
@@ -171,6 +178,7 @@ export async function createPiSession<S = PiAgentSession>(
       systemPrompt: options.systemPrompt,
       extensionFactories: [
         ...options.extensionFactories,
+        toolCallKeyOrderExtension,
         ...(options.toolBudget ? [contextReportExtension(options.toolBudget, model, sdk)] : []),
         ...temperatureExtension(options.temperature),
         ...(options.wireExtensionFactories ?? []),

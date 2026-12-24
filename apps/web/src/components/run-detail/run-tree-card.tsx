@@ -18,11 +18,12 @@ import type { RunsBelow, TreeRun } from "../../hooks/use-run-tree";
 import { formatNumber } from "../../lib/format-number";
 import { isQueryInFlight } from "../../lib/query-state";
 import { isInFlight, runBar, timelineAxis, type TimeAxis } from "../../lib/run-timeline";
-import { shownRunNumber } from "../../lib/run-title";
+import { runReference, shownRunNumber } from "../../lib/run-title";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
+import { PreviousTurnLine } from "../previous-turn-line";
 import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunDuration } from "../run-duration";
@@ -242,6 +243,14 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
           {extra?.(row)}
         </RunCell>
       ),
+      // The page's head says it of its own run.
+      under: ({ run: shown }) =>
+        shown.id === run.id ? null : (
+          // Under the name, past the tile.
+          <div className="flex pl-8.5">
+            <PreviousTurnLine run={shown} name={runReference(agentName(shown), shown)} />
+          </div>
+        ),
       placeholder: (
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <Skeleton className="size-6 shrink-0 rounded-md" />

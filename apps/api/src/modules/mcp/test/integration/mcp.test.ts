@@ -170,11 +170,31 @@ describe("mcp discovery + auth gate", () => {
       `resource_metadata="${appBase}/.well-known/oauth-protected-resource/api/mcp/o/${orgId}"`,
     );
     expect(challenge!).toContain('scope="mcp:read mcp:invoke"');
-    // No token presented → not a step-up, so no insufficient_scope error.
-    expect(challenge!).not.toContain("insufficient_scope");
+    // No credential presented: no error code (RFC 6750 §3.1).
+    expect(challenge!).not.toContain("error=");
   });
 
-  it("403s an authenticated caller lacking mcp:read with an insufficient_scope step-up challenge", async () => {
+  it("answers a presented but unusable token 401 invalid_token, with the same discovery", async () => {
+    const orgId = "00000000-0000-0000-0000-0000000000ac";
+    for (const bearer of ["eyJhbGciOiJFUzI1NiJ9.e30.c2ln", "apst_unknown"]) {
+      const res = await app.request(`/api/mcp/o/${orgId}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: MCP_ACCEPT,
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      });
+      expect(res.status).toBe(401);
+      const challenge = res.headers.get("WWW-Authenticate");
+      expect(challenge).toContain('error="invalid_token"');
+      expect(challenge).toContain(`oauth-protected-resource/api/mcp/o/${orgId}"`);
+      expect(challenge).toContain('scope="mcp:read mcp:invoke"');
+    }
+  });
+
+  it("403s an API key lacking mcp:read without a challenge: no OAuth scope would widen it", async () => {
     const headers = await apiKeyHeaders(["agents:read"]);
     const res = await app.request(mcpPath(headers), {
       method: "POST",
@@ -182,11 +202,7 @@ describe("mcp discovery + auth gate", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
     });
     expect(res.status).toBe(403);
-    const challenge = res.headers.get("WWW-Authenticate");
-    expect(challenge).not.toBeNull();
-    expect(challenge!).toContain('error="insufficient_scope"');
-    expect(challenge!).toContain('scope="mcp:read mcp:invoke"');
-    expect(challenge!).toContain("resource_metadata=");
+    expect(res.headers.get("WWW-Authenticate")).toBeNull();
   });
 
   it("403s a guest with no space row and serves the same caller once a row exists", async () => {
@@ -202,6 +218,7 @@ describe("mcp discovery + auth gate", () => {
 
     const denied = await initializeAs(headers);
     expect(denied.status).toBe(403);
+    expect(denied.headers.get("WWW-Authenticate")).toBeNull();
 
     // The control: one `operator` row in the default space, same caller, same
     // request — and now the tool list is served.

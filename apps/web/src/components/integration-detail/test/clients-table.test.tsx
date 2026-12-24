@@ -11,7 +11,8 @@ import type { IntegrationManifestAuth } from "../../../hooks/use-integrations.ts
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { OAuthClientRedirectFields } = await import("../clients-table.tsx");
+const { OAuthClientRedirectFields, OAuthClientServerNotice } = await import("../clients-table.tsx");
+const { integrationClient } = await import("../../../test/integration-client.ts");
 const { ClientOriginOptions } = await import("../client-origin-options.tsx");
 const { render } = await import("../../../test/render.tsx");
 const i18nModule = await import("../../../i18n.ts");
@@ -45,6 +46,53 @@ function redirectFields(authDecl: Record<string, unknown>, redirectUri = "") {
     />,
   );
 }
+
+describe("OAuth client modal notice of a changed server", () => {
+  const notice = (serverChanged: boolean, publicClient: boolean, authDecl = {}) =>
+    render(
+      <OAuthClientServerNotice
+        existing={integrationClient("icl_a", { server_changed: serverChanged })}
+        authDecl={{ type: "oauth2", ...authDecl } as IntegrationManifestAuth}
+        publicClient={publicClient}
+      />,
+    );
+
+  it("asks for the secret of a confidential client, and only a save of a public one", async () => {
+    for (const [lang, secret, save] of [
+      ["fr", "saisissez à nouveau le secret", "enregistrer suffit"],
+      ["en", "type the client secret again", "saving is enough"],
+    ] as const) {
+      await i18nModule.default.changeLanguage(lang);
+      expect(notice(true, false)).toContain(secret);
+      expect(notice(true, false)).not.toContain(save);
+      expect(notice(true, true)).toContain(save);
+      expect(notice(true, true)).not.toContain(secret);
+    }
+    await i18nModule.default.changeLanguage("fr");
+  });
+
+  it("names the declared issuer and the host of the declared token endpoint", async () => {
+    const issuer = "https://login.example.test/tenant";
+    const token_endpoint = "https://api.example.test:8443/oauth/token";
+    for (const [lang, server, host] of [
+      ["fr", `Nouveau serveur : ${issuer}`, "envoyés à api.example.test:8443<"],
+      ["en", `New server: ${issuer}`, "sent to api.example.test:8443<"],
+    ] as const) {
+      await i18nModule.default.changeLanguage(lang);
+      const both = notice(true, false, { issuer, token_endpoint });
+      expect(both).toContain(server);
+      expect(both).toContain(host);
+      expect(notice(true, false, { issuer })).not.toContain(host.slice(0, -1));
+      expect(notice(true, false, { token_endpoint })).not.toContain(server);
+    }
+    await i18nModule.default.changeLanguage("fr");
+  });
+
+  it("says nothing of a client of the integration's own server, nor of a registration", () => {
+    expect(notice(false, false)).toBe("");
+    expect(render(<OAuthClientServerNotice existing={undefined} publicClient={false} />)).toBe("");
+  });
+});
 
 describe("OAuth client modal redirect URI", () => {
   it("is shown for a plain oauth2 auth, with the redirect_uri connect sends", () => {

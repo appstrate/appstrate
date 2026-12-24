@@ -1,21 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, isNull, count, desc, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, count, desc, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import type { AppearanceColor } from "@appstrate/core/appearance";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { asRecord } from "@appstrate/core/safe-json";
+import { readAgentAppearance } from "@appstrate/core/validation";
 import {
+  notificationTypeValues,
   notifications,
+  packages,
   runAlertStatusValues,
+  spaces,
   type RunAlertStatus,
   type NotificationPayloads,
   type NotificationType,
 } from "@appstrate/db/schema";
 import { isUuid, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
+import {
+  getPackageDisplayName,
+  getPackageIcon,
+  notEphemeralFilter,
+  orgOrSystemFilter,
+} from "../../lib/package-helpers.ts";
 import type { SpaceScope, SpacesScope } from "../../lib/scope.ts";
+import { placedSql } from "../package-activation.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import type { ListEnvelope } from "@appstrate/shared-types";
+import type { ListEnvelope, RunModelError } from "@appstrate/shared-types";
 
 // --- Notifications ---
 //
@@ -35,7 +48,28 @@ function recipientFilter(actor: Actor): SQL {
   });
 }
 
-/** Shape returned to the notifications list endpoint. */
+/** The package a notification is about, named and drawn as every package read does. */
+interface NotificationSubject {
+  packageId: string;
+  type: "agent" | "integration";
+  /** The live package's name; one the reader no longer resolves keeps the name stamped in the payload, else its id. */
+  display_name: string;
+  icon: string | null;
+  /** An agent's chosen colour; an integration has none. */
+  color: AppearanceColor | null;
+}
+
+/** What the `packageId` of each kind's payload names. */
+const SUBJECT_TYPE: Record<NotificationType, NotificationSubject["type"]> = {
+  run_failed: "agent",
+  agent_message: "agent",
+  credential_needs_reconnection: "integration",
+  integration_tools_review: "integration",
+  connection_scopes_requested: "integration",
+  connection_requested: "integration",
+};
+
+/** Shape returned by every read of a notification. */
 interface NotificationDto {
   id: string;
   /** The space it was written in: where its page and its run open. */
@@ -43,8 +77,17 @@ interface NotificationDto {
   type: NotificationType;
   runId: string | null;
   payload: NotificationPayloads[NotificationType] | null;
+  subject: NotificationSubject | null;
   read_at: string | null;
   createdAt: string;
+}
+
+/** The longest text of a failure a notice carries, in characters. */
+const FAILURE_TEXT_MAX = 300;
+
+/** Cut on a code point, never through a surrogate pair. */
+function cutFailureText(text: string | null): string | null {
+  return text && [...text.slice(0, FAILURE_TEXT_MAX * 2)].slice(0, FAILURE_TEXT_MAX).join("");
 }
 
 function needsAttention(status: RunStatus): status is RunAlertStatus {
@@ -54,37 +97,84 @@ function needsAttention(status: RunStatus): status is RunAlertStatus {
 /**
  * Notify a finished run's recipients when it needs attention — the bell
  * decides here, when the notification is written, never when it is read.
- * Called by `recordRunFinished` (`run-reads.ts`) with the run's recipients;
- * the `(run, recipient, type)` unique index makes a re-fire a no-op.
+ * Called by `recordRunFinished` (`run-reads.ts`) with the recipients the run is
+ * new for, so that a run counts once.
+ *
+ * The failures of one agent in one space hold one unread notice per recipient:
+ * the next one makes it the notice of its own run and adds one to `failures`,
+ * in the statement itself, so that two runs finishing together count two. Raw SQL
+ * because Drizzle's `onConflictDoUpdate` takes no expression in its target.
  */
 export async function notifyRunFinished(
   scope: SpaceScope,
-  run: { id: string; packageId: string | null; agentName: string | null; status: RunStatus },
+  run: {
+    id: string;
+    packageId: string | null;
+    agentName: string | null;
+    status: RunStatus;
+    error: string | null;
+    modelError: RunModelError | null;
+  },
   recipients: Actor[],
   executor: DbOrTx,
 ): Promise<void> {
   const { status } = run;
   if (!needsAttention(status) || recipients.length === 0) return;
+  const now = new Date().toISOString();
   const payload: NotificationPayloads["run_failed"] = {
     packageId: run.packageId,
     agent_name: run.agentName,
     status,
+    error: cutFailureText(run.error),
+    model_error: run.modelError && {
+      ...run.modelError,
+      message: cutFailureText(run.modelError.message),
+    },
+    failures: 1,
+    first_failed_at: now,
   };
-  await executor
-    .insert(notifications)
-    .values(
-      recipients.map((r) => ({
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        recipientType: r.type,
-        recipientId: r.id,
-        type: "run_failed" as const,
-        runId: run.id,
-        payload,
-      })),
-    )
-    .onConflictDoNothing();
+  const rows = inLockOrder(recipients).map(
+    (r) =>
+      sql`(${scope.orgId}::uuid, ${scope.spaceId}, ${r.type}, ${r.id}, 'run_failed', ${run.id}, ${jsonbOf(payload)}, ${now}::timestamptz)`,
+  );
+  await executor.execute(sql`
+    INSERT INTO ${notifications}
+      (org_id, space_id, recipient_type, recipient_id, type, run_id, payload, created_at)
+    VALUES ${sql.join(rows, sql`, `)}
+    ON CONFLICT (recipient_type, recipient_id, space_id, (payload->>'packageId'))
+      WHERE type = 'run_failed' AND read_at IS NULL AND payload->>'failures' IS NOT NULL
+    DO UPDATE SET
+      run_id     = EXCLUDED.run_id,
+      created_at = EXCLUDED.created_at,
+      payload    = EXCLUDED.payload || jsonb_build_object(
+        'failures', (${notifications.payload}->>'failures')::int + 1,
+        'first_failed_at', ${notifications.payload}->'first_failed_at'
+      )`);
 }
+
+/** One order for the statements that write several recipients' notices of one thing: two of them never deadlock. */
+function inLockOrder(recipients: readonly Actor[]): Actor[] {
+  return [...recipients].sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Read the notices `where` matches, several recipients' at once, in the order of {@link inLockOrder}. */
+async function readInLockOrder(executor: DbOrTx, where: SQL): Promise<void> {
+  const held = executor
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(where)
+    .orderBy(sql`${notifications.recipientId} COLLATE "C"`)
+    .for("update");
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(inArray(notifications.id, held));
+}
+
+const asUsers = (ids: readonly string[]) => ids.map((id): Actor => ({ type: "user", id }));
+
+const jsonbOf = (payload: NotificationPayloads[NotificationType]): SQL =>
+  sql`${JSON.stringify(toPgSafe(payload))}::jsonb`;
 
 /**
  * Write the notification an agent sends from inside its run (`notify`, a tool
@@ -112,7 +202,7 @@ export async function createAgentMessageNotifications(
   const inserted = await db
     .insert(notifications)
     .values(
-      recipients.map((r) => ({
+      inLockOrder(recipients).map((r) => ({
         orgId: scope.orgId,
         spaceId: scope.spaceId,
         recipientType: r.type,
@@ -127,39 +217,64 @@ export async function createAgentMessageNotifications(
   return inserted.length;
 }
 
+interface UserNotices<K extends NotificationType> {
+  orgId: string;
+  spaceId: string;
+  recipientUserIds: readonly string[];
+  payload: NotificationPayloads[K];
+}
+
 /**
- * Writes one notice of `type` per recipient in `spaceId`; the partial unique index (one unread
- * notice per recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
- * caller's judgement (`services/integration-tool-review.ts`, `services/connection-requests.ts`).
- * `executor` lets the caller write them in the transaction that holds the subject.
+ * Asks each of `recipientUserIds` to review an integration's tools: whom, and whether to, is the
+ * judgement of `services/integration-tool-review.ts`. A recipient whose notice is still unread has it
+ * refreshed: moved to now, with the current list. Raw SQL for the expression in the conflict
+ * target, as {@link notifyRunFinished}.
  */
-export async function insertUserNotifications<
-  K extends "integration_tools_review" | "connection_requested",
->(
-  type: K,
-  params: {
-    orgId: string;
-    spaceId: string;
-    recipientUserIds: readonly string[];
-    payload: NotificationPayloads[K];
-  },
-  executor: DbOrTx = db,
+export async function upsertToolReviewNotices(
+  params: UserNotices<"integration_tools_review">,
+): Promise<void> {
+  if (params.recipientUserIds.length === 0) return;
+  const rows = inLockOrder(asUsers(params.recipientUserIds)).map(
+    (r) =>
+      sql`(${params.orgId}::uuid, ${params.spaceId}, ${r.type}, ${r.id}, 'integration_tools_review', ${jsonbOf(params.payload)})`,
+  );
+  await db.execute(sql`
+    INSERT INTO ${notifications} (org_id, space_id, recipient_type, recipient_id, type, payload)
+    VALUES ${sql.join(rows, sql`, `)}
+    ON CONFLICT (org_id, recipient_type, recipient_id, (payload->>'packageId'))
+      WHERE type = 'integration_tools_review' AND read_at IS NULL
+    DO UPDATE SET
+      space_id   = EXCLUDED.space_id,
+      created_at = EXCLUDED.created_at,
+      payload    = EXCLUDED.payload`);
+}
+
+/**
+ * Tells each of `recipientUserIds` about a connection request, in the transaction that holds it
+ * (`services/connection-requests.ts`); a repeat of an unread notice is absorbed.
+ */
+export async function insertConnectionRequestNotices(
+  params: UserNotices<"connection_requested">,
+  executor: DbOrTx,
 ): Promise<void> {
   if (params.recipientUserIds.length === 0) return;
   await executor
     .insert(notifications)
     .values(
-      params.recipientUserIds.map((userId) => ({
+      inLockOrder(asUsers(params.recipientUserIds)).map((r) => ({
         orgId: params.orgId,
         spaceId: params.spaceId,
-        recipientType: "user" as const,
-        recipientId: userId,
-        type,
+        recipientType: r.type,
+        recipientId: r.id,
+        type: "connection_requested" as const,
         payload: toPgSafe(params.payload),
       })),
     )
     .onConflictDoNothing();
 }
+
+/** The kinds a connection's owner is told about it. */
+type ConnectionNoticeType = "credential_needs_reconnection" | "connection_scopes_requested";
 
 /**
  * Tell a connection's owner about it: `credential_needs_reconnection` (it died; one announcement per
@@ -167,9 +282,7 @@ export async function insertUserNotifications<
  * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold). A partial unique
  * index holds each to one unread notice per (recipient, connection); a repeat is absorbed.
  */
-export async function createConnectionNotice<
-  K extends "credential_needs_reconnection" | "connection_scopes_requested",
->(
+export async function createConnectionNotice<K extends ConnectionNoticeType>(
   type: K,
   params: {
     orgId: string;
@@ -193,13 +306,14 @@ export async function createConnectionNotice<
 }
 
 /**
- * Read the unread `connection_scopes_requested` notice of a connection once a grant left it no
- * demand: the request it announced is settled, so the bell stops asking for it.
+ * Read the unread notices of a connection its owner no longer has to act on: its death once it is
+ * reconnected, the scopes asked once a grant left it no demand, both once it is deleted.
  */
-export async function settleScopeRequestNotices(
+export async function settleConnectionNotices(
   executor: DbOrTx,
   orgId: string,
   connectionId: string,
+  types: readonly ConnectionNoticeType[],
 ): Promise<void> {
   await executor
     .update(notifications)
@@ -207,30 +321,80 @@ export async function settleScopeRequestNotices(
     .where(
       and(
         eq(notifications.orgId, orgId),
-        eq(notifications.type, "connection_scopes_requested"),
+        inArray(notifications.type, [...types]),
         isNull(notifications.readAt),
         sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
       ),
     );
 }
 
-/** Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected. */
-export async function settleReconnectionNotices(
-  executor: DbOrTx,
-  orgId: string,
-  connectionId: string,
-): Promise<void> {
-  await executor
-    .update(notifications)
-    .set({ readAt: new Date() })
+/** An unread `integration_tools_review` notice, as a settlement read it before its judgement. */
+export interface UnreadToolReview {
+  id: string;
+  orgId: string;
+  packageId: string;
+  /** As Postgres prints it: a `Date` drops the microseconds that tell a refresh apart. */
+  createdAt: string;
+}
+
+const isUnreadToolReview = and(
+  eq(notifications.type, "integration_tools_review"),
+  isNull(notifications.readAt),
+)!;
+
+/** The reviews of an organization, of an integration, or of one in the other. */
+export type ToolReviewScope =
+  { orgId: string; packageId?: string } | { orgId?: string; packageId: string };
+
+export async function listUnreadToolReviews(scope: ToolReviewScope): Promise<UnreadToolReview[]> {
+  const packageId = sql<string>`${notifications.payload}->>'packageId'`;
+  return db
+    .select({
+      id: notifications.id,
+      orgId: notifications.orgId,
+      packageId,
+      createdAt: sql<string>`${notifications.createdAt}::text`,
+    })
+    .from(notifications)
     .where(
       and(
-        eq(notifications.orgId, orgId),
-        eq(notifications.type, "credential_needs_reconnection"),
-        isNull(notifications.readAt),
-        sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
+        isUnreadToolReview,
+        scope.orgId === undefined ? undefined : eq(notifications.orgId, scope.orgId),
+        scope.packageId === undefined ? undefined : eq(packageId, scope.packageId),
       ),
     );
+}
+
+/** Read `reviews`, except one a listing refreshed since: it asks for tools nobody judged. */
+export async function readToolReviews(reviews: readonly UnreadToolReview[]): Promise<void> {
+  const seen = reviews.map((r) => sql`(${r.id}::uuid, ${r.createdAt}::timestamptz)`);
+  await readInLockOrder(
+    db,
+    and(
+      isUnreadToolReview,
+      sql`(${notifications.id}, ${notifications.createdAt}) IN (${sql.join(seen, sql`, `)})`,
+    )!,
+  );
+}
+
+/** Read every unread notice that names one of the deleted integrations: none asks for anything any more. */
+export async function readDeletedIntegrationNotices(
+  executor: DbOrTx,
+  orgId: string,
+  packageIds: string[],
+): Promise<void> {
+  await readInLockOrder(
+    executor,
+    and(
+      eq(notifications.orgId, orgId),
+      inArray(
+        notifications.type,
+        notificationTypeValues.filter((type) => SUBJECT_TYPE[type] === "integration"),
+      ),
+      isNull(notifications.readAt),
+      inArray(sql`${notifications.payload}->>'packageId'`, packageIds),
+    )!,
+  );
 }
 
 /** The notices of the requests whose payload `key` is `value`, optionally one recipient's only. */
@@ -279,8 +443,8 @@ export async function readConnectionRequestNotice(
 // --- The feed ---
 //
 // The bell: every notification of the caller, newest first. What reaches it was
-// decided when it was written (`notifyRunFinished`, the agent's `notify`, a dead connection), so no
-// read below filters a kind.
+// decided when it was written (`notifyRunFinished`, the agent's `notify`, a dead connection): a
+// read narrows to some kinds only when its caller asks.
 
 const notificationColumns = {
   id: notifications.id,
@@ -292,17 +456,75 @@ const notificationColumns = {
   createdAt: notifications.createdAt,
 };
 
-function toNotificationDto(
-  r: Pick<typeof notifications.$inferSelect, keyof typeof notificationColumns>,
-): NotificationDto {
-  return {
+type NotificationRow = Pick<typeof notifications.$inferSelect, keyof typeof notificationColumns>;
+
+/**
+ * The rows as served, the packages they name read in one query: an agent, when a space of `reach`
+ * holds it. An integration needs no such space: its notices go to who owns a connection to it, was
+ * asked for one, or decides its tools, and each of them sees it elsewhere without a placement.
+ */
+async function toNotificationDtos(
+  reach: SpacesScope,
+  rows: readonly NotificationRow[],
+): Promise<NotificationDto[]> {
+  const packageIds = new Set(rows.flatMap((r) => r.payload?.packageId ?? []));
+  const live = packageIds.size
+    ? await db
+        .select({ id: packages.id, type: packages.type, draftManifest: packages.draftManifest })
+        .from(packages)
+        .where(
+          and(
+            orgOrSystemFilter(reach.orgId),
+            notEphemeralFilter(),
+            inArray(packages.id, [...packageIds]),
+            or(
+              eq(packages.type, "integration"),
+              exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(spaces)
+                  .where(and(inArray(spaces.id, [...reach.spaceIds]), placedSql(spaces.id))),
+              ),
+            ),
+          ),
+        )
+    : [];
+  const packagesById = new Map(live.map((pkg) => [pkg.id, pkg]));
+  return rows.map((r) => ({
     id: r.id,
     spaceId: r.spaceId,
     type: r.type,
     runId: r.runId,
     payload: r.payload ?? null,
+    subject: toSubject(r, packagesById),
     read_at: r.readAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+function toSubject(
+  { type: kind, payload }: NotificationRow,
+  packagesById: ReadonlyMap<
+    string,
+    Pick<typeof packages.$inferSelect, "id" | "type" | "draftManifest">
+  >,
+): NotificationSubject | null {
+  if (!payload?.packageId) return null;
+  const { packageId } = payload;
+  const type = SUBJECT_TYPE[kind];
+  const pkg = packagesById.get(packageId);
+  // An id freed by a deletion can name a package of another type since.
+  if (pkg?.type !== type) {
+    const stamped = "agent_name" in payload ? payload.agent_name : payload.integration_name;
+    return { packageId, type, display_name: stamped ?? packageId, icon: null, color: null };
+  }
+  return {
+    packageId,
+    type,
+    display_name: getPackageDisplayName(pkg),
+    ...(type === "agent"
+      ? readAgentAppearance(asRecord(pkg.draftManifest))
+      : { icon: getPackageIcon(pkg), color: null }),
   };
 }
 
@@ -321,7 +543,7 @@ export async function getNotification(
     .from(notifications)
     .where(feedWhere(reach, actor, [eq(notifications.id, notificationId)]))
     .limit(1);
-  return row ? toNotificationDto(row) : null;
+  return row ? (await toNotificationDtos(reach, [row]))[0]! : null;
 }
 
 /**
@@ -402,17 +624,24 @@ export async function getUnreadNotificationCount(
  * unique tiebreak. The cursor (`startingAfter`) is a plain notification id;
  * its `(created_at, id)` coordinate is resolved by a scalar subquery so the
  * row-value comparison stays consistent with the ORDER BY. That keeps deep
- * pages a tight `idx_notifications_feed` range scan (no OFFSET count) and is
- * skip/duplicate-safe under concurrent inserts — a notification arriving
- * mid-pagination can never shift rows past the cursor. A stale/unknown
- * cursor resolves to NULL → empty page (the caller restarts from the head).
+ * pages a tight `idx_notifications_feed` range scan (no OFFSET count), and a
+ * notification arriving mid-pagination never shifts rows past the cursor. When
+ * the cursor's own unread notice is refreshed between two pages, it has moved to
+ * now and the next page starts over from there, repeating rows already served. A
+ * stale/unknown cursor resolves to NULL → empty page (the caller restarts from
+ * the head).
  */
 export async function listNotifications(
   reach: SpacesScope,
   actor: Actor,
-  options: { unread?: boolean; limit: number; startingAfter?: string },
+  options: {
+    unread?: boolean;
+    types?: readonly NotificationType[];
+    limit: number;
+    startingAfter?: string;
+  },
 ): Promise<ListEnvelope<NotificationDto>> {
-  const { unread = false, limit, startingAfter } = options;
+  const { unread = false, types, limit, startingAfter } = options;
   const fetchLimit = limit + 1; // one extra row to detect hasMore
 
   // No space, or not an id at all (a cursor no row has, so the empty page a stale one gets).
@@ -422,6 +651,7 @@ export async function listNotifications(
 
   const extra: SQL[] = [];
   if (unread) extra.push(isNull(notifications.readAt));
+  if (types) extra.push(inArray(notifications.type, [...types]));
   if (startingAfter) {
     // The cursor's (created_at, id) coordinate, looked up within the SAME
     // reach and recipient as the page: an unscoped lookup would be a weak
@@ -447,5 +677,5 @@ export async function listNotifications(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
 
-  return listResponse(page.map(toNotificationDto), { hasMore });
+  return listResponse(await toNotificationDtos(reach, page), { hasMore });
 }

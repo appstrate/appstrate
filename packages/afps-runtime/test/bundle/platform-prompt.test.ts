@@ -244,11 +244,12 @@ describe("renderPlatformPrompt", () => {
     });
   });
 
-  it("emits a Communication section forbidding free-text replies to the user of a hosted run", () => {
+  it("emits a Communication section forbidding free-text replies to a hosted run that declares an output", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
       hostedWorkspace: "none",
+      outputSchema: { type: "object", properties: { answer: { type: "string" } } },
     }).systemPrompt;
     expect(out).toContain("### Communication");
     expect(out).toContain("never delivered to the user");
@@ -305,18 +306,13 @@ describe("renderPlatformPrompt", () => {
     expect(out).not.toContain("Appstrate");
   });
 
-  it("surfaces the timeout line when set", () => {
-    const out = renderPlatformPrompt({
-      template: "T",
-      context: ctx(),
-      timeoutSeconds: 60,
-    }).systemPrompt;
-    expect(out).toContain("**Timeout**: You have 60 seconds");
+  it("states the timeout in the task when set", () => {
+    const { task } = renderPlatformPrompt({ template: "T", context: ctx(), timeoutSeconds: 60 });
+    expect(task).toContain("You have 60 seconds");
   });
 
-  it("omits the timeout line when absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
-    expect(out).not.toContain("**Timeout**");
+  it("omits the timeout when absent", () => {
+    expect(renderPlatformPrompt({ template: "T", context: ctx() }).task).toBe("T");
   });
 
   it("surfaces the workspace tmpfs cap and points bulky work at /tmp (#1019)", () => {

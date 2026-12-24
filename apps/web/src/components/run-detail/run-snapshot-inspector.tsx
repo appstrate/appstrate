@@ -28,7 +28,7 @@ import type { RunsBelow } from "../../hooks/use-run-tree";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
+import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { runFileDirection } from "../../lib/files";
@@ -100,7 +100,10 @@ export function RunSnapshotInspector({
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
-  const filesDenied = !usePermissions().can("files:read");
+  const { can } = usePermissions();
+  const filesDenied = !can("files:read");
+  // The API then answers `input: null` for a saved agent's run, given one or not.
+  const inputDenied = !run.package_ephemeral && !can("agents:read");
   const metadata = (run.metadata as Record<string, unknown> | null) ?? null;
   const usage = run.token_usage;
   // One fact per integration, listing every connection it bound, and one per
@@ -272,6 +275,7 @@ export function RunSnapshotInspector({
               icon={Trophy}
               bodyClassName="p-0"
               headerAction={
+                run.final_message ||
                 run.file_counts.output + structuredFieldCount + memoryChangeCount > 0
                   ? {
                       label: t("run.overview.openResults"),
@@ -371,6 +375,7 @@ export function RunSnapshotInspector({
                 isLoading={filesQuery.isLoading}
                 error={filesQuery.error}
                 filesDenied={filesDenied}
+                inputDenied={inputDenied}
               />
             </DetailSectionCard>
 
@@ -493,8 +498,8 @@ function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean
 
 /**
  * The input the run was given: its values, then the files it consumed. Fed an
- * already-resolved file list, so what it says without `files:read` or under a
- * capped page is testable without a query harness.
+ * already-resolved file list, so what it says without `files:read`, without
+ * `agents:read` or under a capped page is testable without a query harness.
  */
 export function RunInputFacts({
   run,
@@ -503,6 +508,7 @@ export function RunInputFacts({
   isLoading,
   error,
   filesDenied,
+  inputDenied,
 }: {
   run: EnrichedRun;
   /** The run's whole file container; its inputs are read off it here. */
@@ -513,9 +519,13 @@ export function RunInputFacts({
   error: unknown;
   /** The caller may not list files, so none were fetched. */
   filesDenied: boolean;
+  /** The caller may not read the input values, so the run carries none. */
+  inputDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
-  const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
+  const spaceId = useCurrentSpaceId();
+  const filesRefusal = useRoleRefusal(spaceId, FILES_READ, filesDenied);
+  const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
   const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
   const input = (run.input as Record<string, unknown> | null) ?? null;
   const inputEntries = input ? Object.entries(input) : [];
@@ -533,42 +543,49 @@ export function RunInputFacts({
   // The run already says how many input files it consumed: a run with none has no files row to wait for.
   const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
 
-  if (inputValueEntries.length === 0 && !showFiles) {
-    return <p className="text-muted-foreground text-sm">{t("run.snapshotNoInput")}</p>;
-  }
+  const showFacts = inputValueEntries.length > 0 || showFiles;
+  const notice = inputDenied
+    ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
+    : !showFacts && t("run.snapshotNoInput");
+
   return (
-    <FactGrid columns={1}>
-      {inputValueEntries.map(([key, value]) => (
-        <Fact key={key} label={humanizeInputKey(key)}>
-          {snapshotValue(value)}
-        </Fact>
-      ))}
-      {showFiles && (
-        <Fact label={inputDocumentLabel}>
-          <div className="min-w-0">
-            <DocumentListPanel
-              documents={inputDocuments}
-              isLoading={isLoading}
-              error={error}
-              empty={{
-                message: filesDenied
-                  ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
-                  : t("run.snapshotInputFilesUnavailable"),
-                compact: true,
-              }}
-              display="compact"
-              footer={
-                inputsCut && (
-                  <p className="text-muted-foreground text-xs">
-                    {t("run.truncated", { ns: "files" })}
-                  </p>
-                )
-              }
-            />
-          </div>
-        </Fact>
+    <div className="flex flex-col gap-4">
+      {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
+      {showFacts && (
+        <FactGrid columns={1}>
+          {inputValueEntries.map(([key, value]) => (
+            <Fact key={key} label={humanizeInputKey(key)}>
+              {snapshotValue(value)}
+            </Fact>
+          ))}
+          {showFiles && (
+            <Fact label={inputDocumentLabel}>
+              <div className="min-w-0">
+                <DocumentListPanel
+                  documents={inputDocuments}
+                  isLoading={isLoading}
+                  error={error}
+                  empty={{
+                    message: filesDenied
+                      ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
+                      : t("run.snapshotInputFilesUnavailable"),
+                    compact: true,
+                  }}
+                  display="compact"
+                  footer={
+                    inputsCut && (
+                      <p className="text-muted-foreground text-xs">
+                        {t("run.truncated", { ns: "files" })}
+                      </p>
+                    )
+                  }
+                />
+              </div>
+            </Fact>
+          )}
+        </FactGrid>
       )}
-    </FactGrid>
+    </div>
   );
 }
 

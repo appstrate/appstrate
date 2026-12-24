@@ -270,13 +270,17 @@ const describeScope: OfferScope = (payload) =>
     ? UNOFFERED(payload)
     : splitConnectPayload(payload);
 
+/** A run tool: the launch's own refusal may carry an offer, never what the agent answered. */
+const runScope = scopeOf({ verbatim: [], unoffered: [["result"]] });
+
 /**
  * The tools whose result the platform writes to carry its connect links, each with the subtrees
  * that are not its own: what a member, a server or an upstream wrote. A remote server's own
  * result comes marked relayed (see {@link offerScopeOf}).
  */
 const OFFER_SOURCES: Readonly<Record<string, OfferScope>> = {
-  start_run: scopeOf({ verbatim: [], unoffered: [["result"]] }),
+  start_run: runScope,
+  continue_run: runScope,
   search: scopeOf({
     verbatim: [["operations"], ["integration_tools", "items"]],
     unoffered: [["agents"], ["skills"]],

@@ -19,6 +19,7 @@ import type { RunUnfolding } from "../hooks/use-unfolded-runs";
 import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
+import { PreviousTurnLine } from "./previous-turn-line";
 import { RunTotalCost } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
@@ -137,8 +138,13 @@ export function useRunColumns({
       id: "trigger",
       header: t("runs.column.trigger"),
       width: 200,
-      // The rows above a sub-run already say what launched it.
-      cell: (row) => (row.sub ? null : <RunTrigger run={row.run} agentName={agentName} />),
+      cell: ({ sub, run }) => (
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          {/* The rows above a sub-run already say what launched it. */}
+          {!sub && <RunTrigger run={run} agentName={agentName} />}
+          <PreviousTurnLine run={run} name={runReference(agentName(run), run)} />
+        </span>
+      ),
     },
   ];
 }

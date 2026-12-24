@@ -24,7 +24,7 @@ import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
 import { sign, TRANSCRIPT_ENTRY_EVENT, transcriptStep } from "@appstrate/afps-runtime/events";
-import { boundTranscriptEntry, TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
+import { fitTranscriptEntry, TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
@@ -216,11 +216,8 @@ describe("platform-synthesised terminals — emitted `output` recovery", () => {
     // deliver last: the run ends with no recovered output rather than a wrong one.
     const runId = await seedRunWithSink(ctx, agentId);
     await emitOutput(runId, { attempt: 1 }, 1);
-    const huge = { text: "x".repeat(TRANSCRIPT_PART_BYTE_LIMIT * 2) };
-    const bounded = boundTranscriptEntry(
-      transcriptStep("output", "info", { output: huge }),
-      TRANSCRIPT_PART_BYTE_LIMIT,
-    );
+    const huge = { text: "x".repeat(TRANSCRIPT_ENTRY_BYTE_LIMIT) };
+    const bounded = fitTranscriptEntry(transcriptStep("output", "info", { output: huge })).entry;
     await db.insert(transcriptEntries).values({
       runId,
       orgId: ctx.orgId,

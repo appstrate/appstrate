@@ -25,9 +25,8 @@ import {
   type StartRunClientOptions,
 } from "@appstrate/core/start-run-client";
 import {
-  boundTranscriptEntry,
+  fitTranscriptEntry,
   RUNS_ENDED_REASON,
-  TRANSCRIPT_PART_BYTE_LIMIT,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
 import { createAbortRace } from "@appstrate/runner-pi";
@@ -51,8 +50,8 @@ import { withWakeBearer } from "./wake-auth.ts";
 /** Woken turns in a row with no message from a person: bounds a model that always relaunches. */
 export const MAX_WOKEN_TURNS = 10;
 
-/** Room the results take in the prompt, under the transcript's part limit with its own words. */
-const WAKE_RESULTS_MAX_BYTES = TRANSCRIPT_PART_BYTE_LIMIT - 8 * 1024;
+/** Room the results take in the prompt: past it, a run is named and the model reads it itself. */
+const WAKE_RESULTS_MAX_BYTES = 56 * 1024;
 
 /** How long the reads of a prompt's results take at most: the turn holds its claim and a slot. */
 const RESULT_READS_TIMEOUT_MS = 10_000;
@@ -171,19 +170,16 @@ export async function openWokenTurn(input: {
     Promise.all(ended.map((run) => runPayload(run, input.client, reads))),
   ]);
   // As the store keeps it: what the model reads now is what the next turns replay.
-  const prompt = boundTranscriptEntry(
-    {
-      kind: "step",
-      type: "reprompt",
-      level: "info",
-      data: {
-        text: wakePromptText(payloads, living),
-        reason: RUNS_ENDED_REASON,
-        runs: ended.map(({ id, packageId, name, status }) => ({ id, packageId, name, status })),
-      },
+  const prompt = fitTranscriptEntry({
+    kind: "step",
+    type: "reprompt",
+    level: "info",
+    data: {
+      text: wakePromptText(payloads, living),
+      reason: RUNS_ENDED_REASON,
+      runs: ended.map(({ id, packageId, name, status }) => ({ id, packageId, name, status })),
     },
-    TRANSCRIPT_PART_BYTE_LIMIT,
-  ) as WakePromptBody;
+  }).entry as WakePromptBody;
   const position =
     ended.length === 0
       ? undefined

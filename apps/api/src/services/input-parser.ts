@@ -54,7 +54,6 @@ import {
 import { getRun } from "./state/runs.ts";
 import {
   resolveFilesAcrossSpaces,
-  streamFileContent,
   assertWithinFileLimits,
   type PendingUploadMaterialization,
   type ResolvedFile,
@@ -62,7 +61,8 @@ import {
 import { isUploadUri, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
-import { assertRunVisible } from "../lib/run-visibility.ts";
+import { callerPermissions } from "../lib/permissions.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -72,11 +72,21 @@ import { extensionForMime } from "@appstrate/core/naming";
 import { isValidDistTag, isProtectedTag } from "@appstrate/core/dist-tags";
 import { streamRunFile, writeRunFilesManifest, deleteRunFiles } from "./run-workspace-storage.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
+import { giveBackFiles } from "./conversation-files.ts";
+import type { RunContinuation } from "./run-continuation.ts";
+import {
+  copyFileToRun,
+  RUN_FILE_STREAM_CONCURRENCY,
+  strippedDataUri,
+  strippedDataUriName,
+} from "./run-input-files.ts";
+import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import { getEnv } from "@appstrate/env";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
 export interface ParsedInput {
   input?: Record<string, unknown>;
+  /** The files placed for the run: those of its input, then those it is given back. */
   uploadedFiles?: FileReference[];
   /** Per-run model override (wire field `modelId` on the request body). */
   modelIdOverride?: string;
@@ -114,6 +124,13 @@ export interface ParsedInput {
    * doc's own container. Undefined when the run consumes no files.
    */
   consumedFiles?: { id: string; spaceId: string }[];
+  /**
+   * The files of earlier turns this run is given back, once each: linked to it like its inputs,
+   * which they are not. Undefined when it is given none.
+   */
+  givenBackFiles?: { id: string; spaceId: string }[];
+  /** The files of earlier turns it goes without. Undefined when there is none. */
+  leftOutFiles?: LeftOutFile[];
 }
 
 /**
@@ -130,17 +147,8 @@ export interface ParsedInput {
  * guards a shape check cannot express (is this dependency spec resolvable, does
  * this run belong to this agent).
  */
-interface RunRequestBody {
+export interface RunRequestBody {
   input?: Record<string, unknown> | undefined;
-  /**
-   * Run id whose persisted `input` to replay verbatim on this run (wire field
-   * `rerun_from`, mutually exclusive with `input`). Consumed staged uploads
-   * are persisted as durable `appfile://` URIs, so a cancelled (or completed)
-   * run can be re-triggered with the same files and different overrides
-   * (`modelId`, `?version`) in one call, no re-upload and no
-   * dependency on upload retention.
-   */
-  rerun_from?: string | undefined;
   /** Nullable on the inline surface only (`null` == "no override"). */
   modelId?: string | null | undefined;
   generation?: ModelGenerationSettings | undefined;
@@ -403,33 +411,6 @@ function extFromMime(mime: string): string {
 }
 
 /**
- * Payload-stripped form of an inline data URI — what replaces the original
- * value in the run input before it is persisted (run record, prompt
- * templates). Keeps the run row small: the bytes live in the run workspace as
- * a file, referenced by `name`.
- */
-function strippedDataUri(mime: string, docName: string): string {
-  return `data:${mime};name=${encodeURIComponent(docName)};base64,`;
-}
-
-/**
- * Is this the payload-stripped marker {@link strippedDataUri} persisted in
- * place of an inline `data:` URI (empty payload + `name` parameter)? Used by
- * the `rerun_from` replay path to reject materialized inline inputs with a
- * dedicated 409 instead of letting `parseDataUri` surface a misleading
- * "payload is empty" 400. Pure — exported for unit tests.
- */
-export function isStrippedInlineMarker(uri: string): boolean {
-  if (!isDataUri(uri)) return false;
-  const comma = uri.indexOf(",");
-  // Marker shape: `data:<mime>;name=<doc>;base64,` — the comma is the last
-  // character (empty payload) and the mediatype carries a `name` parameter.
-  if (comma === -1 || comma !== uri.length - 1) return false;
-  const params = uri.slice("data:".length, comma).split(";");
-  return params.includes("base64") && params.some((p) => p.startsWith("name="));
-}
-
-/**
  * Reject when the combined size of a run's input files exceeds the
  * per-run ceiling. Pure so it can be unit-tested without a DB or request
  * context; callers pass `getEnv().WORKSPACE_MAX_FILES_BYTES` as the limit.
@@ -445,48 +426,46 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
   }
 }
 
-/**
- * Cap on how many input files stream into the run workspace at once. Each
- * in-flight stream holds a storage-adapter buffer (~5 MiB for the S3 multipart
- * part), so an unbounded `Promise.all` over a large array-file field could pin
- * `files × 5 MiB`. Bounding it keeps the per-run streaming memory floor flat
- * regardless of file count.
- *
- * Module-private: its one consumer is the `mapWithConcurrency` fan-out below
- * that streams resolved uploads into the run workspace. The pool itself lives
- * in `@appstrate/core/map-with-concurrency` — on a rejection here the caller rolls back
- * the run workspace by doc name, so stragglers that finished are cleaned
- * regardless.
- */
-const DOC_STREAM_CONCURRENCY = 4;
+/** A run a launch replays: its input, and the run it was itself the continuation of, if any. */
+export interface ReplayedRun {
+  input: Record<string, unknown>;
+  /** `runId` is null once that run is deleted. */
+  continued: { runId: string | null } | null;
+}
 
 /**
- * Resolve `rerun_from` to the prior run's persisted `input` snapshot.
+ * Resolve `rerun_from` (mutually exclusive with `input`) to the prior run's persisted `input`
+ * snapshot, to replay verbatim. Consumed staged uploads are persisted as durable `appfile://` URIs,
+ * so a cancelled (or completed) run can be re-triggered with the same files and different overrides
+ * (`modelId`, `?version`) in one call, no re-upload and no dependency on upload retention.
  *
- * Access control mirrors `GET /api/runs/:id`: the lookup is scoped to the
- * caller's org + space (cross-tenant ids surface as the same not-found
- * as a missing run), the prior run must be one the caller may READ — replaying
- * a run hands back its input, so `runs:read-all` gates a colleague's run here
- * exactly as it gates the detail route — and it must belong to the agent being
- * triggered (its input schema is the one the replayed input was validated
- * against). The returned input flows through
- * the exact same consume + validation pipeline as a fresh request and the JSON
- * is re-validated against the current schema.
+ * The new run is given what the prior one was, so the caller must be one who may continue that run
+ * (`continuesRun`); any other, another space's included, is answered as for a missing run. The run
+ * must also belong to the agent being triggered (its input schema is the one the replayed input was
+ * validated against). The returned input flows through the exact same consume + validation pipeline
+ * as a fresh request and the JSON is re-validated against the current schema.
  */
-async function resolveRerunInput(
+export async function resolveReplayedRun(
   c: Context<AppEnv>,
-  rerunFrom: string,
-  agentPackageId: string | undefined,
-): Promise<Record<string, unknown>> {
+  body: { input?: unknown; rerun_from?: string | undefined },
+  agentPackageId: string,
+): Promise<ReplayedRun | undefined> {
+  const { rerun_from: rerunFrom } = body;
+  if (rerunFrom === undefined) return undefined;
+  if (body.input !== undefined) {
+    throw invalidRequest(
+      "`input` and `rerun_from` are mutually exclusive — the prior run's input is replayed verbatim",
+      "rerun_from",
+    );
+  }
   if (rerunFrom.length === 0) {
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
   const prior = await getRun({ orgId: c.get("orgId"), spaceId: c.get("spaceId") }, rerunFrom);
-  if (!prior) {
-    throw notFound(`Run '${rerunFrom}' not found`);
+  if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
+    throw notFound("Run not found");
   }
-  assertRunVisible(c, prior);
-  if (agentPackageId !== undefined && prior.packageId !== agentPackageId) {
+  if (prior.packageId !== agentPackageId) {
     throw conflict(
       "rerun_agent_mismatch",
       `Run '${rerunFrom}' belongs to a different agent — rerun_from can only replay runs of the agent being triggered`,
@@ -498,7 +477,10 @@ async function resolveRerunInput(
     // is untyped jsonb — never replay a malformed snapshot.
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
-  return (input as Record<string, unknown> | null) ?? {};
+  return {
+    input: (input as Record<string, unknown> | null) ?? {},
+    continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
+  };
 }
 
 /** Who launches a run: the space it launches in, its actor, and the files that actor may read. */
@@ -537,11 +519,14 @@ interface RunInputOptions {
    * `locked_input_field`.
    */
   lockedFields?: readonly string[];
+  /** The input of the run being replayed ({@link resolveReplayedRun}), in place of the body's. */
+  replayed?: Record<string, unknown>;
+  /** The conversation the run joins: it is given its files back. */
+  continuation?: RunContinuation | undefined;
 }
 
 /**
- * {@link resolveRunInput} for a launch request: its caller is the request's, and `rerun_from` is
- * resolved to the prior run's input.
+ * {@link resolveRunInput} for a launch request: its caller is the request's.
  *
  * `body` is the ALREADY-VALIDATED body of the calling surface (see
  * {@link RunRequestBody}). The parser does not read the request body itself:
@@ -556,28 +541,10 @@ export async function parseRequestInput(
   body: RunRequestBody,
   runId: string,
   inputSchema?: JSONSchemaObject,
-  opts?: RunInputOptions & {
-    /**
-     * The triggered agent's package id — `rerun_from` is rejected with a 409
-     * when the prior run belongs to a different agent. When omitted, the
-     * same-agent gate is skipped (service-level callers that already verified
-     * ownership).
-     */
-    agentPackageId?: string;
-  },
+  opts?: RunInputOptions,
 ): Promise<ParsedInput> {
   const orgId = c.get("orgId");
   const actor = getActor(c);
-  let replayed: Record<string, unknown> | undefined;
-  if (body.rerun_from !== undefined) {
-    if (body.input !== undefined) {
-      throw invalidRequest(
-        "`input` and `rerun_from` are mutually exclusive — the prior run's input is replayed verbatim",
-        "rerun_from",
-      );
-    }
-    replayed = await resolveRerunInput(c, body.rerun_from, opts?.agentPackageId);
-  }
   return resolveRunInput(
     {
       orgId,
@@ -589,7 +556,7 @@ export async function parseRequestInput(
     body,
     runId,
     inputSchema,
-    { ...opts, replayed },
+    opts,
   );
 }
 
@@ -600,13 +567,10 @@ export async function parseRequestInput(
  */
 export async function resolveRunInput(
   caller: RunInputCaller,
-  body: Omit<RunRequestBody, "rerun_from">,
+  body: RunRequestBody,
   runId: string,
   inputSchema?: JSONSchemaObject,
-  opts?: RunInputOptions & {
-    /** The input of the run being replayed, in place of the body's. */
-    replayed?: Record<string, unknown>;
-  },
+  opts?: RunInputOptions,
 ): Promise<ParsedInput> {
   const { orgId, spaceId, actor } = caller;
   const isRerun = opts?.replayed !== undefined;
@@ -675,7 +639,7 @@ export async function resolveRunInput(
         // input — see strippedDataUri). There is nothing to replay:
         // surface a dedicated 409 instead of parseDataUri's misleading
         // "payload is empty" 400.
-        if (isRerun && isStrippedInlineMarker(ref.uri)) {
+        if (isRerun && strippedDataUriName(ref.uri) !== null) {
           throw conflict(
             "rerun_inline_input_unavailable",
             `Field '${ref.fieldName}' was provided as an inline data: URI on the original run — ` +
@@ -828,7 +792,7 @@ export async function resolveRunInput(
         // streaming memory floor flat regardless of file count.
         const consumed = await mapWithConcurrency(
           resolved,
-          DOC_STREAM_CONCURRENCY,
+          RUN_FILE_STREAM_CONCURRENCY,
           async ({ ref, id }, i) => {
             const docName = uploadWorkspaceNames[i]!;
             const declaredSize = metas.get(id)!.size;
@@ -914,19 +878,11 @@ export async function resolveRunInput(
         // rollback path below is unchanged.
         const uriFiles: FileReference[] = await mapWithConcurrency(
           resolvedDocs,
-          DOC_STREAM_CONCURRENCY,
+          RUN_FILE_STREAM_CONCURRENCY,
           async ({ ref, doc }, j) => {
-            const docName = fileWorkspaceNames[j]!;
-            const src = await streamFileContent(doc.storageKey);
-            if (!src) throw notFound(`File '${doc.id}' content is missing`);
-            await streamRunFile(runId, docName, src);
-            return {
-              fieldName: ref.fieldName,
-              name: doc.name,
-              workspaceName: docName,
-              type: doc.mime,
-              size: doc.size,
-            };
+            const copy = await copyFileToRun(runId, doc, fileWorkspaceNames[j]!);
+            if (!copy) throw notFound(`File '${doc.id}' content is missing`);
+            return { fieldName: ref.fieldName, ...copy };
           },
         );
 
@@ -961,16 +917,7 @@ export async function resolveRunInput(
           return { uploadId: id, fileId };
         });
 
-        // Write the files manifest once every file has streamed — it
-        // doubles as the agent's enumeration index and the run-workspace
-        // deletion index on teardown.
-        const allFiles = [...consumed, ...inlined, ...uriFiles];
-        await writeRunFilesManifest(
-          runId,
-          allFiles.map((d) => ({ name: d.name, workspace_name: d.workspaceName, size: d.size })),
-        );
-
-        uploadedFiles = allFiles;
+        uploadedFiles = [...consumed, ...inlined, ...uriFiles];
       }
 
       // Validate the JSON input shape — once, whether or not the run carries
@@ -980,6 +927,26 @@ export async function resolveRunInput(
       if (fileNames.length > 0) await deleteRunFiles(runId, fileNames);
       throw err;
     }
+  }
+
+  let givenBack: Awaited<ReturnType<typeof giveBackFiles>> | undefined;
+  let stored = uploadedFiles.map(({ name, workspaceName, size }) => ({
+    name,
+    workspace_name: workspaceName,
+    size,
+  }));
+  try {
+    if (opts?.continuation) {
+      givenBack = await giveBackFiles(caller, runId, opts.continuation, uploadedFiles);
+      stored = [...stored, ...givenBack.stored];
+      uploadedFiles = [...uploadedFiles, ...givenBack.files];
+    }
+    // Once every file has streamed: it is what the run's teardown deletes.
+    if (stored.length > 0) await writeRunFilesManifest(runId, stored);
+  } catch (err) {
+    const names = stored.map((file) => file.workspace_name);
+    if (names.length > 0) await deleteRunFiles(runId, names);
+    throw err;
   }
 
   // `dependency_overrides` VALUE guard. Flat map:
@@ -1023,7 +990,7 @@ export async function resolveRunInput(
   // for a `rerun_from` replay of an already-empty input too: replaying nothing
   // means the same thing. No reader distinguishes `{}` from NULL — the prompt
   // builder normalizes both to `{}` (run-context-builder), the run DTO hides
-  // the input card for both (run-execution-tab), and `resolveRerunInput` coalesces
+  // the input card for both (run-execution-tab), and `resolveReplayedRun` coalesces
   // NULL back to `{}` on the next replay.
   const normalizedInput = Object.keys(input).length > 0 ? input : undefined;
 
@@ -1032,6 +999,8 @@ export async function resolveRunInput(
     uploadedFiles: uploadedFiles.length > 0 ? uploadedFiles : undefined,
     pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
     consumedFiles: consumedFiles.length > 0 ? consumedFiles : undefined,
+    givenBackFiles: givenBack?.sources.length ? givenBack.sources : undefined,
+    leftOutFiles: givenBack?.leftOut.length ? givenBack.leftOut : undefined,
     // `?? undefined` normalises the inline surface's nullable form (`null` ==
     // "no override") onto the one representation every consumer reads.
     modelIdOverride: body.modelId ?? undefined,

@@ -31,7 +31,7 @@ import { usableByAnyUserInSpace } from "./connection-reach.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
   deleteConnectionRequestNotices,
-  insertUserNotifications,
+  insertConnectionRequestNotices,
   readConnectionRequestNotice,
 } from "./state/notifications.ts";
 
@@ -414,8 +414,7 @@ async function notifyPendingRecipients(scope: SpaceScope, view: RequestView): Pr
       .where(requestFilter(scope, wire.id))
       .for("share");
     if (!held) return;
-    await insertUserNotifications(
-      "connection_requested",
+    await insertConnectionRequestNotices(
       {
         orgId: scope.orgId,
         spaceId: scope.spaceId,

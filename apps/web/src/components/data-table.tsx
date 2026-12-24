@@ -71,6 +71,8 @@ export interface DataColumn<T> {
    * row itself (the button that unfolds it) and its indentation. Null draws the plain cell.
    */
   lead?: (row: T) => ReactNode;
+  /** Drawn under the cell's content, outside the row's link: a link of its own, which raises itself above the cover. */
+  under?: (row: T) => ReactNode;
   /**
    * Holds something to act on (a select, a switch, a tick, a button), as opposed
    * to a READ column (text, a badge, a date). Never carries the row's link; the
@@ -515,6 +517,7 @@ export function DataTable<T>({
                               ) : (
                                 content
                               )}
+                              {column.under?.(row)}
                             </WithLead>
                           </TableCell>
                         );

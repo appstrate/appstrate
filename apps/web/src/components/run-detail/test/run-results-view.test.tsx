@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the Results tab says about the files a run produced: without
- * `files:read`, under a capped page, and for the single produced file.
+ * What the Results tab says about the message a run ended on, and about the files it produced:
+ * without `files:read`, under a capped page, and for the single produced file.
  *
  * Driven through `RunResultsContent`, the view split from its fetch: the
  * decisions under test are all in the view.
@@ -35,11 +35,17 @@ function file(overrides: Partial<FileDto> & { name: string }): FileDto {
 
 function results(
   files: FileDto[],
-  extra: { producedCount?: number; hasMore?: boolean; filesDenied?: boolean } = {},
+  extra: {
+    producedCount?: number;
+    hasMore?: boolean;
+    filesDenied?: boolean;
+    finalMessage?: string;
+  } = {},
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
     file_counts: { input: 0, output: extra.producedCount ?? files.length },
+    final_message: extra.finalMessage ?? null,
   });
   return renderInSpace(
     <RunResultsContent
@@ -59,6 +65,27 @@ function results(
     { spanning: false, queryClient: memberSpaceClient([ATELIER]) },
   );
 }
+
+describe("the message the run ended on", () => {
+  it("is what a run that returned text alone shows", () => {
+    const html = results([], { finalMessage: "Quelles sont les dates ?" });
+    expect(html).toContain(agentsFr["run.resultsAnswer"]);
+    expect(html).toContain("Quelles sont les dates ?");
+    expect(html).not.toContain(agentsFr["run.resultsEmpty"]);
+  });
+
+  it("comes after the files, which open the tab", () => {
+    const html = results([file({ name: "rapport.md" })], { finalMessage: "Voici le rapport." });
+    expect(html).toContain(agentsFr["run.resultsAnswer"]);
+    expect(html).toContain("rapport.md");
+    expect(html).not.toContain("Voici le rapport.");
+  });
+
+  it("is absent for a run that wrote none", () => {
+    expect(results([])).toContain(agentsFr["run.resultsEmpty"]);
+    expect(results([])).not.toContain(agentsFr["run.resultsAnswer"]);
+  });
+});
 
 describe("the produced files without `files:read`", () => {
   it("names the missing access instead of claiming there is no file", () => {

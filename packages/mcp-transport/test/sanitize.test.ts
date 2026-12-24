@@ -327,21 +327,26 @@ describe("sanitiseToolDescriptor — regular expressions", () => {
     expect(stated.endsWith("[truncated]")).toBe(true);
   });
 
-  it("leaves no pattern in an outputSchema, nor below the depth it walks", () => {
-    type Json = NonNullable<AppstrateTool["inputSchema"]["properties"]>[string];
-    let deep: Json = { type: "string", pattern: "^(a+)+$" };
+  it("leaves no pattern below the depth it walks", () => {
+    let deep: Record<string, unknown> = { type: "string", pattern: "^x" };
     for (let i = 0; i < 80; i += 1) deep = { type: "array", items: deep };
+    const out = inputOf({ type: "object", properties: { deep } });
+    expect(JSON.stringify(out)).not.toContain('"pattern"');
+  });
+
+  it("leaves an output schema's, which no provider reads", () => {
+    const outputSchema = {
+      type: "object",
+      properties: { id: { type: "string", pattern: "^x" } },
+      patternProperties: { "^y": { type: "string" } },
+      additionalProperties: false,
+    };
     const { tool } = sanitiseToolDescriptor({
       name: "t",
-      inputSchema: { type: "object", properties: { deep } },
-      outputSchema: { type: "object", properties: { id: { type: "string", pattern: "^(a+)+$" } } },
+      inputSchema: { type: "object" },
+      outputSchema,
     });
-    const serialised = JSON.stringify([tool.inputSchema, tool.outputSchema]);
-    expect(serialised).not.toContain('"pattern"');
-    expect(tool.outputSchema).toEqual({
-      type: "object",
-      properties: { id: { type: "string", description: "Pattern: ^(a+)+$" } },
-    });
+    expect(tool.outputSchema).toEqual(outputSchema);
   });
 });
 

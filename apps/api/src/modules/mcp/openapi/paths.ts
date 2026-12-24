@@ -10,9 +10,13 @@
 
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import {
-  jsonRpcErrorContent,
+  MCP_TRANSPORT_400_DESCRIPTION,
+  MCP_UNTRUSTED_ORIGIN_DESCRIPTION,
   jsonRpcRequestBody,
-  mcpDualEraTransportResponses,
+  mcpTransport400Content,
+  mcpTransportResponses,
+  mcpUntrustedOriginContent,
+  problemContent,
 } from "../../../openapi/responses.ts";
 
 const orgPathParameter = {
@@ -53,14 +57,55 @@ const MCP_TOOLS_DESCRIPTION =
   "MCP path to the " +
   "credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves.";
 
+/** Runs as MCP tasks, shared by the organization and space endpoints. */
+const MCP_TASKS_DESCRIPTION =
+  "Where `start_run` is declared, `server/discover` offers the Tasks extension " +
+  "(`io.modelcontextprotocol/tasks`, MCP 2026-07-28 only). To a request that declares it, " +
+  "`start_run` answers a task handle once the run is launched, unless `wait` is `0`. The task is " +
+  "the run: `tasks/get` answers its state, then the result `start_run` would have returned " +
+  "(its `warnings` those about integrations, with a title as `message`), and `tasks/cancel` is " +
+  "`cancelRun`, acknowledged on a run that already ended. A task the caller may not read is a " +
+  "JSON-RPC `-32602` `Task not found`, as an unknown one is. ";
+
 /** Permissions and the refusal shapes, shared by the organization and space endpoints. */
 const MCP_REFUSALS_DESCRIPTION =
-  "Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool " +
+  "Requires the `mcp:read` permission (and `mcp:invoke` to call operations). An OAuth access " +
+  "token bound to an MCP resource also needs the scope of the same name: with `mcp:read` alone it " +
+  "discovers and reads, and a `tools/call` naming a tool that acts, or a `tasks/*` request, is an " +
+  "HTTP 403 `insufficient_scope`; with `mcp:invoke` the caller's own role decides, not the token. " +
+  "A refused tool " +
   "call (missing, unknown or invalid argument, unknown operation or space, missing grant) is " +
   "a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an " +
   "operation the route answered with an HTTP error is returned as `{ status, body }` with " +
   "`isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` " +
-  "refusal. Only an unknown tool name is a JSON-RPC `-32602`.";
+  "refusal. For `tools/call`, only an unknown tool name is a JSON-RPC `-32602`.";
+
+const MCP_FORBIDDEN_DESCRIPTION =
+  "`application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource " +
+  "lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` " +
+  "— any other refusal (no role in the organization or the space, a token bound to another " +
+  "organization or space): no scope would lift it, and no challenge is sent. " +
+  `\`application/json\`: ${MCP_UNTRUSTED_ORIGIN_DESCRIPTION}.`;
+
+const MCP_FORBIDDEN_HEADERS = {
+  "WWW-Authenticate": {
+    description:
+      'On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, ' +
+      "whichever the token lacks, and the `resource_metadata` of the endpoint.",
+    schema: {
+      type: "string",
+      example:
+        'Bearer error="insufficient_scope", scope="mcp:read mcp:invoke", ' +
+        'resource_metadata="https://app.example/.well-known/oauth-protected-resource/api/mcp/o/{org}"',
+    },
+  },
+} as const;
+
+const mcpForbidden = {
+  description: MCP_FORBIDDEN_DESCRIPTION,
+  headers: MCP_FORBIDDEN_HEADERS,
+  content: { ...mcpUntrustedOriginContent, ...problemContent },
+} as const;
 
 const orgEndpoint = {
   post: {
@@ -79,6 +124,7 @@ const orgEndpoint = {
       "role. Describe an operation before choosing its destination. Organization-level operations " +
       "need no space. A space-dependent call can name its destination in its operation arguments. " +
       "When the destination is still open, pass one of the reachable ids as `space_id`. " +
+      MCP_TASKS_DESCRIPTION +
       MCP_REFUSALS_DESCRIPTION,
     security: [{ bearerJwt: [] }, { bearerApiKey: [] }, { cookieAuth: [] }],
     parameters: [orgPathParameter],
@@ -115,22 +161,14 @@ const orgEndpoint = {
       },
       "400": {
         description:
-          "`application/json`: the MCP transport's JSON-RPC error — unparseable JSON " +
-          "(`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 " +
-          "era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era " +
-          "an unsupported version (`-32022`), a header that disagrees with the body " +
-          "(`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` " +
-          "envelope (`-32602`). `application/problem+json`: " +
+          `\`application/json\`: ${MCP_TRANSPORT_400_DESCRIPTION}. \`application/problem+json\`: ` +
           "`invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; " +
           "pin a space with `/api/mcp/o/{org}/s/{space}` instead.",
-        content: {
-          ...jsonRpcErrorContent,
-          "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-        },
+        content: { ...mcpTransport400Content, ...problemContent },
       },
       "401": { $ref: "#/components/responses/Unauthorized" },
-      "403": { $ref: "#/components/responses/Forbidden" },
-      ...mcpDualEraTransportResponses,
+      "403": mcpForbidden,
+      ...mcpTransportResponses,
     },
   },
   get: {
@@ -154,7 +192,7 @@ const orgEndpoint = {
         },
       },
       "401": { $ref: "#/components/responses/Unauthorized" },
-      "403": { $ref: "#/components/responses/Forbidden" },
+      "403": mcpForbidden,
       "405": {
         description:
           "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
@@ -233,6 +271,7 @@ const SPACE_ENDPOINT_DESCRIPTION =
   "caps it like a space API key: no organization-level permission (member management, " +
   "organization settings) is in its reach, another space cannot be named (a 403), and neither " +
   "the user's other spaces nor their other organizations are listed. " +
+  MCP_TASKS_DESCRIPTION +
   MCP_REFUSALS_DESCRIPTION;
 
 const SPACE_ENDPOINT_GET_DESCRIPTION =

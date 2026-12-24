@@ -18,9 +18,9 @@ import { type TokenErrorKind } from "./token-utils.ts";
  * - `"client_rejected"`: the token endpoint refused the client itself
  *   (`invalid_client` / `unauthorized_client`); only fixing its registration helps.
  *
- * - `"misconfigured"`: the token endpoint refused the request itself
- *   (`invalid_scope` / `unsupported_grant_type`); only fixing the
- *   integration manifest or client helps.
+ * - `"misconfigured"`: the token endpoint refused the request itself (its scope
+ *   or resource, for example), or nothing names an endpoint the flow needs; only
+ *   fixing the integration manifest or client helps.
  *
  * - `"transient"`: anything else (network, 5xx, non-JSON, other 4xx, unknown
  *   OAuth error codes, a 2xx with neither `access_token` nor `error`). The
@@ -35,8 +35,12 @@ import { type TokenErrorKind } from "./token-utils.ts";
  * - `"issuer_mismatch"`: the authorization response does not provably come from the
  *   authorization server the request was sent to (RFC 9207 `iss`, or a per-server redirect URI —
  *   RFC 9700 §4.4 mix-up defence), so the code is never exchanged.
+ *
+ * - `"client_server_changed"`: the client's credentials were saved for another authorization
+ *   server since the flow started, so no exchange was attempted. A new flow uses the new server.
  */
-type OAuthCallbackErrorKind = TokenErrorKind | "client_unavailable" | "issuer_mismatch";
+type OAuthCallbackErrorKind =
+  TokenErrorKind | "client_unavailable" | "issuer_mismatch" | "client_server_changed";
 
 export class OAuthCallbackError extends Error {
   constructor(

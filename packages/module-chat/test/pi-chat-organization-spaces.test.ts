@@ -16,6 +16,7 @@ import {
   loadPiCodingAgentSdk,
   type Api,
   type ExtensionAPI,
+  type HistoryModel,
 } from "@appstrate/runner-pi";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 
@@ -23,13 +24,11 @@ import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/co
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
-import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
+import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
-import {
-  buildConversationHistory,
-  type PiHistoryModel,
-} from "../src/pi-chat/transcript-session.ts";
+import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { TURN, requestOf } from "./turn-fixture.ts";
 
@@ -246,6 +245,7 @@ function organizationOf(
       const space = uri.match(/^appfile:\/\/file_(alpha|beta|gamma)/)?.[1];
       return space ? `spc_${space}` : undefined;
     },
+    lastRuns: async () => [],
   };
 }
 
@@ -312,17 +312,24 @@ function recordedCall(
   listener({ type: "tool_execution_end", toolCallId: id, toolName: name, result, isError: false });
   return bodies.map((body, index) => ({ ...body, id: `e${index + 2}` }) as TranscriptEntry);
 }
-const REPLAY_MODEL: PiHistoryModel = {
+const REPLAY_MODEL: HistoryModel = {
   api: "openai-completions" as Api,
   provider: "openai",
   model: "preset_org",
 };
 
 describe("a forwarded tool", () => {
-  it("is offered in the server's order, start_run in its place, read_resource last", async () => {
+  it("is offered in the server's order, the run tools in the place of start_run, read_resource last", async () => {
     const { built, names } = await tools(transcript());
     try {
-      expect(names).toEqual(["start_run", "read", "search", "invoke_operation", "read_resource"]);
+      expect(names).toEqual([
+        "start_run",
+        "continue_run",
+        "read",
+        "search",
+        "invoke_operation",
+        "read_resource",
+      ]);
     } finally {
       await built.close();
     }
@@ -490,7 +497,7 @@ describe("launch alternatives on a conversation", () => {
     const args =
       name === "invoke_operation"
         ? { operation_id: "runAgent", space_id: "spc_beta" }
-        : { kind: "agent", scope: "@acme", name: "demo", space_id: "spc_beta" };
+        : { kind: "agent", scope: "@acme", name: "demo", answer_to: "you", space_id: "spc_beta" };
     it(`records the spaces of the ${name} refusal before showing it`, async () => {
       const transport = transcript();
       transport.answers.launchProblem = problem;
@@ -536,6 +543,7 @@ describe("launch alternatives on a conversation", () => {
         kind: "agent",
         scope: "@acme",
         name: "demo",
+        answer_to: "you",
         space_id: "spc_beta",
       });
       expect(JSON.parse(text(result)).body.active_in_spaces).toEqual([wanted]);
@@ -555,6 +563,7 @@ describe("the conversation's start_run", () => {
         kind: "agent",
         scope: "@acme",
         name: "demo",
+        answer_to: "you",
         space_id: "spc_beta",
       });
       expect(JSON.parse(text(result))).toMatchObject({ id: RUN_ID, status: "success" });
@@ -574,9 +583,13 @@ describe("the conversation's start_run", () => {
     const { built, tool } = await tools(transport);
     try {
       const run = tool("start_run");
-      const unknown = await run.execute("c1", { kind: "agent", space_id: "spc_nope" });
+      const unknown = await run.execute("c1", {
+        kind: "agent",
+        answer_to: "you",
+        space_id: "spc_nope",
+      });
       expect(JSON.parse(text(unknown)).code).toBe("unknown_space");
-      const missing = await run.execute("c2", { kind: "agent" });
+      const missing = await run.execute("c2", { kind: "agent", answer_to: "you" });
       expect(JSON.parse(text(missing))).toMatchObject({
         code: "missing_argument",
         accepted: ["spc_alpha", "spc_beta"],
@@ -595,7 +608,7 @@ describe("the conversation's start_run", () => {
       spaces: SPACES.map((s) => ({ ...s, personal: s.id === "spc_runonly" })),
     });
     try {
-      const result = await tool("start_run").execute("c", { kind: "inline" });
+      const result = await tool("start_run").execute("c", { kind: "inline", answer_to: "you" });
       expect(JSON.parse(text(result)).code).toBe("not_granted");
       expect(transport.events).toEqual([]);
     } finally {
@@ -713,7 +726,7 @@ describe("the conversation's forwarded tools and resources", () => {
         space_id: "spc_beta",
       })) as { content: Array<{ text?: string }>; persistedContent?: unknown };
       expect(result.content.map((block) => block.text).join("")).toContain("# Tone");
-      // No receipt stands in for it: the stored content is the text itself.
+      // No pointer stands in for it: the stored content is the text itself.
       expect(result.persistedContent).toBeUndefined();
     } finally {
       await built.close();
@@ -773,6 +786,7 @@ describe("the files a call names", () => {
         kind: "agent",
         scope: "@acme",
         name: "demo",
+        answer_to: "you",
         space_id: "spc_beta",
         input: { doc: "appfile://file_alpha001" },
       });

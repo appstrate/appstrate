@@ -27,7 +27,7 @@ An organization contains spaces, and most resources (agents, runs, schedules, en
 | `Idempotency-Key`   | Operations that declare it                                     | See [Idempotency](/api/idempotency)                                                                                                                                                                         |
 | `X-View-As`         | Sessions (and instance-level OIDC tokens) of owners and admins | Preview the API as a lesser role. Refused with `400 view_as_unsupported` on API keys                                                                                                                        |
 
-The routes that need a space are the ones under `/api/agents`, `/api/runs`, `/api/schedules`, `/api/end-users`, `/api/api-keys`, `/api/notifications`, `/api/packages`, `/api/integrations`, `/api/uploads`, and `/api/files`. Organization-level routes such as `/api/models` need `X-Org-Id` only, and the `/api/orgs/{orgId}` family carries the organization in the path. The `parameters` of each operation in the OpenAPI document say which headers it takes.
+The routes that need a space are the ones under `/api/agents`, `/api/runs`, `/api/responses` (Preview), `/api/schedules`, `/api/end-users`, `/api/api-keys`, `/api/notifications`, `/api/packages`, `/api/integrations`, `/api/uploads`, and `/api/files`. Organization-level routes such as `/api/models` need `X-Org-Id` only, and the `/api/orgs/{orgId}` family carries the organization in the path. The `parameters` of each operation in the OpenAPI document say which headers it takes.
 
 ## API keys
 

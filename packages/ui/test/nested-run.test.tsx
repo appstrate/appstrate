@@ -96,7 +96,9 @@ const LAUNCH: RunLaunchedStepData = {
 describe("runCallOf", () => {
   it("knows a launch from its first chunk, by the platform's own tool names only", () => {
     expect(isRunLaunchCall("start_run", {})).toBe(true);
+    expect(isRunLaunchCall("continue_run", {})).toBe(true);
     expect(isRunLaunchCall("x__start_run", {})).toBe(false);
+    expect(isRunLaunchCall("x__continue_run", {})).toBe(false);
     expect(isRunLaunchCall("x__invoke_operation", { operation_id: "runAgent" })).toBe(false);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
@@ -199,6 +201,9 @@ describe("runCallOf", () => {
     expect(runCallLabel(AGENT)).toBe("@acme/digest");
     expect(runCallLabel({ path_params: { scope: "@a", name: "b" } })).toBe("@a/b");
     expect(runCallLabel({ manifest: { display_name: "Rapport" } })).toBe("Rapport");
+    expect(runCallLabel({ agent: "digest" })).toBe("digest");
+    expect(runCallLabel({ agent: "digest" }, "@acme/digest")).toBe("@acme/digest");
+    expect(runCallLabel({ manifest: { name: "Rapport" } }, "@inline/r-1")).toBe("Rapport");
     expect(runCallLabel({})).toBeUndefined();
   });
 

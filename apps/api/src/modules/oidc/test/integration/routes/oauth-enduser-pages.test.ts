@@ -26,6 +26,7 @@ import {
 import oidcModule from "../../../index.ts";
 import { resetOidcGuardsLimiters } from "../../../auth/guards.ts";
 import { prefixedId } from "@appstrate/db/ids";
+import { signedAuthorizationQuery } from "../../helpers/authorization-code-flow.ts";
 import { buildSignedLoginNoticeValue } from "../../../services/login-notice-cookie.ts";
 
 const app = getTestApp({ modules: [oidcModule] });
@@ -36,6 +37,7 @@ async function registerClient(
     name?: string;
     redirectUris?: string[];
     allowSignup?: boolean;
+    scopes?: string[];
   } = {},
 ): Promise<{ clientId: string; clientSecret: string }> {
   const body = {
@@ -47,6 +49,7 @@ async function registerClient(
     // simulate brand-new end-user sign-ups that would otherwise be rejected
     // by the secure-by-default gate.
     allowSignup: overrides.allowSignup ?? true,
+    ...(overrides.scopes ? { scopes: overrides.scopes } : {}),
   };
   const res = await app.request("/api/oauth/clients", {
     method: "POST",
@@ -119,10 +122,13 @@ describe("Public end-user pages — /api/oauth/*", () => {
     const { clientId } = await registerClient(ctx, {
       name: "Team Portal",
       redirectUris: ["https://team.example.com/cb"],
+      scopes: ["openid", "runs:read", "agents:run"],
     });
-    const qs = `?client_id=${encodeURIComponent(clientId)}&scope=${encodeURIComponent(
-      "openid runs:read agents:run",
-    )}&state=s1`;
+    const qs = await signedAuthorizationQuery(app, {
+      clientId,
+      redirectUri: "https://team.example.com/cb",
+      scope: "openid runs:read agents:run",
+    });
     const res = await app.request(`/api/oauth/consent${qs}`);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -139,9 +145,13 @@ describe("Public end-user pages — /api/oauth/*", () => {
       name: `<img src=x onerror=alert(1)>`,
       redirectUris: ["https://x.example.com/cb"],
     });
-    const res = await app.request(
-      `/api/oauth/consent?client_id=${encodeURIComponent(clientId)}&scope=openid`,
-    );
+    const qs = await signedAuthorizationQuery(app, {
+      clientId,
+      redirectUri: "https://x.example.com/cb",
+      scope: "openid",
+    });
+    const res = await app.request(`/api/oauth/consent${qs}`);
+    expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain("<img src=x onerror=alert(1)>");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
@@ -164,12 +174,19 @@ describe("Public end-user pages — /api/oauth/*", () => {
 
   it("POST /consent without a CSRF token is rejected 403", async () => {
     const { clientId } = await registerClient(ctx);
-    const res = await app.request(`/api/oauth/consent?client_id=${encodeURIComponent(clientId)}`, {
+    const qs = await signedAuthorizationQuery(app, {
+      clientId,
+      redirectUri: "https://acme.example.com/oauth/callback",
+      scope: "openid",
+    });
+    const res = await app.request(`/api/oauth/consent${qs}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "accept=true",
     });
     expect(res.status).toBe(403);
+    // The page itself, to submit again.
+    expect(await res.text()).toContain('class="allow"');
   });
 
   it("GET /login issues an httpOnly oidc_csrf cookie that matches the hidden form field", async () => {

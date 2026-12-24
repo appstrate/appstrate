@@ -48,7 +48,7 @@ import type { OrgScope } from "../lib/scope.ts";
 import { addTranscriptSubscriber, removeSubscriber } from "./realtime.ts";
 import { readRunStatus } from "./state/runs.ts";
 import {
-  listTranscriptEntries,
+  listServedEntries,
   type TranscriptReadOwner,
   type TranscriptWithheld,
 } from "./state/transcript.ts";
@@ -88,7 +88,7 @@ export interface TranscriptStreamParams {
    */
   onFailure?: () => void;
   /** The stored-entries read; the database one unless a test injects another. */
-  listEntries?: typeof listTranscriptEntries;
+  listEntries?: typeof listServedEntries;
 }
 
 /** Is `owner` a run that reached a terminal status? */
@@ -106,7 +106,7 @@ export async function startTranscriptStream(
   params: TranscriptStreamParams,
 ): Promise<() => Promise<void>> {
   const { id, scope, owner, withheld, afterId, send, drained, signal, onFailure } = params;
-  const listEntries = params.listEntries ?? listTranscriptEntries;
+  const listEntries = params.listEntries ?? listServedEntries;
   // Gone before it started (the route closes a stream whose authorization failed before it
   // starts it): the abort listener below would never fire, and the whole transcript would page.
   if (signal?.aborted) return () => Promise.resolve();

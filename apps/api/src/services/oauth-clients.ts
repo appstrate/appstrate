@@ -85,8 +85,20 @@ import {
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
-import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
-import type { AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
+import {
+  clientServerOf,
+  decryptCredentials,
+  encryptCredentials,
+  resolveOAuthEndpoints,
+  servesClient,
+} from "@appstrate/connect";
+import type {
+  AuthorizationServerBinding,
+  ClientServer,
+  NamedServer,
+  ResolvedOAuthClient,
+} from "@appstrate/connect";
+import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import type { IntegrationOAuthClient, OAuthClientAction } from "@appstrate/shared-types";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
@@ -110,6 +122,7 @@ import {
   encryptionKeyUnavailable,
   KEY_UNAVAILABLE,
 } from "../lib/stored-credential.ts";
+import { egressFetchImpl, fetchWithin } from "../lib/egress-host-guard.ts";
 import { authorizationServerTag, taggedCallbackOf } from "../lib/integration-callback-url.ts";
 import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
@@ -124,6 +137,7 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import {
   clientInOrg,
   integrationHomeSql,
@@ -161,6 +175,7 @@ import {
   schedulesIn,
   type ReconnectClientNeeds,
 } from "./integration-connections.ts";
+import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
@@ -196,6 +211,8 @@ export interface IntegrationOAuthClientWithSecret extends Omit<
   autoProvisioned: boolean;
   /** The server an auto-provisioned client is registered at (AFPS §7.3). */
   issuer: string | null;
+  /** The server its credentials were entered for; `null`, not recorded. */
+  registeredAt: ClientServer | null;
   /** The secret is under a key id the keyring lacks: connecting answers a 503. */
   secretKeyUnavailable: boolean;
   /** The row adopts a system client the deployment no longer declares for this auth. */
@@ -357,6 +374,7 @@ function ownCredentials(row: IntegrationOAuthClientRow) {
     redirect_uri: row.redirectUri,
     autoProvisioned: row.autoProvisioned,
     issuer: row.issuer,
+    registeredAt: recordedServer(row),
     secretKeyUnavailable: stored === KEY_UNAVAILABLE,
     system_client_ref: null,
     systemClientUnavailable: false,
@@ -381,6 +399,7 @@ function adoptedCredentials(row: IntegrationOAuthClientRow, systemClientRef: str
     redirect_uri: null,
     autoProvisioned: false,
     issuer: null,
+    registeredAt: null,
     secretKeyUnavailable: false,
     system_client_ref: systemClientRef,
     systemClientUnavailable: system === null,
@@ -437,6 +456,7 @@ function toPublicClient(
     defaultEnforced: _defaultEnforced,
     autoProvisioned: _auto,
     issuer: _issuer,
+    registeredAt: _registeredAt,
     secretKeyUnavailable: _secretKeyUnavailable,
     systemClientUnavailable: _systemClientUnavailable,
     ...rest
@@ -1068,6 +1088,84 @@ export async function assertClientAllowedByEnforcement(
   }
 }
 
+/** An authorization server that did not answer: retryable, unlike a refusal of its metadata. */
+export function authorizationServerUnreachable(packageId: string, authKey: string, reason: string) {
+  return new ApiError({
+    status: 503,
+    code: "authorization_server_unreachable",
+    title: "Authorization Server Unreachable",
+    detail: `The authorization server of '${packageId}' auth '${authKey}' could not be reached: ${reason}`,
+  });
+}
+
+type RegisteredServerColumns = Pick<
+  IntegrationOAuthClientRow,
+  "registeredIssuer" | "registeredTokenOrigin"
+>;
+
+/** What discovery (RFC 8414 / OIDC) answers of an authorization server. */
+export type ServerMetadata = Awaited<ReturnType<typeof resolveOAuthEndpoints>>;
+
+/** What a request may wait for the discovery of a server the manifest describes, probes included. */
+const SERVER_DISCOVERY_DEADLINE_MS = 5_000;
+
+/** The guarded fetch of one such discovery. */
+export function serverDiscoveryFetch(): typeof fetch {
+  return fetchWithin(egressFetchImpl(), AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS));
+}
+
+/** The server `manifest` declares for an auth; empty when a connection chooses it (AFPS §7.3). */
+function declaredServer(manifest: IntegrationManifest, authKey: string): NamedServer {
+  const auth = manifest.auths?.[authKey] as AfpsManifestAuth | undefined;
+  if (!auth || isVariableTemplate(auth.issuer)) return {};
+  return { issuer: auth.issuer, tokenEndpoint: auth.token_endpoint };
+}
+
+/**
+ * The columns of the server credentials saved now are entered for: the {@link declaredServer}, its
+ * token endpoint discovered from an issuer-only declaration, the save refused without one. None for
+ * a system integration, whose manifest changes with the platform.
+ */
+async function serverEnteredFor(
+  packageId: string,
+  manifest: IntegrationManifest,
+  authKey: string,
+): Promise<RegisteredServerColumns | null> {
+  const [pkg] = await db
+    .select({ homeSpaceId: packages.homeSpaceId })
+    .from(packages)
+    .where(eq(packages.id, packageId))
+    .limit(1);
+  if (!pkg?.homeSpaceId) return null;
+  const { issuer, tokenEndpoint: declared } = declaredServer(manifest, authKey);
+  let tokenEndpoint = declared;
+  if (tokenEndpoint === undefined) {
+    if (issuer === undefined) return null;
+    const discovered = await resolveOAuthEndpoints({ issuer, fetchImpl: serverDiscoveryFetch() });
+    if (discovered.metadataUnreachable) {
+      throw authorizationServerUnreachable(
+        packageId,
+        authKey,
+        "its metadata (RFC 8414) did not answer, so the credentials were not saved; retry shortly",
+      );
+    }
+    ({ tokenEndpoint } = discovered);
+  }
+  const server = clientServerOf({ issuer, tokenEndpoint });
+  if (server === null) {
+    throw invalidRequest(
+      `The authorization server ${issuer} of '${packageId}' auth '${authKey}' publishes no token endpoint in its metadata (RFC 8414), so the credentials were not saved: declare the auth's token_endpoint in the integration's manifest.`,
+    );
+  }
+  return { registeredIssuer: server.issuer, registeredTokenOrigin: server.tokenOrigin };
+}
+
+function recordedServer(row: RegisteredServerColumns): ClientServer | null {
+  return row.registeredTokenOrigin === null
+    ? null
+    : { issuer: row.registeredIssuer, tokenOrigin: row.registeredTokenOrigin };
+}
+
 /**
  * Encode a client row's (method, ciphertext) pair together: `"none"` → no ciphertext; an undefined
  * secret → `null` (preserve); an empty secret otherwise → refused (the CHECK cannot see it).
@@ -1136,8 +1234,10 @@ export async function createIntegrationOAuthClient(
   opts: ClientWriteOptions,
 ): Promise<IntegrationOAuthClientWithSecret> {
   assertRedirectUriNotReserved(input.redirectUri, false);
-  assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey);
-  return insertNewClient(scope.orgId, packageId, authKey, opts, input, null);
+  const manifest = await loadManifestOrThrow(scope, packageId);
+  assertClientAuth(manifest, authKey);
+  const server = await serverEnteredFor(packageId, manifest, authKey);
+  return insertNewClient(scope.orgId, packageId, authKey, opts, input, server);
 }
 
 /**
@@ -1154,17 +1254,18 @@ export async function createAutoProvisionedClient(
   assertRedirectUriNotReserved(input.redirectUri, true);
   assertClientAuth(await loadManifestOrThrow(org, packageId), authKey, true);
   const opts = { governor: SYSTEM_GOVERNOR, access: WHOLE_ORGANIZATION };
-  return insertNewClient(org.orgId, packageId, authKey, opts, input, { issuer });
+  const origin = { autoProvisioned: true as const, issuer };
+  return insertNewClient(org.orgId, packageId, authKey, opts, input, origin);
 }
 
-/** Store a new client's credentials; `auto` for an auto-provisioned one, with its issuer. */
+/** Store a new client's credentials; `origin`: the server they belong to, and who registered them. */
 async function insertNewClient(
   orgId: string,
   packageId: string,
   authKey: string,
   opts: ClientWriteOptions,
   input: NewClientInput,
-  auto: { issuer: string | null } | null,
+  origin: RegisteredServerColumns | { autoProvisioned: true; issuer: string | null } | null,
 ): Promise<IntegrationOAuthClientWithSecret> {
   const clientAuth = encodeClientAuthForStorage(input)!;
   const row = await insertClient(orgId, packageId, authKey, opts, {
@@ -1172,8 +1273,7 @@ async function insertNewClient(
     clientSecretEncrypted: clientAuth.clientSecretEncrypted,
     tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
     redirectUri: input.redirectUri ?? null,
-    autoProvisioned: auto !== null,
-    issuer: auto?.issuer ?? null,
+    ...origin,
   });
   return projectClient(row, db);
 }
@@ -1417,8 +1517,9 @@ async function loadClientRow(
 
 /**
  * Update a custom client in place, by id; an absent field is unchanged, an omitted secret
- * preserves the stored pair unless a method is declared. The governor is judged on the row under
- * its lock.
+ * preserves the stored pair unless a method is declared. Storing a pair records the server it was
+ * entered for ({@link serverEnteredFor}); no other edit does. The governor is judged on the row
+ * under its lock.
  */
 export async function updateIntegrationOAuthClient(
   orgId: string,
@@ -1440,6 +1541,15 @@ export async function updateIntegrationOAuthClient(
   // Only a manual client reaches an edit (auto-provisioned ones are refused below).
   assertRedirectUriNotReserved(input.redirectUri, false);
   const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
+  // Before the transaction, which must not wait on a server; an unreadable manifest names none.
+  const savesCredentials =
+    input.clientSecret !== undefined || input.tokenEndpointAuthMethod === "none";
+  const connects = savesCredentials
+    ? await readIntegrationManifestForConnect({ orgId }, packageId)
+    : null;
+  const server = connects?.ok
+    ? await serverEnteredFor(packageId, connects.manifest, read.authKey)
+    : null;
   return db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const existingRow = await loadClientRow(orgId, packageId, clientId, tx, "update");
@@ -1490,6 +1600,7 @@ export async function updateIntegrationOAuthClient(
           ? {
               clientSecretEncrypted: clientAuth.clientSecretEncrypted,
               tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
+              ...server,
             }
           : methodOnly !== undefined
             ? { tokenEndpointAuthMethod: methodOnly }
@@ -1784,6 +1895,7 @@ export interface ResolvedConnectClient {
   /** A per-server callback's tag, in the OAuth state so the callback refuses another path (mix-up). */
   redirectTag?: string;
   clientRef: string;
+  registeredAt?: ClientServer;
 }
 
 /**
@@ -1880,6 +1992,7 @@ function customConnectClient(
     redirectUri: client.redirect_uri ?? null,
     ...(callback ? { redirectTag: callback.tag } : {}),
     clientRef: client.id,
+    ...(client.registeredAt ? { registeredAt: client.registeredAt } : {}),
   };
 }
 
@@ -1904,10 +2017,13 @@ export interface ResolvedOAuthConnect {
   issuer?: string;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
-  /** RFC 8707 resource indicator (discovered for MCP, else manifest `resource`). */
+  /** RFC 8707 resource indicator; always set for a remote source's authorization request. */
   resource?: string;
-  /** A remote source's checked server metadata: the authorize request reads scopes and S256 from it. */
-  serverMetadata?: { issuer?: string; scopesSupported?: string[] };
+  /**
+   * What the metadata of a remote source's server answered, checked: the authorize request reads
+   * its scopes. Absent when a registered client's manifest names no `issuer`.
+   */
+  serverMetadata?: ServerMetadata;
 }
 
 /**
@@ -2003,6 +2119,8 @@ export async function resolveIntegrationClientById(
       clientSecretEncrypted: integrationOauthClients.clientSecretEncrypted,
       tokenEndpointAuthMethod: integrationOauthClients.tokenEndpointAuthMethod,
       issuer: integrationOauthClients.issuer,
+      registeredIssuer: integrationOauthClients.registeredIssuer,
+      registeredTokenOrigin: integrationOauthClients.registeredTokenOrigin,
     })
     .from(integrationOauthClients)
     .where(
@@ -2024,8 +2142,12 @@ export async function resolveIntegrationClientById(
   }
   // An own client always carries its id (`ioc_system_xor_own`).
   if (row.clientId === null) return null;
-  const bound = (client: ResolvedOAuthClient | null): ResolvedOAuthClient | null =>
-    client && row.issuer !== null ? { ...client, issuer: row.issuer } : client;
+  const registeredAt = recordedServer(row);
+  const bound = (client: ResolvedOAuthClient): ResolvedOAuthClient => ({
+    ...client,
+    ...(row.issuer !== null ? { issuer: row.issuer } : {}),
+    ...(registeredAt ? { registeredAt } : {}),
+  });
 
   // The row's declaration wins; the manifest stands in when it has none.
   const method = row.tokenEndpointAuthMethod ?? manifestAuthMethod;
@@ -2074,8 +2196,8 @@ export async function recordClientRefreshError(
 /**
  * A client that can connect an integration auth, as the UI lists it; never its secret. The public
  * wire client under its list handle (`client_ref`), its `access` as `PUT …/access` takes it, the
- * writes the caller may make on it, whether the adopted platform client is still provided, and the
- * connections it minted.
+ * writes the caller may make on it, whether the adopted platform client is still provided, whether
+ * the integration declares another server than its credentials', and the connections it minted.
  */
 type IntegrationClientDescriptor = Omit<
   IntegrationOAuthClient,
@@ -2083,6 +2205,7 @@ type IntegrationClientDescriptor = Omit<
 > & {
   client_ref: string;
   available: boolean;
+  server_changed: boolean;
   auto_provisioned: boolean;
   connection_count: number;
 };
@@ -2149,11 +2272,17 @@ export async function listIntegrationClients(
   const fullReach = new Set(
     manual.filter((c) => c.access.allTeamSpaces && !c.systemClientUnavailable).map((c) => c.id),
   );
+  // Only a recorded server is judged. An unreadable manifest declares none.
+  const connects = listed.some((c) => c.registeredAt !== null)
+    ? await readIntegrationManifestForConnect(scope, packageId)
+    : null;
+  const declared = connects?.ok ? declaredServer(connects.manifest, authKey) : {};
   const clients = listed.map((c) =>
     describeClient(
       c,
       clientActions(governedOf(c), governor),
       defaultInUse(c, fullReach),
+      !servesClient(c.registeredAt, declared),
       counts.get(c.id) ?? 0,
       spacesSeen,
     ),
@@ -2236,6 +2365,7 @@ function describeClient(
   client: IntegrationOAuthClientWithSecret,
   allowedActions: ClientAction[],
   inUse: boolean,
+  serverChanged: boolean,
   connectionCount: number,
   seen: ReadonlySet<string>,
 ): IntegrationClientDescriptor {
@@ -2250,6 +2380,7 @@ function describeClient(
     client_ref: id,
     ...wire,
     available: !client.systemClientUnavailable,
+    server_changed: serverChanged,
     auto_provisioned: client.autoProvisioned,
     connection_count: connectionCount,
   };
@@ -2486,7 +2617,7 @@ export async function deleteIntegrationOAuthClient(
   seen: ReadonlySet<string>,
 ): Promise<ClientDeletion> {
   const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
-  return db.transaction(async (tx) => {
+  const deletion = await db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const client = await loadClientRow(orgId, packageId, clientId, tx, "update");
     assertClientAction({ ...client, integrationHomeSpaceId: home }, governor, "delete");
@@ -2571,6 +2702,8 @@ export async function deleteIntegrationOAuthClient(
       disabledScheduleIds,
     };
   });
+  await settleToolReviews({ orgId, packageId });
+  return deletion;
 }
 
 /** The audited view of a client: never the secret, only whether one is stored. */
@@ -2581,6 +2714,8 @@ export function auditedClient(client: IntegrationOAuthClientWithSecret) {
     tokenEndpointAuthMethod: client.token_endpoint_auth_method,
     redirectUri: client.redirect_uri,
     hasClientSecret: client.has_client_secret,
+    registeredIssuer: client.registeredAt?.issuer ?? null,
+    registeredTokenOrigin: client.registeredAt?.tokenOrigin ?? null,
   };
 }
 
