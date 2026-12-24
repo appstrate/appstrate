@@ -1467,6 +1467,9 @@ const NO_USABLE_OAUTH_CLIENT_409 =
   "- `oauth_client_server_changed`: the client's credentials were saved for another authorization server than the integration now declares; nothing is sent. An administrator saves them again (`PATCH .../oauth-clients/{clientId}`), or registers a new default client if the `client_id` changed.\n" +
   "- `client_reach_too_narrow`: a reconnect through a client that does not reach every space the connection is used in (`space_ids` lists them). Also returned, with empty `space_ids`, for a client without `all_team_spaces` while an organization pin or default names the connection.\n\n" +
   "Without a `client_ref`, a reconnect that the default cannot serve keeps the connection's current client when that one can.";
+/** Why an oauth2 flow has nowhere to send the browser. */
+const OAUTH_ENDPOINT_409 =
+  "an endpoint is missing, or the authorization endpoint is not an http(s) URL";
 const PKCE_UNSUPPORTED_403 =
   "The authorization server of a remote MCP integration does not list PKCE S256 in its metadata: `authorization_server_pkce_unsupported`. If it supports S256 without listing it, an integration whose OAuth client an administrator registers connects once its auth declares `code_challenge_methods_supported` with `S256`.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
@@ -2886,7 +2889,7 @@ export const integrationsPaths = {
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: `\`system_client_unavailable\`, \`oauth_client_enforced\` or \`client_reach_too_narrow\` for a \`client_ref\` (see its description).\n\nWithout a \`client_ref\`, the auth has no usable OAuth client:\n\n${NO_USABLE_OAUTH_CLIENT_409}`,
+          description: `\`system_client_unavailable\`, \`oauth_client_enforced\` or \`client_reach_too_narrow\` for a \`client_ref\` (see its description).\n\nWithout a \`client_ref\`, the auth has no usable OAuth client:\n\n${NO_USABLE_OAUTH_CLIENT_409}\n\n\`connection_not_ready\`: ${OAUTH_ENDPOINT_409}. The integration, or its server's metadata, has to be corrected.`,
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
@@ -3025,8 +3028,9 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "The space has no usable OAuth client for this auth: `oauth_client_not_registered`, or `oauth_client_default_missing` (several clients, no default). The answer is an HTML page that asks to contact an administrator; the exact remedy is in the server log.\n\n" +
-            "- Pre-registered client: the link stays usable. Open it again once an administrator has registered a client.\n" +
+            `The auth cannot be connected yet: ${OAUTH_ENDPOINT_409}, or the space has no usable OAuth client for it, \`oauth_client_not_registered\` or \`oauth_client_default_missing\` (several clients, no default). ` +
+            "The answer is an HTML page that asks to contact an administrator; the exact remedy is in the server log.\n\n" +
+            "- Pre-registered client: the link stays usable. Open it again once an administrator has registered a client or corrected the integration.\n" +
             "- Client registered automatically (dynamic registration): the link is spent. Request a new one.\n" +
             "- `oauth_client_server_changed`: the page says so. The same link works once an administrator has saved the credentials again.",
           content: htmlPage,
@@ -3216,7 +3220,10 @@ export const integrationsPaths = {
           description:
             "No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail.",
         },
-        "409": CONNECT_LOGIN_409,
+        "409": {
+          ...CONNECT_LOGIN_409,
+          description: `For the OAuth flow, \`connection_not_ready\`, with a generic detail: no OAuth client can be used (\`oauth_client_server_changed\` keeps its code), ${OAUTH_ENDPOINT_409}.\n\n${CONNECT_LOGIN_409.description}`,
+        },
         "502": {
           description: `OAuth flow: it could not be started (\`connect_start_failed\`). The page session ends: request a new connection link.\n\n${CONNECT_LOGIN_502}\n\nThe page session survives, unless a \`connect.login\` token request may have been sent.`,
           headers: connectLogin502Headers,

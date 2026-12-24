@@ -528,6 +528,39 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     expect((await startConnect(token)).status).toBe(410);
   });
 
+  it("answers the same to an authorization endpoint that is no http(s) URL, and the link works once it is corrected", async () => {
+    const manifest = oauthManifest("@myorg/authored");
+    const declare = async (authorization_endpoint: string) => {
+      Object.assign(manifest.auths!.google!, { authorization_endpoint });
+      await db
+        .update(packages)
+        .set({ draftManifest: manifest as unknown as Record<string, unknown> })
+        .where(eq(packages.id, manifest.name));
+    };
+    await seedIntegration(ctx.orgId, manifest);
+    const registered = await app.request(
+      "/api/integrations/@myorg/authored/auths/google/oauth-clients",
+      {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+      },
+    );
+    expect(registered.status).toBe(201);
+    const token = await mintSession(ctx, "@myorg/authored", "google");
+
+    await declare("app:authorize");
+    const refused = await startConnect(token);
+    expect(refused.status).toBe(409);
+    expect(refused.headers.get("location")).toBeNull();
+    expect(await refused.text()).toContain("open this link again");
+
+    await declare("https://idp.example.com/authorize");
+    const started = await startConnect(token);
+    expect(started.status).toBe(302);
+    expect(started.headers.get("location")).toStartWith("https://idp.example.com/authorize?");
+  });
+
   it("keeps the auto-provisioning failure's own prose off a remote MCP popup", async () => {
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const token = await mintSession(ctx, "@myorg/remote-mcp", "oauth");

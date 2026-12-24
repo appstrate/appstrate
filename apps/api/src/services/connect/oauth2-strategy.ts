@@ -492,6 +492,9 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       if (err instanceof OAuthCallbackError && err.kind === "transient") {
         throw metadataUnanswered(ctx);
       }
+      if (err instanceof OAuthCallbackError && err.kind === "misconfigured") {
+        throw connectionNotReady(err.message);
+      }
       throw err;
     });
     return { redirectUrl: result.authUrl, state: result.state };
