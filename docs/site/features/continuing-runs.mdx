@@ -73,6 +73,8 @@ The new run reads at most 16 MiB of conversation since the last summary, more th
 
 When the previous run failed, was cancelled or ran out of time, the text it had finished is kept, and what it had left open is dropped. The new message tells the agent that the run did not end normally, and that its last actions may be incomplete, so that it checks them first.
 
+A run launched by an application can end on a call to one of [the application's own tools](/api/responses-api#your-own-tools), which only that application can answer. Continued from anywhere else, by the run API or by a chat for example, the new run is told that the call has no result (Preview).
+
 ## The prompt cache
 
 The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed. An image returned by a tool ends the reuse at the point where it appeared.
@@ -88,6 +90,8 @@ In the web app, a line of the runs list and the head of a run's page say **Conti
 ## Repeat a run with the same input
 
 Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again (Preview).
+
+A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, or launch a new run. **Re-run** is disabled on such a run (Preview).
 
 The new run is given what the first one was, so you must be able to read all of it (Preview). Any other run answers `404`, as a missing one does:
 
