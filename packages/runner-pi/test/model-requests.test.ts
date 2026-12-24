@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { classifyModelError, describeModelFailure } from "@appstrate/core/model-error";
 import { syntheticAliasErrorBody } from "@appstrate/core/model-swap";
+import { MODEL_API_SHAPES } from "@appstrate/core/sidecar-types";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { buildPiModel } from "../src/pi-model.ts";
@@ -375,6 +376,45 @@ describe("an exhausted quota that only the headers tell", () => {
     const { before, after } = await failures(shape, respond);
     expect(before.reason).toBeUndefined();
     expect(after).toEqual({ ...before, reason: "quota_exhausted", text: told(before.text) });
+  });
+
+  const BODIES: Array<[string, () => Response]> = [
+    ["an empty body", () => new Response("", { status: 429, headers: CLAUDE_HEADERS })],
+    [
+      "an empty body and a status text",
+      () =>
+        new Response("", { status: 429, statusText: "Too Many Requests", headers: CLAUDE_HEADERS }),
+    ],
+    [
+      "an HTML page",
+      () => new Response("<html>Slow down.</html>", { status: 429, headers: CLAUDE_HEADERS }),
+    ],
+    ["a JSON error", () => refusal(OPENAI)],
+    ["another JSON body", () => refusal({ detail: "Slow down." })],
+  ];
+  it.each(MODEL_API_SHAPES.flatMap((shape) => BODIES.map((body) => [shape, ...body] as const)))(
+    "never changes Pi's retry verdict nor the category: %s, %s",
+    async (shape, body, respond) => {
+      const { before, after } = await failures(shape, respond);
+      const { text, reason, ...rest } = after;
+      expect({ ...before, ...rest }).toEqual(before);
+      // Pi hands over no header of a Google refusal, and drops the status of a ChatGPT one.
+      const told =
+        shape === "openai-codex-responses"
+          ? body === "a JSON error"
+          : shape !== "google-generative-ai";
+      expect(reason).toBe(told ? "quota_exhausted" : undefined);
+      if (!told) expect(text).toBe(before.text);
+    },
+  );
+
+  it.each([401, 429, 500])("never reads ChatGPT's wait of %i minutes as a status", async (min) => {
+    const headers = { "retry-after": String(min * 60) };
+    const { before, after } = await failures("openai-codex-responses", () =>
+      refusal(OPENAI, { headers }),
+    );
+    expect(after).toEqual({ ...before, reason: "quota_exhausted", text: after.text });
+    expect(after.text).toBe(`${before.text} Try again in ~0${min} min.`);
   });
 
   it.each<[string, string, () => Response]>([

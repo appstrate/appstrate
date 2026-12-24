@@ -334,20 +334,19 @@ function errorMessage(
   return { ...base, stopReason: aborted ? "aborted" : "error", errorMessage: text };
 }
 
-/** Pi's sentence for any 429 of ChatGPT; the time left is there only when the body gave a reset. */
-const CHATGPT_LIMIT = /^You have hit your ChatGPT usage limit/;
-
 /**
- * `text` with the wait of an exhausted quota, in Pi's own words for it. ChatGPT's sentence takes
- * the wait at its end: the words "retry delay" would make Pi retry it.
+ * `text` with the wait of an exhausted quota, in Pi's own words for it. ChatGPT's wire drops the
+ * status from its texts, so the words "retry delay" would make Pi retry them: its own sentence
+ * takes the wait at its end, and any other text (an edge's page, an empty body) is left as it is.
  */
-function withRefusedWait(text: string, seconds: number): string {
-  return CHATGPT_LIMIT.test(text)
-    ? text.replace(
-        /(?: Try again in ~\d+ min\.)?$/,
-        ` Try again in ~${Math.ceil(seconds / 60)} min.`,
-      )
-    : `Server requested ${seconds}s retry delay (max: 60s). ${text}`;
+function withRefusedWait(text: string, seconds: number, api: Api): string {
+  if (api !== "openai-codex-responses") {
+    return `Server requested ${seconds}s retry delay (max: 60s). ${text}`;
+  }
+  // Four digits: Pi and `classifyModelError` read a bare 429 or 500 as an HTTP status.
+  const minutes = String(Math.ceil(seconds / 60)).padStart(4, "0");
+  const told = text.replace(/(?: Try again in ~\d+ min\.)?$/, ` Try again in ~${minutes} min.`);
+  return modelErrorReason(told) ? told : text;
 }
 
 /**
@@ -379,7 +378,7 @@ export function tellingExhaustedQuota(
           const text = event.error.errorMessage ?? "";
           // In place: the session's meter knows a request by its message object.
           if (!modelErrorReason(text)) {
-            event.error.errorMessage = withRefusedWait(text, waitSeconds);
+            event.error.errorMessage = withRefusedWait(text, waitSeconds, model.api);
           }
         }
         outer.push(event);
