@@ -31,7 +31,8 @@
  *
  * Routing: api_key flows fetch the provider's `defaultBaseUrl` (or the
  * per-credential override when `baseUrlOverridable: true`) directly.
- * Retries are the Pi SDK's, on every wire format.
+ * Retries are handled by the Pi SDK natively for both OpenAI and
+ * Anthropic SDKs (Retry-After honoring + jitter, `maxRetries: 2`).
  */
 
 import type { AppstrateModule, ModelProviderDefinition } from "@appstrate/core/module";

@@ -12,15 +12,13 @@
  *   - `openai-responses`     → `/v1/responses`
  *   - `anthropic-messages`   → `/v1/messages`
  *   - `mistral-conversations` → `/v1/chat/completions`
- *   - `google-generative-ai` → `/{preset}/v1beta/models/{model}:streamGenerateContent`:
- *     the URL names the model, so the preset is a segment of ours. `{model}` is
- *     what the client shaped its request for; the proxy calls the preset's own.
+ *   - `google-generative-ai` → `/{preset}/v1beta/models/{model}:streamGenerateContent`
  *
  * Those paths are NOT written here. They come from `LLM_PROXY_ROUTES`
  * (`@appstrate/runner-pi`), the one table that also builds the base URL chat
  * and the CLI point their vendor clients at — the three used to spell the
  * convention out separately and drift silently. Adding a family is a table row
- * plus an adapter in the `ADAPTERS` map below; the mount loop needs no edit, and
+ * plus an adapter in the `adapters` map below; the mount loop needs no edit, and
  * no route is hand-mounted beside it.
  *
  * Subscription shapes are NOT served here:

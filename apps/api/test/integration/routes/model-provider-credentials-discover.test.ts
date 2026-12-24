@@ -21,7 +21,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedModelConfigFor } from "../../helpers/seed.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -93,6 +93,39 @@ function countRequest(key: string): void {
   listingRequests.set(key, (listingRequests.get(key) ?? 0) + 1);
 }
 
+/** Google's wire answers a refused key with a 400 and pages on a token; `seen` is what it was asked. */
+const google = {
+  seen: [] as Array<{ search: string; key: string | null; authorization: string | null }>,
+  answer(req: Request): Response {
+    const { search } = new URL(req.url);
+    const key = req.headers.get("x-goog-api-key");
+    this.seen.push({ search, key, authorization: req.headers.get("authorization") });
+    if (key !== "good-key") {
+      const reason = key === "bad-key" ? "API_KEY_INVALID" : "LOCATION_INVALID";
+      return Response.json({ error: { code: 400, details: [{ reason }] } }, { status: 400 });
+    }
+    const supportedGenerationMethods = ["generateContent"];
+    if (search !== "") {
+      return Response.json({
+        models: [{ name: "models/gemini-next", supportedGenerationMethods }],
+        nextPageToken: "",
+      });
+    }
+    return Response.json({
+      models: [
+        {
+          name: "models/gemini-4-hydrogen",
+          inputTokenLimit: 1048576,
+          outputTokenLimit: 65536,
+          supportedGenerationMethods,
+          thinking: true,
+        },
+      ],
+      nextPageToken: "page/2=",
+    });
+  },
+};
+
 const stub = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -101,6 +134,7 @@ const stub = Bun.serve({
     if (pathname === "/bad/models") {
       return Response.json({ nope: true });
     }
+    if (pathname === "/v1beta/models") return google.answer(req);
     if (pathname === "/v1/models") {
       const anthropicKey = req.headers.get("x-api-key");
       if (anthropicKey !== null) {
@@ -589,6 +623,48 @@ describe("POST /api/model-provider-credentials/discover", () => {
       truncated: false,
     });
     expect(JSON.stringify(row.after)).not.toContain("good-key");
+  });
+
+  describe("on Google's wire", () => {
+    const draft = (api_key: string) => ({
+      providerId: "test-gateway-google",
+      api_key,
+      base_url: `http://127.0.0.1:${stub.port}/v1beta`,
+    });
+
+    beforeEach(() => {
+      seedTestModelProviders();
+      registerShapeGateway("test-gateway-google", "google-generative-ai");
+      google.seen = [];
+    });
+
+    it("lists over every page, the key in its header alone", async () => {
+      const body = (await (await discover(ctx, draft("good-key"))).json()) as DiscoverBody;
+      expect(body).toMatchObject({ outcome: "ok", truncated: false });
+      expect(body.models.map((m) => [m.id, m.endpoint_capabilities])).toEqual([
+        ["gemini-4-hydrogen", { context_window: 1048576, max_tokens: 65536, reasoning: true }],
+        ["gemini-next", {}],
+      ]);
+      const headers = { key: "good-key", authorization: null };
+      expect(google.seen).toEqual([
+        { search: "", ...headers },
+        { search: "?pageToken=page%2F2%3D", ...headers },
+      ]);
+    });
+
+    it.each([
+      ["the key", "bad-key", "AUTH_FAILED", "auth_failed"],
+      ["something else", "location-key", "PROVIDER_ERROR", "http_error"],
+    ])("reads a 400 refusing %s", async (_what, key, tested, discovered) => {
+      const test = await app.request("/api/model-provider-credentials/test", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify(draft(key)),
+      });
+      expect(await test.json()).toMatchObject({ ok: false, error: tested, status: 400 });
+      const listing = await discover(ctx, draft(key));
+      expect(await listing.json()).toMatchObject({ outcome: discovered, models: [] });
+    });
   });
 
   it("returns 401 without authentication", async () => {

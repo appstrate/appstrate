@@ -78,7 +78,6 @@ const ENV_KEY_BY_PROVIDER: Record<string, string> = {
   google: "GEMINI_API_KEY",
 };
 
-/** Shapes whose vendor client sends its key in a header of the vendor's (`x-api-key`, `x-goog-api-key`). */
 const VENDOR_KEY_HEADER_APIS: ReadonlySet<string> = new Set([
   "anthropic-messages",
   "google-generative-ai",
@@ -157,10 +156,9 @@ export function resolveModel(flags: ModelFlags): ResolvedModel {
 
 /**
  * Resolve a model preset against `GET /api/models` on the pinned instance.
- * Returns a `Model<Api>` that reaches the preset through `/api/llm-proxy/<api>/…`
- * (`llmProxyClientTarget`): the platform resolves the preset server-side and
- * injects the upstream credentials. The caller's token travels as
- * `Authorization: Bearer …`.
+ * Returns a `Model<Api>` whose `baseUrl` points at `/api/llm-proxy/<api>/…`
+ * (`llmProxyClientTarget`); the platform resolves the preset server-side.
+ * The bearer token travels as `Authorization: Bearer …`.
  *
  * Only protocol families wired on `/api/llm-proxy/*` today are accepted;
  * picking an unsupported preset (e.g. `openai-codex-responses`) fails fast
@@ -184,18 +182,15 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
   }
 
   // Non-null by construction: `PROXY_SUPPORTED_APIS` IS `Object.keys(
-  // LLM_PROXY_ROUTES)`, the exact predicate `llmProxyClientTarget` tests, and the
-  // guard above already refused anything outside it. That guard also refuses an
-  // alias, the one row listed with neither a shape nor an upstream model id.
+  // LLM_PROXY_ROUTES)`, the exact predicate `llmProxyClientTarget` tests. The guard
+  // above also refused an alias, the one row listed with no `modelId`.
   const target = llmProxyClientTarget(inputs.instance, {
     id: preset.id,
     modelId: preset.modelId!,
     apiShape: preset.apiShape,
   })!;
-  // The platform's auth pipeline reads `Authorization: Bearer`. For a client that
-  // sends its key elsewhere, the bearer goes in `model.headers` and the SDK gets a
-  // placeholder key, which the proxy drops with every inbound vendor credential
-  // (`@appstrate/connect/llm-request-headers`): it never reaches the vendor.
+  // The platform reads `Authorization: Bearer` alone: a client keyed by another header gets
+  // the bearer in `model.headers` and a placeholder key, which the proxy never forwards.
   // No OAuth-shaped placeholder: the llm-proxy refuses OAuth-subscription
   // models outright (`LlmProxyUnsupportedSubscriptionError`).
   const keyInVendorHeader = VENDOR_KEY_HEADER_APIS.has(preset.apiShape);
@@ -227,7 +222,6 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
     maxTokens: preset.maxTokens,
     headers,
   });
-  // The other clients send `Authorization: Bearer <apiKey>` themselves.
   const apiKey = keyInVendorHeader ? "x-platform-bearer-injected-via-headers" : inputs.bearerToken;
   return {
     model,

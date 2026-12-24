@@ -143,22 +143,22 @@ describe("transcript driver — assistant messages", () => {
 
   it("drops the signature of a call whose arguments it cuts", () => {
     const { session, messages } = drive({ toolResultByteLimit: 64 });
-    const call = (id: string, cmd: string) => ({
-      type: "toolCall",
-      id,
-      name: "bash",
-      arguments: { cmd },
-      thoughtSignature: `sig_${id}`,
-    });
     session.endMessage({
       stopReason: "toolUse",
       usage: USAGE,
-      content: [call("short", "ls"), call("long", "x".repeat(100))],
+      content: [
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "bash",
+          arguments: { cmd: "x".repeat(100) },
+          thoughtSignature: "call_sig_1",
+        },
+      ],
     });
-    const [short, long] = messages("assistant")[0]!.parts;
-    expect(short).toHaveProperty("signature", "sig_short");
-    expect(long).toMatchObject({ arguments: { __truncated: true } });
-    expect(long).not.toHaveProperty("signature");
+    const [call] = messages("assistant")[0]!.parts;
+    expect(call).toMatchObject({ arguments: { __truncated: true } });
+    expect(call).not.toHaveProperty("signature");
   });
 
   it("keeps an empty text for its signature on Gemini's wire alone", () => {

@@ -20,8 +20,8 @@ export {
 export { deriveProviderFromApi, PROVIDER_BY_API } from "./provider-map.ts";
 
 // The llm-proxy's path convention, declared once. Read by `apps/api` to mount
-// and document the proxy routes, and by the chat engine + the CLI to point a
-// vendor client at them.
+// the proxy routes, and by the chat engine + the CLI to build the base URL a
+// vendor client is pointed at.
 export {
   LLM_PROXY_MOUNT,
   LLM_PROXY_ROUTES,

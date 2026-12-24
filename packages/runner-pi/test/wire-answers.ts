@@ -185,9 +185,7 @@ function completionsChunks(
  */
 function googleChunks({ reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer) {
   const chunk = (parts: unknown[], candidatesTokenCount: number, finishReason?: string) => ({
-    candidates: [
-      { index: 0, content: { role: "model", parts }, ...(finishReason ? { finishReason } : {}) },
-    ],
+    candidates: [{ index: 0, content: { role: "model", parts }, finishReason }],
     usageMetadata: {
       promptTokenCount: promptTokens,
       candidatesTokenCount,
@@ -210,7 +208,7 @@ function googleChunks({ reasoning, text, calls = [], promptTokens = 100, cut, id
                 name: call.name,
                 args: JSON.parse(argumentsOf(call)) as unknown,
               },
-              ...(at === 0 ? { thoughtSignature: btoa(`call_sig_${id}`) } : {}),
+              thoughtSignature: at === 0 ? btoa(`call_sig_${id}`) : undefined,
             })),
             4,
           ),

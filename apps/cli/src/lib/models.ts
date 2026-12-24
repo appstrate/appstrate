@@ -73,9 +73,6 @@ export async function listModelPresetsAs(auth: AuthContext): Promise<ModelPreset
  * client support is not re-checked, because pi-ai carries a superset of the
  * shapes the proxy has adapters for — if that ever stops being true, the fix is
  * to intersect HERE and say so, not to spell the membership out by hand again.
- *
- * The preset path sends the caller's token as `Authorization: Bearer` whatever
- * the vendor client does with its key (`resolvePresetModel`).
  */
 export const PROXY_SUPPORTED_APIS: ReadonlySet<string> = new Set<string>(
   // Derived from the proxy's own route table rather than restated: a shape the

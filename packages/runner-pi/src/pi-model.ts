@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Known limit: quirks Pi keys on `model.id` (Mistral's reasoning format,
-// OpenRouter's `anthropic/` prefix) do not fire on a wire whose body carries
-// llm-proxy's preset id. Gemini's do: its Pi model keeps the upstream id.
+// OpenRouter's `anthropic/` prefix) do not fire behind llm-proxy's preset id.
 import {
   calculateCost,
   clampThinkingLevel,
@@ -28,7 +27,7 @@ import type { Api, Model } from "./pi-sdk.ts";
  * and the record's {@link PiModelDialect} — and nothing here reads the registry.
  */
 export interface PiModelSpec {
-  /** Wire id: through llm-proxy, what `llmProxyClientTarget` says; else the upstream id. */
+  /** Wire id: `llmProxyClientTarget`'s through llm-proxy, else the upstream id. */
   id: string;
   apiShape: string;
   /** Pi builtin provider key; null for a gateway. */
@@ -57,27 +56,20 @@ export function isPiProvider(key: string): boolean {
   return PI_PROVIDERS.has(key);
 }
 
-/**
- * Whether Pi's code can call the model `record` names. Google serves its `deep-research-*` agents
- * through its Interactions API alone (https://aistudio.google.com/docs/deep-research), and Pi's
- * adapter calls `generateContent`.
- */
+/** Google serves its `deep-research-*` agents through an API Pi's adapter does not call. */
 export function piCanCall(record: { api: string; id: string }): boolean {
   return !(record.api === "google-generative-ai" && record.id.startsWith("deep-research-"));
 }
 
-/** A bundled record as the platform reads it: every reader below goes through here. */
 function readRecord(record: Model<Api>): Model<Api>[] {
   if (!piCanCall(record)) return [];
-  // Pi lets this model take `off`, and Google refuses it: its thinking budget goes from 128 to
-  // 32,768 tokens, never 0 (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thinking).
+  // Pi lets this model take `off`; Google refuses a thinking budget under 128 tokens.
   if (record.api === "google-generative-ai" && record.id === "gemini-2.5-pro") {
     return [{ ...record, thinkingLevelMap: { ...record.thinkingLevelMap, off: null } }];
   }
   return [record];
 }
 
-/** Pi provider `provider`'s record of `id`, in a list; `[]` without one. */
 function readRecordById(provider: string, id: string): Model<Api>[] {
   const record = getBuiltinModel(provider as BuiltinProvider, id as never) as
     Model<Api> | undefined;

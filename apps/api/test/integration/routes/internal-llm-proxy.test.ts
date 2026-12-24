@@ -21,8 +21,7 @@ import { seedOrgModel, seedOrgModelProviderKey, seedPackage, seedRun } from "../
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { getLlmProxyLimits } from "../../../src/services/proxy-limits.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
-import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
-import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import {
@@ -364,16 +363,7 @@ describe("POST /internal/llm-proxy — a run's own inference", () => {
   });
 
   it("serves the run's pinned model whatever a Gemini URL names, an alias without its backing", async () => {
-    registerModelProvider({
-      providerId: "test-gateway-google",
-      displayName: "Gemini gateway",
-      iconUrl: "openai",
-      apiShape: "google-generative-ai",
-      defaultBaseUrl: "https://gateway.example.test/v1beta",
-      baseUrlOverridable: true,
-      authMode: "api_key",
-      featuredModels: [],
-    });
+    registerShapeGateway("test-gateway-google", "google-generative-ai");
     initSystemModelProviderKeys([
       {
         id: "system-google-key",
@@ -407,7 +397,9 @@ describe("POST /internal/llm-proxy — a run's own inference", () => {
       },
     );
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain(`"modelVersion":"${SYSTEM_PRESET}"`);
+    const text = await res.text();
+    expect(text).toContain(`"modelVersion":"${SYSTEM_PRESET}"`);
+    expect(text).not.toContain("SECRET");
     expect(seen).toEqual([
       {
         url: "https://api.example.com/v1beta/models/gemini-SECRET:streamGenerateContent?alt=sse",

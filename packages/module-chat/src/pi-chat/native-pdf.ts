@@ -51,6 +51,7 @@ interface StoredFile extends PdfFile {
 type Block = { type?: unknown; text?: unknown; cache_control?: unknown; [key: string]: unknown };
 type Message = Record<string, unknown>;
 
+type Taken = { blocks: Block[]; files: StoredFile[] };
 type Owns = (file: StoredFile) => boolean;
 
 /** The files a tool call supplied, or the user message without an id. */
@@ -63,10 +64,9 @@ const from =
  * Removes the references from an item's text blocks and returns the files the item owns;
  * `undefined` when the item carries no reference.
  */
-type Strip = (blocks: Block[], owns: Owns) => { blocks: Block[]; files: StoredFile[] } | undefined;
+type Strip = (blocks: Block[], owns: Owns) => Taken | undefined;
 
 interface PdfEncoder {
-  /** Where the payload keeps its conversation. */
   conversation: "input" | "messages" | "contents";
   /** The tool call id as the API writes it on the wire. */
   source(toolCallId: string): string;
@@ -83,8 +83,12 @@ const toBlocks = (content: unknown, parts: PdfWireParts): Block[] | undefined =>
 const sameBlocks = (a: Block[], b: Block[]) =>
   a.length === b.length && a.every((block, i) => block === b[i]);
 
-/** A tool result's text once its references are gone; what stands in when nothing is left. */
-const resultText = (taken: NonNullable<ReturnType<Strip>>, empty: string) =>
+const withFiles = ({ blocks, files }: Taken, parts: PdfWireParts): Block[] => [
+  ...blocks,
+  ...files.map(parts.writePdf),
+];
+
+const resultText = (taken: Taken, empty: string) =>
   taken.blocks.map((block) => block.text).join("\n") ||
   (taken.files.length ? "(see attached PDF)" : empty);
 
@@ -115,7 +119,7 @@ const RESPONSES: PdfEncoder = {
       const blocks = toBlocks(item[key], parts);
       const taken = blocks && strip(blocks, from(user ? undefined : String(item.call_id)));
       if (!taken) return item;
-      return { ...item, [key]: [...taken.blocks, ...taken.files.map(parts.writePdf)] };
+      return { ...item, [key]: withFiles(taken, parts) };
     }),
 };
 
@@ -132,11 +136,11 @@ const ANTHROPIC: PdfEncoder = {
         const inner = block?.type === "tool_result" && toBlocks(block.content, parts);
         const taken = inner && strip(inner, from(String(block.tool_use_id)));
         if (!taken) return block;
-        const content = [...taken.blocks, ...taken.files.map(parts.writePdf)];
+        const content = withFiles(taken, parts);
         return { ...block, content: content.length ? content : "" };
       });
       const taken = strip(withResults, from());
-      const next = taken ? [...taken.blocks, ...taken.files.map(parts.writePdf)] : withResults;
+      const next = taken ? withFiles(taken, parts) : withResults;
       if (sameBlocks(next, blocks)) return message;
       return { ...message, content: keepCacheMark(blocks, next, () => true) };
     }),
@@ -169,7 +173,7 @@ const COMPLETIONS: PdfEncoder = {
       const taken = blocks && strip(blocks, from(source));
       if (!blocks || !taken) messages.push(message);
       else if (!tool) {
-        const content = [...taken.blocks, ...taken.files.map(parts.writePdf)];
+        const content = withFiles(taken, parts);
         messages.push({ ...message, content: keepCacheMark(blocks, content, isText) });
       } else {
         files.push(...taken.files.map(parts.writePdf));
@@ -219,15 +223,13 @@ const COMPLETIONS: PdfEncoder = {
 const GEMINI_TOOL_IMAGE_CAPTION = "Tool result image:";
 
 const GEMINI: PdfEncoder = {
-  // pi-ai normalizes only another model's tool call ids; this turn's reach the wire unchanged.
   source: (id) => id,
   conversation: "contents",
   encode(items, strip, parts) {
     const input = [...items];
     const contents: Message[] = [];
     const delivered = new Set<StoredFile>();
-    // A result without its call's id is told apart by the reference itself: it is unique, and the
-    // result of its own call is the first to carry it.
+    // Gemini 2.5's results carry no call id: a file goes to the first one that references it.
     const unclaimed: Owns = (file) => file.source !== undefined && !delivered.has(file);
     for (let i = 0; i < input.length; i++) {
       const content = input[i]!;
@@ -241,23 +243,19 @@ const GEMINI: PdfEncoder = {
         const result = block.functionResponse as GeminiToolResult | undefined;
         const taken =
           result &&
-          strip(
-            [parts.writeText(toolResultText(result))],
-            result.id === undefined ? unclaimed : from(result.id),
-          );
+          strip([parts.writeText(toolResultText(result))], result.id ? from(result.id) : unclaimed);
         if (!taken) return block;
         for (const file of taken.files) delivered.add(file);
         const files = taken.files.map(parts.writePdf);
         const functionResponse = withToolResultText(result, resultText(taken, ""));
-        // Every model pi-ai sends the call ids to takes files inside a result. One it sends none
-        // to does when pi-ai put an image there; else its files go in a user turn.
-        if (files.length && (result.id !== undefined || result.parts)) {
+        // Only a model given call ids, or an image here by pi-ai, takes files inside a result.
+        if (files.length && (result.id || result.parts)) {
           functionResponse.parts = [...(result.parts ?? []), ...files];
         } else detached.push(...files);
         return { ...block, functionResponse };
       });
       const taken = strip(withResults, from());
-      const next = taken ? [...taken.blocks, ...taken.files.map(parts.writePdf)] : withResults;
+      const next = taken ? withFiles(taken, parts) : withResults;
       contents.push(sameBlocks(next, blocks) ? content : { ...content, parts: next });
       if (!detached.length) continue;
       const images = input[i + 1];
@@ -361,7 +359,7 @@ export function createTurnPdfInput(
               error: error instanceof Error ? error.message : String(error),
             });
           }
-          // The conversation alone is plain JSON: a Gemini payload also holds the abort signal.
+          // Only the conversation: a Gemini payload also holds the abort signal, which is not JSON.
           return { ...payload, [key]: JSON.parse(JSON.stringify(items).replace(REFERENCE, "")) };
         }
       });

@@ -4,19 +4,18 @@
  * Protocol-agnostic core of `/api/llm-proxy/*`.
  *
  * Pipeline:
- *   1. Parse the JSON body and find the preset id: `body.model`, or the URL
- *      segment of a shape whose URL names the model.
+ *   1. Parse the JSON body, extract the preset id (`model`, or a URL segment), reject
+ *      anything that doesn't look like a chat/messages payload.
  *   2. Resolve the preset against `org_models` + `model_provider_credentials`
  *      via `loadModel()`. Fail closed on protocol mismatch.
- *   3. Name the real upstream id where the shape puts it (`LLM_PROXY_ROUTES`),
- *      forward to the upstream base URL with adapter-specific headers.
+ *   3. Substitute the preset id → real upstream id, forward to the adapter's
+ *      upstream base URL with adapter-specific headers.
  *   4. Stream the response through to the caller verbatim; tap the
  *      bytes in parallel (via `tee()`) to parse usage for accounting.
  *   5. Insert one `llm_usage` row (source="proxy") with cost = Σ(tokens × cost/1e6).
  *
- * Zero retries, zero body rewrites beyond `model` and the adapter's metering
- * guard. Anthropic prompt caching blocks, extended-thinking, tool use — all
- * pass untouched.
+ * Zero retries, zero body rewrites beyond `model` and `prepareRequest`. Anthropic prompt
+ * caching blocks, extended-thinking, tool use — all pass untouched.
  */
 
 import { loadModel, loadRunModel, requireBoundModel, type BoundModel } from "../org-models.ts";
@@ -67,8 +66,8 @@ interface ProxyCallInputs {
    */
   chatSessionId: string | null;
   /**
-   * The preset named outside the body, which then selects nothing: the run's
-   * model for a run's own inference, else the URL's on a shape whose URL names it.
+   * The preset this call is bound to, whatever the body's `model` names: the
+   * run's for its own inference, else the one in the URL.
    */
   presetId?: string;
   /** Platform `Request-Id`, for the upstream-error log. */
@@ -181,8 +180,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // upstream echoes the REAL id in its response `model` field (and may name it
   // in error prose). Rewrite it back to the alias on every response branch, so
   // a caller of `/api/llm-proxy/*` (incl. a dashboard `jwt_user`) never sees
-  // the backing (`@appstrate/core/model-swap`). The request names the real id
-  // already: `request.rewriteModel` above, or the upstream URL below.
+  // the backing (`@appstrate/core/model-swap`).
   // The caller already speaks the backing's protocol, so nothing else is translated.
   const swap: ModelSwap | null = resolved.aliased
     ? { alias: presetId, real: resolved.modelId }

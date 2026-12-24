@@ -193,8 +193,8 @@ describe("readModelCatalog — the records", () => {
         "served by an API the pinned code does not call",
       );
     }
-    const payload = catalogFile([google("gemini-next")]);
-    expect((await read(payload)).models.map((m) => m.id)).toEqual(["gemini-next"]);
+    const { models } = await read(catalogFile([google("gemini-next")]));
+    expect(models.map((m) => m.id)).toEqual(["gemini-next"]);
   });
 
   it("keeps the first of two records of one id", async () => {

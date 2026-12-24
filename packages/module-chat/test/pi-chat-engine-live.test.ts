@@ -876,13 +876,7 @@ describe("runPiChat against a stub provider", () => {
   type Body = { input?: WireItem[]; messages?: WireItem[]; contents?: GeminiContent[] };
   const lastUser = (items: WireItem[] | undefined) =>
     items!.findLast((item) => item.role === "user")!.content;
-  const PDF_WIRES: {
-    apiShape: OrgModel["apiShape"];
-    piProvider: string;
-    modelId?: string;
-    prompt: (body: Body) => unknown;
-    attached: object;
-  }[] = [
+  const PDF_WIRES = [
     {
       apiShape: "openai-responses",
       piProvider: "openai",
@@ -916,27 +910,19 @@ describe("runPiChat against a stub provider", () => {
     {
       apiShape: GEMINI_API,
       piProvider: "google",
-      // Pi shapes this wire's request from the upstream id.
-      modelId: GEMINI_4,
       prompt: (body: Body) => body.contents!.findLast(({ role }) => role === "user")!.parts,
       attached: { inlineData: { mimeType: "application/pdf", data: pdfData } },
     },
-  ];
+  ] as const;
 
   it.each(PDF_WIRES)(
     "sends a current PDF inside the $apiShape user message through the existing bearer",
-    async ({ apiShape, piProvider, modelId, prompt, attached }) => {
+    async ({ apiShape, piProvider, prompt, attached }) => {
       capture.bodies.length = 0;
       capture.authHeaders.length = 0;
       const readAttachment = mock(async () => ({ mime: "application/pdf", bytes: pdfBytes }));
       const { entries, usage } = await runTurn(() => "pdf-bearer", undefined, undefined, {
-        model: {
-          ...orgModel(),
-          apiShape,
-          pi_provider: piProvider,
-          input: ["text", "image"],
-          ...(modelId ? { modelId } : {}),
-        },
+        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
         text: "Read this document",
         files: [fileOf("pdf")],
         readAttachment,
@@ -2456,12 +2442,65 @@ describe("runPiChat against a stub provider", () => {
     30_000,
   );
 
-  it.each([
-    { name: "a preset named by its model's id", aliased: false, kept: true },
-    { name: "an alias", aliased: true, kept: false },
-  ])(
-    "hands back the running preset's reasoning on $name: $kept",
-    async ({ aliased, kept }) => {
+  const SIGNED_WIRES: {
+    apiShape: OrgModel["apiShape"];
+    piProvider: string;
+    callId: string;
+    parts: Extract<TranscriptEntry, { role: "assistant" }>["parts"];
+    expectSent(body: string, kept: boolean): void;
+  }[] = [
+    {
+      apiShape: "openai-responses",
+      piProvider: "openai",
+      callId: "call_1|fc_1",
+      parts: [
+        {
+          type: "reasoning",
+          content: "pensée",
+          signature: JSON.stringify({ type: "reasoning", id: "rs_1", summary: [] }),
+        },
+        { type: "tool_call", id: "call_1|fc_1", name: "search", arguments: {} },
+      ],
+      expectSent(body, kept) {
+        const { input } = JSON.parse(body) as { input: Array<Record<string, unknown>> };
+        expect(input.some((item) => item.id === "rs_1")).toBe(kept);
+        // Another model's call goes without the item id its reasoning was paired with.
+        expect(input.find((item) => item.type === "function_call")?.id).toBe(
+          kept ? "fc_1" : undefined,
+        );
+      },
+    },
+    {
+      apiShape: GEMINI_API,
+      piProvider: "google",
+      callId: "call_1",
+      parts: [
+        { type: "tool_call", id: "call_1", name: "search", arguments: {}, signature: "Y2FsbA==" },
+        { type: "text", content: "", signature: "bGFzdA==" },
+      ],
+      expectSent(body, kept) {
+        const { contents } = JSON.parse(body) as { contents: GeminiContent[] };
+        const functionCall = { name: "search", args: {} };
+        expect(contents.find(({ role }) => role === "model")!.parts).toEqual(
+          kept
+            ? [
+                { functionCall, thoughtSignature: "Y2FsbA==" },
+                { text: "", thoughtSignature: "bGFzdA==" },
+              ]
+            : [{ functionCall }],
+        );
+      },
+    },
+  ];
+
+  it.each(
+    SIGNED_WIRES.flatMap((wire) => [
+      { ...wire, name: "a preset named by its model's id", aliased: false, kept: true },
+      { ...wire, name: "an alias", aliased: true, kept: false },
+    ]),
+  )(
+    "hands back the running preset's $apiShape signatures on $name: $kept",
+    async ({ apiShape, piProvider, callId, parts, expectSent, aliased, kept }) => {
       capture.bodies.length = 0;
       const history: TranscriptEntry[] = [
         userEntry("1", "cherche"),
@@ -2472,23 +2511,14 @@ describe("runPiChat against a stub provider", () => {
           role: "assistant",
           model: "preset_live",
           finish_reason: "tool_call",
-          parts: [
-            {
-              type: "reasoning",
-              content: "pensée",
-              signature: JSON.stringify({ type: "reasoning", id: "rs_1", summary: [] }),
-            },
-            { type: "tool_call", id: "call_1|fc_1", name: "search", arguments: {} },
-          ],
+          parts,
         },
         {
           id: "3",
           turn_id: "trn_1",
           kind: "message",
           role: "tool",
-          parts: [
-            { type: "tool_call_response", id: "call_1|fc_1", response: "ok", is_error: false },
-          ],
+          parts: [{ type: "tool_call_response", id: callId, response: "ok", is_error: false }],
         },
         {
           id: "4",
@@ -2500,76 +2530,12 @@ describe("runPiChat against a stub provider", () => {
         },
       ];
       await runTurn(() => "bearer", undefined, undefined, {
-        model: { ...orgModel(), apiShape: "openai-responses" },
+        model: { ...orgModel(), apiShape, pi_provider: piProvider },
         history,
         modelName: "preset_live",
         aliased,
       });
-      const input = (JSON.parse(capture.bodies[0]!) as { input: Array<Record<string, unknown>> })
-        .input;
-      expect(input.some((item) => item.id === "rs_1")).toBe(kept);
-      // Another model's call goes without the item id its reasoning was paired with.
-      expect(input.find((item) => item.type === "function_call")?.id).toBe(
-        kept ? "fc_1" : undefined,
-      );
-    },
-    30_000,
-  );
-
-  it.each([
-    { name: "the running preset", aliased: false, kept: true },
-    { name: "an alias", aliased: true, kept: false },
-  ])(
-    "gives Gemini its own signatures back on $name: $kept",
-    async ({ aliased, kept }) => {
-      capture.bodies.length = 0;
-      const signature = btoa("call_signature");
-      const end = btoa("last_signature");
-      await runTurn(() => "bearer", undefined, undefined, {
-        model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
-        history: [
-          userEntry("1", "cherche"),
-          {
-            id: "2",
-            turn_id: "trn_1",
-            kind: "message",
-            role: "assistant",
-            model: "preset_live",
-            finish_reason: "tool_call",
-            parts: [
-              { type: "tool_call", id: "call_1", name: "search", arguments: {}, signature },
-              { type: "text", content: "", signature: end },
-            ],
-          },
-          {
-            id: "3",
-            turn_id: "trn_1",
-            kind: "message",
-            role: "tool",
-            parts: [{ type: "tool_call_response", id: "call_1", response: "ok", is_error: false }],
-          },
-          {
-            id: "4",
-            turn_id: "trn_1",
-            kind: "step",
-            type: "turn_end",
-            level: "info",
-            data: { finish_reason: "stop", model_id: "preset_live" },
-          },
-        ],
-        modelName: "preset_live",
-        aliased,
-      });
-      const { contents } = JSON.parse(capture.bodies[0]!) as { contents: GeminiContent[] };
-      const functionCall = { name: "search", args: {} };
-      expect(contents.find(({ role }) => role === "model")?.parts as unknown[]).toEqual(
-        kept
-          ? [
-              { functionCall, thoughtSignature: signature },
-              { text: "", thoughtSignature: end },
-            ]
-          : [{ functionCall }],
-      );
+      expectSent(capture.bodies[0]!, kept);
     },
     30_000,
   );

@@ -17,7 +17,7 @@ import {
  * platform run's own inference under `RUN_LLM_PROXY_MOUNT`. Route
  * implementation: `apps/api/src/routes/llm-proxy.ts`.
  *
- * Each protocol family gets its own concrete endpoint
+ * Five protocol families ship today; each gets its own concrete endpoint
  * so callers hit the upstream shape they already know (OpenAI Chat
  * Completions, OpenAI Responses, Anthropic Messages, Mistral Chat Completions,
  * Gemini `streamGenerateContent`).
@@ -53,7 +53,6 @@ const baseParameters = [
   // mutating route.
 ] as const;
 
-/** Path parameters of a shape whose URL names the model. */
 const urlModelParameters = [
   {
     name: LLM_PROXY_PRESET_PARAM,
@@ -100,7 +99,7 @@ const baseResponses = {
     headers: PROXY_STATUS_HEADER,
     content: {
       // Upstream provider response forwarded verbatim — an arbitrary
-      // provider-shaped JSON object. Permissive
+      // provider-shaped JSON object (OpenAI/Anthropic/Mistral). Permissive
       // passthrough schema so verify-openapi's "every 2xx JSON declares a
       // schema" gate is satisfied without over-constraining the proxied body.
       "application/json": { schema: { type: "object", additionalProperties: true } },

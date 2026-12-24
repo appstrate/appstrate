@@ -2,8 +2,7 @@
 
 /**
  * The response-side `model` rewrite (real→alias) for non-stream JSON AND
- * streaming SSE (OpenAI top-level + Anthropic `message_start` nesting + Google's
- * `modelVersion`), plus the
+ * streaming SSE (OpenAI top-level + Anthropic `message_start` nesting), plus the
  * synthetic-error substitution the same stream performs. The hard invariant on
  * the rewrite: a model id mentioned inside generated content is NEVER clobbered
  * (match by value at known paths, not a blind string replace).
@@ -107,6 +106,13 @@ describe("swapResponseModelJson (real→alias)", () => {
     expect(parsed.choices[0].message.content).toBe("I am deepseek-chat under the hood");
   });
 });
+
+/** The frame that stands for an upstream error of `status`. */
+const errorFrame = (status: number, end = "\n") => {
+  const message = `Upstream model error (status ${status})`;
+  const error = { type: "upstream_error", message, model: "appstrate-medium", code: status };
+  return `data: ${JSON.stringify({ type: "error", error })}${end}${end}`;
+};
 
 describe("createSseModelSwapStream (real→alias, streaming)", () => {
   it("rewrites model in OpenAI chunks and passes [DONE] through", async () => {
@@ -237,27 +243,18 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     expect(out).toContain("upstream_error");
   });
 
-  it("keeps the status an error frame reports as a number, projected like an HTTP one", async () => {
+  it("keeps the status an error reports as a number, projected like an HTTP one", async () => {
     for (const [code, disclosed] of [
       [503, 503],
       [429, 429],
       [529, 502],
       [422, 400],
-    ]) {
-      const input = `data: {"error":{"code":${code},"message":"deepseek-chat failed","status":"X"}}\r\n\r\n`;
-      const out = await pipeSse(input);
-      expect(out.endsWith("\r\n\r\n")).toBe(true);
-      expect(JSON.parse(out.slice("data: ".length))).toEqual({
-        type: "error",
-        error: {
-          type: "upstream_error",
-          message: `Upstream model error (status ${disclosed})`,
-          model: "appstrate-medium",
-          code: disclosed,
-        },
-      });
+    ] as const) {
+      const body = JSON.stringify({ error: { code, message: "deepseek-chat failed" } });
+      expect(await pipeSse(`data: ${body}\r\n\r\n`)).toBe(errorFrame(disclosed, "\r\n"));
+      expect(await pipeSse(`${body}\n\n`)).toBe(errorFrame(disclosed));
     }
-    // Not a status: nothing is disclosed.
+    // Not a status: a frame discloses none.
     const out = await pipeSse(`data: {"error":{"code":"server_error","message":"x"}}\n\n`);
     expect(JSON.parse(out.slice("data: ".length)).error.code).toBeUndefined();
   });
@@ -300,39 +297,18 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
   });
 
   describe("what is not the protocol's", () => {
-    const BARE = {
-      error: {
-        code: 503,
-        message: "The model deepseek-chat is overloaded.",
-        status: "UNAVAILABLE",
-      },
-    };
-    const synthetic = (status: number) => ({
-      type: "error",
-      error: {
-        type: "upstream_error",
-        message: `Upstream model error (status ${status})`,
-        model: "appstrate-medium",
-        code: status,
-      },
-    });
-    const errorFrame = (status: number, end = "\n") =>
-      `data: ${JSON.stringify(synthetic(status))}${end}${end}`;
+    const BARE = { error: { code: 503, message: "The model deepseek-chat is overloaded." } };
     const CONTENT = `data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`;
 
     it("replaces a bare error body by one error frame, however it is laid out and split", async () => {
       for (const end of ["\n", "\r\n"]) {
         const before = `${CONTENT}${end}${end}`;
         const pretty = JSON.stringify(BARE, null, 2).replaceAll("\n", end);
-        for (const [layout, bare] of [
-          ["compact", JSON.stringify(BARE)],
-          ["pretty-printed", pretty],
-          ["pretty-printed after data:", `data: ${pretty}`],
-        ] as const) {
+        for (const bare of [JSON.stringify(BARE), pretty, `data: ${pretty}`]) {
           for (const tail of ["", end, end + end]) {
             const input = before + bare + tail;
             // Only a body with a line ending shows which one the stream uses.
-            const own = tail || layout !== "compact" ? end : "\n";
+            const own = (bare + tail).includes("\r") ? "\r\n" : "\n";
             for (let at = 1; at < input.length; at++) {
               expect(await pipeSseSplit(input, at)).toBe(before + errorFrame(503, own));
             }
@@ -341,12 +317,9 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
       }
     });
 
-    it("projects the status it reads, and reports a failed hop when it reads none", async () => {
-      const bare = (code: unknown) => `${JSON.stringify({ error: { code, message: "x" } })}\n\n`;
-      expect(await pipeSse(bare(400))).toBe(errorFrame(400));
-      expect(await pipeSse(bare(529))).toBe(errorFrame(502));
-      expect(await pipeSse(bare("overloaded"))).toBe(errorFrame(502));
-      expect(await pipeSse(`${CONTENT}\n${bare(400)}`)).toBe(errorFrame(400));
+    it("reads the status of a body that follows data, and reports a failed hop without one", async () => {
+      expect(await pipeSse(`${CONTENT}\n${JSON.stringify(BARE)}\n\n`)).toBe(errorFrame(503));
+      expect(await pipeSse(`{"error":{"code":"overloaded"}}\n\n`)).toBe(errorFrame(502));
       expect(await pipeSse("<html>deepseek-chat is down</html>\n")).toBe(errorFrame(502));
     });
 

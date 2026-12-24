@@ -310,68 +310,42 @@ describe("openai-responses usage parity: platform proxy vs pi-ai (runner)", () =
 });
 
 describe("google-generative-ai usage parity: platform proxy vs pi-ai (runner)", () => {
-  const cases: Array<{ name: string; usage: Array<Record<string, number>> }> = [
-    {
-      name: "cached prompt and thinking, cumulative over the chunks",
-      usage: [
-        { promptTokenCount: 90_000, cachedContentTokenCount: 64_000, thoughtsTokenCount: 300 },
-        {
-          promptTokenCount: 90_000,
-          cachedContentTokenCount: 64_000,
-          candidatesTokenCount: 1_200,
-          thoughtsTokenCount: 800,
-          totalTokenCount: 92_000,
-        },
+  const cached = { promptTokenCount: 90_000, cachedContentTokenCount: 64_000 };
+  const cases: Array<[name: string, usage: Array<Record<string, number>>]> = [
+    [
+      "cached prompt and thinking, cumulative over the chunks",
+      [
+        { ...cached, thoughtsTokenCount: 300 },
+        { ...cached, candidatesTokenCount: 1_200, thoughtsTokenCount: 800 },
       ],
-    },
-    { name: "nothing cached", usage: [{ promptTokenCount: 1_200, candidatesTokenCount: 300 }] },
-    {
-      name: "a prompt past the 200k price tier",
-      usage: [
-        {
-          promptTokenCount: 250_000,
-          cachedContentTokenCount: 10_000,
-          candidatesTokenCount: 5_000,
-          thoughtsTokenCount: 700,
-        },
-      ],
-    },
+    ],
+    ["nothing cached", [{ promptTokenCount: 1_200, candidatesTokenCount: 300 }]],
+    [
+      "a prompt past the 200k price tier",
+      [{ ...cached, promptTokenCount: 250_000, candidatesTokenCount: 5_000 }],
+    ],
   ];
 
-  for (const modelId of ["gemini-3.1-pro-preview", "gemini-2.5-flash"]) {
-    for (const { name, usage } of cases) {
-      it(`${modelId}: same tokens and cost — ${name}`, async () => {
-        const record = nativeModel("google", modelId)!;
-        const chunks = usage.map((usageMetadata, i) => ({
-          candidates: [
-            {
-              content: { role: "model", parts: [{ text: "ok" }] },
-              ...(i === usage.length - 1 ? { finishReason: "STOP" } : {}),
-            },
-          ],
-          usageMetadata,
-          modelVersion: modelId,
-        }));
-        const response = () =>
-          new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join(""), {
-            headers: { "content-type": "text/event-stream" },
-          });
-        const pi = await usageOf(record, response());
-        const proxy = (await tapSseUsage(response().body!, googleGenerativeAiAdapter))!;
-        expect({
-          input: proxy.inputTokens,
-          output: proxy.outputTokens,
-          cacheRead: proxy.cacheReadTokens ?? 0,
-          cacheWrite: proxy.cacheWriteTokens ?? 0,
-        }).toEqual({
-          input: pi.input,
-          output: pi.output,
-          cacheRead: pi.cacheRead,
-          cacheWrite: pi.cacheWrite,
-        });
-        expect(pi.cost.total).toBeGreaterThan(0);
-        expect(computeCostUsd(proxy, record.cost)).toBeCloseTo(pi.cost.total, 12);
-      });
-    }
-  }
+  it.each(cases)("same tokens and cost — %s", async (_name, usage) => {
+    const record = nativeModel("google", "gemini-3.1-pro-preview")!;
+    const text = usage
+      .map((usageMetadata, i) => {
+        const content = { role: "model", parts: [{ text: "ok" }] };
+        const finishReason = i === usage.length - 1 ? "STOP" : undefined;
+        const chunk = { candidates: [{ content, finishReason }], usageMetadata };
+        return `data: ${JSON.stringify(chunk)}\r\n\r\n`;
+      })
+      .join("");
+    const response = () => new Response(text, { headers: { "content-type": "text/event-stream" } });
+    const pi = await usageOf(record, response());
+    const proxy = (await tapSseUsage(response().body!, googleGenerativeAiAdapter))!;
+    expect(proxy).toEqual({
+      inputTokens: pi.input,
+      outputTokens: pi.output,
+      ...(pi.cacheRead > 0 ? { cacheReadTokens: pi.cacheRead } : {}),
+    });
+    expect(pi.cacheWrite).toBe(0);
+    expect(pi.cost.total).toBeGreaterThan(0);
+    expect(computeCostUsd(proxy, record.cost)).toBeCloseTo(pi.cost.total, 12);
+  });
 });

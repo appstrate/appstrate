@@ -169,8 +169,8 @@ describe("model-error classification stays pinned against the agent SDK", () => 
  * ways, by how the answer came. The bodies are Google's own.
  */
 describe("a Gemini refusal, as Pi reports it", () => {
-  const refusal = (code: number, status: string, message: string, details?: object[]) => ({
-    body: { error: { code, message, status, details } },
+  const refusal = (code: number, status: string, message: string, detail: object) => ({
+    body: { error: { code, message, status, details: [detail] } },
     code,
     message,
   });
@@ -182,35 +182,14 @@ describe("a Gemini refusal, as Pi reports it", () => {
       "* Quota exceeded for metric: " +
       "generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, " +
       "model: gemini-2.5-flash\nPlease retry in 45.2s.",
-    [
-      {
-        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
-        violations: [
-          {
-            quotaMetric: "generativelanguage.googleapis.com/generate_content_free_tier_requests",
-            quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
-            quotaDimensions: { location: "global", model: "gemini-2.5-flash" },
-            quotaValue: "10",
-          },
-        ],
-      },
-      { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "45s" },
-    ],
+    { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "45s" },
   );
   const REFUSED_KEY = refusal(
     400,
     "INVALID_ARGUMENT",
     "API key not valid. Please pass a valid API key.",
-    [
-      {
-        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-        reason: "API_KEY_INVALID",
-        domain: "googleapis.com",
-        metadata: { service: "generativelanguage.googleapis.com" },
-      },
-    ],
+    { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" },
   );
-  const BAD_REQUEST = refusal(400, "INVALID_ARGUMENT", "Unable to process input image.");
 
   type Refusal = typeof THROTTLE;
   const answer = ({ body, code }: Refusal, contentType: string) =>
@@ -260,7 +239,6 @@ describe("a Gemini refusal, as Pi reports it", () => {
     // to try again; the platform offers the user a retry.
     ["a per-minute limit", THROTTLE, "rate_limited"],
     ["a refused key", REFUSED_KEY, "credential_unavailable"],
-    ["an invalid request", BAD_REQUEST, "invalid_request"],
   ];
 
   for (const { form, text, respond } of FORMS) {

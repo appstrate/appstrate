@@ -1989,7 +1989,7 @@ const SPEC_ONLY_ALLOWLIST = new Set<string>([
   // header that hand-spelling the paths "is what would let the published
   // contract drift from a live endpoint with every check still green", and the
   // check it was talking about kept the last hand-written copy three files
-  // away. Reading the table means a `baseSuffix` edit, or a new shape, moves
+  // away. Reading the table means a `baseSuffix` edit, or a fourth shape, moves
   // the mounted route, the document and this exemption in one step; the
   // symmetry between a client's base URL and the server's mount is asserted
   // directly in `packages/runner-pi/test/llm-proxy-routes.test.ts`.

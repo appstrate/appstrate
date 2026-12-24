@@ -283,35 +283,26 @@ describe("what the model read of a run", () => {
     ]);
   });
 
-  it("gives a call back with its signature, or without one when none was stored", () => {
+  it("gives back a call's signature, and an empty text's to the model that wrote it alone", () => {
     const call = { type: "tool_call" as const, name: "log", arguments: { a: 1 } };
-    const signed = [
-      { ...call, id: "a", signature: "call_sig" },
-      { ...call, id: "b" },
-    ];
-    const contentOf = (entry: TranscriptEntryBody) =>
-      (project([entry]).history[0] as { content: unknown[] } | undefined)?.content;
-    const block = { type: "toolCall", name: "log", arguments: { a: 1 } };
-    expect(contentOf(assistant(signed, { finish_reason: "tool_call" }))).toEqual([
-      { ...block, id: "a", thoughtSignature: "call_sig" },
-      { ...block, id: "b" },
-    ]);
-    expect(contentOf(assistant(signed, { finish_reason: "cancelled" }))).toBeUndefined();
-  });
-
-  it("gives an empty text back for its signature, to the model that wrote it alone", () => {
     const parts: AssistantParts = [
       { type: "text", content: "Hello" },
       { type: "text", content: "", signature: "end" },
+      { ...call, id: "a", signature: "call_sig" },
+      { ...call, id: "b" },
     ];
     const contentOf = (entry: TranscriptEntryBody, host?: Partial<TranscriptHost>) =>
       (project([entry], host).history[0] as { content: unknown[] }).content;
-    expect(contentOf(assistant(parts))).toEqual([
-      text("Hello"),
-      { type: "text", text: "", textSignature: "end" },
-    ]);
+    const block = { type: "toolCall", name: "log", arguments: { a: 1 } };
+    const calls = [
+      { ...block, id: "a", thoughtSignature: "call_sig" },
+      { ...block, id: "b" },
+    ];
+    const entry = assistant(parts, { finish_reason: "tool_call" });
+    const signed = { type: "text", text: "", textSignature: "end" };
+    expect(contentOf(entry)).toEqual([text("Hello"), signed, ...calls]);
+    expect(contentOf(entry, { byRunningModel: () => false })).toEqual([text("Hello"), ...calls]);
     expect(contentOf(assistant(parts, { finish_reason: "cancelled" }))).toEqual([text("Hello")]);
-    expect(contentOf(assistant(parts), { byRunningModel: () => false })).toEqual([text("Hello")]);
   });
 });
 

@@ -3,13 +3,12 @@
 /**
  * The model-binding seam of an in-process Pi loop.
  *
- * API-key models keep their provider secret behind llm-proxy. Pi sees a proxy
- * URL, the inert runtime key `proxy`, and the model id its wire needs: the
- * Appstrate one, or the upstream one where the URL carries the Appstrate id
- * (`llmProxyClientTarget`). The transport mints a fresh process-local bearer
- * immediately before every model request. OAuth subscriptions use Pi's native
- * provider request shape with the freshly resolved access token held only in the
- * loop's in-memory credential store.
+ * API-key models keep their provider secret behind llm-proxy. Pi sees the
+ * id and URL of `llmProxyClientTarget` and the inert runtime key `proxy`; the
+ * transport mints a fresh process-local bearer immediately before every model
+ * request. OAuth subscriptions use Pi's native provider request shape with the
+ * freshly resolved access token held only in the loop's in-memory credential
+ * store.
  */
 
 import type {
@@ -35,12 +34,8 @@ import { InMemoryCredentialStore, type Api, type ExtensionFactory, type Model } 
 
 /** The fields of a `/api/models` row a binding reads. */
 interface ListedModel {
-  /** The Appstrate model id: a preset, or an alias. */
   id: string;
-  /**
-   * The upstream model id. Given an alias, {@link PiProxyModelBinding.model} may hold it: whoever
-   * runs the binding records the model under its public name, never under the Pi model's id.
-   */
+  /** Upstream id. The binding's `model` may hold it: record an alias's `id`, not Pi's. */
   modelId: string;
   apiShape: string;
   /** Pi registry provider the request is shaped for; `null` for a gateway. */

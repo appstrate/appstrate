@@ -23,7 +23,31 @@ export interface GeminiContent {
   parts: GeminiPart[];
 }
 
-type ToolContent = Extract<Message, { role: "toolResult" }>["content"];
+/** The two ways Pi hands Gemini a tool's files. */
+export const GEMINI_LAYOUTS = [GEMINI_4, GEMINI_2_5];
+
+export const user = (...parts: GeminiPart[]): GeminiContent => ({ role: "user", parts });
+/** The result of a `read` call as Pi writes it, the call's id only where Pi sends one. */
+export const readResult = (
+  model: string,
+  response: object,
+  files: GeminiPart[] = [],
+  id = "call_a",
+): GeminiPart => ({
+  functionResponse: {
+    name: "read",
+    response,
+    ...(files.length ? { parts: files } : {}),
+    ...(model === GEMINI_4 ? { id } : {}),
+  },
+});
+
+export interface ReadCall {
+  id?: string;
+  content: Extract<Message, { role: "toolResult" }>["content"];
+  isError?: boolean;
+  args?: object;
+}
 
 export const userMessage = (content: Extract<Message, { role: "user" }>["content"]): Message => ({
   role: "user",
@@ -31,19 +55,16 @@ export const userMessage = (content: Extract<Message, { role: "user" }>["content
   timestamp: 0,
 });
 
-/** The step in which `modelId` called these tools, then their results, in the calls' order. */
-export function toolStep(
-  modelId: string,
-  calls: { id: string; name: string; content: ToolContent; isError?: boolean; args?: object }[],
-): Message[] {
+/** The step in which `modelId` made these `read` calls, then their results, in the same order. */
+export function toolStep(modelId: string, ...calls: ReadCall[]): Message[] {
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
   return [
     {
       role: "assistant",
-      content: calls.map(({ id, name, args }) => ({
+      content: calls.map(({ id = "call_a", args }) => ({
         type: "toolCall",
         id,
-        name,
+        name: "read",
         arguments: { ...args },
         thoughtSignature: "c2ln",
       })),
@@ -54,10 +75,10 @@ export function toolStep(
       stopReason: "toolUse",
       timestamp: 0,
     },
-    ...calls.map(({ id, name, content, isError = false }) => ({
+    ...calls.map(({ id = "call_a", content, isError = false }) => ({
       role: "toolResult" as const,
       toolCallId: id,
-      toolName: name,
+      toolName: "read",
       content,
       isError,
       timestamp: 0,

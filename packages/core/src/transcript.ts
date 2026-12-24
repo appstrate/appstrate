@@ -28,11 +28,10 @@
  * `system` message on a conversation.
  *
  * Provider state. The `signature` of a reasoning part (the provider's opaque proof, or the
- * encrypted payload of a fully redacted block), of a text (the item it was, on the wire) and of a
- * tool call (the proof of the reasoning that led to it), and the `effort` a message was asked for,
- * are stored so the loop can hand the conversation back to the model as it was, and never leave
- * the server: the API serves {@link publicTranscriptEntrySchema}, which
- * {@link toPublicTranscriptEntry} produces.
+ * encrypted payload of a fully redacted block), a text (its item on the wire) or a tool call, and
+ * the `effort` a message was asked for, are stored so the loop can hand the conversation back to
+ * the model as it was, and never leave the server: the API serves
+ * {@link publicTranscriptEntrySchema}, which {@link toPublicTranscriptEntry} produces.
  */
 
 import { z } from "zod";
@@ -90,7 +89,6 @@ const toolCallPartSchema = z.strictObject({
    */
   lookup: z.literal(true).optional(),
 });
-/** A call as stored; `signature`: its provider's proof of the reasoning that led to it. */
 const storedToolCallPartSchema = toolCallPartSchema.extend({
   signature: z.string().min(1).optional(),
 });
@@ -342,16 +340,14 @@ export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscrip
   return withoutProviderState(entry) as PublicTranscriptEntry;
 }
 
-/**
- * `entry` without what only its provider reads: what may leave the process that produced it. A
- * text with no content was there for its signature, and goes with it.
- */
+/** `entry` without what only its provider reads: what may leave the process that produced it. */
 export function withoutProviderState(entry: TranscriptEntryBody): TranscriptEntryBody {
   if (entry.kind !== "message" || entry.role !== "assistant") return entry;
   const { effort: _effort, ...message } = entry;
   return {
     ...message,
     parts: entry.parts.flatMap((part) => {
+      // An empty text was there for its signature alone.
       if (part.type === "text" && !part.content) return [];
       const { signature: _signature, ...rest } = part;
       return [rest];
@@ -398,8 +394,8 @@ export function isCutPart(content: string): boolean {
 /**
  * `entry` with each part within `partBudgetBytes`, by the rule of `@appstrate/core/bounded-content`:
  * text and reasoning content, tool arguments, tool responses and each value of a step's `data`.
- * Its structure is kept: same entry, same parts, same keys. An assistant's part that is cut loses
- * its `signature`, which only names the whole of it. Two exceptions: a `user`
+ * Its structure is kept: same entry, same parts, same keys. An assistant's part whose
+ * content is cut loses its `signature`, which only names the whole text. Two exceptions: a `user`
  * entry's `text` parts, what a person wrote, get {@link USER_TEXT_BUDGET_FACTOR} times the budget;
  * a tool call's arguments and response get `toolBudgetBytes`.
  */

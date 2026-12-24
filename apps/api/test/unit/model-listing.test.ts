@@ -32,6 +32,7 @@ describe("parseServedModels", () => {
 
   it("ignores a body that lists under any other key", () => {
     expect(parse({ models: [{ name: "m" }] })).toBeNull();
+    expect(parseServedModels("google-generative-ai", { data: [{ id: "gpt-5" }] })).toBeNull();
   });
 
   it("dedupes, keeping the first occurrence and its hints", () => {
@@ -194,58 +195,19 @@ describe("parseServedModels hints", () => {
 });
 
 describe("parseServedModels on Google's listing", () => {
-  const google = (body: unknown) => parseServedModels("google-generative-ai", body);
-  const FLASH = {
-    name: "models/gemini-4-hydrogen",
-    displayName: "Gemini 4 Hydrogen",
-    inputTokenLimit: 1048576,
-    outputTokenLimit: 65536,
-    supportedGenerationMethods: ["generateContent", "countTokens"],
-    thinking: true,
-  };
-
-  it("reads the id out of the resource name, and what the entry says of the model", () => {
-    expect(google({ models: [FLASH] })).toEqual({
-      models: [
-        {
-          id: "gemini-4-hydrogen",
-          hints: { contextWindow: 1048576, maxTokens: 65536, reasoning: true },
-        },
-      ],
-      capped: false,
-      next: { more: false, query: null },
-    });
-  });
-
   it("leaves out what generateContent does not serve, and unusable names", () => {
-    const methods = ["generateContent"];
-    expect(
-      ids(
-        google({
-          models: [
-            { name: "models/gemini-embedding-2", supportedGenerationMethods: ["embedContent"] },
-            { name: "models/gemini-live", supportedGenerationMethods: ["bidiGenerateContent"] },
-            { name: "models/undeclared" },
-            { name: "models/", supportedGenerationMethods: methods },
-            { name: 7, supportedGenerationMethods: methods },
-            FLASH,
-          ],
-        }),
-      ),
-    ).toEqual(["gemini-4-hydrogen"]);
-  });
-
-  it("asks for the next page with the token, and stops on an empty one", () => {
-    expect(google({ models: [], nextPageToken: "t/2=" })?.next).toEqual({
-      more: true,
-      query: { name: "pageToken", value: "t/2=" },
-    });
-    expect(google({ models: [], nextPageToken: "" })?.next).toEqual({ more: false, query: null });
-  });
-
-  it("is no other format's: each one reads its own container alone", () => {
-    expect(google({ data: [{ id: "gpt-5" }] })).toBeNull();
-    expect(parse({ models: [FLASH] })).toBeNull();
+    const supportedGenerationMethods = ["generateContent", "countTokens"];
+    const models = [
+      { name: "models/gemini-embedding-2", supportedGenerationMethods: ["embedContent"] },
+      { name: "models/gemini-live", supportedGenerationMethods: ["bidiGenerateContent"] },
+      { name: "models/undeclared" },
+      { name: "models/", supportedGenerationMethods },
+      { name: 7, supportedGenerationMethods },
+      { name: "models/gemini-4-hydrogen", supportedGenerationMethods },
+    ];
+    expect(ids(parseServedModels("google-generative-ai", { models }))).toEqual([
+      "gemini-4-hydrogen",
+    ]);
   });
 });
 

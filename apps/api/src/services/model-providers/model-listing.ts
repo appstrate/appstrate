@@ -2,10 +2,9 @@
 
 /**
  * What a credential's provider serves: guarded `GET <baseUrl>/models` requests
- * (`fetchModelListing`, the credential test's transport), parsed from the body
- * the wire format answers: `{ data: [{ id }] }`, or Google's
- * `{ models: [{ name }] }` ({@link ListingFormat}). The capabilities some
- * servers publish per entry are read as hints (`readServedModelHints`).
+ * (`fetchModelListing`, the credential test's transport), parsed from the
+ * body of the wire format ({@link ListingFormat}). The capabilities
+ * some servers publish per entry are read as hints (`readServedModelHints`).
  *
  * A listing that declares a next page is followed to its end, under a page cap,
  * a model cap and a per-page byte budget; a result cut by any of them is
@@ -58,24 +57,24 @@ interface PageQuery {
 }
 
 /**
- * What a listing body says about a next page. `more` without a `query` is an
- * endpoint that declares more and gives nothing to ask with: unfollowable, and
- * therefore truncated rather than complete.
+ * What a listing body says about a next page. `more` without a `query` is
+ * an endpoint that declares more and gives nothing to ask with: unfollowable,
+ * and therefore truncated rather than complete.
  */
 interface NextPage {
   more: boolean;
   query: PageQuery | null;
 }
 
+const LAST_PAGE: NextPage = { more: false, query: null };
+
 type JsonRecord = Record<string, unknown>;
 
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
 
-/** How a wire format lays out the body of its model listing. */
 interface ListingFormat {
   entries(body: JsonRecord): unknown;
-  /** The entry's model id, or null for an entry that is no model a run can call. */
   modelId(entry: JsonRecord): string | null;
   nextPage(body: JsonRecord): NextPage;
 }
@@ -85,13 +84,13 @@ const DATA_LISTING: ListingFormat = {
   entries: (body) => body.data,
   modelId: (entry) => nonEmptyString(entry.id),
   nextPage: (body) => {
-    if (body.has_more !== true) return { more: false, query: null };
-    const cursor = nonEmptyString(body.last_id);
-    return { more: true, query: cursor === null ? null : { name: "after_id", value: cursor } };
+    if (body.has_more !== true) return LAST_PAGE;
+    const value = nonEmptyString(body.last_id);
+    return { more: true, query: value === null ? null : { name: "after_id", value } };
   },
 };
 
-/** Google's: ids are resource names, beside models that only embed, make images or go live. */
+/** Google's: ids are resource names, some of models no run can call (embedding, live). */
 const GOOGLE_LISTING: ListingFormat = {
   entries: (body) => body.models,
   modelId: (entry) => {
@@ -100,19 +99,12 @@ const GOOGLE_LISTING: ListingFormat = {
     return nonEmptyString(nonEmptyString(entry.name)?.replace(/^models\//, ""));
   },
   nextPage: (body) => {
-    const token = nonEmptyString(body.nextPageToken);
-    return {
-      more: token !== null,
-      query: token === null ? null : { name: "pageToken", value: token },
-    };
+    const value = nonEmptyString(body.nextPageToken);
+    return value === null ? LAST_PAGE : { more: true, query: { name: "pageToken", value } };
   },
 };
 
-function listingFormat(apiShape: string): ListingFormat {
-  return apiShape === "google-generative-ai" ? GOOGLE_LISTING : DATA_LISTING;
-}
-
-/** One page of a listing, whether {@link MAX_SERVED_MODELS} cut it short, and what follows it. */
+/** One page of a listing, and whether {@link MAX_SERVED_MODELS} cut it short. */
 export interface ParsedServedModels {
   models: ServedModel[];
   capped: boolean;
@@ -127,7 +119,7 @@ export interface ParsedServedModels {
  * carries `capped` into its own `truncated` verdict.
  */
 export function parseServedModels(apiShape: string, body: unknown): ParsedServedModels | null {
-  const format = listingFormat(apiShape);
+  const format = apiShape === "google-generative-ai" ? GOOGLE_LISTING : DATA_LISTING;
   const container = asRecordOrNull(body);
   if (container === null) return null;
   const entries = format.entries(container);

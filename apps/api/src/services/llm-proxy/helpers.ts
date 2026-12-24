@@ -3,20 +3,22 @@
 /**
  * Shared body-manipulation helpers for `/api/llm-proxy/*` adapters.
  *
- * Every protocol family the proxy supports speaks JSON and streams via SSE
- * `data: {…}` frames; all but Google's name the model in the body and report a
- * `usage` object. The transport-level mechanics — JSON parse, `body.model`
- * rewrite, SSE frame extraction — are shared by the adapters. Centralising them
- * here keeps each adapter focused on the truly protocol-specific bits (which
- * fields to read out of `usage`, which auth header to set).
+ * Every protocol family the proxy supports today (OpenAI Chat
+ * Completions, OpenAI Responses, Anthropic Messages, Mistral Chat Completions)
+ * speaks JSON with a top-level `model` and a `usage` object (Gemini has neither), and streams via
+ * SSE `data: {…}` frames. The transport-level mechanics — JSON parse,
+ * `body.model` rewrite, SSE frame extraction — are identical across
+ * adapters. Centralising them here keeps each adapter focused on the
+ * truly protocol-specific bits (which fields to read out of `usage`,
+ * which auth header to set).
  *
  * Adapter-specific behaviour stays in the adapter:
  *   - which usage fields to read (`prompt_tokens` vs `input_tokens`, …)
- *   - which auth header to inject (`Authorization` vs `x-api-key`, …)
+ *   - which auth header to inject (`Authorization` vs `x-api-key`)
  *
  * The `parseSseDataFrame` helper filters out OpenAI's `[DONE]`
- * terminator. Anthropic and Google never emit that terminator, so the filter
- * is a no-op there — keeping a single shared helper rather than two near-
+ * terminator. Anthropic never emits that terminator, so the filter is a
+ * no-op there — keeping a single shared helper rather than two near-
  * duplicates.
  */
 
@@ -106,9 +108,8 @@ interface ParsedProxyRequest {
   stream: boolean;
   /**
    * Produce a fresh body byte sequence with `model` swapped for
-   * `upstreamModelId`, or removed when the URL names the model. The optional
-   * `mutate` callback receives the parsed body right before re-encoding — the
-   * seam the protocol adapter prepares it through
+   * `upstreamModelId`. The optional `mutate` callback receives the parsed body
+   * right before re-encoding — the seam the protocol adapter prepares it through
    * (`LlmProxyAdapter.prepareRequest`). The rest of the payload is preserved.
    */
   rewriteModel(
@@ -119,8 +120,8 @@ interface ParsedProxyRequest {
 
 /**
  * Parse a `/api/llm-proxy/*` request body once. Throws `invalidRequest`
- * if the payload isn't a JSON object, or lacks the non-empty `model` field
- * that routes a request of a shape whose body names the model.
+ * if the payload isn't a JSON object with a non-empty `model` field —
+ * the proxy can't route a request without a preset id, unless the URL names it.
  */
 export function parseProxyRequest(
   rawBody: Uint8Array,
@@ -142,14 +143,9 @@ export function parseProxyRequest(
     return new TextEncoder().encode(JSON.stringify(obj));
   };
   if (LLM_PROXY_ROUTES[apiShape].modelIn === "url") {
-    return {
-      stream: true,
-      rewriteModel(_upstreamModelId, mutate) {
-        // Google's body has a `model` too: what the caller wrote there never goes upstream.
-        delete obj["model"];
-        return encode(mutate);
-      },
-    };
+    // Google's body has a `model` too: what the caller wrote there never goes upstream.
+    delete obj["model"];
+    return { stream: true, rewriteModel: (_upstreamModelId, mutate) => encode(mutate) };
   }
   const model = obj["model"];
   if (typeof model !== "string" || model.length === 0) {

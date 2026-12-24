@@ -313,7 +313,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
         }),
       ],
     });
-    // Google's SDK appends `/models/{id}:streamGenerateContent`.
     expect(model.baseUrl).toBe(
       "https://app.example.com/api/llm-proxy/google-generative-ai/house%2Ffast/v1beta",
     );

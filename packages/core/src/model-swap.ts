@@ -8,6 +8,7 @@
  */
 
 import { asRecordOrNull, isPlainObject } from "./safe-json.ts";
+import { parseSseJsonData } from "./sse.ts";
 import type { ModelSwap } from "./sidecar-types.ts";
 
 /**
@@ -17,8 +18,7 @@ import type { ModelSwap } from "./sidecar-types.ts";
  *   - `oauth_provider` — an oauth subscription run calls its upstream with the token
  *     alone, carrying no `modelSwap`, so an alias there could never be swapped.
  *
- * No shape rule: a backing's shape is its provider's, and the platform names the
- * upstream model itself on every `ModelApiShape`, in the body or in the URL.
+ * No shape rule: a backing's shape is its provider's.
  */
 export type AliasInvariantViolation = "missing_label" | "oauth_provider";
 
@@ -40,8 +40,7 @@ function rewriteModelRealToAlias(obj: unknown, swap: ModelSwap): void {
   if (!obj || typeof obj !== "object") return;
   const o = obj as Record<string, unknown>;
   if (o["model"] === swap.real) o["model"] = swap.alias;
-  // Google names what served the call, often a dated version of the id requested:
-  // whatever it says is the backing.
+  // Google names a dated version of the id requested: any value is the backing.
   if ("modelVersion" in o) o["modelVersion"] = swap.alias;
   // `message` (Anthropic `message_start`) and `response` (OpenAI Responses
   // events) are one-level nestings that also hold the model id.
@@ -100,10 +99,8 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *
  * 1. VENDOR IDENTITY — may the number be disclosed at all? A status normally
  *    describes the TRANSACTION, not the backing: every candidate backing
- *    (`ModelApiShape` — `anthropic-messages`,
- *    `openai-completions`, `openai-responses`, `openai-codex-responses`,
- *    `mistral-conversations`, `google-generative-ai`) answers 429 when throttled
- *    and 400 on a bad request, so forwarding one costs no opacity. A status only SOME of them
+ *    (every `ModelApiShape`) answers 429 when throttled and 400 on a bad
+ *    request, so forwarding one costs no opacity. A status only SOME of them
  *    can answer is different: it names the backing as surely as the prose this
  *    boundary scrubs. Those are collapsed.
  *
@@ -142,9 +139,8 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *
  *   - `400` `401` `403` `404` `408` `409` `429` `500` `502` `503` `504` —
  *     FORWARDED. Generic on axis 1 (every candidate answers them alike), and
- *     verbatim forwarding is exact on axis 2 by construction. Google answers a
- *     refused key with a 400 where the others say 401: both are terminal, and a
- *     400 is what any of them answers to a bad request.
+ *     verbatim forwarding is exact on axis 2 by construction.
+ *     Google's 400 for a refused key is as terminal as the others' 401.
  *   - `405` `413` `415` — FORWARDED. These are verdicts on the request's HTTP
  *     framing (method, body size, media type), not entries in a model API's
  *     error vocabulary: any HTTP server can answer them and no candidate is
@@ -165,14 +161,14 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *     `packages/runner-pi/test/model-error-divergence.test.ts` (this package may
  * not import the SDK, so the table `packages/core/test/model-error.test.ts`
  * hard-codes is checked against the real predicate there).
- *   - `402` — COLLAPSED. Anthropic, OpenAI, Mistral and Google have no 402 in their
+ *   - `402` — COLLAPSED. Anthropic, OpenAI and Mistral have no 402 in their
  *     error vocabulary; an aggregating gateway out of credit (OpenRouter) does,
  *     so the number names the backing. The failure is permanent and 400 keeps
  *     it permanent — which is also the only signal left, since the words
  *     `NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN` keys on are exactly the ones
  *     this boundary scrubs.
  *   - `422` — COLLAPSED. Mistral answers 422 for request-validation failures
- *     where Anthropic, OpenAI and Google answer 400, so 422-vs-400 partitions the
+ *     where Anthropic and OpenAI answer 400, so 422-vs-400 partitions the
  *     candidates. 400 is both the verdict the others give for the same failure
  *     and terminal.
  *   - `431` — COLLAPSED. A front-end / CDN code (request headers too large),
@@ -271,9 +267,8 @@ export function syntheticAliasClassifierMessage(status?: number): string {
  * WIRE SIDE of the alias boundary: the caller-facing body replacing a non-2xx
  * upstream response on an ALIASED model. Nothing from upstream survives, only
  * the projected status code and {@link LLM_PASSTHROUGH_RESPONSE_HEADERS}.
- * Carries every family's discriminator (`type: "error"`, `error.message`, and the
- * numeric `error.code` without which Google's SDK skips an error frame) so one
- * shape parses in each SDK.
+ * Carries both family discriminators (`type: "error"` and `error.message`) so
+ * one shape parses in either SDK.
  *
  * The alias lives in `error.model`, NOT inside `error.message` — an operator
  * still reads which model failed, and the sentence a classifier consumes stays
@@ -285,6 +280,7 @@ export function syntheticAliasClassifierMessage(status?: number): string {
 export function syntheticAliasErrorBody(swap: ModelSwap, status?: number): string {
   return llmProxyErrorBody("upstream_error", syntheticAliasClassifierMessage(status), {
     model: swap.alias,
+    // Google's SDK skips an error frame without a numeric code.
     ...(isDisclosableAliasStatus(status) ? { code: status } : {}),
   });
 }
@@ -315,37 +311,23 @@ function isSseErrorFrame(obj: unknown): boolean {
   return isPlainObject(response) && isPlainObject(response["error"]);
 }
 
-/** The status an error frame reports as a number (Google, OpenRouter), as an alias may disclose it. */
-function sseErrorStatus(obj: unknown): number | undefined {
-  const error = (obj as { error?: { code?: unknown } | null }).error;
-  const code = error?.code;
+function sseErrorStatus(frame: Record<string, unknown> | null): number | undefined {
+  const code = asRecordOrNull(frame?.["error"])?.["code"];
   return typeof code === "number" && code >= 400 && code < 600
     ? projectAliasUpstreamStatus(code)
     : undefined;
 }
 
 const SSE_DATA_LINE = /^data(?::|\r?$)/;
-const SSE_NAMED_LINE = /^(?:event|id|retry)(?::|\r?$)/;
+const SSE_LINE = /^(?:(?:data|event|id|retry)(?::|\r?$)|:|\s*$)/;
 
-/** Whether SSE defines `line`: a field, a comment, or nothing but whitespace. */
-const isSseLine = (line: string): boolean =>
-  SSE_DATA_LINE.test(line) || SSE_NAMED_LINE.test(line) || /^(?::|\s*$)/.test(line);
-
-function parseRecord(text: string): Record<string, unknown> | null {
-  try {
-    return asRecordOrNull(JSON.parse(text));
-  } catch {
-    return null;
-  }
-}
+const isDataLine = (line: string): boolean => SSE_DATA_LINE.test(line);
+const crOf = (line: string): string => (line.endsWith("\r") ? "\r" : "");
+const parseRecord = (text: string) => asRecordOrNull(parseSseJsonData(text));
 
 /**
- * Streaming (SSE) transform: rewrite `model` real→alias in each event's data, and let
- * out only what SSE defines and the protocol's JSON. Anything else (a bare error body,
- * a proxy's HTML page, prose) may name the backing: ONE error frame stands for it.
- *
- * It works on whole events, held until their blank line as every client holds them,
- * because an error body can spread over several lines.
+ * Streaming (SSE) transform: rewrite `model` real→alias in each event's data. ONE error frame
+ * replaces what is not SSE carrying JSON (a bare error body, an HTML page): it may name the backing.
  */
 export function createSseModelSwapStream(swap: ModelSwap): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
@@ -357,53 +339,52 @@ export function createSseModelSwapStream(swap: ModelSwap): TransformStream<Uint8
 
   /** What stands for `lines`, the last one being what follows the event's last newline. */
   function rewriteEvent(lines: string[]): string {
-    const end = lines[0]!.endsWith("\r") ? "\r" : "";
     namesEvents ||= lines.some((line) => line.startsWith("event:"));
-    const stray = lines.filter((line) => !isSseLine(line));
+    const stray = lines.filter((line) => !SSE_LINE.test(line));
     const data = lines
-      .filter((line) => SSE_DATA_LINE.test(line))
+      .filter(isDataLine)
       .map((line) => line.slice("data:".length))
       .join("\n")
       .trim();
     const isEmpty = data === "" || data === "[DONE]";
-    const frame = isEmpty ? null : parseRecord(data);
+    const frame = parseRecord(data);
 
     if (stray.length > 0 || (!isEmpty && !frame)) {
       if (failed) return "";
       failed = true;
       const body = parseRecord([data, ...stray].join("\n")) ?? parseRecord(stray.join("\n"));
-      // Google's SDK skips an error without a status, so an unread one is a failed hop.
-      const status = (body && sseErrorStatus(body)) ?? ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS;
+      const status = sseErrorStatus(body) ?? ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS;
+      const end = `${crOf(lines[0]!)}\n`;
       // Anthropic's clients read an event by its name; Google's reads only one that opens on `data:`.
-      const name = namesEvents ? `event: error${end}\n` : "";
-      return `${name}data: ${syntheticAliasErrorBody(swap, status)}${end}\n${end}\n`;
+      const name = namesEvents ? `event: error${end}` : "";
+      return `${name}data: ${syntheticAliasErrorBody(swap, status)}${end}${end}`;
     }
 
+    // Comments and named fields are free text too: neither may carry the backing out.
     const kept = lines
-      // A comment is free prose and a client reads none: only its arrival counts.
-      .map((line) => (line.startsWith(":") ? `:${line.endsWith("\r") ? "\r" : ""}` : line))
-      .filter((line) => !(SSE_NAMED_LINE.test(line) && line.includes(swap.real)));
-    let rewritten: string | undefined;
+      .map((line) => (line.startsWith(":") ? `:${crOf(line)}` : line))
+      .filter((line) => isDataLine(line) || !line.includes(swap.real));
+    let rewritten: string;
     if (isSseErrorFrame(frame)) {
-      // An error names the backing in free-form prose and carries no generated content.
       rewritten = syntheticAliasErrorBody(swap, sseErrorStatus(frame));
     } else if (data.includes(swap.real) || data.includes(`"modelVersion"`)) {
       rewriteModelRealToAlias(frame, swap);
       rewritten = JSON.stringify(frame);
+    } else {
+      return kept.join("\n");
     }
-    if (rewritten === undefined) return kept.join("\n");
-    const at = kept.findIndex((line) => SSE_DATA_LINE.test(line));
-    const cr = kept[at]!.endsWith("\r") ? "\r" : "";
-    const others = kept.filter((line) => !SSE_DATA_LINE.test(line));
-    return others.toSpliced(at, 0, `data: ${rewritten}${cr}`).join("\n");
+    const at = kept.findIndex(isDataLine);
+    return kept
+      .filter((line) => !isDataLine(line))
+      .toSpliced(at, 0, `data: ${rewritten}${crOf(kept[at]!)}`)
+      .join("\n");
   }
 
   function takeLine(line: string): string {
     event.push(line);
-    const ends = line === "" || line === "\r";
-    // A comment between two events is a heartbeat, worth nothing late.
+    // A comment between two events is a heartbeat: it does not wait for a blank line.
     const isHeartbeat = event.length === 1 && line.startsWith(":");
-    if (!ends && !isHeartbeat) return "";
+    if (line !== "" && line !== "\r" && !isHeartbeat) return "";
     const lines = [...event, ""];
     event = [];
     return rewriteEvent(lines);

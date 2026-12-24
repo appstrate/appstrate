@@ -1978,7 +1978,7 @@ function buildInferenceProbeRequest(config: { baseUrl: string; apiKey: string; m
   };
 }
 
-/** A provider reply that failed the test: the key refused, throttled, or the provider erred. */
+/** A provider status that failed the test: the key refused, throttled, or the provider erred. */
 export async function replyFailure(
   res: Response,
   latency: number,

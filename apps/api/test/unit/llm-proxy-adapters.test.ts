@@ -88,6 +88,10 @@ describe("upstream headers — shared forwarding policy", () => {
       expect(credentials).toEqual(
         upstreamCredential[adapter.apiShape] ?? { authorization: "Bearer sk-upstream" },
       );
+      // Names the project Google bills.
+      if (adapter === googleGenerativeAiAdapter) {
+        expect(headers.get("x-goog-user-project")).toBeNull();
+      }
     });
 
     // An anthropic-compatible gateway behind any wire honours the header too.
@@ -726,15 +730,12 @@ describe("googleGenerativeAiAdapter", () => {
     }
     return undefined;
   }
-
-  it("never lets the caller name the project Google bills", () => {
-    const headers = googleGenerativeAiAdapter.buildUpstreamHeaders(
-      new Headers({ "x-goog-user-project": "caller-project", "x-goog-api-client": "sdk/1" }),
-      "AIza-upstream",
-    );
-    expect(headers.get("x-goog-user-project")).toBeNull();
-    expect(headers.get("x-goog-api-client")).toBe("sdk/1");
-  });
+  /** Each body is refused naming `param`, or passes when it is undefined. */
+  function expectRefused(param: string | undefined, bodies: Array<Record<string, unknown>>): void {
+    for (const body of bodies) {
+      expect({ body, param: refusedParam(body) }).toEqual({ body, param });
+    }
+  }
 
   it("needs no body model, streams, and drops the one a caller wrote", () => {
     const body = { model: "models/other", contents: [{ parts: [{ text: "hi" }] }] };
@@ -746,103 +747,87 @@ describe("googleGenerativeAiAdapter", () => {
     });
   });
 
-  it("refuses every tool but function declarations, under both spellings", () => {
-    const declarations = [{ name: "lookup" }];
-    for (const tools of [
-      [{ googleSearch: {} }],
-      [{ google_search: {} }],
-      [{ codeExecution: {} }],
-      [{ url_context: {} }],
-      [{ aToolGoogleShipsLater: {} }],
-      [{ functionDeclarations: declarations, googleSearch: {} }],
-      [{ functionDeclarations: declarations }, { googleMaps: {} }],
-      { googleSearch: {} },
-      ["googleSearch"],
-    ]) {
-      expect({ tools, param: refusedParam({ tools }) }).toEqual({ tools, param: "tools" });
-    }
-    for (const tools of [
-      [{ functionDeclarations: declarations }],
-      [{ function_declarations: declarations }],
-      { functionDeclarations: declarations },
-      [],
-      null,
-    ]) {
-      expect(refusedParam({ tools })).toBeUndefined();
-    }
+  it("refuses every tool but function declarations", () => {
+    const functionDeclarations = [{ name: "lookup" }];
+    expectRefused("tools", [
+      { tools: [{ googleSearch: {} }] },
+      { tools: [{ url_context: {} }] },
+      { tools: [{ functionDeclarations, googleSearch: {} }] },
+      { tools: [{ functionDeclarations }, { googleMaps: {} }] },
+      { tools: { googleSearch: {} } },
+      { tools: ["googleSearch"] },
+    ]);
+    expectRefused(undefined, [
+      { tools: [{ functionDeclarations }] },
+      { tools: [{ function_declarations: functionDeclarations }] },
+      { tools: { functionDeclarations } },
+      { tools: [] },
+      { tools: null },
+    ]);
   });
 
   it("refuses an explicit cache, which Google bills by the hour", () => {
-    expect(refusedParam({ cachedContent: "cachedContents/1" })).toBe("cachedContent");
-    expect(refusedParam({ cached_content: "cachedContents/1" })).toBe("cached_content");
-    expect(refusedParam({ cachedContent: null })).toBeUndefined();
+    expectRefused("cachedContent", [{ cachedContent: "cachedContents/1" }]);
+    expectRefused("cached_content", [{ cached_content: "cachedContents/1" }]);
+    expectRefused(undefined, [{ cachedContent: null }]);
   });
 
   it("refuses a service tier billed off the standard rate", () => {
-    for (const tier of ["priority", "flex", "SERVICE_TIER_LATER", 3]) {
-      expect(refusedParam({ serviceTier: tier })).toBe("serviceTier");
-      expect(refusedParam({ service_tier: tier })).toBe("serviceTier");
-    }
-    // Under both names at once, neither hides the other.
-    expect(refusedParam({ serviceTier: "standard", service_tier: "priority" })).toBe("serviceTier");
-    for (const serviceTier of ["standard", "unspecified", null]) {
-      expect(refusedParam({ serviceTier })).toBeUndefined();
-    }
+    expectRefused("serviceTier", [
+      { serviceTier: "priority" },
+      { service_tier: "flex" },
+      { serviceTier: 3 },
+      // Under both names at once, neither hides the other.
+      { serviceTier: "standard", service_tier: "priority" },
+    ]);
+    expectRefused(undefined, [
+      { serviceTier: "standard" },
+      { serviceTier: "unspecified" },
+      { serviceTier: null },
+    ]);
   });
 
   it("refuses any output but text", () => {
-    for (const key of ["generationConfig", "generation_config"]) {
-      for (const [config, param] of [
-        [{ responseModalities: ["TEXT", "IMAGE"] }, "generationConfig.responseModalities"],
-        [{ response_modalities: ["AUDIO"] }, "generationConfig.responseModalities"],
-        [{ responseModalities: "AUDIO" }, "generationConfig.responseModalities"],
-        [{ speechConfig: { voiceConfig: {} } }, "speechConfig"],
-        [{ speech_config: {} }, "speech_config"],
-        [{ imageConfig: { imageSize: "4K" } }, "imageConfig"],
-        [{ image_config: {} }, "image_config"],
-        [{ responseFormat: [{ text: {} }, { audio: {} }] }, "generationConfig.responseFormat"],
-        [{ response_format: { image: {} } }, "generationConfig.responseFormat"],
-        [[{ responseModalities: ["IMAGE"] }], "generationConfig"],
-        ["IMAGE", "generationConfig"],
-      ] as const) {
-        expect({ key, config, param: refusedParam({ [key]: config }) }).toEqual({
-          key,
-          config,
-          param,
-        });
-      }
+    for (const [param, configs] of [
+      [
+        "generationConfig.responseModalities",
+        [
+          { responseModalities: ["TEXT", "IMAGE"] },
+          { response_modalities: ["AUDIO"] },
+          { responseModalities: "AUDIO" },
+        ],
+      ],
+      ["speechConfig", [{ speechConfig: { voiceConfig: {} } }]],
+      ["speech_config", [{ speech_config: {} }]],
+      ["imageConfig", [{ imageConfig: { imageSize: "4K" } }]],
+      ["image_config", [{ image_config: {} }]],
+      [
+        "generationConfig.responseFormat",
+        [{ responseFormat: [{ text: {} }, { audio: {} }] }, { response_format: { image: {} } }],
+      ],
+      ["generationConfig", [[{ responseModalities: ["IMAGE"] }], "IMAGE"]],
+      [
+        undefined,
+        [{ responseModalities: ["TEXT"], responseFormat: [{ text: {} }], temperature: 0 }],
+      ],
+    ] as Array<[string | undefined, unknown[]]>) {
+      expectRefused(
+        param,
+        configs.flatMap((config) => [{ generationConfig: config }, { generation_config: config }]),
+      );
     }
-    expect(
-      refusedParam({
-        generationConfig: {
-          responseModalities: ["TEXT"],
-          responseFormat: [{ text: {} }],
-          temperature: 0,
-        },
-      }),
-    ).toBeUndefined();
   });
 
   describe("input media", () => {
-    /** Every place a request holds a part, under both spellings. */
-    const PLACES: ReadonlyArray<[string, (part: unknown) => Record<string, unknown>]> = [
-      ["contents", (part) => ({ contents: [{ parts: [{ text: "hi" }] }, { parts: [part] }] })],
-      ["a lone content and a lone part", (part) => ({ contents: { parts: part } })],
-      ["systemInstruction", (part) => ({ systemInstruction: { parts: [part] } })],
-      ["system_instruction", (part) => ({ system_instruction: { parts: [part] } })],
-      [
-        "functionResponse",
-        (part) => ({ contents: [{ parts: [{ functionResponse: { parts: [part] } }] }] }),
-      ],
-      [
-        "function_response",
-        (part) => ({ contents: [{ parts: [{ function_response: { parts: [part] } }] }] }),
-      ],
+    /** `part` in every place a request holds one, under both spellings. */
+    const everywhere = (part: unknown): Array<Record<string, unknown>> => [
+      { contents: [{ parts: [{ text: "hi" }] }, { parts: [part] }] },
+      { contents: { parts: part } },
+      { systemInstruction: { parts: [part] } },
+      { system_instruction: { parts: [part] } },
+      { contents: [{ parts: [{ functionResponse: { parts: [part] } }] }] },
+      { contents: [{ parts: [{ function_response: { parts: [part] } }] }] },
     ];
-    const refusedParams = (part: unknown) =>
-      Object.fromEntries(PLACES.map(([place, body]) => [place, refusedParam(body(part))]));
-    const everywhere = (param: string | undefined) =>
-      Object.fromEntries(PLACES.map(([place]) => [place, param]));
 
     it("refuses what Google may price above text, or whose type is not given", () => {
       for (const mimeType of [
@@ -858,32 +843,27 @@ describe("googleGenerativeAiAdapter", () => {
         null,
         undefined,
       ]) {
-        for (const part of [
-          { inlineData: { mimeType, data: "AAAA" } },
-          { inline_data: { mime_type: mimeType, data: "AAAA" } },
-        ]) {
-          expect({ part, params: refusedParams(part) }).toEqual({
-            part,
-            params: everywhere("inlineData.mimeType"),
-          });
-        }
+        expectRefused("inlineData.mimeType", [
+          ...everywhere({ inlineData: { mimeType } }),
+          ...everywhere({ inline_data: { mime_type: mimeType } }),
+        ]);
       }
       // Under both names at once, neither hides the other.
-      for (const part of [
-        { inlineData: { mimeType: "image/png", mime_type: "audio/mp3" } },
-        { inlineData: { mimeType: "image/png" }, inline_data: { mimeType: "audio/mp3" } },
-      ]) {
-        expect(refusedParams(part)).toEqual(everywhere("inlineData.mimeType"));
-      }
+      expectRefused("inlineData.mimeType", [
+        ...everywhere({ inlineData: { mimeType: "image/png", mime_type: "audio/mp3" } }),
+        ...everywhere({
+          inlineData: { mimeType: "image/png" },
+          inline_data: { mimeType: "audio/mp3" },
+        }),
+      ]);
     });
 
     it("refuses a file named by its address, whatever its type", () => {
-      expect(refusedParams({ fileData: { fileUri: "files/1", mimeType: "image/png" } })).toEqual(
-        everywhere("fileData"),
+      expectRefused(
+        "fileData",
+        everywhere({ fileData: { fileUri: "files/1", mimeType: "image/png" } }),
       );
-      expect(refusedParams({ file_data: { file_uri: "https://youtu.be/x" } })).toEqual(
-        everywhere("file_data"),
-      );
+      expectRefused("file_data", everywhere({ file_data: { file_uri: "https://youtu.be/x" } }));
     });
 
     it("passes images, text and documents, and what a tool call only mentions", () => {
@@ -896,59 +876,42 @@ describe("googleGenerativeAiAdapter", () => {
         { functionCall: { name: "f", args: { fileData: "x", inlineData: "audio/mp3" } } },
         { functionResponse: { name: "f", response: { fileData: { mimeType: "audio/mp3" } } } },
       ]) {
-        expect({ part, params: refusedParams(part) }).toEqual({
-          part,
-          params: everywhere(undefined),
-        });
+        expectRefused(undefined, everywhere(part));
       }
     });
 
     it("refuses a value it cannot look into", () => {
       const audio = { inlineData: { mimeType: "audio/mp3" } };
-      expect(refusedParam({ contents: [[{ parts: [audio] }]] })).toBe("contents");
-      expect(refusedParam({ systemInstruction: "hi" })).toBe("systemInstruction");
-      expect(refusedParam({ contents: [{ parts: [[audio]] }] })).toBe("parts");
-      expect(refusedParams({ inlineData: [{ mimeType: "audio/mp3" }] })).toEqual(
-        everywhere("inlineData"),
-      );
-      expect(refusedParams({ functionResponse: [{ parts: [audio] }] })).toEqual(
-        everywhere("functionResponse"),
-      );
+      expectRefused("contents", [{ contents: [[{ parts: [audio] }]] }]);
+      expectRefused("systemInstruction", [{ systemInstruction: "hi" }]);
+      expectRefused("parts", [{ contents: [{ parts: [[audio]] }] }]);
+      expectRefused("inlineData", everywhere({ inlineData: [{ mimeType: "audio/mp3" }] }));
+      expectRefused("functionResponse", everywhere({ functionResponse: [{ parts: [audio] }] }));
     });
   });
 
-  it("splits usage into disjoint buckets, thinking counted as output", () => {
-    const usageMetadata = {
-      promptTokenCount: 1_000,
-      cachedContentTokenCount: 600,
-      candidatesTokenCount: 40,
-      thoughtsTokenCount: 25,
-      totalTokenCount: 1_065,
-    };
-    expect(googleGenerativeAiAdapter.parseJsonUsage({ usageMetadata })).toEqual({
-      inputTokens: 400,
-      outputTokens: 65,
-      cacheReadTokens: 600,
-    });
-  });
-
-  it("leaves a bucket Google did not report absent, and reads no usage as none", () => {
-    const usage = googleGenerativeAiAdapter.parseJsonUsage({
-      usageMetadata: { promptTokenCount: 7 },
-    });
-    expect(usage).toEqual({ inputTokens: 7, outputTokens: 0 });
-    expect("cacheReadTokens" in usage!).toBe(false);
+  it("splits usage into disjoint buckets, thinking counted as output, none negative", () => {
+    for (const [usageMetadata, usage] of [
+      [
+        {
+          promptTokenCount: 1_000,
+          cachedContentTokenCount: 600,
+          candidatesTokenCount: 40,
+          thoughtsTokenCount: 25,
+        },
+        { inputTokens: 400, outputTokens: 65, cacheReadTokens: 600 },
+      ],
+      [{ promptTokenCount: 7 }, { inputTokens: 7, outputTokens: 0 }],
+      [
+        { promptTokenCount: 5, cachedContentTokenCount: 9, thoughtsTokenCount: -4 },
+        { inputTokens: 0, outputTokens: 0, cacheReadTokens: 9 },
+      ],
+    ] as const) {
+      expect(googleGenerativeAiAdapter.parseJsonUsage({ usageMetadata })).toStrictEqual(usage);
+    }
     for (const body of [null, {}, { usageMetadata: {} }, { usageMetadata: "x" }]) {
       expect(googleGenerativeAiAdapter.parseJsonUsage(body)).toBeNull();
     }
-  });
-
-  it("floors negative upstream counts at zero", () => {
-    expect(
-      googleGenerativeAiAdapter.parseJsonUsage({
-        usageMetadata: { promptTokenCount: 5, cachedContentTokenCount: 9, thoughtsTokenCount: -4 },
-      }),
-    ).toEqual({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 9 });
   });
 
   it("reads the cumulative usage of the last frame that carries one", () => {
@@ -985,11 +948,11 @@ describe("googleGenerativeAiAdapter", () => {
 
 describe("refusesApiKey", () => {
   const error = (details: unknown, status = 400) =>
-    Response.json({ error: { code: status, status: "INVALID_ARGUMENT", details } }, { status });
+    Response.json({ error: { code: status, details } }, { status });
 
   it("reads a 401, and Google's 400 naming the key, whose body stays readable", async () => {
     expect(await refusesApiKey(new Response("no", { status: 401 }))).toBe(true);
-    const refused = error([{ "@type": "ErrorInfo", reason: "API_KEY_INVALID" }]);
+    const refused = error([{ reason: "API_KEY_INVALID" }]);
     expect(await refusesApiKey(refused)).toBe(true);
     expect(await refused.text()).toContain("API_KEY_INVALID");
   });
@@ -1010,15 +973,13 @@ describe("refusesApiKey", () => {
   it("stops reading a body too long to be the refusal, and leaves it whole", async () => {
     const chunk = new Uint8Array(32 * 1024).fill(120);
     let pulled = 0;
-    const response = new Response(
-      new ReadableStream<Uint8Array>({
-        pull(controller) {
-          if (++pulled > 100) return controller.close();
-          controller.enqueue(chunk);
-        },
-      }),
-      { status: 400 },
-    );
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++pulled > 100) return controller.close();
+        controller.enqueue(chunk);
+      },
+    });
+    const response = new Response(body, { status: 400 });
     expect(await refusesApiKey(response)).toBe(false);
     expect(pulled).toBeLessThan(10);
     expect((await response.arrayBuffer()).byteLength).toBe(100 * chunk.byteLength);

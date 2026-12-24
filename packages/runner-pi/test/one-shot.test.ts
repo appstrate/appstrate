@@ -132,8 +132,6 @@ describe("completeText", () => {
     expect(sent.max_tokens ?? sent.max_completion_tokens).toBe(1_000);
   });
 
-  // Gemini counts its thinking against the cap, and refuses a budget of 0 from a model that cannot
-  // stop reasoning.
   it.each([
     ["gemini-2.5-pro", { thinkingBudget: 128 }],
     ["gemini-pro-latest", { thinkingLevel: "LOW" }],
@@ -142,22 +140,16 @@ describe("completeText", () => {
     ["gemini-4-neon", { thinkingLevel: "LOW" }],
     ["gemma-4-31b-it", { thinkingLevel: "MINIMAL" }],
   ])("asks %s for as little reasoning as it takes", async (id, thinkingConfig) => {
-    let body: Record<string, unknown> | undefined;
-    const upstream = async (_url: string | URL | Request, init?: RequestInit) => {
-      body = JSON.parse(init!.body as string) as Record<string, unknown>;
-      return Response.json({ error: { message: "captured" } }, { status: 400 });
+    captured = [];
+    respond = () => Response.json({ error: { message: "captured" } }, { status: 400 });
+    const model = {
+      ...getPiModel("google", id, "google-generative-ai")!,
+      baseUrl: server.url.origin,
     };
     await expect(
-      completeText({
-        model: getPiModel("google", id, "google-generative-ai")!,
-        systemPrompt: "Name it.",
-        prompt: "Bonjour",
-        apiKey: "proxy",
-        maxTokens: 1_000,
-        fetch: Object.assign(upstream, { preconnect() {} }),
-      }),
+      completeText({ model, systemPrompt: "", prompt: "Hi", apiKey: "proxy", maxTokens: 1_000 }),
     ).rejects.toThrow("captured");
-    expect(body!.generationConfig).toEqual({ maxOutputTokens: 1_000, thinkingConfig });
+    expect(captured[0]!.body.generationConfig).toEqual({ maxOutputTokens: 1_000, thinkingConfig });
   });
 
   it("throws on a provider error rather than answering empty", async () => {

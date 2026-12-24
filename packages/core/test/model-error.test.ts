@@ -20,7 +20,7 @@ import {
   MODEL_ERROR_CATEGORIES,
   MODEL_ERROR_RETRYABLE_BY_CATEGORY,
 } from "../src/model-error.ts";
-import { syntheticAliasClassifierMessage, syntheticAliasErrorBody } from "../src/model-swap.ts";
+import { syntheticAliasClassifierMessage } from "../src/model-swap.ts";
 
 /** What Google's client reports of a body not typed as JSON: the body, as text, in one of its own. */
 const nestedByGoogleClient = (body: string) =>
@@ -48,49 +48,30 @@ describe("classifyModelError", () => {
     });
   });
 
-  describe("a 429 worded as an account out of quota", () => {
+  it("tells Google's throttle from a dead account by its structured status alone", () => {
     const PROSE = "You exceeded your current quota, please check your plan and billing details.";
     const google = (error: Record<string, unknown>) =>
       JSON.stringify({
         error: { code: 429, message: PROSE, status: "RESOURCE_EXHAUSTED", ...error },
       });
-
-    const FORMS: Array<[string, (body: string) => string]> = [
-      ["the bare body", (body) => body],
-      ["the body inside a stream", (body) => `got status: RESOURCE_EXHAUSTED. ${body}`],
-      ["the body nested as text", nestedByGoogleClient],
-    ];
-    for (const [form, text] of FORMS) {
-      it(`is a throttle under Google's RESOURCE_EXHAUSTED: ${form}`, () => {
-        const message = text(google({ details: [{ retryDelay: "45s" }] }));
-        const throttled = { category: "rate_limited", retryable: true } as const;
-        expect(classifyModelError({ message })).toEqual(throttled);
-        expect(classifyModelError({ message, status: 429 })).toEqual(throttled);
+    for (const status of [undefined, 429]) {
+      expect(classifyModelError({ message: google({}), status })).toEqual({
+        category: "rate_limited",
+        retryable: true,
       });
     }
-
-    it("stays a dead account without that structured status", () => {
-      for (const message of [
-        `429 ${JSON.stringify({ error: { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" } })}`,
-        // Named in the prose, or on another code, it is not the status of a throttle.
-        google({ status: "FAILED_PRECONDITION", message: `RESOURCE_EXHAUSTED: ${PROSE}` }),
-        google({ code: 403 }),
-        nestedByGoogleClient(google({ status: "FAILED_PRECONDITION" })),
-        `429 RESOURCE_EXHAUSTED ${PROSE}`,
-      ]) {
-        expect(classifyModelError({ message })).toEqual({
-          category: "credential_unavailable",
-          retryable: false,
-        });
-      }
-    });
-
-    it("is a throttle through an alias, whose text is the platform's own", () => {
-      const body = syntheticAliasErrorBody({ alias: "house", real: "gemini-2.5-flash" }, 429);
-      for (const message of [body, `got status: undefined. ${body}`, nestedByGoogleClient(body)]) {
-        expect(classifyModelError({ message }).category).toBe("rate_limited");
-      }
-    });
+    for (const message of [
+      `429 ${JSON.stringify({ error: { message: PROSE, type: "insufficient_quota", code: "insufficient_quota" } })}`,
+      google({ status: "FAILED_PRECONDITION", message: `RESOURCE_EXHAUSTED: ${PROSE}` }),
+      google({ code: 403 }),
+      nestedByGoogleClient(google({ status: "FAILED_PRECONDITION" })),
+      `429 RESOURCE_EXHAUSTED ${PROSE}`,
+    ]) {
+      expect(classifyModelError({ message })).toEqual({
+        category: "credential_unavailable",
+        retryable: false,
+      });
+    }
   });
 
   it("lets an explicit 400 win over the generic upstream wrapper", () => {

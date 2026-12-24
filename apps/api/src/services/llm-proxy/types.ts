@@ -70,10 +70,9 @@ export interface UpstreamUsage {
 
 /**
  * Protocol-specific hooks consumed by the shared core. Each concrete
- * adapter (OpenAI, OpenAI Responses, Anthropic, Mistral, Google) implements these operations;
+ * adapter (OpenAI, OpenAI Responses, Anthropic, Mistral) implements these operations;
  * the core handles routing, auth wrapping, streaming, body rewrite, and
- * metering. Naming the upstream model, in the body or in the URL, follows the
- * shape's `LLM_PROXY_ROUTES` row — no adapter hook needed.
+ * metering, and names the upstream model where `LLM_PROXY_ROUTES` says.
  */
 export interface LlmProxyAdapter {
   /** Protocol string — must match the route's apiShape and the resolved model's apiShape. */

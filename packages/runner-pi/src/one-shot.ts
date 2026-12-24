@@ -4,11 +4,11 @@
  * One model request outside any agent session: a system prompt, one user message, the text back.
  *
  * For a side call that rides a model the caller already resolved (the chat titles a conversation
- * on the model of its turn). No tools, and no reasoning wanted. Whether that switches reasoning off
- * depends on the API and the model: Anthropic Messages sends an explicit disable, Mistral
- * Conversations only what the model maps `off` to, and a model that cannot stop reasoning (`off`
- * mapped to null) thinks anyway, on Google's API at its lowest level. Its thinking is spent
- * against `maxTokens` and never returned as text: size the cap for it.
+ * on the model of its turn). No tools, and no reasoning level requested. Whether that switches
+ * reasoning off depends on the API and the model: Anthropic Messages sends an explicit disable,
+ * Mistral Conversations only what the model maps `off` to, and a model that cannot stop reasoning
+ * (`off` mapped to null) thinks anyway. Its thinking is spent against `maxTokens` and never
+ * returned as text: size the cap for it.
  */
 
 import { PLATFORM_MODEL_TRANSPORT } from "./model-requests.ts";
@@ -36,32 +36,22 @@ export interface CompleteTextResult {
   usage: PiTokenCounts;
 }
 
-type GoogleThinking = {
-  includeThoughts?: boolean;
-  thinkingBudget?: number;
-  thinkingLevel?: string;
-};
-
-/**
- * The options that ask a Gemini model that cannot stop reasoning for its lowest level. Without a
- * level Pi sends some of them a budget of 0, which Google refuses.
- */
-function lowestGoogleReasoning(
-  model: Model<Api>,
-): Pick<NonNullable<Parameters<typeof completeSimple>[2]>, "reasoning" | "onPayload"> {
+/** With no level, Pi sends some always-reasoning Gemini models a budget of 0: Google refuses it. */
+function lowestGoogleReasoning(model: Model<Api>) {
   if (model.api !== "google-generative-ai" || !model.reasoning) return {};
-  const lowest = clampThinkingLevel(model, "off");
-  if (lowest === "off") return {};
+  const reasoning = clampThinkingLevel(model, "off");
+  if (reasoning === "off") return {};
   return {
-    reasoning: lowest,
-    onPayload: (payload) => {
-      const request = payload as { config: { thinkingConfig: GoogleThinking } };
-      // No summary of the thinking: nothing here reads it.
-      const { includeThoughts: _summary, ...thinking } = request.config.thinkingConfig;
+    reasoning,
+    onPayload: (payload: unknown) => {
+      const { config, ...request } = payload as {
+        config: { thinkingConfig: { includeThoughts?: boolean; thinkingBudget?: number } };
+      };
+      const { includeThoughts: _unread, ...thinking } = config.thinkingConfig;
       // -1 is Pi knowing no budget for the level: the model would think as much as it likes.
       const thinkingConfig =
-        thinking.thinkingBudget === -1 ? { thinkingLevel: lowest.toUpperCase() } : thinking;
-      return { ...request, config: { ...request.config, thinkingConfig } };
+        thinking.thinkingBudget === -1 ? { thinkingLevel: reasoning.toUpperCase() } : thinking;
+      return { ...request, config: { ...config, thinkingConfig } };
     },
   };
 }

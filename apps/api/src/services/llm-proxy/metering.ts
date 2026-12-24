@@ -106,8 +106,8 @@ function syntheticAliasErrorResponse(
  * Upper bound on usage-bearing frames retained by {@link tapSseUsage}.
  * Most providers emit at most two (Anthropic: `message_start` + terminal
  * `message_delta`; OpenAI-compatible: the terminal frame when
- * `stream_options.include_usage` is set), except Google, whose every chunk
- * carries the cumulative count: the cap keeps the newest.
+ * `stream_options.include_usage` is set). The cap only guards against a
+ * provider stamping usage on every frame, as Google does.
  */
 const MAX_RETAINED_USAGE_FRAMES = 64;
 
@@ -134,7 +134,6 @@ export function usageFrameBound(maxRequestBytes: number): number {
 
 /** The blank line ending an SSE frame, LF or CRLF (Google's). */
 const FRAME_DELIMITER = /\r?\n\r?\n/g;
-/** Most characters of a delimiter a chunk can end on without completing it. */
 const DELIMITER_TAIL = 3;
 
 /** Nesting a skeleton keeps: `{"response":{"usage":{"input_tokens_details":{…}}}}`. */
@@ -240,7 +239,7 @@ export const UPSTREAM_ERROR_LOG_CHARS = 300;
 /**
  * Log fields describing an upstream error body. A vendor 400 can echo prompt
  * fragments, so only the error's `type` / `code` and a truncated `message` are
- * kept — read from `error` (OpenAI, Anthropic, Google) or the root (Mistral); a body
+ * kept — read from `error` (OpenAI, Anthropic) or the root (Mistral); a body
  * with no readable message falls back to a truncated raw excerpt.
  */
 function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
@@ -273,7 +272,7 @@ function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
  * stream). Frames are parsed as delimited; only frames that individually
  * yield usage (probed via `adapter.parseSseUsage([frame])`) are retained, in
  * arrival order, and the adapter extracts the final result from that subset —
- * behaviour-identical to scanning every frame for every shipped adapter.
+ * behaviour-identical to scanning every frame for either shipped adapter.
  *
  * IDLE BOUND — the same one {@link guardSseTeardown} applies to the CLIENT
  * branch, and it has to be here too. `tee()` cancels its source only once BOTH
@@ -306,7 +305,7 @@ export async function tapSseUsage(
     if (usageFrames.length >= MAX_RETAINED_USAGE_FRAMES) {
       // Keep the FIRST retained frame (Anthropic's `message_start` seeds
       // input/cache tokens) and the newest tail; drop the oldest intermediate
-      // — every adapter lets later frames supersede it.
+      // — both adapters let later frames supersede it.
       usageFrames.splice(1, 1);
     }
     usageFrames.push(frame);
@@ -353,7 +352,7 @@ export async function tapSseUsage(
           });
           oversized = frameSkeleton();
         }
-        // The last chars may be the start of the delimiter.
+        // The last chars may be the start of a `\r\n\r\n`.
         oversized.push(buffer.slice(0, -DELIMITER_TAIL));
         buffer = buffer.slice(-DELIMITER_TAIL);
         scanFrom = 0;

@@ -90,8 +90,7 @@ import {
   seedOrgModelProviderOAuth,
   seedRun,
 } from "../../helpers/seed.ts";
-import { seedTestModelProviders } from "../../helpers/model-providers.ts";
-import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import {
   registerTestOAuthProvider,
@@ -1379,16 +1378,7 @@ describe("through the test app's run llm-proxy, handed over as the composition d
   // Gemini's URL names the model, so the loop requests the backing itself.
   it("keeps an alias's Gemini backing out of what the run records, a failed call included", async () => {
     const gateway = "https://api.example.com/v1beta";
-    registerModelProvider({
-      providerId: "test-gateway-google",
-      displayName: "Gemini gateway",
-      iconUrl: "openai",
-      apiShape: "google-generative-ai",
-      defaultBaseUrl: gateway,
-      baseUrlOverridable: true,
-      authMode: "api_key",
-      featuredModels: [],
-    });
+    registerShapeGateway("test-gateway-google", "google-generative-ai");
     try {
       const { runId, plan, preset } = await proxiedRun({
         providerId: "test-gateway-google",

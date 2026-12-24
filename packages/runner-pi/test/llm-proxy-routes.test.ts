@@ -26,7 +26,6 @@ import {
 
 const ORIGIN = "https://api.example.com";
 const SHAPES = Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[];
-/** An id every character of which a URL segment must encode or keep. */
 const PRESET = "team/fast 100%?#é";
 const UPSTREAM = "gemini-4-argon";
 
@@ -44,23 +43,16 @@ describe("llm-proxy route table", () => {
 
   for (const shape of SHAPES) {
     // THE invariant: what the client is pointed at, plus what the vendor SDK
-    // appends, is exactly what the server mounts. `apps/api` mounts
-    // `llmProxyRoutePattern`, clients are configured by `llmProxyClientTarget`,
-    // and nothing else forces the two to agree.
-    //
-    // Both sides read the same ROW, so no table content can break it. What it
-    // pins is the FUNCTION BODIES against each other: the mount prefix, the
-    // segment order, and that each part of the row is spent exactly once.
+    // appends, is exactly what the server mounts. Both sides read the same ROW,
+    // so no table content can break it: this pins the FUNCTION BODIES against
+    // each other, down to each part of the row being spent exactly once.
     it(`${shape}: client base + SDK path === server mount`, () => {
       const target = targetOf(shape)!;
       const mounted = llmProxyUrlPath(shape)
         .replace("{preset}", encodeURIComponent(PRESET))
         .replace("{model}", UPSTREAM);
       expect(clientUrl(shape, target)).toBe(`${ORIGIN}/api/llm-proxy${mounted}`);
-      // The Appstrate model id reaches the proxy once: in the URL, or as the model the body names.
-      const inUrl = LLM_PROXY_ROUTES[shape].modelIn === "url";
-      expect(target.id).toBe(inUrl ? UPSTREAM : PRESET);
-      expect(mounted.includes(encodeURIComponent(PRESET))).toBe(inUrl);
+      expect(target.id).toBe(LLM_PROXY_ROUTES[shape].modelIn === "url" ? UPSTREAM : PRESET);
     });
   }
 
@@ -77,22 +69,13 @@ describe("llm-proxy route table", () => {
       id: UPSTREAM,
       baseUrl: `${ORIGIN}/api/llm-proxy/google-generative-ai/team%2Ffast%20100%25%3F%23%C3%A9/v1beta`,
     });
-    expect(llmProxyUrlPath("google-generative-ai")).toBe(
-      "/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent",
-    );
-  });
-
-  it("mounts a parameter with the literal that follows it in its segment", () => {
     expect(llmProxyRoutePattern("google-generative-ai")).toBe(
       "/google-generative-ai/:preset/v1beta/models/:model{[^/]+:streamGenerateContent}",
     );
-    expect(llmProxyRoutePattern("anthropic-messages")).toBe("/anthropic-messages/v1/messages");
-  });
-
-  it("calls the resolved model upstream, as a stream where the path decides it", () => {
     expect(llmProxyUpstreamPath("google-generative-ai", "tuned/$& x")).toBe(
       "/models/tuned%2F%24%26%20x:streamGenerateContent?alt=sse",
     );
+    expect(llmProxyRoutePattern("anthropic-messages")).toBe("/anthropic-messages/v1/messages");
     expect(llmProxyUpstreamPath("anthropic-messages", "claude")).toBe("/v1/messages");
   });
 

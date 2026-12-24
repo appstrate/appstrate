@@ -49,7 +49,6 @@ function OpenAIIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-/** The Gemini spark: {@link GoogleIcon} is the social sign-in's mark. */
 function GeminiIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" {...props}>
