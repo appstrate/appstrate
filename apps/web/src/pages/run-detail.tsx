@@ -134,8 +134,9 @@ function RunDetailBody() {
   const markRead = useMarkRunRead();
 
   // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
-  // refetched on its terminal frame, which brings `unread`; a run already read writes nothing.
-  const unread = run?.unread;
+  // refetched on its terminal frame, which brings `unread`. The write also reads the messages before
+  // this one: it is owed while its conversation has an unread one.
+  const unread = run?.unread || run?.conversation?.unread;
   useEffect(() => {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal && unread) {

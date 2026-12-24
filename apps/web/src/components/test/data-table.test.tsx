@@ -316,5 +316,14 @@ describe("rows under a row", () => {
     );
     expect(failed[2]).toContain(`colSpan="${COLUMNS.length}"`);
     expect(failed[2]).toContain("Raté");
+
+    const both = rowsOf(
+      table({
+        rowBelow: ({ id }) => (id === "a" ? [{ placeholders: 1 }, { message: "Raté" }] : []),
+      }),
+    );
+    expect(both).toHaveLength(5);
+    expect(both[2]).toContain('aria-hidden="true"');
+    expect(both[3]).toContain("Raté");
   });
 });

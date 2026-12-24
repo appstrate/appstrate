@@ -519,6 +519,7 @@ describe("the dashboard across spaces", () => {
       paginatedRunsKeys.list("org_1", "across-spaces", {
         endpoint: "/runs",
         level: "root",
+        fold: "conversation",
         limit: 15,
       }),
       {
@@ -548,13 +549,13 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", level: "root", status: undefined, limit: 15 },
+        { endpoint: "/runs", level: "root", status: undefined, fold: "conversation", limit: 15 },
       ],
       [
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", level: "root", status: "running", limit: 1 },
+        { endpoint: "/runs", level: "root", status: "running", fold: undefined, limit: 1 },
       ],
     ]);
   });
@@ -594,7 +595,12 @@ describe("the dashboard across spaces", () => {
         queryClient.setQueryData(["agents", "org_1", "spc_a"], [agent(["spc_a"])]);
         queryClient.setQueryData(["schedules", "org_1", "spc_a"], []);
         queryClient.setQueryData(
-          paginatedRunsKeys.list("org_1", "spc_a", { endpoint: "/runs", level: "root", limit: 15 }),
+          paginatedRunsKeys.list("org_1", "spc_a", {
+            endpoint: "/runs",
+            level: "root",
+            fold: "conversation",
+            limit: 15,
+          }),
           {
             pages: [{ object: "list", hasMore: false, data: [], total: 0 }],
             pageParams: [undefined],

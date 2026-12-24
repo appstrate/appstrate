@@ -13,6 +13,7 @@ import { RunList } from "../components/run-list";
 import { PageActionsMenu } from "../components/page-actions-menu";
 import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
 import { useRunLevelFilter } from "../hooks/use-run-level-filter";
+import { useRunModeFilter } from "../hooks/use-run-mode-filter";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
 import { useRunFacets } from "../hooks/use-run-facets";
 import { useAgentFilter } from "../hooks/use-agent-filter";
@@ -29,6 +30,7 @@ const KINDS = ["package", "inline"] as const;
 /** The query parameters this screen filters on, and nothing else. */
 const FILTER_PARAMS = [
   "level",
+  "mode",
   "user",
   "agent",
   "kind",
@@ -52,7 +54,8 @@ export function RunsPage() {
   const shownSpaces = spaceIds ? runSpaces.filter((s) => spaceIds.includes(s.id)) : runSpaces;
   const list = useListParams(FILTER_PARAMS);
   const levels = useRunLevelFilter(list, "root");
-  // Runs of personal spaces, which the team default hides. A disabled query keeps serving its
+  const mode = useRunModeFilter(list);
+  // The lines of personal spaces, which the team default hides. A disabled query keeps serving its
   // cached `data`: gate the figure on `teamPreset`, not just the fetch.
   const hiddenPage = useFirstRunsPage({
     spanning: true,
@@ -87,6 +90,7 @@ export function RunsPage() {
     },
     statusFilter,
     levels.filter,
+    mode.filter,
     ...facets.filters,
   ];
 
@@ -130,6 +134,7 @@ export function RunsPage() {
         spanning={spanning}
         spaces={spaceFilter.runs}
         levels={levels}
+        inConversation={mode.inConversation}
         search={search}
         toolbar={({ columns }) => (
           <ListToolbar

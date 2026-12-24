@@ -31,6 +31,8 @@ describe("keepsRunRows", () => {
       spaceKind: [{ spaceKind: "team" }, { spaceKind: "personal" }],
       spaceIds: [{ spaceIds: "spc_a" }, { spaceIds: "spc_a,spc_b" }],
       level: [{ level: "root" }, { level: "sub" }],
+      inConversation: [{ inConversation: true }, { inConversation: false }],
+      fold: [{ fold: "conversation" }, { fold: undefined, limit: 1 }],
     };
     for (const [filter, [one, other]] of Object.entries(changes)) {
       const kept = {

@@ -121,7 +121,7 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 
 It is `null` for a run that belongs to no conversation. A conversation held with runs is not a chat conversation: the runs a chat launched are listed with `chat_session_id`.
 
-In the web app, a line of the runs list and the head of a run's page say **Continues run #N** and link to it. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), with its number of messages (Preview). Unfold the line to see the others, each a link to its run. The head of a run's page, and each message under an unfolded line, say **Continues run #N** and link to that run. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
 
 ## Repeat a run with the same input
 

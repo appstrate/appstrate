@@ -22,6 +22,7 @@ import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
   paginatedRunsKeys,
+  runConversationKeys,
   runTreeKeys,
   packageKeys,
   agentsKeys,
@@ -38,6 +39,7 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
+import type { MessageRun } from "./use-run-conversation";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
 import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
@@ -246,7 +248,7 @@ export function broadRunKeys(orgId: string, spaceId: string): readonly (readonly
   ];
 }
 
-/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, and every tree. */
+/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, every tree and every conversation. */
 export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   return [
     paginatedRunsKeys.inOrg(orgId),
@@ -254,6 +256,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
     packageKeys.familyInOrg("agents", orgId),
     ...ORG_WIDE_RUN_READS,
     runTreeKeys.all,
+    runConversationKeys.all,
   ];
 }
 
@@ -321,6 +324,20 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
+/** The conversation a frame's run is a message of, and the read ones a message of which launched it. */
+function movedConversations(
+  qc: QueryClient,
+  orgId: string,
+  { id, conversationId, rootRunId }: RunUpdateEvent,
+): readonly (readonly unknown[])[] {
+  const launchers = rootRunId
+    ? qc
+        .getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) })
+        .flatMap(([key, messages]) => (messages?.some((run) => run.id === rootRunId) ? [key] : []))
+    : [];
+  return [runConversationKeys.of(orgId, conversationId ?? id), ...launchers];
+}
+
 /** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
 export function handleSSEMessage(
   qc: QueryClient,
@@ -345,6 +362,7 @@ export function handleSSEMessage(
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
+  for (const key of movedConversations(qc, orgId, evt)) broad.schedule(key);
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -362,6 +380,11 @@ export function handleSSEMessage(
       ["get", "/api/orgs/{orgId}/files"],
     ]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
+    if (evt.conversationId ?? evt.previousResponseId) {
+      // It has read the messages before it, which any schedule of the space may have launched.
+      for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
+      broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
+    }
     void invalidatePaths(qc, ["/api/billing"]);
     // The integrations a conversation reached include its runs': no chat frame says a run ended.
     void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);

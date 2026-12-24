@@ -379,4 +379,15 @@ describe("the space's settings entry in « Tous les espaces »", () => {
     expect(footer(["spaces:read"])).toBe("/o/acme/settings/spaces");
     expect(footer([])).toBeNull();
   });
+
+  it("counts every run in flight, and one unread per conversation", () => {
+    let queryClient!: QueryClient;
+    navFor(["runs:read"], undefined, false, "dashboard", (client) => (queryClient = client));
+    const asked = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["paginated-runs"] })
+      .map((query) => query.queryKey[3] as { unread?: boolean; status?: string; fold?: string });
+    expect(asked.find(({ status }) => status)!.fold).toBeUndefined();
+    expect(asked.find(({ unread }) => unread)!.fold).toBe("conversation");
+  });
 });

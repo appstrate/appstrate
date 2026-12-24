@@ -37,6 +37,13 @@ interface UseRunsOptions {
   spaces?: RunSpaceScope;
   /** Roots or sub-runs only; every run when absent. Ignored for a schedule's list, whose runs are roots. */
   level?: "root" | "sub";
+  /** Only the messages of conversations, or only the other runs. */
+  inConversation?: boolean;
+  /**
+   * One row per run, where a row stands for a conversation held with runs: for a read that counts
+   * runs, or asks whether one exists, and draws no line.
+   */
+  everyRun?: boolean;
   enabled?: boolean;
   limit?: number;
 }
@@ -68,6 +75,8 @@ export function useRuns({
   spanning,
   spaces,
   level,
+  inConversation,
+  everyRun = false,
   enabled = true,
   limit = RUNS_PAGE_SIZE,
 }: UseRunsOptions) {
@@ -76,6 +85,7 @@ export function useRuns({
   const acrossSpaces = !scheduleId && !!spanning;
   const scope = useListScope(acrossSpaces, canRead);
   const { orgId, keySpace } = scope;
+  const fold = everyRun ? undefined : "conversation";
 
   const statusKey = status && status.length > 0 ? status.join(",") : undefined;
   const statusQuery = status && status.length > 0 ? status : undefined;
@@ -100,6 +110,8 @@ export function useRuns({
     spaceKind: acrossSpaces ? spaces?.spaceKind : undefined,
     spaceIds: acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
     level: scheduleId ? undefined : level,
+    inConversation,
+    fold,
     search,
     limit,
   });
@@ -121,6 +133,8 @@ export function useRuns({
           spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
           level,
+          inConversation,
+          fold,
           limit,
           startingAfter: pageParam,
         },
@@ -141,7 +155,7 @@ export function useFirstRunsPage(options: UseRunsOptions) {
 
 /** An agent's latest run in every space the reader reaches. */
 export function useAgentLatestRunAcross(packageId: string, { enabled }: { enabled: boolean }) {
-  return useFirstRunsPage({ packageId, spanning: true, limit: 1, enabled });
+  return useFirstRunsPage({ packageId, spanning: true, everyRun: true, limit: 1, enabled });
 }
 
 const IN_FLIGHT_PAGE = 25;
@@ -157,6 +171,7 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
     packageId,
     spanning: true,
     status: IN_FLIGHT,
+    everyRun: true,
     limit: IN_FLIGHT_PAGE,
     enabled,
   });
@@ -169,7 +184,8 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
 }
 
 /** The org when it spans its spaces, else the space it is read in, named on the request. */
-type RunPageRequest = Omit<UseRunsOptions, "spanning" | "enabled"> & {
+type RunPageRequest = Omit<UseRunsOptions, "spanning" | "everyRun" | "enabled"> & {
+  fold?: "conversation";
   limit: number;
   startingAfter?: string;
   acrossOrgId: string | null;
@@ -197,17 +213,26 @@ export async function fetchRunPage(
     spaceId,
     spaces,
     level,
+    inConversation,
+    fold,
     limit,
     startingAfter,
   }: RunPageRequest,
   signal?: AbortSignal,
 ): Promise<RunsPage> {
-  const q = search || undefined;
+  const everyList = {
+    limit,
+    startingAfter,
+    status,
+    q: search || undefined,
+    in_conversation: inConversation,
+    fold,
+  };
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {
       params: {
         path: { id: scheduleId },
-        query: { limit, startingAfter, status, q },
+        query: everyList,
         header: scopeHeader({ spaceId }),
       },
       signal,
@@ -215,13 +240,10 @@ export async function fetchRunPage(
     return wholeRows(data!);
   }
   const query = {
-    limit,
-    startingAfter,
+    ...everyList,
     packageId,
     user,
     kind: kind && kind !== "all" ? kind : undefined,
-    status,
-    q,
     unread: unread || undefined,
     level,
     // Counted back from each page's request: a later page's bound moves by the seconds between

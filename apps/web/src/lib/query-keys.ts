@@ -80,6 +80,8 @@ interface RunListFilters {
   spaceKind?: SpaceKind;
   spaceIds?: string;
   level?: "root" | "sub";
+  inConversation?: boolean;
+  fold?: "conversation";
   search?: string;
 }
 
@@ -104,6 +106,8 @@ export const paginatedRunsKeys = {
       spaceKind,
       spaceIds,
       level,
+      inConversation,
+      fold,
       search,
       limit,
     }: RunListFilters,
@@ -112,7 +116,21 @@ export const paginatedRunsKeys = {
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, level, search, limit },
+      {
+        endpoint,
+        user,
+        kind,
+        status,
+        unread,
+        period,
+        spaceKind,
+        spaceIds,
+        level,
+        inConversation,
+        fold,
+        search,
+        limit,
+      },
     ] as const,
 };
 
@@ -120,6 +138,13 @@ export const paginatedRunsKeys = {
 export const runTreeKeys = {
   all: ["run-tree"] as const,
   of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
+};
+
+/** The messages of one conversation held with runs, named by the run that opened it. */
+export const runConversationKeys = {
+  all: ["run-conversation"] as const,
+  inOrg: (orgId: Id) => ["run-conversation", orgId] as const,
+  of: (orgId: Id, key: string) => ["run-conversation", orgId, key] as const,
 };
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */
@@ -191,7 +216,7 @@ export function invalidateVersionCaches(qc: QueryClient) {
   void invalidateLibraries(qc);
 }
 
-/** Schedule caches. Invalidated by the run SSE stream when a run carries a scheduleId. */
+/** Schedule caches. Invalidated by the run SSE stream when a run carries a scheduleId, or when it ends and continues another. */
 export const scheduleKeys = {
   listAll: ["schedules"] as const,
   detailAll: ["schedule"] as const,
@@ -199,6 +224,8 @@ export const scheduleKeys = {
   list: (orgId: Id, spaceId: Id) => ["schedules", orgId, spaceId] as const,
   listForAgent: (orgId: Id, spaceId: Id, packageId: Id) =>
     ["schedules", orgId, spaceId, packageId] as const,
+  /** Prefix — every schedule of one space. */
+  detailsInSpace: (orgId: Id, spaceId: Id) => ["schedule", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, scheduleId: Id) =>
     ["schedule", orgId, spaceId, scheduleId] as const,
   runs: (orgId: Id, spaceId: Id, scheduleId: Id) =>

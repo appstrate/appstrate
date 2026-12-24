@@ -24,7 +24,7 @@ const { HeaderSlotOutlet, ShellFrameProvider } =
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
-const { continuing, makeRun } = await import("../../test/run-fixture.ts");
+const { continuing, makeConversation, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
 
@@ -234,6 +234,30 @@ describe("the results of a run that called an external tool", () => {
     };
     expect(await results("success")).toContain("l’appel d’un outil externe");
     expect(await results("failed")).toContain("Ce run n’a produit aucun résultat");
+  });
+});
+
+describe("opening a run", () => {
+  it("reads it, and the messages before it that are not", async () => {
+    const put = spyOn(client, "PUT").mockResolvedValue({
+      data: {},
+      response: new Response(),
+    });
+    const reads = async (over: Partial<EnrichedRun>) => {
+      put.mockClear();
+      await page(run({ ...TURN, ...over }));
+      return (put.mock.calls as unknown as [string][]).map(([path]) => path);
+    };
+    try {
+      const conversation = makeConversation({ unread: true });
+      expect(await reads({ unread: true })).toEqual(["/api/runs/{id}/read"]);
+      // The answer leaves a later message unread: it is not written again.
+      expect(await reads({ unread: false, conversation })).toEqual(["/api/runs/{id}/read"]);
+      expect(await reads({ unread: false, conversation: makeConversation() })).toEqual([]);
+      expect(await reads({ status: "running", unread: true, conversation })).toEqual([]);
+    } finally {
+      put.mockRestore();
+    }
   });
 });
 
