@@ -544,9 +544,12 @@ export function RunInputFacts({
   const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
 
   const showFacts = inputValueEntries.length > 0 || showFiles;
+  // The application's tools with no input: the run was launched with their results alone.
+  const none =
+    run.client_tools !== null && !input ? "run.snapshotClientResults" : "run.snapshotNoInput";
   const notice = inputDenied
     ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
-    : !showFacts && t("run.snapshotNoInput");
+    : !showFacts && t(none);
 
   return (
     <div className="flex flex-col gap-4">

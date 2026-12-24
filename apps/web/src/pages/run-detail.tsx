@@ -148,20 +148,19 @@ function RunDetailBody() {
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
-  const { structuredOutput, turnRows, journalCounts, launches } = useMemo(
-    () => ({
+  const { structuredOutput, turnRows, journalCounts, handedOver, launches } = useMemo(() => {
+    const items = transcriptItems(transcript.entries, [], {
+      running: isRunning,
+      succeeded: status === "success",
+    });
+    return {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
-      journalCounts: transcriptCounts(
-        transcriptItems(transcript.entries, [], {
-          running: isRunning,
-          succeeded: status === "success",
-        }),
-      ),
+      journalCounts: transcriptCounts(items),
+      handedOver: items.some((item) => item.kind === "tool" && item.state === "handed_over"),
       launches: runLaunches(transcript.entries),
-    }),
-    [transcript.entries, isRunning, status],
-  );
+    };
+  }, [transcript.entries, isRunning, status]);
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
@@ -412,6 +411,7 @@ function RunDetailBody() {
             output={finalOutput}
             hasRunMemory={hasRunMemory}
             isRunning={isRunning}
+            handedOver={handedOver}
             outputLoading={transcriptLoading}
             memoryLoading={memoryLoading}
           />

@@ -101,7 +101,9 @@ In the web app, the **Webhooks** page of a space's settings creates and edits we
 | `timestamp`   | When the event occurred (RFC 3339). The signing time is `webhook-timestamp`. |
 | `data.object` | The run, kept minimal on purpose.                                            |
 
-`data.object` carries `id`, `packageId` and `status` on every run event. Terminal events add `duration` (milliseconds). `run.success` adds `result` (an object holding the `output`). Failed, timed out and cancelled runs add `error` (a string). Runs of an inline agent add `package: { "ephemeral": true }`. Fetch `GET /api/runs/{id}` for everything else (input, cost, files).
+`data.object` carries `id`, `packageId` and `status` on every run event. Terminal events add `duration` (milliseconds). `run.success` adds `result` (an object holding the `output`) when the run gave one. Failed, timed out and cancelled runs add `error` (a string). Runs of an inline agent add `package: { "ephemeral": true }`. Fetch `GET /api/runs/{id}` for everything else (input, cost, files).
+
+`run.success` is also sent for a run that ended by handing a call to [the application that launched it](/api/responses-api#your-own-tools), usually with no `result`: `GET /api/responses/{id}` gives the calls to answer (Preview).
 
 On `run.started`, `status` is `started`. `integrationsUnbound` then lists the integrations the run starts without, each with `integrationPackageId` and a `code`.
 

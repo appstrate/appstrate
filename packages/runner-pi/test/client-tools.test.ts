@@ -8,7 +8,11 @@
 
 import { describe, expect, it } from "bun:test";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { PiRunnerOptions } from "../src/pi-runner.ts";
 import type { ExtensionFactory } from "../src/pi-sdk.ts";
@@ -170,6 +174,56 @@ describe("a call handed over", () => {
     expect(result).toMatchObject({ status: "success", handedOver: true });
   });
 
+  it.each<[string, unknown, unknown]>([
+    ["null where text or null is", { oneOf: [{ type: "string" }, { type: "null" }] }, null],
+    ["a number where text or a number is", { oneOf: [{ type: "string" }, { type: "number" }] }, 5],
+    ["an empty text where all but null is", { not: { type: "null" } }, ""],
+  ])("takes every value its schema accepts: %s", async (_case, value, given) => {
+    const { requests, entries, result } = await run(
+      [{ calls: [ask("call_a", { value: given })] }],
+      {
+        clientTools: [
+          { ...ASK, parameters: { type: "object", properties: { value }, required: ["value"] } },
+        ],
+      },
+    );
+    expect(requests).toHaveLength(1);
+    expect(callParts(entries)).toMatchObject([{ arguments: { value: given } }]);
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("is judged by its own schema, whatever `$id` another tool's has", async () => {
+    const parameters = (type: string) => ({
+      $id: "https://example.com/arguments",
+      type: "object",
+      properties: { value: { type } },
+    });
+    const { requests, entries, result } = await run(
+      [{ calls: [ask("call_a", { value: "x" }), { ...open("call_b"), arguments: { value: 1 } }] }],
+      {
+        clientTools: [
+          { ...ASK, parameters: parameters("string") },
+          { ...OPEN, parameters: parameters("number") },
+        ],
+      },
+    );
+    expect(requests).toHaveLength(1);
+    expect(responses(entries)).toEqual([]);
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("keeps its arguments whole, past the budget of a call to the agent's own tools", async () => {
+    const image = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
+    const args = { question: "é".repeat(5_000), image };
+    const { entries, result } = await run([
+      { calls: [ask("call_a", args), { ...search("call_b"), arguments: args }] },
+    ]);
+    const [handed, own] = callParts(entries);
+    expect(handed?.arguments).toEqual(args);
+    expect(own?.arguments).toMatchObject({ __truncated: true });
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
   it("lets the agent's own calls beside it run to their end", async () => {
     const { requests, entries, result } = await run([
       { text: "One moment.", calls: [ask("call_a"), search("call_b"), open("call_c")] },
@@ -214,6 +268,45 @@ describe("a call not handed over", () => {
       { id: "call_b", client: true },
     ]);
     expect(responses(entries)).toEqual([{ id: "call_a", is_error: true }]);
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("says each value its schema refuses, and where", async () => {
+    const { requests } = await run([
+      { calls: [ask("call_a", { choices: "2" })] },
+      { text: "Never mind." },
+    ]);
+    const said = sentMessages(requests[1]!.body).at(-1);
+    expect(said).toContain("/question: missing");
+    expect(said).toContain("/choices: expected number");
+  });
+
+  const HALF = TRANSCRIPT_ENTRY_BYTE_LIMIT / 2;
+  it.each([
+    ["alone", [ask("call_a", { question: "x".repeat(2 * HALF) })]],
+    [
+      "with those beside it",
+      ["call_a", "call_b"].map((id) => ask(id, { question: "x".repeat(HALF) })),
+    ],
+  ])("is one too large to be stored whole, %s", async (_case, calls) => {
+    const { requests, entries, result } = await run([{ calls }, { calls: [ask("call_c")] }]);
+    expect(requests).toHaveLength(2);
+    expect(sentMessages(requests[1]!.body).at(-1)).toContain("512 KiB");
+    expect(responses(entries)).toEqual(calls.map(({ id }) => ({ id, is_error: true })));
+    expect(callParts(entries).at(-1)).toMatchObject({
+      id: "call_c",
+      arguments: { question: "Which one?" },
+    });
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("does not take a short one beside it along when it is too large", async () => {
+    const { requests, entries, result } = await run([
+      { calls: [ask("call_a", { question: "x".repeat(2 * HALF) }), ask("call_b")] },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(responses(entries)).toEqual([{ id: "call_a", is_error: true }]);
+    expect(callParts(entries)[1]?.arguments).toEqual({ question: "Which one?" });
     expect(result).toMatchObject({ status: "success", handedOver: true });
   });
 

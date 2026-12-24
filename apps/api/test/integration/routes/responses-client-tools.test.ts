@@ -16,6 +16,7 @@ import type {
   ResponseStreamEvent,
 } from "openai/resources/responses/responses";
 import { eq } from "drizzle-orm";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { runs } from "@appstrate/db/schema";
 import { db } from "../../helpers/db.ts";
 import { NOTE_TOOL, responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";
@@ -262,6 +263,42 @@ describe("the application's tools on the Responses API", () => {
     const first = await handOver();
     expect(JSON.parse(handed(first)[0]!.arguments)).toEqual({ question });
     expect((await api.client.responses.retrieve(first.id)).output).toEqual(first.output);
+  });
+
+  it("gives arguments that look like an image as the model wrote them", async () => {
+    const args = { question: "This one?", image: { type: "image", data: "aGVsbG8=" } };
+    serve({ calls: [{ ...ask("call_a"), arguments: args }] });
+    const first = await handOver();
+    expect(JSON.parse(handed(first)[0]!.arguments)).toEqual(args);
+  });
+
+  it("shows no call too large to be stored whole, but the shorter one made after it", async () => {
+    serve(
+      { calls: [ask("call_a", "x".repeat(TRANSCRIPT_ENTRY_BYTE_LIMIT))] },
+      { calls: [ask("call_b")] },
+    );
+    const response = await handOver();
+    expect(bodies).toHaveLength(2);
+    expect(handed(response).map(({ call_id }) => call_id)).toEqual(["call_b"]);
+  });
+
+  it("takes two tools of one `$id`, of another draft, in one request and the next", async () => {
+    serve();
+    const parameters = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      $id: "https://example.com/arguments",
+      ...ASK.parameters,
+    };
+    const tools = [
+      { ...ASK, parameters },
+      { ...OPEN, parameters: { ...parameters, required: [] } },
+    ];
+    for (const request of [tools, tools.toReversed()]) {
+      expect(await create({ tools: request })).toMatchObject({
+        status: "completed",
+        tools: request.map(({ name, parameters }) => ({ name, parameters })),
+      });
+    }
   });
 
   it("shows no call that was refused for its arguments", async () => {

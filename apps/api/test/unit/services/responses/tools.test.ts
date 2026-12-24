@@ -45,6 +45,21 @@ describe("the application's tools", () => {
     ]);
   });
 
+  it.each([
+    ["one `$id` for two of them", { $id: "https://example.com/arguments" }],
+    ["the `$schema` of another draft", { $schema: "http://json-schema.org/draft-07/schema#" }],
+  ])("may have %s", (_, keywords) => {
+    const given = ["string", "number"].map((type) => ({
+      ...keywords,
+      type: "object",
+      properties: { q: { type } },
+    }));
+    for (const schemas of [given, given.toReversed()]) {
+      const tools = schemas.map((parameters, at) => fn(`t${at}`, { parameters }));
+      expect<unknown>(read(tools).map((tool) => tool.parameters)).toEqual(schemas);
+    }
+  });
+
   it("hold no text the database refuses", () => {
     const [tool] = read([
       fn("ask", { description: "a\0b", parameters: { type: "object", description: "a\0b" } }),
@@ -72,6 +87,11 @@ describe("the application's tools", () => {
     [
       "a schema that does not compile",
       [fn("ask", { parameters: { type: "object", properties: { q: { type: "text" } } } })],
+      "tools[0].parameters",
+    ],
+    [
+      "a pattern that does not compile",
+      [fn("ask", { parameters: { type: "object", properties: { q: { pattern: "(" } } } })],
       "tools[0].parameters",
     ],
     ["more than 128", Array.from({ length: 129 }, (_, i) => fn(`t${i}`)), "tools"],

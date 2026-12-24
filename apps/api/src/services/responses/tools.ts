@@ -3,12 +3,12 @@
 /** The function tools of a request: the calling application's, which it executes itself. */
 
 import { z } from "zod";
+import { createAjv } from "@appstrate/core/ajv";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import { RUN_OWN_TOOLS } from "@appstrate/core/integration";
-import { compileCached } from "@appstrate/core/schema-validation";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import { compileClientToolParameters } from "@appstrate/runner-pi/harness-tools";
 import { invalidRequest } from "../../lib/errors.ts";
 import { MAX_TOOL_DECLARATIONS_BYTES } from "../../lib/tool-limits.ts";
 
@@ -40,6 +40,19 @@ const functionToolSchema = z.strictObject({
 
 export const functionToolsSchema = z.array(functionToolSchema).max(MAX_TOOLS);
 
+const META_SCHEMA = "https://json-schema.org/draft/2020-12/schema";
+const ajv = createAjv({ allErrors: false });
+
+/** Throws unless the run's loop can judge a call's arguments by `schema`. */
+function assertJudges(schema: Record<string, unknown>): void {
+  // The loop ignores a malformed keyword. A `$schema` of another draft is accepted: `schema` is
+  // read as 2020-12 whatever it says.
+  if (!ajv.validate(META_SCHEMA, schema)) {
+    throw new Error(ajv.errorsText(ajv.errors, { dataVar: "" }));
+  }
+  compileClientToolParameters(schema);
+}
+
 const NO_ARGUMENTS = { type: "object", properties: {}, additionalProperties: false };
 
 /** The tools as a run is given them, or the refusal of the first one it could not be. */
@@ -68,7 +81,7 @@ export function readTools(tools: z.output<typeof functionToolsSchema>): ClientTo
       invalidRequest(`\`${param}.parameters\`: ${reason}`, `${param}.parameters`);
     if (schema.type !== "object") throw refuse("a JSON Schema of type `object` is expected");
     try {
-      compileCached(asJSONSchemaObject(schema));
+      assertJudges(schema);
     } catch (err) {
       throw refuse(getErrorMessage(err));
     }

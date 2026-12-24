@@ -15,11 +15,14 @@
  *    {@link TranscriptDriverOptions.requests} meter sees, and each message Pi settles.
  *
  * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
- * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`).
+ * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`). The arguments of a
+ * call to the application's tool have no budget of their own: a call the entry does not hold whole
+ * is refused ({@link TranscriptDriver.clientCallRefusal}).
  */
 
 import {
   fitTranscriptEntry,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptDelta as TranscriptStreamDelta,
   type TranscriptEntryBody,
   type TranscriptStepLevel,
@@ -113,7 +116,10 @@ export interface TranscriptDriverOptions {
     isError: boolean,
     toolCallId: string,
   ) => ToolResponseRecord;
-  /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
+  /**
+   * Byte budget of one call's arguments, an application's tool's apart, and of its response.
+   * Default `boundContent`'s.
+   */
   toolResultByteLimit?: number;
   /**
    * The session's model requests (`createPiSession`'s `requestMeter`): every paid call, a
@@ -157,6 +163,11 @@ export interface TranscriptDriver {
   readonly completed: boolean;
   /** A call was handed over to the calling application. */
   readonly handedOver: boolean;
+  /**
+   * Why the latest message's call `toolCallId` to an application's tool cannot be handed over: the
+   * application reads the stored arguments, and the entry does not hold them whole.
+   */
+  clientCallRefusal(toolCallId: string): string | undefined;
   /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
   deferOutput(): void;
   usage(): TokenUsage;
@@ -332,7 +343,10 @@ export function createTranscriptDriver(
   let outputDeferring = 0;
   let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;
-  /** The latest message's calls to the application's tools; some models use an id again. */
+  /**
+   * The latest message's calls to the application's tools, those its entry holds whole; some models
+   * use an id again.
+   */
   const clientCalls = new Set<string>();
   let handedOver = false;
   const completed = (): boolean => outputCompleted || handedOver;
@@ -353,7 +367,9 @@ export function createTranscriptDriver(
     return tracked;
   };
 
-  const emitEntry = (entry: TranscriptEntryBody, source?: object): Promise<void> => {
+  const record = (fitted: TranscriptEntryBody, source?: object): Promise<void> =>
+    track(() => options.onEntry(fitted, source));
+  const emitEntry = (entry: TranscriptEntryBody): Promise<void> => {
     // The model was given news of its child runs, an alert at most once each.
     if (
       entry.kind === "step" &&
@@ -361,8 +377,7 @@ export function createTranscriptDriver(
     ) {
       outputDeferrals = 0;
     }
-    const fitted = fitTranscriptEntry(entry).entry;
-    return track(() => options.onEntry(fitted, source));
+    return record(fitTranscriptEntry(entry).entry);
   };
   const emitStep = (
     type: TranscriptStepType,
@@ -434,9 +449,8 @@ export function createTranscriptDriver(
         case "toolCall": {
           if (!block.id || !block.name) return [];
           const stamp = options.toolCallStamp?.(block.name, block.arguments);
-          if (stamp?.client) clientCalls.add(block.id);
           const args = block.arguments ?? {};
-          const kept = boundContent(args, limit);
+          const kept = stamp?.client ? args : boundContent(args, limit);
           return [
             {
               type: "tool_call",
@@ -482,21 +496,24 @@ export function createTranscriptDriver(
     // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
     // cancel between two requests) is no message: counted and latched, never recorded.
     if (finishReason !== "cancelled" || parts.length > 0) {
-      void emitEntry(
-        {
-          kind: "message",
-          role: "assistant",
-          parts,
-          ...(finishReason ? { finish_reason: finishReason } : {}),
-          ...(typeof model === "string" && model ? { model } : {}),
-          ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
-          ...(ownUsage ? { usage: ownUsage } : {}),
-          ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
-          ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
-          ...windowStamp,
-        },
-        message,
-      );
+      const { entry } = fitTranscriptEntry({
+        kind: "message",
+        role: "assistant",
+        parts,
+        ...(finishReason ? { finish_reason: finishReason } : {}),
+        ...(typeof model === "string" && model ? { model } : {}),
+        ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
+        ...(ownUsage ? { usage: ownUsage } : {}),
+        ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
+        ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
+        ...windowStamp,
+      });
+      // A part kept whole is the same object.
+      const whole = new Set<unknown>("parts" in entry ? entry.parts : []);
+      for (const part of parts) {
+        if (part.type === "tool_call" && part.client && whole.has(part)) clientCalls.add(part.id);
+      }
+      void record(entry, message);
     }
     latch(message);
     countRequest(message);
@@ -657,6 +674,13 @@ export function createTranscriptDriver(
     get handedOver() {
       return handedOver;
     },
+    clientCallRefusal: (toolCallId) =>
+      clientCalls.has(toolCallId)
+        ? undefined
+        : "The arguments of this call are too large, and the application did not get them. A " +
+          "message of yours, its text and all its calls together, holds at most " +
+          `${TRANSCRIPT_ENTRY_BYTE_LIMIT / 1024} KiB as JSON. Call again with shorter arguments, ` +
+          "or fewer calls at once.",
     deferOutput() {
       outputDeferring += 1;
     },

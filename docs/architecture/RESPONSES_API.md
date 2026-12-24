@@ -86,8 +86,10 @@ again. It is also what the format describes: a response that ends on its calls.
   is left without a result but what the application owes.
 - A call the application could not use never reaches it. The arguments are checked against the
   tool's schema as the model wrote them, with no coercion, and an invalid call goes back to the model as
-  an error, whatever `strict` says. So does a call made while a run of the tree below is open
-  (`RUN_TREES.md`, "Notices and the waiting parent").
+  an error, whatever `strict` says. The loop's own validator (`compileClientToolParameters`) is the
+  one judge: a declaration it cannot compile is refused at the request. A call whose arguments the
+  transcript entry does not hold whole goes back too, told to be shorter (`clientCallRefusal`). So does
+  a call made while a run of the tree below is open (`RUN_TREES.md`, "Notices and the waiting parent").
 - A run that handed a call over owes no `output`, even when its agent declares a schema: the run that
   finishes the work gives it.
 - The tools are offered after every tool of the agent's, which stay the prefix the provider cached.

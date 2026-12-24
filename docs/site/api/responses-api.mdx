@@ -305,16 +305,17 @@ The agent's input schema judges the message, as in any request. With results alo
 
 - Only tools of `type: "function"`, with `name`, `description`, `parameters` and `strict`. The hosted tools of the format (`web_search`, `file_search`, `mcp` and the others) are refused with `unsupported_parameter`, and any other field of a tool with `validation_failed`.
 - `name` has 1 to 64 letters, digits, `-` or `_`, without `__`, which names the tools of an integration. `output`, `publish_file` and `read_resource` are taken by the platform. Two names that differ only in case count as the same.
-- `parameters` is a JSON Schema of type `object`. Leave it out for a tool without arguments.
+- `parameters` is a JSON Schema of type `object`. Leave it out for a tool without arguments. Put `anyOf`, `oneOf` and `allOf` inside a property, not at the root: some providers show the model only the `properties` and `required` of the root.
 - At most 128 tools, and 512 KiB for all of them as JSON.
-- `strict` changes nothing: the arguments are always checked against your schema. A call that does not match goes back to the agent as an error, and you never receive it.
+- `strict` changes nothing: the arguments are always checked against your schema, as the agent wrote them (a number written as text is not a number). A call that does not match goes back to the agent as an error, and you never receive it.
+- A message of the agent, its text and its calls together, holds at most 512 KiB as JSON. A call that does not fit goes back to the agent too, which is asked for shorter arguments: the arguments you receive are never cut.
 - `tool_choice` accepts only `"auto"`, and `parallel_tool_calls` only `true`: you cannot force a call, forbid one, or ask for one at a time.
 
 ### What to expect
 
 - **Each answer is a new run**, with its own status, timeout, usage and cost, and it counts in the [limit of launches](#errors). The new run reads the whole conversation again. Keep the list of tools identical from one request to the next, in the same order: a list that changes prevents the model's provider from reusing its prompt cache.
 - **Nothing waits for you.** The run has ended, so its timeout does not run while you work or while a person decides. The response can be answered as long as it [can be continued](/features/continuing-runs#what-can-be-continued).
-- **The agent's own work runs to its end.** When the agent calls some of its tools in the same message as yours, they finish before the run ends, and the agent reads their results in the next run. While a [child run](/features/child-runs) it launched is still running, a call to one of your tools is refused to the agent, which waits for the child first.
+- **The agent's own work runs to its end.** When the agent calls some of its tools in the same message as yours, they finish before the run ends, and the agent reads their results in the next run. While a [child run](/features/child-runs) it launched is still running, a call to one of your tools is refused to the agent, which waits for the child first. When it launches the child in the same message as the call, the run can end without waiting for that child, which is then cancelled.
 - **An agent with an output schema** gives its output in the run that finishes the work, not in one that hands you a call.
 - **A response that failed or was stopped hands nothing over.** It holds no `function_call`, and takes no result: continue it with a message.
 - Anyone who may read the run sees the arguments of these calls, whole.

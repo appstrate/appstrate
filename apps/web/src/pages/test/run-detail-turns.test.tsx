@@ -93,6 +93,7 @@ async function page(
   permissions = ["runs:read", "agents:read", "agents:run"],
   agent: Partial<typeof AGENT> = {},
   transcript: PublicTranscriptEntry[] = [],
+  tab = "",
 ) {
   leave();
   read = [];
@@ -126,7 +127,7 @@ async function page(
       </Routes>
     </ShellFrameProvider>,
     [testSpace("spc_a", permissions)],
-    `/o/acme/s/spc_a/agents/${AGENT.id}/runs/${shown.id}`,
+    `/o/acme/s/spc_a/agents/${AGENT.id}/runs/${shown.id}${tab}`,
   );
   leave = () => {
     mounted.unmount();
@@ -219,6 +220,20 @@ describe("the activity counted on a run's page", () => {
       ).text();
     expect(await counted("success")).toMatch(/Appels d’outils1.*Erreurs0/);
     expect(await counted("failed")).toMatch(/Appels d’outils1.*Erreurs1/);
+  });
+});
+
+describe("the results of a run that made a call to the application's tool", () => {
+  it("say it was handed over only when the run succeeded", async () => {
+    const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
+    const entry = { id: "0", turn_id: "run_2", kind: "message", role: "assistant", parts: [call] };
+    const results = async (status: EnrichedRun["status"]) => {
+      const transcript = [entry] as PublicTranscriptEntry[];
+      const shown = run({ status, file_counts: { input: 0, output: 0 } });
+      return (await page(shown, undefined, undefined, transcript, "#results")).text();
+    };
+    expect(await results("success")).toContain("un appel transmis à l’application");
+    expect(await results("failed")).toContain("Ce run n’a produit aucun résultat");
   });
 });
 

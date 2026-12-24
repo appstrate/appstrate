@@ -40,6 +40,7 @@ function results(
     hasMore?: boolean;
     filesDenied?: boolean;
     finalMessage?: string;
+    handedOver?: boolean;
   } = {},
 ): string {
   const run: EnrichedRun = makeRun({
@@ -54,6 +55,7 @@ function results(
       output={null}
       hasRunMemory={false}
       isRunning={false}
+      handedOver={extra.handedOver ?? false}
       outputLoading={false}
       memoryLoading={false}
       files={files}
@@ -84,6 +86,20 @@ describe("the message the run ended on", () => {
   it("is absent for a run that wrote none", () => {
     expect(results([])).toContain(agentsFr["run.resultsEmpty"]);
     expect(results([])).not.toContain(agentsFr["run.resultsAnswer"]);
+  });
+});
+
+describe("a run that ended on a call handed to the application", () => {
+  it("says so instead of having produced nothing", () => {
+    const html = results([], { handedOver: true });
+    expect(html).toContain(agentsFr["run.resultsHandedOver"]);
+    expect(html).not.toContain(agentsFr["run.resultsEmpty"]);
+  });
+
+  it("shows what it produced before the call", () => {
+    const html = results([file({ name: "rapport.md" })], { handedOver: true });
+    expect(html).toContain("rapport.md");
+    expect(html).not.toContain(agentsFr["run.resultsHandedOver"]);
   });
 });
 

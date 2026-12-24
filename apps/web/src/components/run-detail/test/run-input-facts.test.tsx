@@ -47,11 +47,13 @@ function facts(
     filesDenied?: boolean;
     inputDenied?: boolean;
     loading?: boolean;
+    clientTools?: EnrichedRun["client_tools"];
   } = {},
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
     input: extra.input ?? null,
+    client_tools: extra.clientTools ?? null,
     file_counts: { input: extra.inputCount ?? 0, output: 0 },
   });
   return renderInSpace(
@@ -120,6 +122,24 @@ describe("a run answered without an input", () => {
     const html = facts([]);
     expect(html).toContain(agentsFr["run.snapshotNoInput"]);
     expect(html).not.toContain(INPUT_REFUSED);
+  });
+});
+
+describe("a run launched by an application that executes tools", () => {
+  const tools = [{ name: "ask", parameters: {} }];
+  const opened = agentsFr["run.snapshotClientResults"];
+
+  it("says its answers opened the run, when they alone did", () => {
+    for (const clientTools of [[], tools]) {
+      const html = facts([], { clientTools });
+      expect(html).toContain(opened);
+      expect(html).not.toContain(agentsFr["run.snapshotNoInput"]);
+    }
+  });
+
+  it("does not say it of a run given an input, nor to a role that may not read it", () => {
+    expect(facts([], { clientTools: tools, input: { message: "Bleu" } })).not.toContain(opened);
+    expect(facts([], { clientTools: tools, inputDenied: true })).not.toContain(opened);
   });
 });
 

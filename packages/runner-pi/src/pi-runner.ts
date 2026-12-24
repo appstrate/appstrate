@@ -340,8 +340,9 @@ export interface PiRunnerOptions {
    */
   launch?: { startedAt: number; phases: Readonly<Record<string, number>> };
   /**
-   * Per-tool-call byte cap on the transcript, applied to a call's arguments and
-   * to its response. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
+   * Per-tool-call byte cap on the transcript, applied to a call's arguments, but
+   * for those of {@link clientTools}, and to its response. Default
+   * `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
   /**
@@ -801,7 +802,9 @@ export class PiRunner {
         ? [
             buildClientToolsExtension(
               clientTools,
-              childRuns ? (tool) => openRunsRefusal(childRuns, tool) : undefined,
+              async (tool, toolCallId) =>
+                driver?.clientCallRefusal(toolCallId) ??
+                (childRuns && (await openRunsRefusal(childRuns, tool))),
             ),
           ]
         : []),
