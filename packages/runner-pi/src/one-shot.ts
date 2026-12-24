@@ -13,7 +13,7 @@
 
 import { PLATFORM_MODEL_TRANSPORT } from "./model-requests.ts";
 import { prepareRequestedThinkingLevel } from "./pi-runner.ts";
-import { completeSimple, type Api, type Model } from "./pi-sdk.ts";
+import { clampThinkingLevel, completeSimple, type Api, type Model } from "./pi-sdk.ts";
 import type { PiTokenCounts } from "./pi-model.ts";
 
 export interface CompleteTextInput {
@@ -36,6 +36,26 @@ export interface CompleteTextResult {
   usage: PiTokenCounts;
 }
 
+/** With no level, Pi sends some always-reasoning Gemini models a budget of 0: Google refuses it. */
+function lowestGoogleReasoning(model: Model<Api>) {
+  if (model.api !== "google-generative-ai" || !model.reasoning) return {};
+  const reasoning = clampThinkingLevel(model, "off");
+  if (reasoning === "off") return {};
+  return {
+    reasoning,
+    onPayload: (payload: unknown) => {
+      const { config, ...request } = payload as {
+        config: { thinkingConfig: { includeThoughts?: boolean; thinkingBudget?: number } };
+      };
+      const { includeThoughts: _unread, ...thinking } = config.thinkingConfig;
+      // -1 is Pi knowing no budget for the level: the model would think as much as it likes.
+      const thinkingConfig =
+        thinking.thinkingBudget === -1 ? { thinkingLevel: reasoning.toUpperCase() } : thinking;
+      return { ...request, config: { ...config, thinkingConfig } };
+    },
+  };
+}
+
 /** Throws when the provider answers with an error or the request is aborted. */
 export async function completeText(input: CompleteTextInput): Promise<CompleteTextResult> {
   // The same request shape a session would send for this model (the codex base URL among it).
@@ -53,6 +73,7 @@ export async function completeText(input: CompleteTextInput): Promise<CompleteTe
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.fetch ? { fetch: input.fetch } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
+      ...lowestGoogleReasoning(model),
     },
   );
   if (message.stopReason === "error" || message.stopReason === "aborted") {

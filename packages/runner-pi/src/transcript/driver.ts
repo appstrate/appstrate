@@ -134,7 +134,7 @@ export interface TranscriptDriverOptions {
   contextWindow?: { tokens: number; assumed?: boolean };
   /**
    * The model each assistant message names (its `model`), when the id the loop requests is not
-   * the model's (a proxied chat turn requests the platform's model entry). Default: Pi's.
+   * the model's (the platform's model entry, or an alias's backing); its errors too. Default: Pi's.
    */
   model?: string;
   now?: () => number;
@@ -189,12 +189,14 @@ interface PiContentBlock {
   id?: string;
   name?: string;
   arguments?: unknown;
+  thoughtSignature?: string;
 }
 interface PiMessage {
   role?: string;
   content?: unknown;
   stopReason?: string;
   errorMessage?: string;
+  api?: string;
   model?: string;
   providerThinkingLevel?: string;
   usage?: PiUsage;
@@ -256,9 +258,10 @@ type _PiEventConforms = Conforms<
 > &
   Conforms<AssistantMessage, PiMessage> &
   Conforms<VendorContent, PiContentBlock> &
-  HasKey<AssistantMessage, "errorMessage" | "providerThinkingLevel"> &
+  HasKey<AssistantMessage, "errorMessage" | "api" | "providerThinkingLevel"> &
   HasKey<Extract<VendorContent, { type: "text" }>, "textSignature"> &
   HasKey<Extract<VendorContent, { type: "thinking" }>, "thinkingSignature" | "redacted"> &
+  HasKey<Extract<VendorContent, { type: "toolCall" }>, "thoughtSignature"> &
   HasKey<VendorEvent<"tool_execution_end">, "parentToolCallId"> &
   HasKey<VendorCompactionResult, "usage" | "estimatedTokensAfter">;
 const _assertPiEventConforms: _PiEventConforms = true;
@@ -279,6 +282,17 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
 /** What the model reads of Pi's `result`: its content, never the `details` Pi keeps beside it. */
 function modelResult(result: unknown): unknown {
   return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
+}
+
+/** `text` with the model id `from`, whole, named `to`: Pi names the model it requests in its errors. */
+export function renameModel<T extends string | undefined>(
+  text: T,
+  from?: string,
+  to?: string,
+): T | string {
+  if (!text || !from || to === undefined) return text;
+  const whole = new RegExp(`(?<![\\w.-])${RegExp.escape(from)}(?![\\w-]|\\.\\w)`, "g");
+  return text.replace(whole, () => to);
 }
 
 export function createTranscriptDriver(
@@ -372,7 +386,7 @@ export function createTranscriptDriver(
     latchedMessages.add(message);
     const turn: SettledTurn = {
       stopReason: message.stopReason,
-      errorMessage: message.errorMessage,
+      errorMessage: renameModel(message.errorMessage, message.model, options.model),
     };
     const requested = stopRequested();
     verdict.latch(turn, requested);
@@ -383,11 +397,14 @@ export function createTranscriptDriver(
     contentBlocks(message).flatMap((block): AssistantPart[] => {
       switch (block.type) {
         case "text":
-          if (!block.text) return [];
+          // Gemini may sign a part with no text, which its next request must hold.
+          if (!block.text && !(block.textSignature && message.api === "google-generative-ai")) {
+            return [];
+          }
           return [
             {
               type: "text",
-              content: block.text,
+              content: block.text ?? "",
               ...(block.textSignature ? { signature: block.textSignature } : {}),
             },
           ];
@@ -406,12 +423,18 @@ export function createTranscriptDriver(
         case "toolCall": {
           if (!block.id || !block.name) return [];
           const stamp = options.toolCallStamp?.(block.name, block.arguments);
+          const args = block.arguments ?? {};
+          const kept = boundContent(args, limit);
           return [
             {
               type: "tool_call",
               id: block.id,
               name: block.name,
-              arguments: boundContent(block.arguments ?? {}, limit),
+              arguments: kept,
+              // The signature names the whole call.
+              ...(block.thoughtSignature && kept === args
+                ? { signature: block.thoughtSignature }
+                : {}),
               ...(stamp?.presentation ? { presentation: stamp.presentation } : {}),
               ...(stamp?.lookup ? { lookup: true as const } : {}),
             },

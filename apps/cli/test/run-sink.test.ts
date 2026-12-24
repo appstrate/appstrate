@@ -166,18 +166,22 @@ describe("createConsoleSink — JSONL mode", () => {
     expect(lines.map((l) => JSON.parse(l).entry.role)).toEqual(["user", "assistant"]);
   });
 
-  it("writes a reasoning part without its signature: it never leaves the run", async () => {
+  it("writes no signature: it never leaves the run", async () => {
     const sink = streams.sink({ json: true });
     await sink.handle(
       entryEvent({
         kind: "message",
         role: "assistant",
-        parts: [{ type: "reasoning", content: "thinking", signature: "sig-123" }],
+        parts: [
+          { type: "reasoning", content: "thinking", signature: "sig-123" },
+          { type: "tool_call", id: "c1", name: "read", arguments: {}, signature: "sig-123" },
+        ],
       }),
     );
     expect(streams.stdout).not.toContain("sig-123");
     expect(JSON.parse(streams.stdout).entry.parts).toEqual([
       { type: "reasoning", content: "thinking" },
+      { type: "tool_call", id: "c1", name: "read", arguments: {} },
     ]);
   });
 

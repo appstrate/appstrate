@@ -95,7 +95,8 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
-`run-continued-context.test.ts` holds the rule on the four wire formats.
+`run-continued-context.test.ts` holds the rule on the Anthropic, OpenAI (both), Mistral and Gemini wire
+formats.
 
 - **Read from the newest summary on**, in one query whatever the number of turns
   (`listConversationEntries`): from the first entry the newest usable summary kept

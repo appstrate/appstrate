@@ -314,7 +314,7 @@ A model entry may set `"aliased": true`. Its `id` becomes the public name, and t
 Boot fails, naming the entry, when:
 
 - the `modelId` is not one the provider offers (`openai-compatible`, `anthropic-compatible` and OpenRouter take any id);
-- the provider does not speak an API the LLM proxy serves (`openai-completions`, `openai-responses`, `anthropic-messages`, `mistral-conversations`);
+- the provider does not speak an API the LLM proxy serves (`openai-completions`, `openai-responses`, `anthropic-messages`, `mistral-conversations`, `google-generative-ai`);
 - a key or model `id` looks like a UUID.
 
 ## Shared OAuth clients
@@ -344,7 +344,7 @@ A connection that cannot refresh (API key, basic, custom, or OAuth 2 without a r
 
 - An OAuth 2 connection with no refresh token is flagged on its first 401.
 - A flagged OAuth 2 connection is cleared only by reconnecting.
-- The same rule applies to an organization's own model provider API key.
+- The same rule applies to an organization's own model provider API key, where Google's 400 `API_KEY_INVALID` counts as a 401.
 
 ## Package signatures
 

@@ -184,6 +184,19 @@ describe("readModelCatalog — the records", () => {
     );
   });
 
+  it("skips a model its vendor serves outside the API the pinned code calls", async () => {
+    const google = (id: string) =>
+      catalogRecordLike("google", "gemini-4-neon", "google-generative-ai", id);
+    // One id Pi's bundled registry records, and one it does not.
+    for (const id of ["deep-research-preview-04-2026", "deep-research-next"]) {
+      expect(await skippedReason(google(id))).toBe(
+        "served by an API the pinned code does not call",
+      );
+    }
+    const { models } = await read(catalogFile([google("gemini-next")]));
+    expect(models.map((m) => m.id)).toEqual(["gemini-next"]);
+  });
+
   it("keeps the first of two records of one id", async () => {
     const catalog = await read(catalogFile([next(), next({ name: "Twice" })]));
     expect(catalog.models).toHaveLength(1);

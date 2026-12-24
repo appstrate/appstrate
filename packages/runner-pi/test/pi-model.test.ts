@@ -25,6 +25,7 @@ import { nativeModel } from "./pi-payload.ts";
 import type { ModelCost } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 
+const GOOGLE = "google-generative-ai";
 const PROXY = "https://appstrate.test/api/llm-proxy/openai-responses/v1";
 
 describe("buildPiModel", () => {
@@ -236,6 +237,32 @@ describe("Pi registry accessors", () => {
     const providers = findPiModelsById("gpt-6-astra").map((m) => m.provider);
     expect(providers).toEqual(expect.arrayContaining(["openai", "openai-codex"]));
     expect(findPiModelsById("not-a-model")).toEqual([]);
+  });
+
+  it("reads gemini-2.5-pro as a model that cannot stop reasoning, whatever the reader", () => {
+    const id = "gemini-2.5-pro";
+    const read = [
+      ...listPiModels("google", GOOGLE).filter((m) => m.id === id),
+      getPiModel("google", id, GOOGLE)!,
+      ...findPiModelsById(id).filter((m) => m.api === GOOGLE),
+    ];
+    expect(read).toHaveLength(3);
+    for (const model of read) {
+      expect(piReasoningLevels(model)).toEqual(["minimal", "low", "medium", "high"]);
+      expect(clampPiReasoningLevel(model, "off")).toBe("minimal");
+    }
+    expect(piReasoningLevels(getPiModel("google", "gemini-2.5-flash", GOOGLE)!)).toContain("off");
+  });
+
+  it("reads no Google model served outside generateContent", () => {
+    const id = "deep-research-preview-04-2026";
+    // Pi records it: the day it no longer does, the rule has nothing left to leave out.
+    expect(nativeModel("google", id)).toBeDefined();
+    expect(getPiModel("google", id, GOOGLE)).toBeUndefined();
+    expect(findPiModelsById(id)).toEqual([]);
+    const ids = listPiModels("google", GOOGLE).map((m) => m.id);
+    expect(ids.filter((listed) => listed.startsWith("deep-research-"))).toEqual([]);
+    expect(ids).toEqual(expect.arrayContaining(["gemini-robotics-er-2-preview", "gemma-4-31b-it"]));
   });
 
   it("knows Pi's provider keys", () => {

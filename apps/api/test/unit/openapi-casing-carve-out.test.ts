@@ -81,6 +81,11 @@ const REALTIME_FRAMES = {
   within: ["#/components/schemas/Realtime"],
 };
 
+const GEMINI_REQUEST = {
+  reason: "Google's wire format, which its clients send by these names",
+  within: ["#/paths/~1api~1llm-proxy~1google-generative-ai~1"],
+};
+
 export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   createdAt: UNIVERSAL,
   updatedAt: UNIVERSAL,
@@ -129,6 +134,9 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   windowSeconds: WEBHOOKS,
   secretPrevious: WEBHOOKS,
   rotationWindowEndsAt: WEBHOOKS,
+
+  systemInstruction: GEMINI_REQUEST,
+  generationConfig: GEMINI_REQUEST,
 
   displayName: "4c Better Auth profile/member DTO; 4e provider registry",
   joinedAt: "4c Better Auth member DTO",

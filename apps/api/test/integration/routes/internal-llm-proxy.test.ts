@@ -21,7 +21,7 @@ import { seedOrgModel, seedOrgModelProviderKey, seedPackage, seedRun } from "../
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { getLlmProxyLimits } from "../../../src/services/proxy-limits.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
-import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import {
@@ -360,6 +360,55 @@ describe("POST /internal/llm-proxy — a run's own inference", () => {
     const rows = await ledgerRows(run.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ credentialSource: "system", inputTokens: 12, outputTokens: 4 });
+  });
+
+  it("serves the run's pinned model whatever a Gemini URL names, an alias without its backing", async () => {
+    registerShapeGateway("test-gateway-google", "google-generative-ai");
+    initSystemModelProviderKeys([
+      {
+        id: "system-google-key",
+        providerId: "test-gateway-google",
+        baseUrlOverride: "https://api.example.com/v1beta",
+        apiKey: VENDOR_KEY,
+        models: [
+          { id: SYSTEM_PRESET, modelId: "gemini-SECRET", label: "House", aliased: true },
+          { id: OTHER_PRESET, modelId: "gemini-other" },
+        ],
+      },
+    ]);
+    const seen: Array<{ url: string; key: string | null }> = [];
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), key: new Headers(init?.headers).get("x-goog-api-key") });
+      return new Response(
+        `data: {"candidates":[],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":4},"modelVersion":"gemini-SECRET-001"}\r\n\r\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }) as unknown as typeof fetch;
+    const run = await seedSystemRun(ctx);
+    const res = await inProcess(
+      `/internal/llm-proxy/google-generative-ai/${OTHER_PRESET}/v1beta/models/gemini-other:streamGenerateContent?alt=sse`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${signRunToken(run.id)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hi" }] }] }),
+      },
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain(`"modelVersion":"${SYSTEM_PRESET}"`);
+    expect(text).not.toContain("SECRET");
+    expect(seen).toEqual([
+      {
+        url: "https://api.example.com/v1beta/models/gemini-SECRET:streamGenerateContent?alt=sse",
+        key: VENDOR_KEY,
+      },
+    ]);
+    const rows = await ledgerRows(run.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ model: SYSTEM_PRESET, inputTokens: 12, outputTokens: 4 });
   });
 
   it("does not re-quote the inference of a run admitted at launch, whoever's key it spends", async () => {

@@ -105,7 +105,7 @@ export interface BuildHistoryOptions extends Omit<TranscriptHistoryOptions, "hos
     presetId: string;
     /**
      * The `model` its assistant entries record (`TranscriptDriverOptions.model`), which names the
-     * model apart from the id the session addresses it by (a proxied turn requests the preset).
+     * model apart from the id the session addresses it by (often the preset, when proxied).
      */
     model: string;
   };

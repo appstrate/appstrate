@@ -4,10 +4,12 @@ import { problemContent } from "../responses.ts";
 import { PROXY_STATUS_HEADER } from "../headers.ts";
 import {
   LLM_PROXY_MOUNT,
+  LLM_PROXY_PRESET_PARAM,
+  LLM_PROXY_ROUTES,
   RUN_LLM_PROXY_MOUNT,
   llmProxyUrlPath,
   type ProxiedApiShape,
-} from "@appstrate/runner-pi";
+} from "@appstrate/runner-pi/llm-proxy-routes";
 
 /**
  * LLM proxy endpoints — server-side model injection and per-call metering for
@@ -15,9 +17,10 @@ import {
  * platform run's own inference under `RUN_LLM_PROXY_MOUNT`. Route
  * implementation: `apps/api/src/routes/llm-proxy.ts`.
  *
- * Four protocol families ship today; each gets its own concrete endpoint
+ * Five protocol families ship today; each gets its own concrete endpoint
  * so callers hit the upstream shape they already know (OpenAI Chat
- * Completions, OpenAI Responses, Anthropic Messages, Mistral Chat Completions).
+ * Completions, OpenAI Responses, Anthropic Messages, Mistral Chat Completions,
+ * Gemini `streamGenerateContent`).
  *
  * The path KEYS are derived from `LLM_PROXY_ROUTES` (`@appstrate/runner-pi`),
  * the same table `routes/llm-proxy.ts` mounts from — they are not spelled out
@@ -50,6 +53,24 @@ const baseParameters = [
   // mutating route.
 ] as const;
 
+const urlModelParameters = [
+  {
+    name: LLM_PROXY_PRESET_PARAM,
+    in: "path",
+    required: true,
+    description: "Appstrate model preset id (NOT an upstream model id), percent-encoded.",
+    schema: { type: "string" },
+  },
+  {
+    name: "model",
+    in: "path",
+    required: true,
+    description:
+      "The model id the vendor client writes in its URL. Ignored: the upstream model is the preset's.",
+    schema: { type: "string" },
+  },
+] as const;
+
 /** A 401 is the caller's credential refused, or the provider's refusal relayed. */
 const unauthorized = {
   description:
@@ -73,7 +94,7 @@ const baseResponses = {
   "200": {
     description:
       "Upstream response forwarded verbatim. For streaming requests " +
-      "(`stream: true`), the response is `text/event-stream`; otherwise " +
+      "(`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise " +
       "`application/json`.",
     headers: PROXY_STATUS_HEADER,
     content: {
@@ -87,7 +108,8 @@ const baseResponses = {
   },
   "400": {
     description:
-      "Validation error — malformed body, missing/empty `model`, a refused field, a model " +
+      "Validation error — malformed body, missing/empty `model` where the body names the " +
+      "preset, a field the proxy cannot meter, a model " +
       "the organization does not have enabled, a model whose protocol is another endpoint's, " +
       "a model backed by an OAuth subscription (use an API-key model), or a body over " +
       "the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). " +
@@ -346,6 +368,56 @@ export const llmProxyPaths = {
       responses: baseResponses,
     },
   },
+  [`${LLM_PROXY_MOUNT}${llmProxyUrlPath("google-generative-ai")}`]: {
+    post: {
+      operationId: "llmProxyGoogleStreamGenerateContent",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["LLM Proxy"],
+      summary: "Gemini streamGenerateContent — with server-side model injection",
+      description:
+        "Wire-compatible with the Gemini API's `models/{model}:streamGenerateContent` " +
+        "method: point a Google GenAI client's base URL at " +
+        "`/api/llm-proxy/google-generative-ai/{preset}/v1beta`. The URL names the model, " +
+        "so the Appstrate **model preset id** is the `{preset}` segment; the platform " +
+        "resolves it, calls the preset's upstream model whatever `{model}` says, and " +
+        "injects the upstream API key as `x-goog-api-key`. A key or any other query " +
+        "parameter of the caller is not forwarded, nor is a `model` field in the body.\n\n" +
+        "The response is always `text/event-stream`; usage is read from the last " +
+        "`usageMetadata` for accounting. What Google bills outside these tokens is refused " +
+        "with a 400, under its camelCase or snake_case name: tools other than " +
+        "`functionDeclarations`, `cachedContent`, a `serviceTier` other than `standard`, " +
+        "any output but text (`responseModalities`, `responseFormat`, `speechConfig`, " +
+        "`imageConfig`), and media not priced like text: `fileData`, and an `inlineData` " +
+        "of audio, of video or without a `mimeType`.\n\n" +
+        "Authentication: bearer only — API key with the `llm-proxy:call` " +
+        "scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, " +
+        "dashboard access token), in `Authorization`. Cookie sessions are rejected.",
+      security: [{ bearerApiKey: [] }, { bearerJwt: [] }],
+      parameters: [...urlModelParameters, ...baseParameters],
+      requestBody: {
+        description:
+          "Gemini `GenerateContentRequest` payload. All fields but those refused pass " +
+          "through untouched.",
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["contents"],
+              properties: {
+                contents: { type: "array", items: { type: "object" } },
+                systemInstruction: { type: "object" },
+                tools: { type: "array", items: { type: "object" } },
+                generationConfig: { type: "object" },
+              },
+              additionalProperties: true,
+            },
+          },
+        },
+      },
+      responses: baseResponses,
+    },
+  },
 } as const;
 
 const RUN_OPERATION_IDS: Record<ProxiedApiShape, string> = {
@@ -353,6 +425,7 @@ const RUN_OPERATION_IDS: Record<ProxiedApiShape, string> = {
   "openai-responses": "runLlmProxyOpenaiResponses",
   "anthropic-messages": "runLlmProxyAnthropicMessages",
   "mistral-conversations": "runLlmProxyMistralChatCompletions",
+  "google-generative-ai": "runLlmProxyGoogleStreamGenerateContent",
 };
 
 /**
@@ -373,10 +446,11 @@ export const runLlmProxyPaths = Object.fromEntries(
           "and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running " +
           "platform-origin run whose model is platform-provided: the run's own " +
           "model is resolved and injected server-side whatever `body.model` " +
-          "names, and each call is metered from the provider's response and " +
+          "or the URL names, and each call is metered from the provider's response and " +
           "attributed to the run. Same request guards and response forwarding " +
           "as the corresponding `/api/llm-proxy/…` endpoint.",
         security: [{ bearerExecToken: [] }],
+        ...(LLM_PROXY_ROUTES[shape].modelIn === "url" ? { parameters: urlModelParameters } : {}),
         requestBody: {
           description: "The provider payload for this protocol; `model` is ignored.",
           required: true,

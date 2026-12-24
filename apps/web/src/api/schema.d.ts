@@ -2708,6 +2708,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gemini streamGenerateContent — with server-side model injection
+         * @description Wire-compatible with the Gemini API's `models/{model}:streamGenerateContent` method: point a Google GenAI client's base URL at `/api/llm-proxy/google-generative-ai/{preset}/v1beta`. The URL names the model, so the Appstrate **model preset id** is the `{preset}` segment; the platform resolves it, calls the preset's upstream model whatever `{model}` says, and injects the upstream API key as `x-goog-api-key`. A key or any other query parameter of the caller is not forwarded, nor is a `model` field in the body.
+         *
+         *     The response is always `text/event-stream`; usage is read from the last `usageMetadata` for accounting. What Google bills outside these tokens is refused with a 400, under its camelCase or snake_case name: tools other than `functionDeclarations`, `cachedContent`, a `serviceTier` other than `standard`, any output but text (`responseModalities`, `responseFormat`, `speechConfig`, `imageConfig`), and media not priced like text: `fileData`, and an `inlineData` of audio, of video or without a `mimeType`.
+         *
+         *     Authentication: bearer only — API key with the `llm-proxy:call` scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, dashboard access token), in `Authorization`. Cookie sessions are rejected.
+         */
+        post: operations["llmProxyGoogleStreamGenerateContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llm-proxy/mistral-conversations/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -3349,7 +3373,7 @@ export interface paths {
         put?: never;
         /**
          * Enumerate the models an endpoint serves
-         * @description Asks an endpoint for its model listing (`GET <base_url>/models`) and returns the ids it serves, each described with a context window, max output tokens, input modalities and reasoning support. Those come from the listing body itself when the server publishes them per entry (vLLM `max_model_len`, Mistral `capabilities`, OpenRouter `context_length` / `architecture` / `supported_parameters`, LM Studio `max_context_length`) — read from the response already in hand, nothing else is requested — and from the model catalog (Pi's pinned registry) otherwise; `source` says which described a given model. `label` always comes from the catalog.
+         * @description Asks an endpoint for its model listing (`GET <base_url>/models`) and returns the ids it serves, each described with a context window, max output tokens, input modalities and reasoning support. Those come from the listing body itself when the server publishes them per entry (vLLM `max_model_len`, Mistral `capabilities`, OpenRouter `context_length` / `architecture` / `supported_parameters`, LM Studio `max_context_length`, Google `inputTokenLimit` / `outputTokenLimit` / `thinking`) — read from the response already in hand, nothing else is requested — and from the model catalog (Pi's pinned registry) otherwise; `source` says which described a given model. `label` always comes from the catalog.
          *
          *     It works BEFORE a credential exists — the operator supplies `providerId` + `api_key` inline, or names a stored `credentialId` — and it **persists nothing**: no credential is created (the probe itself is recorded in the audit trail, without the key). Per-token cost is deliberately never returned: an endpoint serving a vendor's model id is not billed at the vendor's rate.
          *
@@ -4994,7 +5018,7 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. A reasoning part carries no signature.
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. No part carries its provider's signature.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -6812,7 +6836,7 @@ export interface paths {
          * @description Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.
          *
          *     Events (data schemas: `x-sse-events` of the `200` response):
-         *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
+         *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (no part carries its provider's signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
          *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.
          *     - `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).
          *     - `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.
@@ -7316,7 +7340,7 @@ export interface paths {
         };
         /**
          * Get a run's transcript
-         * @description One page of the run's transcript, in order, in the list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. A reasoning part carries no signature.
+         * @description One page of the run's transcript, in order, in the list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. No part carries its provider's signature.
          *
          *     **Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.
          *
@@ -8155,9 +8179,29 @@ export interface paths {
         put?: never;
         /**
          * Run inference (anthropic-messages) — metered by the platform LLM proxy
-         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
+         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` or the URL names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
          */
         post: operations["runLlmProxyAnthropicMessages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run inference (google-generative-ai) — metered by the platform LLM proxy
+         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` or the URL names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
+         */
+        post: operations["runLlmProxyGoogleStreamGenerateContent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8175,7 +8219,7 @@ export interface paths {
         put?: never;
         /**
          * Run inference (mistral-conversations) — metered by the platform LLM proxy
-         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
+         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` or the URL names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
          */
         post: operations["runLlmProxyMistralChatCompletions"];
         delete?: never;
@@ -8195,7 +8239,7 @@ export interface paths {
         put?: never;
         /**
          * Run inference (openai-completions) — metered by the platform LLM proxy
-         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
+         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` or the URL names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
          */
         post: operations["runLlmProxyOpenaiChatCompletions"];
         delete?: never;
@@ -8215,7 +8259,7 @@ export interface paths {
         put?: never;
         /**
          * Run inference (openai-responses) — metered by the platform LLM proxy
-         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
+         * @description In-process only: dispatched by the loop the platform hosts for the run, and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running platform-origin run whose model is platform-provided: the run's own model is resolved and injected server-side whatever `body.model` or the URL names, and each call is metered from the provider's response and attributed to the run. Same request guards and response forwarding as the corresponding `/api/llm-proxy/…` endpoint.
          */
         post: operations["runLlmProxyOpenaiResponses"];
         delete?: never;
@@ -23581,7 +23625,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23595,7 +23639,177 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model`, a refused field, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            400: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
+            401: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description A metering module's `beforeUsage` hook refused the call for payment (e.g. credits exhausted); `code` is the module's. RFC 9457 problem+json. */
+            402: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
+            403: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `X-Run-Id` names no run the caller's credential reaches (`not_found`). */
+            404: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `org_deleting` — the organization is being deleted, so no new metered usage is admitted. `model_credential_required` — no connection serves the model for the caller (none of the organization's, and no usable personal one; for a run, the connection it launched with is gone). */
+            409: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Request body exceeds the global `API_BODY_LIMIT_BYTES` cap (enforced by the body-limit middleware). */
+            413: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalServerError"];
+            /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
+            502: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
+            503: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
+            504: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            default: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    llmProxyGoogleStreamGenerateContent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional run id (`run_…`) to attribute the call to. Populated by `appstrate run` once the platform mints a remote run record; rolls up into the run's cost/token totals. */
+                "X-Run-Id"?: string;
+            };
+            path: {
+                /** @description Appstrate model preset id (NOT an upstream model id), percent-encoded. */
+                preset: string;
+                /** @description The model id the vendor client writes in its URL. Ignored: the upstream model is the preset's. */
+                model: string;
+            };
+            cookie?: never;
+        };
+        /** @description Gemini `GenerateContentRequest` payload. All fields but those refused pass through untouched. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    contents: Record<string, never>[];
+                    systemInstruction?: Record<string, never>;
+                    tools?: Record<string, never>[];
+                    generationConfig?: Record<string, never>;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
+            200: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23746,7 +23960,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23760,7 +23974,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model`, a refused field, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23911,7 +24125,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23925,7 +24139,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model`, a refused field, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24076,7 +24290,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24090,7 +24304,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model`, a refused field, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -26640,7 +26854,7 @@ export interface operations {
                             description?: string | null;
                             docsUrl?: string | null;
                             /** @enum {string} */
-                            apiShape?: "anthropic-messages" | "openai-completions" | "openai-responses" | "openai-codex-responses" | "mistral-conversations";
+                            apiShape?: "anthropic-messages" | "openai-completions" | "openai-responses" | "openai-codex-responses" | "mistral-conversations" | "google-generative-ai";
                             defaultBaseUrl?: string;
                             baseUrlOverridable?: boolean;
                             /** @enum {string} */
@@ -43230,7 +43444,148 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
+            200: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation error — malformed or empty body, a field the proxy cannot meter, or the run's model is not served by this endpoint. */
+            400: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
+            401: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description The run is not running, is remote-origin, or its model is not a platform-provided model pinned at launch. `blocked_target`: the model's upstream resolves into a blocked network range. */
+            403: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `org_deleting` — the organization is being deleted, so no new metered usage is admitted. `model_credential_required` — no connection serves the model for the caller (none of the organization's, and no usable personal one; for a run, the connection it launched with is gone). */
+            409: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`. */
+            413: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalServerError"];
+            /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
+            502: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
+            503: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
+            504: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            default: {
+                headers: {
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
+                    "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    runLlmProxyGoogleStreamGenerateContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Appstrate model preset id (NOT an upstream model id), percent-encoded. */
+                preset: string;
+                /** @description The model id the vendor client writes in its URL. Ignored: the upstream model is the preset's. */
+                model: string;
+            };
+            cookie?: never;
+        };
+        /** @description The provider payload for this protocol; `model` is ignored. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -43366,7 +43721,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -43502,7 +43857,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -43638,7 +43993,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
+            /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`, or any Gemini call), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */

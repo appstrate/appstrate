@@ -95,6 +95,20 @@ const fireworksAi: ModelProviderDefinition = {
   ],
 };
 
+const google: ModelProviderDefinition = {
+  providerId: "google",
+  displayName: "Google Gemini",
+  iconUrl: "google",
+  description: "Bring your own Gemini API key.",
+  docsUrl: "https://ai.google.dev/gemini-api/docs",
+  apiShape: "google-generative-ai",
+  defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+  baseUrlOverridable: false,
+  authMode: "api_key",
+  featured: true,
+  featuredModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.8-flash"],
+};
+
 const groq: ModelProviderDefinition = {
   providerId: "groq",
   displayName: "Groq",
@@ -284,6 +298,7 @@ const coreProvidersModule: AppstrateModule = {
       cerebras,
       deepseek,
       fireworksAi,
+      google,
       groq,
       mistral,
       moonshot,

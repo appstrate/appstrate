@@ -3,7 +3,11 @@
 /** What a scripted model answers, in each wire format a run may call its provider in. */
 
 export type WireFormat =
-  "anthropic-messages" | "openai-responses" | "openai-completions" | "mistral-conversations";
+  | "anthropic-messages"
+  | "openai-responses"
+  | "openai-completions"
+  | "mistral-conversations"
+  | "google-generative-ai";
 
 export interface WireCall {
   id: string;
@@ -175,6 +179,45 @@ function completionsChunks(
   ];
 }
 
+/**
+ * Gemini has no block events: every chunk is a partial response, its usage cumulative. Of calls
+ * made together, it signs the first, and here the last part of an answer, which is empty.
+ */
+function googleChunks({ reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer) {
+  const chunk = (parts: unknown[], candidatesTokenCount: number, finishReason?: string) => ({
+    candidates: [{ index: 0, content: { role: "model", parts }, finishReason }],
+    usageMetadata: {
+      promptTokenCount: promptTokens,
+      candidatesTokenCount,
+      totalTokenCount: promptTokens + candidatesTokenCount,
+    },
+    modelVersion: "m",
+    responseId: `resp_${id}`,
+  });
+  return [
+    ...(reasoning !== undefined
+      ? [chunk([{ thought: true, text: reasoning, thoughtSignature: btoa(`sig_${id}`) }], 1)]
+      : []),
+    ...(text !== undefined ? [chunk([{ text }], 2)] : []),
+    ...(calls.length > 0
+      ? [
+          chunk(
+            calls.map((call, at) => ({
+              functionCall: {
+                id: call.id,
+                name: call.name,
+                args: JSON.parse(argumentsOf(call)) as unknown,
+              },
+              thoughtSignature: at === 0 ? btoa(`call_sig_${id}`) : undefined,
+            })),
+            4,
+          ),
+        ]
+      : []),
+    chunk([{ text: "", thoughtSignature: btoa(`end_sig_${id}`) }], 5, cut ? "MAX_TOKENS" : "STOP"),
+  ];
+}
+
 /** `answer` as the event stream of `format`. */
 export function wireResponse(format: WireFormat, answer: WireAnswer): Response {
   const own = { id: "1", ...answer };
@@ -183,14 +226,17 @@ export function wireResponse(format: WireFormat, answer: WireAnswer): Response {
       ? anthropicEvents(own)
       : format === "openai-responses"
         ? responsesEvents(own)
-        : completionsChunks(own, (reasoning) =>
-            format === "mistral-conversations"
-              ? { content: [{ type: "thinking", thinking: [{ type: "text", text: reasoning }] }] }
-              : { reasoning_content: reasoning },
-          );
+        : format === "google-generative-ai"
+          ? googleChunks(own)
+          : completionsChunks(own, (reasoning) =>
+              format === "mistral-conversations"
+                ? { content: [{ type: "thinking", thinking: [{ type: "text", text: reasoning }] }] }
+                : { reasoning_content: reasoning },
+            );
+  const blank = format === "google-generative-ai" ? "\r\n\r\n" : "\n\n";
   const frames = events.map(
     (event) =>
-      `${format === "anthropic-messages" ? `event: ${String(event.type)}\n` : ""}data: ${JSON.stringify(event)}\n\n`,
+      `${format === "anthropic-messages" ? `event: ${String(event.type)}\n` : ""}data: ${JSON.stringify(event)}${blank}`,
   );
   return new Response(frames.join("") + ("choices" in events[0]! ? "data: [DONE]\n\n" : ""), {
     headers: { "Content-Type": "text/event-stream" },
@@ -205,11 +251,11 @@ const bytes = (value: unknown): string =>
   "";
 
 const messagesOf = (body: string): Wire[] => {
-  const { messages, input } = JSON.parse(body) as { messages?: Wire[]; input?: Wire[] };
-  return messages ?? input ?? [];
+  const { messages, input, contents } = JSON.parse(body) as Record<string, Wire[] | undefined>;
+  return messages ?? input ?? contents ?? [];
 };
 
-/** The instructions open the conversation of every format but Anthropic's, where they are beside it. */
+/** The instructions open the conversation, or are beside it (Anthropic's and Gemini's formats). */
 const opensWithInstructions = ([first]: Wire[]): boolean =>
   first?.role === "system" || first?.role === "developer";
 
@@ -221,10 +267,13 @@ export function sentMessages(body: string): string[] {
 
 /** What a provider caches ahead of the conversation: the tools, then the instructions. */
 export function sentOpening(body: string): { tools: string; instructions: string } {
-  const { tools, system, instructions } = JSON.parse(body) as Wire;
+  const { tools, system, instructions, systemInstruction } = JSON.parse(body) as Wire;
   const messages = messagesOf(body);
   return {
     tools: bytes(tools),
-    instructions: bytes([system, instructions, opensWithInstructions(messages) && messages[0]]),
+    instructions: bytes([
+      system ?? instructions ?? systemInstruction,
+      opensWithInstructions(messages) && messages[0],
+    ]),
   };
 }

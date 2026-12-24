@@ -9,8 +9,8 @@
  *   1. Bearer auth only. API keys with `llm-proxy:call` pass. Cookie
  *      sessions refused with 403. Missing scope refused with 403.
  *
- *   2. Request body.model is a preset id — the platform substitutes the
- *      real upstream model id before forwarding. `loadModel()` resolves
+ *   2. Request body.model (a segment of the URL on Gemini's wire) is a preset
+ *      id — the platform substitutes the real upstream model id before forwarding. `loadModel()` resolves
  *      against `org_models` + `model_provider_credentials`.
  *
  *   3. Protocol mismatch (preset.api != route.api) → 400.
@@ -29,9 +29,8 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn } from "bun:test";
-import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { classifyModelError } from "@appstrate/core/model-error";
-import { isRetryableAssistantError } from "@appstrate/runner-pi";
+import { isRetryableAssistantError, llmProxyClientTarget } from "@appstrate/runner-pi";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
@@ -40,8 +39,10 @@ import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { flushRedis } from "../../helpers/redis.ts";
-import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
-import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { resetModules } from "../../../src/lib/modules/module-loader.ts";
+import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import {
   seedApiKey,
   seedModelConfigFor,
@@ -72,25 +73,13 @@ const app = getTestApp();
  */
 const RESPONSES_GATEWAY = "test-gateway-openai-responses";
 const MISTRAL_GATEWAY = "test-gateway-mistral-conversations";
-
-function registerShapeGateway(providerId: string, apiShape: ModelProviderDefinition["apiShape"]) {
-  registerModelProvider({
-    providerId,
-    displayName: providerId,
-    iconUrl: "openai",
-    description: "Synthetic gateway for the llm-proxy wire-shape tests.",
-    apiShape,
-    defaultBaseUrl: "https://gateway.example.test/v1",
-    baseUrlOverridable: true,
-    authMode: "api_key",
-    featuredModels: [],
-  });
-}
+const GOOGLE_GATEWAY = "test-gateway-google-generative-ai";
 
 beforeAll(() => {
   seedTestModelProviders();
   registerShapeGateway(RESPONSES_GATEWAY, "openai-responses");
   registerShapeGateway(MISTRAL_GATEWAY, "mistral-conversations");
+  registerShapeGateway(GOOGLE_GATEWAY, "google-generative-ai");
 });
 afterAll(() => seedTestModelProviders());
 
@@ -218,7 +207,7 @@ describe("POST /api/llm-proxy/openai-completions/v1/chat/completions", () => {
 
     expect(captured).not.toBeNull();
     // The proxy forwards directly to the preset's upstream baseUrl —
-    // `joinUpstreamUrl(resolved.baseUrl, upstreamPath)`.
+    // `joinUpstreamUrl(resolved.baseUrl, llmProxyUpstreamPath(…))`.
     expect(captured!.url).toBe("https://api.openai.test/v1/chat/completions");
     const forwardedHeaders = new Headers(captured!.init?.headers as Record<string, string>);
     expect(forwardedHeaders.get("authorization")).toBe("Bearer sk-upstream-42");
@@ -869,7 +858,7 @@ describe("POST /api/llm-proxy/mistral-conversations/v1/chat/completions", () => 
     expect(captured).not.toBeNull();
     // Direct upstream — the Mistral SDK convention appends
     // `/v1/chat/completions` to its serverURL, mirrored by the proxy's
-    // `upstreamPath` ("/v1/chat/completions"). Preset `baseUrl` is bare.
+    // `llmProxyUpstreamPath` ("/v1/chat/completions"). Preset `baseUrl` is bare.
     expect(captured!.url).toBe("https://api.mistral.test/v1/chat/completions");
     expect(captured!.headers.get("Authorization")).toBe("Bearer mistral-upstream-99");
     const forwardedBody = JSON.parse(new TextDecoder().decode(captured!.bodyBytes));
@@ -894,6 +883,180 @@ describe("POST /api/llm-proxy/mistral-conversations/v1/chat/completions", () => 
       }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent", () => {
+  const BACKING = "gemini-SECRET";
+  const CONTENTS = [{ role: "user", parts: [{ text: "hi" }] }];
+
+  beforeEach(async () => {
+    await truncateAll();
+    await flushRedis();
+  });
+  afterEach(() => restoreFetch());
+
+  const googleHarness = () =>
+    buildHarness({
+      providerId: GOOGLE_GATEWAY,
+      apiShape: "google-generative-ai",
+      baseUrl: "https://api.example.com/v1beta",
+      modelId: BACKING,
+      upstreamKey: "AIza-upstream",
+    });
+
+  function generate(
+    h: Harness,
+    init: {
+      method?: string;
+      query?: string;
+      body?: Record<string, unknown>;
+      headers?: Record<string, string>;
+    } = {},
+  ) {
+    const { method = "streamGenerateContent", query = "?alt=sse" } = init;
+    const base = `/api/llm-proxy/google-generative-ai/${h.presetId}/v1beta`;
+    return app.request(`${base}/models/any-model:${method}${query}`, {
+      method: "POST",
+      headers: authHeaders(h, init.headers),
+      body: JSON.stringify({ contents: CONTENTS, ...init.body }),
+    });
+  }
+
+  function mockGoogle(answer: () => Response) {
+    const calls: Array<{ url: string; headers: Headers; body: unknown }> = [];
+    mockUpstream(async (input, init) => {
+      calls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)),
+      });
+      return answer();
+    });
+    return calls;
+  }
+
+  const ANSWER = [
+    { promptTokenCount: 100, candidatesTokenCount: 1 },
+    {
+      promptTokenCount: 100,
+      cachedContentTokenCount: 30,
+      candidatesTokenCount: 12,
+      thoughtsTokenCount: 8,
+    },
+  ]
+    .map((usageMetadata) => `data: ${JSON.stringify({ candidates: [], usageMetadata })}\r\n\r\n`)
+    .join("");
+  const answer = () => new Response(ANSWER, { headers: { "content-type": "text/event-stream" } });
+  const refusal = (reason: string) =>
+    Response.json(
+      { error: { code: 400, message: "no", status: "INVALID_ARGUMENT", details: [{ reason }] } },
+      { status: 400 },
+    );
+  const failures = async (h: Harness) =>
+    (
+      await db
+        .select({ failures: modelProviderCredentials.refreshFailureCount })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, h.credentialId))
+    )[0]!.failures;
+
+  it("calls the preset's real model with the platform's key, and nothing of the caller's address", async () => {
+    const h = await googleHarness();
+    const calls = mockGoogle(answer);
+    const res = await generate(h, {
+      query: "?key=AIza-caller&alt=json&fields=candidates",
+      body: { model: "models/other" },
+      headers: { "x-goog-api-key": "AIza-caller" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(ANSWER);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(
+      `https://api.example.com/v1beta/models/${BACKING}:streamGenerateContent?alt=sse`,
+    );
+    expect(calls[0]!.headers.get("x-goog-api-key")).toBe("AIza-upstream");
+    expect(calls[0]!.body).toEqual({ contents: CONTENTS });
+
+    const ledger = () => db.select().from(llmUsage).where(eq(llmUsage.orgId, h.ctx.orgId));
+    await waitForRow(ledger);
+    const rows = await ledger();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      api: "google-generative-ai",
+      model: h.presetId,
+      realModel: BACKING,
+      inputTokens: 70,
+      outputTokens: 20,
+      cacheReadTokens: 30,
+    });
+    // 70 × 5/1M + 20 × 15/1M
+    expect(rows[0]!.costUsd).toBeCloseTo(0.00065, 8);
+  });
+
+  it("reads a preset id that needs encoding, as a client builds its URL", async () => {
+    const preset = "house/fast 100%";
+    const modelId = `${BACKING}-fast`;
+    // Only a system preset's id can need encoding, and an admission module, when one is
+    // loaded, refuses a system key to a call made for no run.
+    resetModules();
+    initSystemModelProviderKeys([
+      {
+        id: "system-google-key",
+        providerId: GOOGLE_GATEWAY,
+        baseUrlOverride: "https://api.example.com/v1beta",
+        apiKey: "AIza-system",
+        models: [{ id: preset, modelId, label: "House fast" }],
+      },
+    ]);
+    try {
+      const h = await googleHarness();
+      const calls = mockGoogle(answer);
+      const { baseUrl, id } = llmProxyClientTarget("http://localhost", {
+        id: preset,
+        modelId,
+        apiShape: "google-generative-ai",
+      })!;
+      const res = await app.request(`${baseUrl}/models/${id}:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: authHeaders(h),
+        body: JSON.stringify({ contents: CONTENTS }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      expect(calls.map(({ url }) => url)).toEqual([
+        `https://api.example.com/v1beta/models/${modelId}:streamGenerateContent?alt=sse`,
+      ]);
+    } finally {
+      initSystemModelProviderKeys([]);
+      await restoreDiscoveredModules();
+    }
+  });
+
+  it("counts Google's 400 for a refused key as a refusal of the credential, and no other 400", async () => {
+    const h = await googleHarness();
+    mockGoogle(() => refusal("API_KEY_INVALID"));
+    const refused = await generate(h);
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("API_KEY_INVALID");
+    expect(await failures(h)).toBe(1);
+
+    mockGoogle(() => refusal("INVALID_PROMPT"));
+    expect((await generate(h)).status).toBe(400);
+    expect(await failures(h)).toBe(1);
+  });
+
+  it("serves no other method of Google's API", async () => {
+    const h = await googleHarness();
+    const calls = mockGoogle(answer);
+    for (const method of ["generateContent", "countTokens", "streamGenerateContentX"]) {
+      expect({ method, status: (await generate(h, { method })).status }).toEqual({
+        method,
+        status: 404,
+      });
+    }
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -1352,7 +1515,6 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       chatSessionId: null,
       presetId,
       requestId: `req_personal_${crypto.randomUUID()}`,
-      upstreamPath: "/v1/responses",
       incomingHeaders: new Headers(),
       rawBody: new TextEncoder().encode(JSON.stringify({ model: presetId, input: "hi" })),
       fetchImpl,

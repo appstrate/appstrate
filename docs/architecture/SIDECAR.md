@@ -108,7 +108,7 @@ It is a denylist, so a header a Pi upgrade adds for a new provider keeps working
 
 2. What only an LLM proxy drops, kept in the LLM policy: transport (`host`, `content-length`, `accept-encoding`, the RFC 7230 hop-by-hop headers); vendor credential slots (`x-api-key`, `x-goog-api-key`, `api-key`, and that same Cloudflare Access pair, since here the stored credential is the upstream's auth); vendor account scoping (`openai-organization`, `openai-project`); and request-rewriting overrides (`x-http-method-override`, `x-http-method`, `x-method-override`, `x-original-url`, `x-rewrite-url`).
 
-The LLM proxy then adds its billing guard on the result (`upstreamHeaders`: `anthropic-beta` narrowed to Pi's own betas, `x-anthropic-beta` dropped, on every wire) and sets the upstream's auth.
+The LLM proxy then adds its billing guard on the result (`upstreamHeaders`: `anthropic-beta` narrowed to Pi's own betas, `x-anthropic-beta` dropped, on every wire) and sets the upstream's auth. The Google adapter also drops `x-goog-user-project`, which names the project Google bills.
 
 ## `api_call` rules
 

@@ -72,6 +72,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
+import { refusesApiKey } from "./model-providers/refused-key.ts";
 import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 import {
   MODEL_REASONING_LEVELS,
@@ -1852,6 +1853,11 @@ export function buildModelTestRequest(config: {
       url = `${base}/v1/models`;
       headers["Authorization"] = `Bearer ${config.apiKey}`;
       break;
+    case "google-generative-ai":
+      // Google also takes the key as `?key=`, where every log on the way would keep it.
+      url = `${base}/models`;
+      headers["x-goog-api-key"] = config.apiKey;
+      break;
     default:
       url = `${base}/models`;
       headers["Authorization"] = `Bearer ${config.apiKey}`;
@@ -1973,8 +1979,12 @@ function buildInferenceProbeRequest(config: { baseUrl: string; apiKey: string; m
 }
 
 /** A provider status that failed the test: the key refused, throttled, or the provider erred. */
-export function statusFailure(status: number, latency: number): TestResult & { ok: false } {
-  if (status === 401 || status === 403) {
+export async function replyFailure(
+  res: Response,
+  latency: number,
+): Promise<TestResult & { ok: false }> {
+  const { status } = res;
+  if (status === 403 || (await refusesApiKey(res))) {
     return { ok: false, latency, error: "AUTH_FAILED", message: "Authentication failed", status };
   }
   if (status === 429) {
@@ -2020,9 +2030,12 @@ export async function validateKeyByInference(
   const reply = await guardedProviderFetch(config.baseUrl, url, init);
   if (!reply.ok) return reply;
   const { res, latency } = reply;
-  await res.body?.cancel();
   const accepted = ![401, 403, 429].includes(res.status) && res.status < 500;
-  return accepted ? { ok: true, latency, status: res.status } : statusFailure(res.status, latency);
+  const verdict = accepted
+    ? { ok: true, latency, status: res.status }
+    : await replyFailure(res, latency);
+  await res.body?.cancel();
+  return verdict;
 }
 
 /** Test a model config directly (no DB lookup). */
@@ -2059,7 +2072,7 @@ export async function testModelConfig(config: {
   const reply = await fetchModelListing(config);
   if (!reply.ok) return reply;
   const { res, latency } = reply;
-  return res.ok ? { ok: true, latency, status: res.status } : statusFailure(res.status, latency);
+  return res.ok ? { ok: true, latency, status: res.status } : replyFailure(res, latency);
 }
 
 /** Test a saved model by ID (loads from DB/system registry then delegates to testModelConfig). */

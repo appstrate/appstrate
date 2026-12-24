@@ -27,7 +27,7 @@ import type { Api, Model } from "./pi-sdk.ts";
  * and the record's {@link PiModelDialect} — and nothing here reads the registry.
  */
 export interface PiModelSpec {
-  /** Wire id: a preset id through llm-proxy, else the upstream id. */
+  /** Wire id: `llmProxyClientTarget`'s through llm-proxy, else the upstream id. */
   id: string;
   apiShape: string;
   /** Pi builtin provider key; null for a gateway. */
@@ -56,19 +56,37 @@ export function isPiProvider(key: string): boolean {
   return PI_PROVIDERS.has(key);
 }
 
+/** Google serves its `deep-research-*` agents through an API Pi's adapter does not call. */
+export function piCanCall(record: { api: string; id: string }): boolean {
+  return !(record.api === "google-generative-ai" && record.id.startsWith("deep-research-"));
+}
+
+function readRecord(record: Model<Api>): Model<Api>[] {
+  if (!piCanCall(record)) return [];
+  // Pi lets this model take `off`; Google refuses a thinking budget under 128 tokens.
+  if (record.api === "google-generative-ai" && record.id === "gemini-2.5-pro") {
+    return [{ ...record, thinkingLevelMap: { ...record.thinkingLevelMap, off: null } }];
+  }
+  return [record];
+}
+
+function readRecordById(provider: string, id: string): Model<Api>[] {
+  const record = getBuiltinModel(provider as BuiltinProvider, id as never) as
+    Model<Api> | undefined;
+  // `id` indexes a plain object: an inherited key (`constructor`) is no record.
+  return record?.id === id ? readRecord(record) : [];
+}
+
 /** The records of Pi provider `piProvider` served over `api`; `[]` for an unknown provider. */
 export function listPiModels(piProvider: string, api: string): Model<Api>[] {
   if (!isPiProvider(piProvider)) return [];
   const records = getBuiltinModels(piProvider as BuiltinProvider) as Model<Api>[];
-  return records.filter((record) => record.api === api);
+  return records.filter((record) => record.api === api).flatMap(readRecord);
 }
 
 export function getPiModel(piProvider: string, id: string, api: string): Model<Api> | undefined {
   if (!isPiProvider(piProvider)) return undefined;
-  const record = getBuiltinModel(piProvider as BuiltinProvider, id as never) as
-    Model<Api> | undefined;
-  // `id` indexes a plain object: an inherited key (`constructor`) is no record.
-  return record?.id === id && record.api === api ? record : undefined;
+  return readRecordById(piProvider, id).find((record) => record.api === api);
 }
 
 /** Every provider's records served over `api`. */
@@ -78,11 +96,7 @@ export function listPiModelsOfApi(api: string): Model<Api>[] {
 
 /** Every provider's record of `id`, whatever its API shape. */
 export function findPiModelsById(id: string): Model<Api>[] {
-  return [...PI_PROVIDERS].flatMap((provider) => {
-    const record = getBuiltinModel(provider as BuiltinProvider, id as never) as
-      Model<Api> | undefined;
-    return record?.id === id ? [record] : [];
-  });
+  return [...PI_PROVIDERS].flatMap((provider) => readRecordById(provider, id));
 }
 
 export function piReasoningLevels(model: Model<Api>): ModelReasoningLevel[] {

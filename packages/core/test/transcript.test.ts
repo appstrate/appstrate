@@ -33,6 +33,7 @@ const assistant: TranscriptEntryBody = {
         method: "POST",
         subject: { kind: "agent", id: "@acme/report" },
       },
+      signature: "call_opaque",
     },
   ],
   finish_reason: "tool_call",
@@ -195,20 +196,35 @@ describe("toPublicTranscriptEntry", () => {
       parts: [
         ...(assistant.kind === "message" ? assistant.parts : []),
         { type: "reasoning", content: "", redacted: true, signature: "enc" },
+        { type: "text", content: "", signature: "end_opaque" },
       ],
     } as TranscriptEntry;
     const served = toPublicTranscriptEntry(entry);
-    expect(JSON.stringify(served)).not.toContain("sig_opaque");
+    expect(JSON.stringify(served)).not.toContain("opaque");
     expect(JSON.stringify(served)).not.toContain('"signature"');
     expect(served).not.toHaveProperty("effort");
     expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(true);
     expect(served).toMatchObject({ id: "7", turn_id: "run_1", finish_reason: "tool_call" });
+    // A text that only held a signature is no text to show.
+    expect((served as { parts: unknown[] }).parts).toEqual([
+      { type: "reasoning", content: "Let me look." },
+      { type: "text", content: "Looking it up." },
+      expect.objectContaining({ type: "tool_call", id: "call_1", name: "invoke_operation" }),
+      { type: "reasoning", content: "", redacted: true },
+    ]);
   });
 
-  it("refuses a signature in the public schema", () => {
-    expect(
-      publicTranscriptEntrySchema.safeParse({ ...assistant, id: "7", turn_id: "run_1" }).success,
-    ).toBe(false);
+  it("refuses a signature in the public schema, on any part", () => {
+    const { effort: _effort, ...body } = assistant as Extract<
+      TranscriptEntryBody,
+      { role: "assistant" }
+    >;
+    const accepts = (parts: unknown[]) =>
+      publicTranscriptEntrySchema.safeParse({ ...body, parts, id: "7", turn_id: "run_1" }).success;
+    for (const part of body.parts) {
+      const { signature: _signature, ...bare } = part;
+      expect([part.type, accepts([bare]), accepts([part])]).toEqual([part.type, true, false]);
+    }
   });
 
   it("serves other entries as they are", () => {
@@ -253,14 +269,20 @@ describe("boundTranscriptEntry", () => {
     });
   });
 
-  it("keeps a signature when the content fits, and drops it with a cut text", () => {
+  it("keeps a signature when the part fits, and drops it with a cut text or cut arguments", () => {
     const signed: TranscriptEntryBody = {
       kind: "message",
       role: "assistant",
-      parts: [{ type: "text", content: long, signature: "msg_1" }],
+      parts: [
+        { type: "text", content: long, signature: "msg_1" },
+        { type: "tool_call", id: "c", name: "t", arguments: { q: long }, signature: "call_1" },
+      ],
     };
     expect(boundTranscriptEntry(signed, 64)).toMatchObject({
-      parts: [{ content: expect.stringContaining("truncated") }],
+      parts: [
+        { content: expect.stringContaining("truncated") },
+        { arguments: { __truncated: true, limit: 64 } },
+      ],
     });
     expect(JSON.stringify(boundTranscriptEntry(signed, 64))).not.toContain("signature");
 

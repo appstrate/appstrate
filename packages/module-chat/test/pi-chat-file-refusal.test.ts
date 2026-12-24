@@ -6,7 +6,22 @@
 import { describe, expect, it } from "bun:test";
 import { payloadTooLarge } from "@appstrate/core/api-errors";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
+import { fileDelivery } from "../src/file-input.ts";
 import { createFileRefusal } from "../src/pi-chat/file-refusal.ts";
+import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import {
+  GEMINI_4,
+  GEMINI_API,
+  GEMINI_LAYOUTS,
+  readResult,
+  requestHook,
+  sendToGemini,
+  toolStep,
+  user,
+  userMessage,
+  type GeminiPart,
+  type ReadCall,
+} from "./gemini-request.ts";
 
 const IMAGE_POINTER = "[image withheld: the provider rejected the request carrying it]";
 const PDF_POINTER = "[PDF withheld: the provider rejected the request carrying it]";
@@ -179,7 +194,7 @@ describe("which failures are replayed", () => {
   it("reads only the API's own part types, and nothing on an API it has none for", () => {
     expect(harness("anthropic-messages").fail(completionsImage, "400 bad")).toBe(false);
     expect(harness("mistral-conversations").fail(withBoth, "400 bad")).toBe(false);
-    const { send, fail } = harness("google-generative-ai");
+    const { send, fail } = harness("bedrock-converse-stream");
     expect(fail(withImage, "400 bad")).toBe(false);
     expect(send(withImage)).toBe(withImage);
   });
@@ -263,6 +278,56 @@ describe("the replay", () => {
     const payload = { messages: [{ role: "assistant", content: [call] }, withImage.messages[0]] };
     fail(payload, "400 bad image");
     expect((send(payload) as typeof payload).messages[0]).toEqual(payload.messages[0]);
+  });
+
+  // Pi writes the announcement itself in the Gemini case below.
+  it("drops pi-ai's announcement of a tool's images with them, and no other text", () => {
+    const say = (value: string) => ({ type: "text", text: value });
+    const announced = say("(see attached image)");
+    const pointer = say(IMAGE_POINTER);
+    const cache_control = { type: "ephemeral" };
+    const url = { type: "image_url", image_url: { url: "x" } };
+    const message = (...content: unknown[]) => ({ role: "user", content });
+    const anthropic = (...content: unknown[]) =>
+      message({ type: "tool_result", tool_use_id: "t", content });
+    const tool = (content: unknown) => ({ role: "tool", tool_call_id: "t", content });
+    const caption = say("Attached image(s) from tool result:");
+    const cases: [string, unknown[], unknown[]][] = [
+      ["anthropic-messages", [anthropic(announced, image)], [anthropic(pointer)]],
+      [
+        "mistral-conversations",
+        [tool([say(`[tool error] ${announced.text}`), url])],
+        [tool([say("[tool error]"), pointer])],
+      ],
+      // Tool messages are text only: the images follow in a user message.
+      [
+        "openai-completions",
+        [tool(announced.text), message(caption, url)],
+        [tool(IMAGE_POINTER), message(caption, pointer)],
+      ],
+      [
+        "openai-completions",
+        [tool([{ ...announced, cache_control }]), message(caption, url)],
+        [tool([{ ...pointer, cache_control }]), message(caption, pointer)],
+      ],
+      [
+        "anthropic-messages",
+        [anthropic(say(`Chart ${announced.text}`), image)],
+        [anthropic(say(`Chart ${announced.text}`), pointer)],
+      ],
+      ["anthropic-messages", [message(announced, image)], [message(announced, pointer)]],
+      // The PDF goes first: the image is still sent.
+      [
+        "anthropic-messages",
+        [anthropic(announced, image), message(pdf)],
+        [anthropic(announced, image), message(say(PDF_POINTER))],
+      ],
+    ];
+    for (const [api, messages, replayed] of cases) {
+      const { send, fail } = harness(api);
+      expect(fail({ messages }, "400 bad file")).toBe(true);
+      expect(send({ messages })).toEqual({ messages: replayed });
+    }
   });
 
   it("succeeds when Pi's own retry of a transiently failed replay succeeds", () => {
@@ -362,5 +427,150 @@ describe("a request carrying an image and a PDF", () => {
     expect(settle()).toBeUndefined();
     expect(refusal.withheldKinds()).toEqual([]);
     expect(refusal.originalError()).toBe("400 first");
+  });
+});
+
+describe("on Gemini", () => {
+  const PDF_DATA = btoa("%PDF-1.7\nrefused");
+  const say = (value: string) => ({ type: "text" as const, text: value });
+  const png = { type: "image" as const, mimeType: "image/png", data: "AAAA" };
+  const wirePng = { inlineData: { mimeType: "image/png", data: "AAAA" } };
+  /** Google's refusal of a request, with the content type its streaming endpoint gives it. */
+  const refuse = (code: number, status: string, message: string, details?: object[]) =>
+    new Response(JSON.stringify({ error: { code, message, status, details } }, null, 2), {
+      status: code,
+      headers: { "content-type": "text/event-stream" },
+    });
+  const invalidImage = () =>
+    refuse(
+      400,
+      "INVALID_ARGUMENT",
+      "Unable to process input image. Please retry or report in https://developers.generativeai.google/guide/troubleshooting",
+    );
+
+  /** A chat turn on `model`: Pi's requests through the turn's two hooks, in the engine's order. */
+  function turnOn(model: string, content: (pdfReference: string) => ReadCall["content"]) {
+    const delivery = fileDelivery({ api: GEMINI_API, input: ["text", "image"] });
+    const pdfs = createTurnPdfInput({ api: GEMINI_API }, delivery);
+    const receipt = pdfs.add({ name: "a.pdf", data: PDF_DATA }, "call_a");
+    const turn = harness(GEMINI_API);
+    // A tool call's arguments that look like a file.
+    const args = { parts: [{ inlineData: { mimeType: "image/png", data: "ARGS" } }] };
+    const messages = [
+      userMessage([say("Look"), png]),
+      ...toolStep(model, {
+        args,
+        content: content("reference" in receipt ? receipt.reference : ""),
+      }),
+    ];
+    const hooks = [requestHook(pdfs.extension), turn.send];
+    const send = async (answer = invalidImage()) => {
+      const sent = await sendToGemini(model, messages, hooks, answer);
+      expect(sent.contents[1]!.parts[0]!.functionCall).toMatchObject({ args });
+      return sent;
+    };
+    /** One request, refused then settled. */
+    const refused = async (answer?: Response) => {
+      const { contents, error } = await send(answer);
+      turn.end("error", error, "google");
+      return { contents, settled: turn.settle() };
+    };
+    return { ...turn, send, refused };
+  }
+
+  it.each(GEMINI_LAYOUTS)(
+    "withholds the PDF, then the image, wherever the model takes a tool's files (%s)",
+    async (model) => {
+      const { send, refused, end, refusal } = turnOn(model, (pdf) => [say("seen"), png, say(pdf)]);
+      const caption = { text: "Tool result image:" };
+      const answered = (output: string, files: object[], followUp: object[]) =>
+        model === GEMINI_4
+          ? [user(readResult(model, { output }, files as GeminiPart[]))]
+          : [
+              user(readResult(model, { output: "seen" })),
+              user(caption, ...(followUp as GeminiPart[])),
+            ];
+
+      const first = await refused();
+      expect(JSON.stringify(first.contents)).toContain(PDF_DATA);
+      expect(first.settled).toEqual(REPLAY);
+
+      const withoutPdf = await refused();
+      expect(withoutPdf.contents[0]).toEqual(user({ text: "Look" }, wirePng));
+      expect(withoutPdf.contents.slice(2)).toEqual(
+        answered(`seen\n${PDF_POINTER}`, [wirePng], [wirePng, { text: PDF_POINTER }]),
+      );
+      expect(withoutPdf.settled).toEqual(REPLAY);
+
+      const pointers = [{ text: IMAGE_POINTER }, { text: PDF_POINTER }];
+      const withoutFiles = await send();
+      expect(withoutFiles.contents[0]).toEqual(user({ text: "Look" }, { text: IMAGE_POINTER }));
+      expect(withoutFiles.contents.slice(2)).toEqual(
+        answered(`seen\n${IMAGE_POINTER}\n${PDF_POINTER}`, [], pointers),
+      );
+      end("stop");
+      expect(refusal.withheldKinds().sort()).toEqual(["image", "pdf"]);
+    },
+  );
+
+  it.each(GEMINI_LAYOUTS)(
+    "puts the pointer in place of Pi's announcement of a tool's only image (%s)",
+    async (model) => {
+      const { refused } = turnOn(model, () => [png]);
+      const outputs = [];
+      for (const { contents } of [await refused(), await refused()]) {
+        outputs.push(contents[2]!.parts[0]!.functionResponse);
+      }
+      expect(outputs).toMatchObject([
+        { response: { output: "(see attached image)" } },
+        { response: { output: IMAGE_POINTER } },
+      ]);
+    },
+  );
+
+  it("reads no file in a tool call's arguments nor in a tool's own JSON", () => {
+    const response = { output: JSON.stringify(wirePng), parts: [wirePng] };
+    const args = { parts: [wirePng], content: [wirePng] };
+    const payload = {
+      contents: [
+        { role: "model", parts: [{ functionCall: { name: "read", args } }] },
+        user(readResult(GEMINI_4, response)),
+      ],
+      config: { tools: [wirePng] },
+    };
+    expect(harness(GEMINI_API).fail(payload, "400 bad")).toBe(false);
+  });
+
+  it("replays an invalid file, never a refused key, a quota, an overflow or an outage", async () => {
+    const keyInvalid = {
+      "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+      reason: "API_KEY_INVALID",
+      domain: "googleapis.com",
+    };
+    const overflow =
+      "The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).";
+    const cases: [boolean, Response][] = [
+      [true, invalidImage()],
+      [
+        false,
+        refuse(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", [
+          keyInvalid,
+        ]),
+      ],
+      [
+        false,
+        refuse(
+          429,
+          "RESOURCE_EXHAUSTED",
+          "You exceeded your current quota, please check your plan and billing details.",
+        ),
+      ],
+      [false, refuse(400, "INVALID_ARGUMENT", overflow)],
+      [false, refuse(503, "UNAVAILABLE", "The model is overloaded. Please try again later.")],
+    ];
+    for (const [replayed, answer] of cases) {
+      const { settled } = await turnOn(GEMINI_4, () => [say("plain")]).refused(answer);
+      expect([answer.status, settled !== undefined]).toEqual([answer.status, replayed]);
+    }
   });
 });

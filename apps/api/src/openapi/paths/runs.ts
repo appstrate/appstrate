@@ -1273,7 +1273,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run's transcript",
       description:
-        'One page of the run\'s transcript, in order, in the list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. A reasoning part carries no signature.\n\n' +
+        "One page of the run's transcript, in order, in the list envelope `{ object: \"list\", data, hasMore }`: the system instructions its model was given (one `system` message, first), the task that launched it (a `user` message), the assistant and tool messages, and the steps the platform recorded. No part carries its provider's signature.\n\n" +
         '**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n' +
         '**Cuts.** What the assistant wrote is served whole. A tool call\'s `arguments` and `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n' +
         "**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n" +

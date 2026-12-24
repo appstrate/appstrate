@@ -22,7 +22,7 @@
  */
 
 import type { Api, Model } from "../../lib/pi-sdk.ts";
-import { deriveProviderFromApi, llmProxyBaseUrl, PROVIDER_BY_API } from "@appstrate/runner-pi";
+import { deriveProviderFromApi, llmProxyClientTarget, PROVIDER_BY_API } from "@appstrate/runner-pi";
 import { ZERO_MODEL_COST } from "@appstrate/runner-pi/model-compat";
 import { buildPiModel, resolvePiContextWindow } from "@appstrate/runner-pi/pi-model";
 import type { ModelInputModality } from "@appstrate/core/module";
@@ -75,7 +75,13 @@ const ENV_KEY_BY_PROVIDER: Record<string, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
   mistral: "MISTRAL_API_KEY",
+  google: "GEMINI_API_KEY",
 };
+
+const VENDOR_KEY_HEADER_APIS: ReadonlySet<string> = new Set([
+  "anthropic-messages",
+  "google-generative-ai",
+]);
 
 export class ModelResolutionError extends Error {
   constructor(
@@ -150,10 +156,9 @@ export function resolveModel(flags: ModelFlags): ResolvedModel {
 
 /**
  * Resolve a model preset against `GET /api/models` on the pinned instance.
- * Returns a `Model<Api>` whose `baseUrl` points at `/api/llm-proxy/<api>/v1`
- * and whose `modelId` is the preset id (the platform substitutes the real
- * upstream id server-side). The bearer token is passed through as the
- * "apiKey" — pi-ai sends it as `Authorization: Bearer …`.
+ * Returns a `Model<Api>` whose `baseUrl` points at `/api/llm-proxy/<api>/…`
+ * (`llmProxyClientTarget`); the platform resolves the preset server-side.
+ * The bearer token travels as `Authorization: Bearer …`.
  *
  * Only protocol families wired on `/api/llm-proxy/*` today are accepted;
  * picking an unsupported preset (e.g. `openai-codex-responses`) fails fast
@@ -177,26 +182,21 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
   }
 
   // Non-null by construction: `PROXY_SUPPORTED_APIS` IS `Object.keys(
-  // LLM_PROXY_ROUTES)`, the exact predicate `llmProxyBaseUrl` tests, and the
-  // guard above already refused anything outside it. This used to run through a
-  // wrapper that re-tested the same predicate and threw a second, differently
-  // worded "does not yet route" error — a branch nothing could reach, kept in
-  // sync forever and coverable by no test.
-  const baseUrl = llmProxyBaseUrl(inputs.instance, preset.apiShape)!;
-  // pi-ai's Anthropic SDK path sends auth as `x-api-key`, but the
-  // platform's auth pipeline reads `Authorization: Bearer`. We inject
-  // the bearer via model.headers and pass a placeholder `apiKey` to
-  // satisfy the Anthropic SDK constructor — the platform strips
-  // inbound `x-api-key` (not in HEADERS_TO_FORWARD) and injects the
-  // real upstream key from server-side storage. Net effect: the
-  // placeholder never leaves the platform's network. See
-  // `apps/api/src/services/llm-proxy/anthropic.ts:HEADERS_TO_FORWARD`.
+  // LLM_PROXY_ROUTES)`, the exact predicate `llmProxyClientTarget` tests. The guard
+  // above also refused an alias, the one row listed with no `modelId`.
+  const target = llmProxyClientTarget(inputs.instance, {
+    id: preset.id,
+    modelId: preset.modelId!,
+    apiShape: preset.apiShape,
+  })!;
+  // The platform reads `Authorization: Bearer` alone: a client keyed by another header gets
+  // the bearer in `model.headers` and a placeholder key, which the proxy never forwards.
   // No OAuth-shaped placeholder: the llm-proxy refuses OAuth-subscription
   // models outright (`LlmProxyUnsupportedSubscriptionError`).
-  const isAnthropic = preset.apiShape === "anthropic-messages";
+  const keyInVendorHeader = VENDOR_KEY_HEADER_APIS.has(preset.apiShape);
   const headers: Record<string, string> = {};
   if (inputs.orgId) headers["X-Org-Id"] = inputs.orgId;
-  if (isAnthropic) {
+  if (keyInVendorHeader) {
     headers["Authorization"] = `Bearer ${inputs.bearerToken}`;
   }
   // null = a model Pi keeps no record of. Built without the dialect of a
@@ -208,13 +208,13 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
     );
   }
   const model = buildPiModel({
-    id: preset.id,
+    id: target.id,
     dialect: preset.pi_dialect,
     apiShape: preset.apiShape,
     // The platform names the Pi provider and its record's dialect (null for a
     // gateway: no record) and resolves the limits.
     piProvider: preset.pi_provider,
-    baseUrl,
+    baseUrl: target.baseUrl,
     reasoning: preset.reasoning,
     input: preset.input as ModelInputModality[] | null,
     cost: preset.cost,
@@ -222,9 +222,7 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
     maxTokens: preset.maxTokens,
     headers,
   });
-  // Placeholder for anthropic — never reaches upstream (see comment above).
-  // For other APIs, pi-ai's SDK sends `Authorization: Bearer <apiKey>` natively.
-  const apiKey = isAnthropic ? "x-platform-bearer-injected-via-headers" : inputs.bearerToken;
+  const apiKey = keyInVendorHeader ? "x-platform-bearer-injected-via-headers" : inputs.bearerToken;
   return {
     model,
     apiKey,

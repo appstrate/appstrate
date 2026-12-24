@@ -179,15 +179,18 @@ function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage
   const cancelled = entry.finish_reason === "cancelled";
   return entry.parts.flatMap((part): AssistantMessage["content"] => {
     switch (part.type) {
-      case "text":
-        if (!part.content) return [];
+      case "text": {
+        const signature = cancelled ? undefined : part.signature;
+        // An empty text holds a signature alone, which only its own model can read.
+        if (!part.content && !(own && signature)) return [];
         return [
           {
             type: "text",
             text: part.content,
-            ...(!cancelled && part.signature ? { textSignature: part.signature } : {}),
+            ...(signature ? { textSignature: signature } : {}),
           },
         ];
+      }
       case "reasoning":
         // Unsigned, a provider could read it as an answer: its own model alone was sent it.
         if (cancelled || (!own && part.signature === undefined)) return [];
@@ -202,7 +205,13 @@ function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage
       case "tool_call":
         if (cancelled) return [];
         return [
-          { type: "toolCall", id: part.id, name: part.name, arguments: record(part.arguments) },
+          {
+            type: "toolCall",
+            id: part.id,
+            name: part.name,
+            arguments: record(part.arguments),
+            ...(part.signature ? { thoughtSignature: part.signature } : {}),
+          },
         ];
     }
   });

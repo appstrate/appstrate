@@ -1690,7 +1690,7 @@ for (const m of indexSrc.matchAll(
 // second set of names: a duplicate set goes stale under a rename without
 // failing, whereas a count cannot disagree with itself.
 const SKIP_FILES = new Set<string>([
-  // Routes registered with a COMPUTED path (`router.post(llmProxyUrlPath(shape),
+  // Routes registered with a COMPUTED path (`router.post(llmProxyRoutePattern(shape),
   // …)` — a call, not a string/template literal). The path can't be captured
   // statically, so the emitted endpoints are covered by SPEC_ONLY_ALLOWLIST in
   // §5b.
@@ -1980,7 +1980,7 @@ const SPEC_ONLY_ALLOWLIST = new Set<string>([
   "GET /api/openapi.json",
 
   // LLM proxy shapes. `routes/llm-proxy.ts` mounts them from `LLM_PROXY_ROUTES`
-  // via `llmProxyUrlPath(shape)`, a call this parser cannot evaluate, which is
+  // via `llmProxyRoutePattern(shape)`, a call this parser cannot evaluate, which is
   // why the whole file sits in SKIP_FILES; this exemption exists only because
   // §5b then compares against code endpoints the skip removed.
   //

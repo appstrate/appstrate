@@ -13,7 +13,7 @@ import {
 } from "../src/model-requests.ts";
 import {
   LLM_PROXY_ROUTES,
-  llmProxyBaseUrl,
+  llmProxyClientTarget,
   type ProxiedApiShape,
 } from "../src/llm-proxy-routes.ts";
 import type { ModelRuntime } from "../src/pi-sdk.ts";
@@ -43,7 +43,11 @@ describe("the transport of a model request", () => {
         return Response.json({ error: { message: "refused" } }, { status: 400 });
       }) as typeof fetch;
       const runtime = routed({ fetch: transport });
-      const base = llmProxyBaseUrl("http://platform.invalid", shape);
+      const { baseUrl: base } = llmProxyClientTarget("http://platform.invalid", {
+        id: "preset",
+        modelId: "m",
+        apiShape: shape,
+      })!;
       await runtime.streamSimple(model(shape, base), context, { apiKey: "proxy" }).result();
       expect(seen.length).toBeGreaterThan(0);
       expect(seen.every((url) => url.startsWith(`${base}/`))).toBe(true);

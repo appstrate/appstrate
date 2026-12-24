@@ -47,6 +47,12 @@ describe("preserveRequestedThinkingLevel", () => {
     expect(preserveRequestedThinkingLevel(refused, "max")).toBe(refused);
   });
 
+  it("leaves max unmapped on Google's wire, where Pi refuses to build the request", () => {
+    const google = model({ api: "google-generative-ai", provider: "google" });
+    expect(preserveRequestedThinkingLevel(google, "max")).toBe(google);
+    expect(preserveRequestedThinkingLevel(google, "xhigh").thinkingLevelMap?.xhigh).toBe("xhigh");
+  });
+
   it("leaves a non-reasoning model alone", () => {
     const plain = model({ reasoning: false });
     expect(preserveRequestedThinkingLevel(plain, "max")).toBe(plain);

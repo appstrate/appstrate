@@ -45,13 +45,13 @@ Modules are optional features loaded at boot from the comma-separated `MODULES` 
 
 Enabled by default (`oidc,webhooks,mcp,core-providers,@appstrate/module-chat`):
 
-| Module                   | What it provides                                                                                            |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `oidc`                   | OAuth 2.1 and OIDC identity provider for embedding apps, including the device flow behind `appstrate login` |
-| `webhooks`               | Standard Webhooks event delivery for runs                                                                   |
-| `mcp`                    | The platform REST API exposed as an inbound MCP server, one endpoint per organization                       |
-| `core-providers`         | API-key model providers (OpenAI, Anthropic, OpenAI-compatible). Removing it removes those providers         |
-| `@appstrate/module-chat` | The dashboard's chat surface                                                                                |
+| Module                   | What it provides                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `oidc`                   | OAuth 2.1 and OIDC identity provider for embedding apps, including the device flow behind `appstrate login`         |
+| `webhooks`               | Standard Webhooks event delivery for runs                                                                           |
+| `mcp`                    | The platform REST API exposed as an inbound MCP server, one endpoint per organization                               |
+| `core-providers`         | API-key model providers (see [LLM Models](/integrations/llm-models#providers)). Removing it removes those providers |
+| `@appstrate/module-chat` | The dashboard's chat surface                                                                                        |
 
 Opt-in, append them to `MODULES`:
 

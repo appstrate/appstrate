@@ -152,7 +152,7 @@ A run's **transcript** is what happened, in order:
 
 The response is a list of entries, each with an `id`. `limit` defaults to 200 (at most 1000). When more follow, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. To tail a run, pass `after=<id>` to get the entries that follow that one. The route is limited to 120 requests per minute.
 
-What the agent wrote is served whole (Preview). The arguments and the result of a tool call are cut at 2 KiB; `tool_call_id=<id>` serves one call uncut to a caller who also holds `agents:read` (Preview). A reasoning part never carries the provider's signature. To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
+What the agent wrote is served whole (Preview). The arguments and the result of a tool call are cut at 2 KiB; `tool_call_id=<id>` serves one call uncut to a caller who also holds `agents:read` (Preview). No part ever carries its provider's signature. To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
 
 ## Progress
 

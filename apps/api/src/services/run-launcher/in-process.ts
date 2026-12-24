@@ -363,7 +363,8 @@ async function bindModel(
   const binding = createPiProxyModelBinding({
     model: {
       ...listed,
-      id: llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId,
+      id: publicModelName(llmConfig),
+      modelId: llmConfig.modelId,
       apiShape: llmConfig.apiShape,
       ...(llmConfig.generation ? { generation: llmConfig.generation } : {}),
       input: llmConfig.input ?? null,
@@ -386,6 +387,11 @@ async function bindModel(
     extensions: [binding.authExtension],
     modelRequests: { fetch: binding.dispatch },
   };
+}
+
+/** The name a run's readers know its model by: an alias never shows its backing. */
+function publicModelName(llmConfig: AppstrateRunPlan["llmConfig"]): string {
+  return llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId;
 }
 
 function rootManifest({ bundle }: AppstrateRunPlan): Record<string, unknown> {
@@ -736,6 +742,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
       model: bound.model,
+      modelName: publicModelName(plan.llmConfig),
       apiKey: bound.apiKey,
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),

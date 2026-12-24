@@ -4,7 +4,7 @@
  * The model-binding seam of an in-process Pi loop.
  *
  * API-key models keep their provider secret behind llm-proxy. Pi sees the
- * Appstrate preset id, a proxy URL and the inert runtime key `proxy`; the
+ * id and URL of `llmProxyClientTarget` and the inert runtime key `proxy`; the
  * transport mints a fresh process-local bearer immediately before every model
  * request. OAuth subscriptions use Pi's native provider request shape with the
  * freshly resolved access token held only in the loop's in-memory credential
@@ -21,7 +21,7 @@ import type { ModelGenerationCapabilities } from "@appstrate/core/model-generati
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { PiModelDialect } from "@appstrate/core/sidecar-types";
 import type { TokenUsage } from "@appstrate/core/token-usage";
-import { llmProxyBaseUrl } from "./llm-proxy-routes.ts";
+import { llmProxyClientTarget } from "./llm-proxy-routes.ts";
 import { UNKNOWN_INPUT_MODALITIES } from "./model-input.ts";
 import {
   addRequestUsage,
@@ -35,6 +35,8 @@ import { InMemoryCredentialStore, type Api, type ExtensionFactory, type Model } 
 /** The fields of a `/api/models` row a binding reads. */
 interface ListedModel {
   id: string;
+  /** Upstream id. The binding's `model` may hold it: record an alias's `id`, not Pi's. */
+  modelId: string;
   apiShape: string;
   /** Pi registry provider the request is shaped for; `null` for a gateway. */
   pi_provider: string | null;
@@ -196,22 +198,19 @@ export function createPiProxyModelBinding(args: {
   origin: string;
   mintBearer: () => string;
   /** Where llm-proxy is mounted for this bearer. Default: the API callers' mount. */
-  mount?: Parameters<typeof llmProxyBaseUrl>[2];
+  mount?: Parameters<typeof llmProxyClientTarget>[2];
   dispatch?: typeof fetch;
 }): PiProxyModelBinding | null {
-  const baseUrl = llmProxyBaseUrl(args.origin, args.model.apiShape, args.mount);
-  if (!baseUrl) return null;
+  const target = llmProxyClientTarget(args.origin, args.model, args.mount);
+  if (!target) return null;
 
   const support = args.model.generation?.reasoning.supported;
   const model = buildPiModel({
-    // llm-proxy resolves this preset id and replaces it with the real upstream
-    // model. Passing modelId here would bypass aliasing and usage attribution.
-    id: args.model.id,
+    ...target,
     // The loopback listing is unprojected: an alias carries its backing's dialect.
     dialect: args.model.pi_dialect,
     apiShape: args.model.apiShape,
     piProvider: args.model.pi_provider,
-    baseUrl,
     reasoning:
       args.model.reasoning ??
       (support && support !== "unknown" ? support === "supported" : undefined),

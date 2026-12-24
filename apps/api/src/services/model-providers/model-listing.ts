@@ -3,7 +3,7 @@
 /**
  * What a credential's provider serves: guarded `GET <baseUrl>/models` requests
  * (`fetchModelListing`, the credential test's transport), parsed from the
- * `{ data: [{ id }] }` body every supported shape answers. The capabilities
+ * body of the wire format ({@link ListingFormat}). The capabilities
  * some servers publish per entry are read as hints (`readServedModelHints`).
  *
  * A listing that declares a next page is followed to its end, under a page cap,
@@ -13,7 +13,7 @@
 
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { TestResult } from "@appstrate/shared-types";
-import { fetchModelListing, statusFailure, validateKeyByInference } from "../org-models.ts";
+import { fetchModelListing, replyFailure, validateKeyByInference } from "../org-models.ts";
 import { getModelProvider } from "./registry.ts";
 import { readServedModelHints, type ServedModelHints } from "./served-model-hints.ts";
 import { readBodyUnder } from "../../lib/capped-body.ts";
@@ -57,23 +57,58 @@ interface PageQuery {
 }
 
 /**
- * What a listing body says about a next page, on the OpenAI/Anthropic cursor
- * (`has_more` + `last_id`, spent as `?after_id=`). `more` without a `query` is
+ * What a listing body says about a next page. `more` without a `query` is
  * an endpoint that declares more and gives nothing to ask with: unfollowable,
  * and therefore truncated rather than complete.
  */
-function nextPage(body: unknown): { more: boolean; query: PageQuery | null } {
-  const container = asRecordOrNull(body);
-  if (container?.has_more !== true) return { more: false, query: null };
-  const cursor = container.last_id;
-  const usable = typeof cursor === "string" && cursor.length > 0;
-  return { more: true, query: usable ? { name: "after_id", value: cursor } : null };
+interface NextPage {
+  more: boolean;
+  query: PageQuery | null;
 }
+
+const LAST_PAGE: NextPage = { more: false, query: null };
+
+type JsonRecord = Record<string, unknown>;
+
+const nonEmptyString = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
+
+interface ListingFormat {
+  entries(body: JsonRecord): unknown;
+  modelId(entry: JsonRecord): string | null;
+  nextPage(body: JsonRecord): NextPage;
+}
+
+/** OpenAI's and Anthropic's, whose cursor (`has_more` + `last_id`) is spent as `?after_id=`. */
+const DATA_LISTING: ListingFormat = {
+  entries: (body) => body.data,
+  modelId: (entry) => nonEmptyString(entry.id),
+  nextPage: (body) => {
+    if (body.has_more !== true) return LAST_PAGE;
+    const value = nonEmptyString(body.last_id);
+    return { more: true, query: value === null ? null : { name: "after_id", value } };
+  },
+};
+
+/** Google's: ids are resource names, some of models no run can call (embedding, live). */
+const GOOGLE_LISTING: ListingFormat = {
+  entries: (body) => body.models,
+  modelId: (entry) => {
+    const methods = entry.supportedGenerationMethods;
+    if (!Array.isArray(methods) || !methods.includes("generateContent")) return null;
+    return nonEmptyString(nonEmptyString(entry.name)?.replace(/^models\//, ""));
+  },
+  nextPage: (body) => {
+    const value = nonEmptyString(body.nextPageToken);
+    return value === null ? LAST_PAGE : { more: true, query: { name: "pageToken", value } };
+  },
+};
 
 /** One page of a listing, and whether {@link MAX_SERVED_MODELS} cut it short. */
 export interface ParsedServedModels {
   models: ServedModel[];
   capped: boolean;
+  next: NextPage;
 }
 
 /**
@@ -83,10 +118,11 @@ export interface ParsedServedModels {
  * worth; `listServedModels` holds the same cap across a paginated listing and
  * carries `capped` into its own `truncated` verdict.
  */
-export function parseServedModels(body: unknown): ParsedServedModels | null {
+export function parseServedModels(apiShape: string, body: unknown): ParsedServedModels | null {
+  const format = apiShape === "google-generative-ai" ? GOOGLE_LISTING : DATA_LISTING;
   const container = asRecordOrNull(body);
   if (container === null) return null;
-  const entries = container.data;
+  const entries = format.entries(container);
   if (!Array.isArray(entries)) return null;
 
   const models: ServedModel[] = [];
@@ -95,8 +131,8 @@ export function parseServedModels(body: unknown): ParsedServedModels | null {
   for (const entry of entries) {
     const record = asRecordOrNull(entry);
     if (record === null) continue;
-    const id = record.id;
-    if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
+    const id = format.modelId(record);
+    if (id === null || seen.has(id)) continue;
     if (models.length === MAX_SERVED_MODELS) {
       capped = true;
       break;
@@ -104,7 +140,7 @@ export function parseServedModels(body: unknown): ParsedServedModels | null {
     seen.add(id);
     models.push({ id, hints: readServedModelHints(record) });
   }
-  return { models, capped };
+  return { models, capped, next: format.nextPage(container) };
 }
 
 interface ListingConfig {
@@ -144,7 +180,7 @@ async function fetchListingPage(
   if (!listing.ok) return toListingFailure(listing);
 
   const { res } = listing;
-  if (!res.ok) return toListingFailure(statusFailure(res.status, listing.latency));
+  if (!res.ok) return toListingFailure(await replyFailure(res, listing.latency));
 
   const parsed = await readBoundedJson(res);
   if (!parsed.ok) {
@@ -205,7 +241,7 @@ async function readServedModels(config: ListingConfig): Promise<ListServedModels
     const fetched = await fetchListingPage(config, pageQuery);
     if (!fetched.ok) return fetched;
 
-    const parsed = parseServedModels(fetched.body);
+    const parsed = parseServedModels(config.apiShape, fetched.body);
     if (!parsed) {
       return {
         ok: false,
@@ -225,7 +261,7 @@ async function readServedModels(config: ListingConfig): Promise<ListServedModels
     }
     if (parsed.capped) return truncatedListing(config, models, "model cap reached");
 
-    const next = nextPage(fetched.body);
+    const { next } = parsed;
     if (!next.more) return { ok: true, models, truncated: false };
     if (next.query === null) {
       return truncatedListing(

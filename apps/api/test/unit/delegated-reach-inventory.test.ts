@@ -216,6 +216,7 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
   },
   reportIntegrationCalls: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyAnthropicMessages: { category: "internal", reason: "verifyRunToken" },
+  runLlmProxyGoogleStreamGenerateContent: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyMistralChatCompletions: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyOpenaiChatCompletions: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyOpenaiResponses: { category: "internal", reason: "verifyRunToken" },

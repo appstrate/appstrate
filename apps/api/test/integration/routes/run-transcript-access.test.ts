@@ -204,7 +204,13 @@ describe("a run's transcript, by who reads it", () => {
         role: "assistant",
         parts: [
           { type: "reasoning", content: "hm", signature: "sig-SECRET" },
-          { type: "tool_call", id: "call_1|fc_1", name: "docs__search", arguments: { q: "a" } },
+          {
+            type: "tool_call",
+            id: "call_1|fc_1",
+            name: "docs__search",
+            arguments: { q: "a" },
+            signature: "call-sig-SECRET",
+          },
         ],
         finish_reason: "tool_call",
       },

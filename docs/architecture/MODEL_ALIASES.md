@@ -47,8 +47,8 @@ Both are written out under
 ## The run path
 
 An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`)
-builds its Pi model under the **alias id**, in the backing's own protocol and
-dialect, and sends every inference call, in process, to the run mount of the
+builds its Pi model in the backing's own protocol and dialect, under the **alias
+id**, and sends every inference call, in process, to the run mount of the
 platform LLM proxy (`/internal/llm-proxy/*`, `createRunLlmProxyRouter` in
 `apps/api/src/routes/llm-proxy.ts`). That mount answers only a request this
 process dispatched (`isInProcessDispatch`): the same path over a socket is a
@@ -57,6 +57,13 @@ process dispatched (`isInProcessDispatch`): the same path over a socket is a
 (`services/llm-proxy/core.ts`), so the alias is swapped exactly as described
 below for the gateway, and the call is metered there. The loop holds the
 backing's dialect in memory only; it is handed to no tool and to no sandbox.
+
+On `google-generative-ai`, whose URL names the model, the Pi model carries the
+**backing's id** instead, because Pi shapes a Gemini request from it, and the
+alias travels as a segment of the proxy's URL (`llmProxyClientTarget`,
+`packages/runner-pi/src/llm-proxy-routes.ts`). That id stays in memory like the
+dialect: the transcript and the error texts name the alias
+(`PiRunnerOptions.modelName`).
 
 ## How resolution works
 
@@ -86,8 +93,9 @@ the alias never reaches upstream. Two layers hide the backing from users:
 2. **Inference-path handling** (`@appstrate/core/model-swap`) — one path. The
    platform **LLM gateway** PROXIES — its caller, an API caller of
    `/api/llm-proxy/*` or a run's loop on `/internal/llm-proxy/*`, already speaks
-   the backing's protocol — so it rewrites `model` alias→real on the request and
-   real→alias on every response branch, including the cached body.
+   the backing's protocol — so it calls the real model, named in the request body
+   or in the upstream URL as the protocol has it, and rewrites real→alias on every
+   response branch, including the cached body.
 
 The usage ledger (`llm_usage`) keeps the real id privately in `real_model` for
 billing/audit; the module-facing service accessor (`listLlmUsage`, exposed as
@@ -200,11 +208,12 @@ and nothing backfills them.
 ## Error surfaces: synthesize, never scrub
 
 Success responses are rewritten by **exact field** (`model`, `message.model`,
-`response.model`) — generated content is never touched. Error surfaces are
-different: provider error bodies are free-form prose that can name the backing
-anywhere (model id, hostname, provider vocabulary). For an aliased model they
-are therefore **never forwarded at all** — each boundary REPLACES them with a
-neutral synthesized envelope (`syntheticAliasErrorBody`):
+`response.model`, and Google's `modelVersion`) — generated content is never
+touched. Error surfaces are different: provider error bodies are free-form prose
+that can name the backing anywhere (model id, hostname, provider vocabulary).
+For an aliased model they are therefore **never forwarded at all** — each
+boundary REPLACES them with a neutral synthesized envelope
+(`syntheticAliasErrorBody`):
 
 ```json
 {
@@ -212,10 +221,14 @@ neutral synthesized envelope (`syntheticAliasErrorBody`):
   "error": {
     "type": "upstream_error",
     "message": "Upstream model error (status 502)",
-    "model": "<alias>"
+    "model": "<alias>",
+    "code": 502
   }
 }
 ```
+
+`code` repeats the status as a number: Google's SDK skips an error frame that
+has none. It is absent when no status is known.
 
 The alias is a STRUCTURED field, never part of `message`. An operator still
 reads which model failed; the sentence a classifier consumes carries nothing
@@ -231,9 +244,15 @@ which proxies a real upstream response:
 - **Non-2xx upstream bodies** → envelope at the upstream status; the original
   body goes to server logs (truncated).
 - **Mid-stream SSE error frames** (Anthropic `type:"error"`, OpenAI-family
-  standalone top-level `error`, OpenAI Responses `response.failed`/
-  `response.incomplete` with a nested `response.error`) → replaced in-stream.
+  and Google standalone top-level `error`, OpenAI Responses `response.failed`/
+  `response.incomplete` with a nested `response.error`) → replaced in-stream,
+  with the status the frame reports when it reports one as a number (Google).
   Frames carrying `choices` are content and stay on the exact-field path.
+- **Anything else in an SSE stream**: only what SSE defines leaves, with data that
+  is a JSON object or `[DONE]`. A bare error body (Google's SDK reads one mid-stream),
+  an HTML page or prose is replaced by one error frame, at the status it reports,
+  or 502 when it reports none. Comments are emptied, and an `event:`, `id:` or
+  `retry:` line that holds the upstream id is dropped.
 - **Response headers** → reduced to the shared allowlist
   (`LLM_PASSTHROUGH_RESPONSE_HEADERS`: content-type, retry/RateLimit family,
   x-request-id); `server`, `cf-ray`, `anthropic-*`, `openai-organization`, …
@@ -259,14 +278,20 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
 
 ## Constraints
 
-- **Body-`model` protocols only.** An alias's backing shape is its
+- **Any protocol the LLM proxy serves.** An alias's backing shape is its
   credential's provider shape, a `ModelApiShape`: `anthropic-messages`,
-  `openai-completions`, `openai-responses`, `openai-codex-responses` or
-  `mistral-conversations`, every vendor protocol the platform maps, each
-  carrying the model id in the body. Of these, `openai-codex-responses` never
-  backs an alias in practice: it is an OAuth-subscription shape (see the next
-  constraint) and the platform LLM proxy does not serve it, so the real backing
-  set is four. The caller of an alias speaks its backing's protocol.
+  `openai-completions`, `openai-responses`, `openai-codex-responses`,
+  `mistral-conversations` or `google-generative-ai`. Of these,
+  `openai-codex-responses` never backs an alias in practice: it is an
+  OAuth-subscription shape (see the next constraint) and the platform LLM proxy
+  does not serve it, so the real backing set is five. The caller of an alias
+  speaks its backing's protocol.
+- **Where the caller names the alias.** In the body's `model`, except on
+  `google-generative-ai`, where the URL names the model:
+  `/api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent`.
+  `{preset}` is the Appstrate model id, an alias or not. `{model}` is the slot
+  Google's SDK fills: the proxy ignores it and calls the preset's own model. That
+  streaming method is the only one served.
 - **API-key credentials only.** A subscription run's loop calls the provider
   itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
   at creation and at update (`oauth_provider` violation — the `POST` and `PATCH`
@@ -360,15 +385,15 @@ platform does not hand the backing over**. Not: the org cannot find out.
 Real, and worth keeping — each of these is a place the vendor's name would
 otherwise appear in an Appstrate surface for free:
 
-| masked                     | where                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| backing model id           | `projectAliasedModel` nulls `modelId`; `swapResponseModelJson` rewrites `model`  |
-| provider id / display name | `projectAliasedModel` nulls `providerId` / `provider_name`                       |
-| endpoint hostname          | `projectAliasedModel` nulls `base_url`; the gateway originates the upstream call |
-| rate card / context window | `projectAliasedModel` nulls `cost`, `contextWindow`, `maxTokens`                 |
-| protocol family on the DTO | `projectAliasedModel` nulls `apiShape` (but see the oracle below)                |
-| provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                |
-| vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                    |
+| masked                     | where                                                                                              |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| backing model id           | `projectAliasedModel` nulls `modelId`; `swapResponseModelJson` rewrites `model` and `modelVersion` |
+| provider id / display name | `projectAliasedModel` nulls `providerId` / `provider_name`                                         |
+| endpoint hostname          | `projectAliasedModel` nulls `base_url`; the gateway originates the upstream call                   |
+| rate card / context window | `projectAliasedModel` nulls `cost`, `contextWindow`, `maxTokens`                                   |
+| protocol family on the DTO | `projectAliasedModel` nulls `apiShape` (but see the oracle below)                                  |
+| provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                                  |
+| vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                                      |
 
 Two routes on `/api/models`, both reachable with `models:write` (an
 admin/owner grant, or an API key minted with the scope), keep the same promise:
@@ -391,17 +416,18 @@ admin/owner grant, or an API key minted with the scope), keep the same promise:
 
 Ordered by how cheap the attack is. The first item needs no prompt at all.
 
-1. **The `apiShape` route-family oracle — structural, pre-prompt, ~4 requests.**
+1. **The `apiShape` route-family oracle — structural, pre-prompt, ~5 requests.**
    The gateway mounts one route per protocol family from `LLM_PROXY_ROUTES`
    (`packages/runner-pi/src/llm-proxy-routes.ts`) — `openai-completions`,
-   `openai-responses`, `anthropic-messages`, `mistral-conversations`.
+   `openai-responses`, `anthropic-messages`, `mistral-conversations`,
+   `google-generative-ai`.
    `resolvePresetForOrg` (`apps/api/src/services/llm-proxy/core.ts`) rejects a preset whose real
    `apiShape` is not the route's, so posting the same alias id to each route in
    turn answers "wrong family" (400) on all but one. The 400's _message_ is
    masked for an alias — `LlmProxyModelApiMismatchError` deliberately omits
    `actual` — but masking the message does not mask the **signal**: 400-versus-
-   proceed is itself the answer, and four families are separated in at most
-   four requests (three, then inference by elimination). The repo's own
+   proceed is itself the answer, and five families are separated in at most
+   five requests (four, then inference by elimination). The repo's own
    `apps/api/test/integration/routes/llm-proxy.test.ts` asserts both halves of
    that oracle, one test apart, while believing it closed.
    `projectAliasedModel` nulling `apiShape` on the DTO does not touch it. **The
@@ -410,26 +436,28 @@ Ordered by how cheap the attack is. The first item needs no prompt at all.
    `apps/api/src/lib/permissions.ts`) — not an admin capability.
 
 2. **Response body fields outside `model`.** `rewriteModelRealToAlias`
-   (`packages/core/src/model-swap.ts`) rewrites keys literally named `model`,
-   at three fixed locations (top level, `message`, `response`). Every other key
+   (`packages/core/src/model-swap.ts`) rewrites keys literally named `model`
+   and Google's `modelVersion`, at three fixed locations (top level, `message`,
+   `response`). `modelVersion` becomes the alias whatever it says, since Google
+   often answers a dated version of the id requested. Every other key
    in a 2xx body is forwarded verbatim, including ones that name the vendor
    outright by their own key name: OpenAI's `system_fingerprint` and
    `service_tier`, the `id` prefix (`chatcmpl-` vs Anthropic's `msg_`), and
    DeepSeek's top-level `prompt_cache_hit_tokens` — which the metering code
    already reads (`apps/api/src/services/llm-proxy/openai.ts`), so it is
-   known to arrive. These are the cheap ones, and they are gifts: they identify
-   the vendor with no statistics and no chosen prompts.
+   known to arrive. Google's `candidates` and `usageMetadata` are as telling.
+   These are the cheap ones, and they are gifts: they identify the vendor with
+   no statistics and no chosen prompts.
 
    Closing them is a **denylist over a set nobody can enumerate** — that set is
    a property of the vendors' live APIs, not of this source. It is worth
    trimming the known gifts anyway; it is not worth believing the trim is a
-   boundary. (The platform maps no Google shape, so Google's `modelVersion`,
-   the textbook case of an identifying key not named `model`, is out of scope
-   here by construction rather than by masking.)
+   boundary.
 
 3. **SSE frame structure.** The gateway proxies the upstream stream. Anthropic
    emits `message_start` / `content_block_delta` / `message_delta`; the OpenAI
-   families emit `chat.completion.chunk` objects with `choices[].delta`. The
+   families emit `chat.completion.chunk` objects with `choices[].delta`; Google
+   emits `candidates[].content.parts`. The
    event names and the frame shape are the protocol, and they are not rewritten.
    This is a restatement of (1) that does not even need the probe requests.
 
@@ -518,8 +546,8 @@ Two options, both real, neither free.
 
 **Option 1 — refuse aliases on the vendor-shaped gateway routes.**
 `resolvePresetForOrg` gains an alias check before the `apiShape` comparison and
-rejects any aliased preset with a single neutral error, identically on all four
-routes. Files: `apps/api/src/services/llm-proxy/core.ts` (the check),
+rejects any aliased preset with a single neutral error, identically on every
+route. Files: `apps/api/src/services/llm-proxy/core.ts` (the check),
 `apps/api/src/openapi/paths/llm-proxy.ts` (document the refusal),
 `apps/api/test/integration/routes/llm-proxy.test.ts` (the existing masking test
 becomes a refusal test).
@@ -534,7 +562,7 @@ becomes a refusal test).
 
 **Option 2 — serve one closed client dialect on the gateway.** Mount a single
 alias route speaking `pi-messages` — pi-ai's own vendor-neutral protocol, a
-closed event union, not a `ModelApiShape` — and refuse aliases on the four
+closed event union, not a `ModelApiShape` — and refuse aliases on the
 vendor-shaped routes.
 Files: `apps/api/src/routes/llm-proxy.ts` (mount), a new gateway-side
 `pi-messages` backend that terminates the call and re-originates it against
@@ -570,10 +598,10 @@ An aliased run's loop is the platform process itself (§ The run path). What it
 holds of the backing — the dialect its Pi model is built with, the real model id
 the LLM proxy swaps in — stays in that process. What leaves it toward the run:
 
-| what                             | where                                                         | effect                                           |
-| -------------------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
-| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names | the public alias the caller already chose        |
-| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias        | the same residuals as Threat A items (2) and (3) |
+| what                             | where                                                          | effect                                           |
+| -------------------------------- | -------------------------------------------------------------- | ------------------------------------------------ |
+| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the run records | the public alias the caller already chose        |
+| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias         | the same residuals as Threat A items (2) and (3) |
 
 A sandbox's launch spec carries nothing of the model: no id, provider, dialect, limit or credential.
 Agent-written code runs in a runner the sidecar starts, and reaches the model

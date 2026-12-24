@@ -9,13 +9,15 @@
  *
  *   - the OpenAI client appends `/chat/completions` (Responses: `/responses`),
  *     so `/v1` belongs in the BASE (`https://api.openai.com/v1`);
+ *   - the Google client appends `/models/{model}:streamGenerateContent`, so the
+ *     version belongs in the base, and the URL names the model, not the body;
  *   - the Anthropic client appends `/v1/messages`, so the base is the bare host
  *     (`https://api.anthropic.com`);
  *   - the Mistral transport appends `/v1/chat/completions` — the Anthropic
  *     convention, not the OpenAI one.
  *
  * So `/v1` sits in the base for the two OpenAI shapes and in the suffix for the
- * other two. That looks like an inconsistency and is not one, which is exactly
+ * last two. That looks like an inconsistency and is not one, which is exactly
  * why it kept being copied by hand: the route table in `apps/api`, the chat
  * engine's base-URL builder and the CLI's each spelled the same three strings
  * out separately, each with its own long comment explaining the same rule, and
@@ -27,7 +29,7 @@
  * `@appstrate/runner-pi` today), and it already owns the neighbouring
  * api-shape ↔ provider mapping.
  *
- * Adding a shape: derive both fields from that client's own path building, and
+ * Adding a shape: derive the row from that client's own path building, and
  * nothing else changes — the proxy route, the chat base URL and the CLI base
  * URL all fall out of the entry.
  */
@@ -37,6 +39,8 @@
 // the literal type, so no consumer ever names this — and knip flags an exported
 // type with no reader, which is how the barrel export of it was caught.
 interface LlmProxyRoute {
+  /** `url`: the path's `{model}` is the upstream id, and the base carries the Appstrate one. */
+  readonly modelIn: "body" | "url";
   /**
    * Path segment that belongs in the BASE URL handed to the vendor client,
    * after `/api/llm-proxy/<apiShape>`. Empty when the client puts the whole
@@ -53,6 +57,8 @@ interface LlmProxyRoute {
    * bending one of the two call sites.
    */
   readonly sdkPath: string;
+  /** Query the proxy sends upstream; the caller's own is never forwarded. */
+  readonly upstreamQuery?: string;
 }
 
 /**
@@ -61,10 +67,17 @@ interface LlmProxyRoute {
  * operator can never point a custom endpoint at it.
  */
 export const LLM_PROXY_ROUTES = {
-  "openai-completions": { baseSuffix: "/v1", sdkPath: "/chat/completions" },
-  "openai-responses": { baseSuffix: "/v1", sdkPath: "/responses" },
-  "anthropic-messages": { baseSuffix: "", sdkPath: "/v1/messages" },
-  "mistral-conversations": { baseSuffix: "", sdkPath: "/v1/chat/completions" },
+  "openai-completions": { modelIn: "body", baseSuffix: "/v1", sdkPath: "/chat/completions" },
+  "openai-responses": { modelIn: "body", baseSuffix: "/v1", sdkPath: "/responses" },
+  "anthropic-messages": { modelIn: "body", baseSuffix: "", sdkPath: "/v1/messages" },
+  "mistral-conversations": { modelIn: "body", baseSuffix: "", sdkPath: "/v1/chat/completions" },
+  "google-generative-ai": {
+    modelIn: "url",
+    baseSuffix: "/v1beta",
+    sdkPath: "/models/{model}:streamGenerateContent",
+    // Without it Google streams one JSON array instead of SSE frames.
+    upstreamQuery: "alt=sse",
+  },
 } as const satisfies Record<string, LlmProxyRoute>;
 
 /** Where the proxy is mounted for API callers (API key, OIDC, chat loopback). */
@@ -88,28 +101,22 @@ export function isProxiedApiShape(apiShape: string): apiShape is ProxiedApiShape
 }
 
 /**
- * Base URL a vendor client is pointed at to reach the proxy, or null when the
+ * Model id and base URL a vendor client reaches the proxy with, or null when the
  * shape is not proxyable.
  *
  * The operator may include a trailing slash in CHAT_SELF_ORIGIN. Trim it before joining paths.
  */
-export function llmProxyBaseUrl(
+export function llmProxyClientTarget(
   origin: string,
-  apiShape: ProxiedApiShape,
-  mount?: LlmProxyMount,
-): string;
-export function llmProxyBaseUrl(
-  origin: string,
-  apiShape: string,
-  mount?: LlmProxyMount,
-): string | null;
-export function llmProxyBaseUrl(
-  origin: string,
-  apiShape: string,
+  model: { id: string; modelId: string; apiShape: string },
   mount: LlmProxyMount = LLM_PROXY_MOUNT,
-): string | null {
-  if (!isProxiedApiShape(apiShape)) return null;
-  return `${trimTrailingSlashes(origin)}${mount}/${apiShape}${LLM_PROXY_ROUTES[apiShape].baseSuffix}`;
+): { id: string; baseUrl: string } | null {
+  if (!isProxiedApiShape(model.apiShape)) return null;
+  const { modelIn, baseSuffix } = LLM_PROXY_ROUTES[model.apiShape];
+  const root = `${trimTrailingSlashes(origin)}${mount}/${model.apiShape}`;
+  return modelIn === "url"
+    ? { id: model.modelId, baseUrl: `${root}/${encodeURIComponent(model.id)}${baseSuffix}` }
+    : { id: model.id, baseUrl: `${root}${baseSuffix}` };
 }
 
 /**
@@ -123,11 +130,27 @@ function trimTrailingSlashes(url: string): string {
   return url.slice(0, end);
 }
 
+export const LLM_PROXY_PRESET_PARAM = "preset";
+
 /**
  * Path the proxy listens on for one shape, relative to its mount — i.e. the
  * base suffix plus whatever the client appends to it.
  */
 export function llmProxyUrlPath(apiShape: ProxiedApiShape): string {
-  const route = LLM_PROXY_ROUTES[apiShape];
-  return `/${apiShape}${route.baseSuffix}${route.sdkPath}`;
+  const { modelIn, baseSuffix, sdkPath } = LLM_PROXY_ROUTES[apiShape];
+  const preset = modelIn === "url" ? `/{${LLM_PROXY_PRESET_PARAM}}` : "";
+  return `/${apiShape}${preset}${baseSuffix}${sdkPath}`;
+}
+
+/** {@link llmProxyUrlPath} for Hono, whose parameter takes in the literal that ends its segment. */
+export function llmProxyRoutePattern(apiShape: ProxiedApiShape): string {
+  return llmProxyUrlPath(apiShape).replace(/\{(\w+)\}([^/]*)/g, (_, name: string, rest: string) =>
+    rest ? `:${name}{[^/]+${rest}}` : `:${name}`,
+  );
+}
+
+export function llmProxyUpstreamPath(apiShape: ProxiedApiShape, modelId: string): string {
+  const { sdkPath, upstreamQuery }: LlmProxyRoute = LLM_PROXY_ROUTES[apiShape];
+  const path = sdkPath.replace("{model}", () => encodeURIComponent(modelId));
+  return upstreamQuery ? `${path}?${upstreamQuery}` : path;
 }

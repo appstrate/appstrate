@@ -63,7 +63,7 @@ The conversation shows each run on one line with its status, then the files it p
 
 **Attaching.** Attach files with the button or by dropping them. They are stored in your personal space (**My space**), private to you, whatever space the conversation works in. The assistant reads them and can give one to a run in any space where you can launch it. The run's outputs are then visible to that space's readers. Attaching a file does not lift the limit of a limited conversation.
 
-**What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
+**What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
 
 - One message sends at most 4 images and 4 PDFs, and one turn at most 700 KiB of PDFs.
 - Images are sent again for your three most recent messages. A PDF is sent only on the turn it is attached or read.

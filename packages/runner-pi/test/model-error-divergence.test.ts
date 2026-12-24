@@ -33,7 +33,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { classifyModelError, type ModelErrorCategory } from "@appstrate/core/model-error";
+import {
+  classifyModelError,
+  describeModelFailure,
+  type ModelErrorCategory,
+} from "@appstrate/core/model-error";
 import { syntheticAliasClassifierMessage } from "@appstrate/core/model-swap";
 // Straight from the vendor, not through `src/pi-sdk.ts`. The barrel's header is
 // explicit that nothing test-only belongs in it — two re-exports were removed
@@ -42,6 +46,8 @@ import { syntheticAliasClassifierMessage } from "@appstrate/core/model-swap";
 // so a barrel member would have been a dead export whose only reader is this
 // file.
 import { isRetryableAssistantError, type AssistantMessage } from "@earendil-works/pi-ai";
+import { streamSimple } from "@earendil-works/pi-ai/compat";
+import { buildPiModel } from "../src/pi-model.ts";
 
 /**
  * The vendor's verdict on a bare error string. It takes a whole
@@ -155,6 +161,103 @@ describe("model-error classification stays pinned against the agent SDK", () => 
       });
       expect(classified.category).toBe(entry.category);
     });
+  }
+});
+
+/**
+ * Google's refusals, in the text Pi really gives each one: its client words the same body in three
+ * ways, by how the answer came. The bodies are Google's own.
+ */
+describe("a Gemini refusal, as Pi reports it", () => {
+  const refusal = (code: number, status: string, message: string, detail: object) => ({
+    body: { error: { code, message, status, details: [detail] } },
+    code,
+    message,
+  });
+  const THROTTLE = refusal(
+    429,
+    "RESOURCE_EXHAUSTED",
+    "You exceeded your current quota, please check your plan and billing details. For more " +
+      "information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\n" +
+      "* Quota exceeded for metric: " +
+      "generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, " +
+      "model: gemini-2.5-flash\nPlease retry in 45.2s.",
+    { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "45s" },
+  );
+  const REFUSED_KEY = refusal(
+    400,
+    "INVALID_ARGUMENT",
+    "API key not valid. Please pass a valid API key.",
+    { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" },
+  );
+
+  type Refusal = typeof THROTTLE;
+  const answer = ({ body, code }: Refusal, contentType: string) =>
+    new Response(JSON.stringify(body, null, 2), {
+      status: code,
+      headers: { "content-type": contentType },
+    });
+  const FORMS: Array<{ form: string; text: RegExp; respond: (refusal: Refusal) => Response }> = [
+    {
+      // What Google's streaming endpoint answers: its client nests the body it did not parse.
+      form: "a refused request, typed as the stream it asked for",
+      text: /^\{"error":\{"message":"\{\\n/,
+      respond: (refused) => answer(refused, "text/event-stream"),
+    },
+    {
+      form: "a refused request, typed as JSON",
+      text: /^\{"error":\{"code":/,
+      respond: (refused) => answer(refused, "application/json; charset=UTF-8"),
+    },
+    {
+      form: "an error inside a started stream",
+      text: /^got status: [A-Z_]+\. \{"error":\{"code":/,
+      respond: ({ body }) =>
+        new Response(`data: ${JSON.stringify(body)}\r\n\r\n`, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    },
+  ];
+
+  async function reported(response: Response): Promise<AssistantMessage> {
+    const fetch: typeof globalThis.fetch = Object.assign(async () => response, { preconnect() {} });
+    return streamSimple(
+      buildPiModel({
+        id: "gemini-2.5-flash",
+        dialect: null,
+        apiShape: "google-generative-ai",
+        piProvider: "google",
+        baseUrl: "http://127.0.0.1:1",
+      }),
+      { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+      { apiKey: "not-a-key", maxRetries: 0, fetch },
+    ).result();
+  }
+
+  const CASES: Array<[string, Refusal, ModelErrorCategory]> = [
+    // Pi reads the wording ("billing") and gives up within the turn, though `RetryInfo` says when
+    // to try again; the platform offers the user a retry.
+    ["a per-minute limit", THROTTLE, "rate_limited"],
+    ["a refused key", REFUSED_KEY, "credential_unavailable"],
+  ];
+
+  for (const { form, text, respond } of FORMS) {
+    for (const [name, refused, category] of CASES) {
+      it(`keeps the verdict, status and sentence of ${name}: ${form}`, async () => {
+        const failed = await reported(respond(refused));
+        const message = failed.errorMessage!;
+        expect(message).toMatch(text);
+        // What a run persists of its failed call (`runs.model_error_*`).
+        expect(describeModelFailure(message)).toEqual({
+          category,
+          retryable: category === "rate_limited",
+          status: refused.code,
+          providerMessage: refused.message,
+        });
+        expect(classifyModelError({ message }).category).toBe(category);
+        expect(isRetryableAssistantError(failed)).toBe(false);
+      });
+    }
   }
 });
 

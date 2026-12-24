@@ -28,7 +28,7 @@
  * `system` message on a conversation.
  *
  * Provider state. The `signature` of a reasoning part (the provider's opaque proof, or the
- * encrypted payload of a fully redacted block) and of a text (the item it was, on the wire), and
+ * encrypted payload of a fully redacted block), a text (its item on the wire) or a tool call, and
  * the `effort` a message was asked for, are stored so the loop can hand the conversation back to
  * the model as it was, and never leave the server: the API serves
  * {@link publicTranscriptEntrySchema}, which {@link toPublicTranscriptEntry} produces.
@@ -88,6 +88,9 @@ const toolCallPartSchema = z.strictObject({
    * can fold the call among the consultations before its response lands.
    */
   lookup: z.literal(true).optional(),
+});
+const storedToolCallPartSchema = toolCallPartSchema.extend({
+  signature: z.string().min(1).optional(),
 });
 
 const toolCallResponsePartSchema = z.strictObject({
@@ -209,9 +212,10 @@ const storedAssistantShape = { effort: z.string().min(1).optional() };
 function entrySchema<
   T extends z.ZodType,
   R extends z.ZodType,
+  C extends z.ZodType,
   A extends z.ZodRawShape,
   X extends z.ZodRawShape,
->(assistant: { text: T; reasoning: R; shape: A }, extra: X) {
+>(assistant: { text: T; reasoning: R; toolCall: C; shape: A }, extra: X) {
   return z.discriminatedUnion("kind", [
     z.discriminatedUnion("role", [
       z
@@ -244,7 +248,7 @@ function entrySchema<
         ...assistant.shape,
         kind: z.literal("message"),
         role: z.literal("assistant"),
-        parts: z.array(z.union([assistant.text, assistant.reasoning, toolCallPartSchema])),
+        parts: z.array(z.union([assistant.text, assistant.reasoning, assistant.toolCall])),
         /**
          * The key its pieces streamed live under (the `message` of the `partial`, `delta` and
          * `settled` frames): the entry replaces that message in progress. Absent when nothing of
@@ -298,7 +302,12 @@ function entrySchema<
  * no id: its position is assigned when it is stored.
  */
 export const transcriptEntryBodySchema = entrySchema(
-  { text: storedTextPartSchema, reasoning: storedReasoningPartSchema, shape: storedAssistantShape },
+  {
+    text: storedTextPartSchema,
+    reasoning: storedReasoningPartSchema,
+    toolCall: storedToolCallPartSchema,
+    shape: storedAssistantShape,
+  },
   {},
 );
 export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
@@ -311,7 +320,12 @@ export type TranscriptEntry = TranscriptEntryBody & { id: string; turn_id: strin
 
 /** A served entry: its position, its turn and its body without its provider's state. */
 export const publicTranscriptEntrySchema = entrySchema(
-  { text: textPartSchema, reasoning: publicReasoningPartSchema, shape: {} },
+  {
+    text: textPartSchema,
+    reasoning: publicReasoningPartSchema,
+    toolCall: toolCallPartSchema,
+    shape: {},
+  },
   {
     id: z.string().min(1),
     /** The turn the entry belongs to: the run id for a run's entries, the turn's id in a conversation. */
@@ -332,10 +346,11 @@ export function withoutProviderState(entry: TranscriptEntryBody): TranscriptEntr
   const { effort: _effort, ...message } = entry;
   return {
     ...message,
-    parts: entry.parts.map((part) => {
-      if (part.type === "tool_call") return part;
+    parts: entry.parts.flatMap((part) => {
+      // An empty text was there for its signature alone.
+      if (part.type === "text" && !part.content) return [];
       const { signature: _signature, ...rest } = part;
-      return rest;
+      return [rest];
     }),
   };
 }
@@ -379,7 +394,7 @@ export function isCutPart(content: string): boolean {
 /**
  * `entry` with each part within `partBudgetBytes`, by the rule of `@appstrate/core/bounded-content`:
  * text and reasoning content, tool arguments, tool responses and each value of a step's `data`.
- * Its structure is kept: same entry, same parts, same keys. A text or a reasoning part whose
+ * Its structure is kept: same entry, same parts, same keys. An assistant's part whose
  * content is cut loses its `signature`, which only names the whole text. Two exceptions: a `user`
  * entry's `text` parts, what a person wrote, get {@link USER_TEXT_BUDGET_FACTOR} times the budget;
  * a tool call's arguments and response get `toolBudgetBytes`.
@@ -435,8 +450,12 @@ export function boundTranscriptEntry(
               const { signature: _signature, ...rest } = part;
               return { ...rest, content };
             }
-            case "tool_call":
-              return { ...part, arguments: boundContent(part.arguments, toolBudgetBytes) };
+            case "tool_call": {
+              const args = boundContent(part.arguments, toolBudgetBytes);
+              if (args === part.arguments) return part;
+              const { signature: _signature, ...rest } = part;
+              return { ...rest, arguments: args };
+            }
           }
         }),
       };
