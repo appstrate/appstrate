@@ -16,6 +16,7 @@ import type {
   PiCodingAgentSdk,
   Transport,
 } from "./pi-sdk.ts";
+import { replayWithoutStaleThinking } from "./stale-thinking.ts";
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import type { TokenBudget } from "./large-result/token-budget.ts";
@@ -165,6 +166,7 @@ export async function createPiSession<S = PiAgentSession>(
   // Under the routing, whose own failures (a timeout, a dead credential) are not the provider's.
   modelRuntime.streamSimple = tellingExhaustedQuota(modelRuntime.streamSimple.bind(modelRuntime));
   options.onModelRuntime?.(modelRuntime);
+  replayWithoutStaleThinking(modelRuntime);
   options.requestMeter.install(modelRuntime);
   if (options.apiKey !== undefined) {
     await step("credential", setPiRuntimeCredential(modelRuntime, model.provider, options.apiKey));
