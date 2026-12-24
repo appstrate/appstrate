@@ -1203,7 +1203,13 @@ describe("a subscription model", () => {
           { status: 429, headers: { "retry-after": "7200" } },
         ),
     });
+    const { id: credentialId } = await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      ownerUserId: ctx.user.id,
+      accessToken: LONG_LIVED().accessToken,
+    });
     const plan = subscriptionPlan();
+    plan.llmConfig = { ...plan.llmConfig, credentialId };
     try {
       await launch(runId, plan, {
         deps: { createRunner: (given) => new PiRunner({ ...given, modelRetry: false }) },
@@ -1213,7 +1219,7 @@ describe("a subscription model", () => {
     }
 
     expect((await statusOf(runId))?.status).toBe("failed");
-    const { models } = await readQuotaSetAside({ orgId: ctx.orgId, credentialId: "cred_test" });
+    const { models } = await readQuotaSetAside({ orgId: ctx.orgId, credentialId });
     expect(Object.keys(models)).toEqual([plan.llmConfig.modelId]);
   });
 

@@ -215,13 +215,19 @@ configuration's side, so the payer never does, and when every one is set aside t
 serves: a set-aside alone refuses no call.
 
 - **What reports it**: a `402`, or a `429` that names a quota code or announces a wait of more than a
-  minute (`readExhaustedQuota`, `@appstrate/core/model-quota`). Any other `429` is a throttle.
+  minute (`readExhaustedQuota`, `@appstrate/core/model-quota`). Any other `429` is a throttle. On the
+  LLM proxy, also an error that names one inside a `200` reply (OpenAI Responses' `response.failed`
+  and `error` events).
+- **What does not**: a refusal of a credential that was replaced since the call was sent, and a limit
+  told in prose alone, such as Anthropic's `400` for the spend limit an organization sets itself in its
+  console: no other connection takes over from it.
 - **Scope**: the whole connection, or the called model alone when the provider's limit may be that
   model's.
 - **Duration**: the wait the provider announces, 7 days at most; one hour when it announces none.
 - **What lifts it before**: a call that succeeds on the connection, for the model called and for the
-  whole connection (its other models stay set aside). Reconnecting it, giving it a new key, resuming
-  it after a suspension or deleting it forgets everything.
+  whole connection (its other models stay set aside). On the LLM proxy its reply must end without an
+  error; on a subscription its status is enough. Reconnecting the connection, giving it a new key,
+  resuming it after a suspension or deleting it forgets everything.
 - **Where it is kept**: the platform cache only (Redis, or the process's memory without it), never the
   database. An entry that is lost is learned again from one refused call. When the time comes, a
   model already resolved keeps the other connection until it leaves the resolved-model cache (30 s).
@@ -230,8 +236,9 @@ The call that meets the refusal depends on the door:
 
 - **the LLM proxy** (`proxyLlmCall`) resolves the preset again and sends the same call to the
   connection that serves now, before any byte is relayed: the caller sees one reply. Each connection is
-  called at most once, and only one of the `credential_source` the call was admitted for. When none
-  is left, the last refusal is relayed;
+  called at most once, unless its key is replaced meanwhile, and only one of the `credential_source`
+  the call was admitted for. When none is left, the last refusal is relayed. An error inside a `200`
+  reply is relayed too, and only the next call changes connection;
 - **a run pinned to its connection**, a subscription or a member's API key, never changes connection.
   It ends with `model_error.reason` `quota_exhausted`, and the next launch is served by the next
   connection;

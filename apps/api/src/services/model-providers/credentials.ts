@@ -1127,6 +1127,37 @@ export async function recordModelCredentialRefreshFailure(
   return { failures, needsReconnection: true };
 }
 
+/** The kind and the ciphertext of a credential that still holds `secret`, else null. */
+async function storedWith(
+  orgId: string,
+  id: string,
+  secret: string,
+): Promise<{ kind: CredentialsBlob["kind"]; credentialsEncrypted: string } | null> {
+  const [current] = await db
+    .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
+    .from(modelProviderCredentials)
+    .where(
+      scopedWhere(modelProviderCredentials, {
+        orgId,
+        extra: [eq(modelProviderCredentials.id, id)],
+      }),
+    )
+    .limit(1);
+  if (!current) return null;
+  const blob = decryptBlob(current.credentialsEncrypted, id);
+  const stored = blob?.kind === "api_key" ? blob.apiKey : blob?.accessToken;
+  return blob && stored === secret ? { kind: blob.kind, ...current } : null;
+}
+
+/** Whether a credential still holds the API key or access token `secret`. */
+export async function isStoredModelSecret(
+  orgId: string,
+  id: string,
+  secret: string,
+): Promise<boolean> {
+  return (await storedWith(orgId, id, secret)) !== null;
+}
+
 /**
  * Count an upstream 401 on an api-key credential. The `INTEGRATION_REFRESH_MAX_FAILURES`-th
  * consecutive one flags it, while the row still holds `rejectedApiKey`; a successful call
@@ -1155,19 +1186,8 @@ export async function recordModelCredentialRejection(
   });
   // An api key nothing can refresh, rejected upstream: the same cause as an integration's
   // unrefreshable credential.
-  const [current] = await db
-    .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
-    .from(modelProviderCredentials)
-    .where(
-      scopedWhere(modelProviderCredentials, {
-        orgId,
-        extra: [eq(modelProviderCredentials.id, id)],
-      }),
-    )
-    .limit(1);
-  if (!current) return;
-  const blob = decryptBlob(current.credentialsEncrypted, id);
-  if (blob?.kind !== "api_key" || blob.apiKey !== rejectedApiKey) return;
+  const current = await storedWith(orgId, id, rejectedApiKey);
+  if (current?.kind !== "api_key") return;
   // Still the key that was rejected: a rotation since ends the streak.
   await markCredentialNeedsReconnection(
     orgId,

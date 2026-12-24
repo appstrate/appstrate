@@ -156,11 +156,13 @@ When several connections of the serving side fit, a subscription is tried before
 
 When a provider answers that the quota, the credit or the spend limit of a connection is used up, the platform sets that connection aside and the next one of its configuration serves. You have nothing to do. In the settings the connection reads **Quota exhausted**, with the date it resumes; in the API, that is its `quota_exhausted` field. A limit of one model sets it aside for that model only. A provider that only asks to wait up to a minute changes nothing.
 
+A spend limit you set yourself in Anthropic's console is not recognized: Anthropic reports it as an ordinary request error, so the next connection does not take over.
+
 **When a subscription runs out and an API key comes next, that key serves the calls and its provider bills them.** To avoid it, suspend the key or do not add one to that configuration.
 
 The connection is tried again at the date the provider gave, or after one hour when it gave none. To try it sooner, for example once you have added credit, suspend it then resume it. A new key or a reconnection does the same.
 
-- **A chat answer on an API key, or a run on an API key of the organization,** goes on with the next key, without an error.
+- **A chat answer on an API key, or a run on an API key of the organization,** goes on with the next key, without an error. If the provider reports the quota only after its answer began, that answer stops with an error and the next one uses the next key.
 - **A run on a subscription or on a member's own key** ends with an error. Launch it again: it uses the next connection.
 - **A chat answer on a subscription** stops with an error. Your next message uses the next connection.
 
@@ -176,7 +178,7 @@ When every connection of the serving side is suspended, the configuration reads 
 
 ### Which connection served
 
-A run carries the name of the connection it was launched on (`model_connection_label`), and a chat reply shows it beside the model. It is `null` or absent for a built-in or aliased model, whose backing is not shown. A run on an API key of the organization can go on with the next key: its label does not change.
+A run carries the name of the connection it was launched on (`model_connection_label`), and a chat reply shows it beside the model. It is `null` or absent for a built-in or aliased model, whose backing is not shown. The name is read before the first call. A chat answer on an API key, or a run on an API key of the organization, can go on with the next key: its label does not change.
 
 ### Calls without a member
 

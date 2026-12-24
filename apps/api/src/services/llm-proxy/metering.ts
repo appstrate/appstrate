@@ -43,13 +43,24 @@ import {
   STREAM_IDLE,
 } from "@appstrate/connect/proxy-primitives";
 import type { BoundModel } from "../org-models.ts";
-import { asRecord, LLM_STREAM_IDLE_TIMEOUT_MS } from "./helpers.ts";
+import { asRecord, LLM_STREAM_IDLE_TIMEOUT_MS, parseSseDataFrame } from "./helpers.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal, UpstreamUsage } from "./types.ts";
 
 /** A top-level `error` object, not beside generated `choices` (the SSE swap's rule). */
 function isErrorBody(body: unknown): boolean {
   const o = asRecord(body);
   return o !== null && asRecord(o["error"]) !== null && !("choices" in o);
+}
+
+/**
+ * The error a 2xx reply carries, in its JSON body or in one event of its stream, or null: its
+ * `error`, whatever its type, the one of a Responses `response.failed`, or its `error` event, whose
+ * fields are the event's own.
+ */
+function carriedError(payload: unknown): unknown {
+  const o = asRecord(payload);
+  if (!o) return null;
+  return o["error"] ?? asRecord(o["response"])?.["error"] ?? (o["type"] === "error" ? o : null);
 }
 
 /** Clone upstream response headers, dropping hop-by-hop + stale content encoding/length. */
@@ -269,8 +280,8 @@ function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
 /**
  * Tap a teed SSE stream and extract usage WITHOUT retaining the full response
  * (accumulating every frame would be O(response) memory per in-flight
- * stream). Frames are parsed as delimited; only frames that individually
- * yield usage (probed via `adapter.parseSseUsage([frame])`) are retained, in
+ * stream). Frames are parsed as delimited, once; only those that individually
+ * yield usage (probed via `adapter.parseSseUsage([event])`) are retained, in
  * arrival order, and the adapter extracts the final result from that subset —
  * behaviour-identical to scanning every frame for either shipped adapter.
  *
@@ -283,6 +294,9 @@ function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
  * invariant — a tap that never finishes never calls `meter`, so a stalled 2xx
  * produced no ledger row at all. On expiry the tap returns what it managed to
  * parse (usually `null`), which the caller meters as an unparsed-usage row.
+ *
+ * `onReplyEnd` is told of the first error an event carries, as it comes, or of null once the
+ * stream ended without one. A stream cut before its end tells nothing.
  */
 export async function tapSseUsage(
   stream: ReadableStream<Uint8Array>,
@@ -290,7 +304,12 @@ export async function tapSseUsage(
   {
     maxFrameChars = usageFrameBound(DEFAULT_MAX_REQUEST_BYTES),
     idleTimeoutMs = LLM_STREAM_IDLE_TIMEOUT_MS,
-  }: { maxFrameChars?: number; idleTimeoutMs?: number } = {},
+    onReplyEnd,
+  }: {
+    maxFrameChars?: number;
+    idleTimeoutMs?: number;
+    onReplyEnd?: (error: unknown) => void;
+  } = {},
 ): Promise<UpstreamUsage | null> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -299,16 +318,24 @@ export async function tapSseUsage(
   let scanFrom = 0;
   /** The frame above `maxFrameChars` being streamed into a skeleton, up to its delimiter. */
   let oversized: FrameSkeleton | null = null;
-  const usageFrames: string[] = [];
+  const usageFrames: unknown[] = [];
+  let ended = false;
+  let failed = false;
   const considerFrame = (frame: string): void => {
-    if (adapter.parseSseUsage([frame]) === null) return;
+    const event = parseSseDataFrame(frame);
+    const error = failed ? null : carriedError(event);
+    if (error !== null) {
+      failed = true;
+      onReplyEnd?.(error);
+    }
+    if (adapter.parseSseUsage([event]) === null) return;
     if (usageFrames.length >= MAX_RETAINED_USAGE_FRAMES) {
       // Keep the FIRST retained frame (Anthropic's `message_start` seeds
       // input/cache tokens) and the newest tail; drop the oldest intermediate
       // — both adapters let later frames supersede it.
       usageFrames.splice(1, 1);
     }
-    usageFrames.push(frame);
+    usageFrames.push(event);
   };
   const considerOversized = (skeleton: FrameSkeleton): void => {
     const json = skeleton.finish();
@@ -327,7 +354,10 @@ export async function tapSseUsage(
         break;
       }
       const { value, done } = outcome;
-      if (done) break;
+      if (done) {
+        ended = true;
+        break;
+      }
       if (value) buffer += decoder.decode(value, { stream: true });
       // Split on SSE frame delimiter (blank line). Keep the tail in the
       // buffer until the next chunk — a frame may straddle chunks.
@@ -362,6 +392,7 @@ export async function tapSseUsage(
       oversized.push(buffer);
       considerOversized(oversized);
     } else if (buffer.trim().length > 0) considerFrame(buffer);
+    if (ended && !failed) onReplyEnd?.(null);
   } catch (err) {
     logger.warn("llm-proxy: stream tap read failed — usage not recorded", {
       error: getErrorMessage(err),
@@ -533,6 +564,11 @@ interface MeteredForwardOptions {
   recordUsage?: (inputs: RecordUsageInputs) => Promise<void>;
   /** Largest SSE frame the usage tap buffers ({@link usageFrameBound}). */
   maxFrameChars?: number;
+  /**
+   * Told how a 2xx reply ended: with the error it carries, or with none (null). Not told of one
+   * that was cut or is not JSON. Never rejects.
+   */
+  onReplyEnd?: (error: unknown) => Promise<void>;
 }
 
 /** `controller.close()` throws if the stream is already closed/errored (e.g. the
@@ -779,8 +815,14 @@ export async function forwardMeteredResponse(
   const isSse = (upstream.headers.get("content-type") ?? "").includes("text/event-stream");
   if (isSse && upstream.body) {
     const [clientStream, tapStream] = upstream.body.tee();
+    let told: Promise<void> | undefined;
     void inFlightMetering.track(
-      tapSseUsage(tapStream, adapter, { maxFrameChars: options.maxFrameChars })
+      tapSseUsage(tapStream, adapter, {
+        maxFrameChars: options.maxFrameChars,
+        onReplyEnd: (error) => {
+          told = options.onReplyEnd?.(error);
+        },
+      })
         .then(meter)
         .catch((err: unknown) => {
           // The tap is out-of-band of the client stream. Direct DB failures are
@@ -792,7 +834,8 @@ export async function forwardMeteredResponse(
             presetId: ctx.presetId,
             error: getErrorMessage(err),
           });
-        }),
+        })
+        .then(() => told),
       ctx.runId ?? undefined,
     );
     const headers = buildClientHeaders(upstream.headers, swap);
@@ -857,6 +900,7 @@ export async function forwardMeteredResponse(
   // retry enqueue) removes the observable race. Streaming uses `void`
   // deliberately — its bytes are already on the wire.
   await meter(adapter.parseJsonUsage(parsed));
+  await options.onReplyEnd?.(carriedError(parsed));
 
   // A 2xx can still carry an error (OpenAI Responses `status: "failed"`), whose
   // prose names the backing: under a swap it gets the error envelope too.

@@ -36,7 +36,11 @@ import {
   parseProxyRequest,
 } from "./helpers.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
-import { observeQuota } from "../model-providers/quota-set-aside.ts";
+import {
+  observeRefusal,
+  observeReplyEnd,
+  type ConnectionCall,
+} from "../model-providers/quota-set-aside.ts";
 import { refusesApiKey } from "../model-providers/refused-key.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal } from "./types.ts";
 import { llmProxyUpstreamPath, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
@@ -46,6 +50,7 @@ import { SsrfBlockedError } from "@appstrate/core/ssrf";
 import { getModelProvider } from "../model-providers/registry.ts";
 import {
   clearModelCredentialRejections,
+  isStoredModelSecret,
   recordModelCredentialRejection,
 } from "../model-providers/credentials.ts";
 import type { ModelSwap } from "@appstrate/core/sidecar-types";
@@ -181,7 +186,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
 
   const send = (body: Uint8Array) => sendUpstream(inputs, presetId, resolved, body, request.stream);
   let { upstream, started } = await send(rewrittenBody);
-  const tried = new Set([resolved.credentialId]);
+  const tried = new Set([connectionAndSecret(resolved)]);
   while (await observeReply(inputs.principal.orgId, resolved, upstream)) {
     const next = await nextConnection(presetId, inputs, resolved.credentialSource, tried);
     if (!next) break;
@@ -194,7 +199,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
       nextCredentialId: next.credentialId,
     });
     void upstream.body?.cancel().catch(() => {});
-    tried.add(next.credentialId);
+    tried.add(connectionAndSecret(next));
     resolved = next;
     // Parsed again: `rewrite` edits what it is given.
     const original = parseProxyRequest(inputs.rawBody, inputs.adapter.apiShape);
@@ -211,6 +216,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     ? { alias: presetId, real: resolved.modelId }
     : null;
 
+  const call = connectionCall(inputs.principal.orgId, resolved);
   // Forward + meter, weaving in the alias-swap (every branch).
   const relayed = await forwardMeteredResponse(
     upstream,
@@ -227,6 +233,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     {
       swap,
       maxFrameChars: usageFrameBound(maxBytes),
+      onReplyEnd: call ? (error) => observeReplyEnd(call, error) : undefined,
     },
   );
   relayed.headers.append("Proxy-Status", relayedProxyStatus(upstream.status));
@@ -371,24 +378,39 @@ async function observeReply(
       }),
     );
   }
-  if (!resolved.credentialId) return false;
-  return observeQuota({ orgId, credentialId: resolved.credentialId }, resolved.modelId, upstream);
+  const call = connectionCall(orgId, resolved);
+  return call !== null && observeRefusal(call, upstream);
 }
+
+/** The call as its connection's quota is concerned; null on the platform's own key. */
+function connectionCall(
+  orgId: string,
+  { credentialId, modelId, apiKey }: BoundModel,
+): ConnectionCall | null {
+  if (!credentialId) return null;
+  const isCurrent = () => isStoredModelSecret(orgId, credentialId, apiKey);
+  return { orgId, credentialId, modelId, isCurrent };
+}
+
+const connectionAndSecret = ({ credentialId, apiKey }: BoundModel) => `${credentialId}:${apiKey}`;
 
 /**
  * The connection that serves the preset now that the last one called is set aside, or null: the
  * caller then gets that one's refusal. The call was admitted once, for `admitted`: a connection
- * someone else pays for would need an admission of its own.
+ * someone else pays for would need an admission of its own. A connection already `tried` serves
+ * again only with another secret: its key was replaced since.
  */
 async function nextConnection(
   presetId: string,
   inputs: ProxyCallInputs,
   admitted: BoundModel["credentialSource"],
-  tried: ReadonlySet<BoundModel["credentialId"]>,
+  tried: ReadonlySet<string>,
 ): Promise<BoundModel | null> {
   try {
     const next = await resolvePresetForOrg(presetId, inputs, inputs.adapter.apiShape);
-    return next.credentialSource === admitted && !tried.has(next.credentialId) ? next : null;
+    return next.credentialSource === admitted && !tried.has(connectionAndSecret(next))
+      ? next
+      : null;
   } catch (err) {
     logger.warn("llm-proxy: no other connection could be resolved", {
       requestId: inputs.requestId,

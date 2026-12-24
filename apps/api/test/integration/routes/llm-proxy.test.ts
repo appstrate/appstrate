@@ -32,6 +32,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn
 import { classifyModelError } from "@appstrate/core/model-error";
 import { isRetryableAssistantError, llmProxyClientTarget } from "@appstrate/runner-pi";
 import { and, eq } from "drizzle-orm";
+import { encryptCredentials } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
 import { llmUsage, modelConfigs, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -54,7 +55,11 @@ import {
   seedSpace,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
-import { listOrgModelProviderCredentials } from "../../../src/services/model-providers/credentials.ts";
+import {
+  listOrgModelProviderCredentials,
+  updateModelProviderCredential,
+} from "../../../src/services/model-providers/credentials.ts";
+import { getCache } from "../../../src/infra/index.ts";
 import {
   LlmProxyUnsupportedModelError,
   proxyLlmCall,
@@ -1825,6 +1830,147 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
         await Bun.sleep(5);
       }
       expect((await h.call()).called).toEqual([FIRST]);
+    });
+
+    it("leaves a key replaced during the call in service, and calls it with its new secret", async () => {
+      const h = await twoKeys();
+      const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+      const admin = {
+        orgId: h.ctx.orgId,
+        userId: null,
+        readsOrg: true,
+        writesOrg: true,
+        deletesOrg: true,
+        connects: true,
+        createsConfigs: true,
+      };
+      const reply = await h.call(async (authorization) => {
+        if (authorization !== FIRST) return;
+        await updateModelProviderCredential(admin, h.orgCredentialId, { apiKey: "sk-org-new" });
+        return insufficientQuota();
+      });
+
+      expect(await readQuotaSetAside(connection)).toEqual({ models: {} });
+      expect(reply).toMatchObject({ status: 200, called: [FIRST, "Bearer sk-org-new"] });
+      expect((await h.call()).called).toEqual(["Bearer sk-org-new"]);
+    });
+
+    it("calls a replaced key with its new secret when this process had not heard of the change", async () => {
+      const h = await twoKeys();
+      // Resolves the model here, with the old secret; another process then replaces it.
+      await h.call();
+      await db
+        .update(modelProviderCredentials)
+        .set({
+          credentialsEncrypted: encryptCredentials({ kind: "api_key", apiKey: "sk-org-new" }),
+        })
+        .where(eq(modelProviderCredentials.id, h.orgCredentialId));
+
+      expect(await h.call(refusing(FIRST))).toMatchObject({
+        status: 200,
+        called: [FIRST, "Bearer sk-org-new"],
+      });
+    });
+
+    it("reaches the key that comes after two connections holding the same exhausted one", async () => {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org", LATER);
+      await addKey(h.ctx, h.configId, null, "sk-org-3", new Date(+LATER + 1_000));
+
+      const payment = { payerUserId: null };
+      expect(
+        await proxyAs(userPrincipal(h.ctx), h.presetId, payment, refusing(FIRST)),
+      ).toMatchObject({ status: 200, called: [FIRST, FIRST, "Bearer sk-org-3"] });
+    });
+
+    it("is served by the next key when this process had not heard of the set-aside", async () => {
+      const h = await twoKeys();
+      // Resolves the model here, to the first key; another process then sets that key aside.
+      await h.call();
+      const cache = await getCache();
+      await cache.set(
+        `quota-set-aside:${h.ctx.orgId}:${h.orgCredentialId}`,
+        JSON.stringify({ models: { [MODEL]: Date.now() + 3_600_000 } }),
+        { ttlSeconds: 3_600 },
+      );
+
+      expect(await h.call(refusing(FIRST))).toMatchObject({
+        status: 200,
+        called: [FIRST, SECOND],
+      });
+    });
+
+    describe("told in a 200 reply", () => {
+      const sse = (...events: unknown[]) =>
+        new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
+      const created = {
+        type: "response.created",
+        response: { status: "in_progress", error: null },
+      };
+      const failed = (code: string) => ({
+        type: "response.failed",
+        response: { status: "failed", error: { code, message: "No." }, usage: null },
+      });
+      const only = (reply: () => Response) => (authorization: string | null) =>
+        authorization === FIRST ? reply() : undefined;
+
+      for (const [what, stream, reply] of [
+        ["a response.failed event", true, () => sse(created, failed("insufficient_quota"))],
+        [
+          "an error event",
+          true,
+          () => sse(created, { type: "error", code: "insufficient_quota", message: "No." }),
+        ],
+        [
+          "a failed JSON response",
+          false,
+          () => Response.json({ status: "failed", error: { code: "insufficient_quota" } }),
+        ],
+      ] as const) {
+        it(`${what} is relayed, and the next call goes to the next key`, async () => {
+          const h = await twoKeys();
+          expect(await h.call(only(reply), { stream })).toMatchObject({
+            status: 200,
+            called: [FIRST],
+            body: await reply().text(),
+          });
+          await drainProxyMetering(2_000);
+
+          expect((await h.call()).called).toEqual([SECOND]);
+        });
+      }
+
+      it("lifts a set-aside when the stream ends without an error, and only then", async () => {
+        const h = await twoKeys();
+        await h.call(refusing(FIRST, SECOND));
+        const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+        const setAside = async () => isSetAside(await readQuotaSetAside(connection), MODEL);
+
+        for (const event of [
+          failed("insufficient_quota"),
+          failed("server_error"),
+          { error: "insufficient_quota" },
+        ]) {
+          await h.call(
+            only(() => sse(created, event)),
+            { stream: true },
+          );
+          await drainProxyMetering(2_000);
+          expect(await setAside()).toBe(true);
+        }
+
+        const usage = { input_tokens: 11, output_tokens: 3 };
+        const completed = { type: "response.completed", response: { error: null, usage } };
+        await h.call(
+          only(() => sse(created, completed)),
+          { stream: true },
+        );
+        const deadline = Date.now() + 2_000;
+        while ((await setAside()) && Date.now() < deadline) await Bun.sleep(5);
+        expect(await setAside()).toBe(false);
+      });
     });
 
     it("answers what the next key answers, a failure to reach it included", async () => {

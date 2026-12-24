@@ -5,14 +5,15 @@
  * (`run-launcher/in-process.ts`) and a chat turn's (`chat-platform-services.ts`).
  */
 
+import { parseBearer } from "@appstrate/core/bearer";
 import type { SubscriptionModelRequests } from "@appstrate/core/chat-contract";
 import { isDeadOAuthCredentialStatus } from "@appstrate/core/sidecar-types";
 import { tokenRequestAuth } from "@appstrate/runner-pi";
 import { ApiError } from "../../lib/errors.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { inProcessRunTransport } from "../run-launcher/run-transport.ts";
-import type { OAuthToken } from "./credentials.ts";
-import { observeQuota, type ModelConnectionRef } from "./quota-set-aside.ts";
+import { isStoredModelSecret, type OAuthToken } from "./credentials.ts";
+import { liftQuotaSetAside, observeRefusal, type ModelConnectionRef } from "./quota-set-aside.ts";
 
 /**
  * A token the loop can never have is dead: its credential is (410), the door that reads it
@@ -44,7 +45,19 @@ export function subscriptionModelRequests(
   return {
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const response = await provider(input, init);
-      await observeQuota(connection, modelId, response);
+      if (response.ok) {
+        // An exhausted subscription is refused by its status, before any stream: none is read.
+        void liftQuotaSetAside(connection, modelId);
+        return response;
+      }
+      const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+      // The loop may still hold its token for a while after a reconnection.
+      const isCurrent = async () => {
+        const token = parseBearer(new Headers(headers).get("authorization"));
+        const { orgId, credentialId } = connection;
+        return token !== null && (await isStoredModelSecret(orgId, credentialId, token));
+      };
+      await observeRefusal({ ...connection, modelId, isCurrent }, response);
       return response;
     }) as typeof fetch,
     auth: tokenRequestAuth({ ...door, isDead }),

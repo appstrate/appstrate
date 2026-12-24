@@ -38,7 +38,7 @@ const ACCOUNT_WINDOWS = new Set(["five_hour", "seven_day"]);
 /** The agent SDK waits out a shorter delay by itself. */
 const TRANSIENT_WAIT_SECONDS = 60;
 const DEFAULT_WAIT_SECONDS = 3_600;
-/** The longest quota window of a provider is a week. */
+/** A later date (a monthly spend limit's) is checked again after a week. */
 const MAX_WAIT_SECONDS = 7 * 86_400;
 
 /**

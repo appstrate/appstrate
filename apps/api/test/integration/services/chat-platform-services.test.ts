@@ -243,7 +243,9 @@ describe("resolveChatModel", () => {
         { status: 429 },
       )) as unknown as typeof fetch;
     try {
-      const refused = await turn.requests.fetch("https://provider.test/responses");
+      const refused = await turn.requests.fetch("https://provider.test/responses", {
+        headers: { authorization: `Bearer ${await turn.requests.auth.current()}` },
+      });
       expect(refused.status).toBe(429);
     } finally {
       globalThis.fetch = realFetch;
