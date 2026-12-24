@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
+- A `tool_call` part of `@appstrate/core/transcript` takes `client: true`: the tool is the calling application's. Of a run that succeeded, such a call with no response was handed over to it (#2839).
 - `@appstrate/core/form` exports the rule of what a file field takes, which the launch form and the chat's `continue_run` share: `fileFieldLimits` (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`), `fileMatchesAccept` (an HTML `accept` attribute) and `fileRefusal` (`type` or `size`).
 - `MODEL_API_SHAPES` and `ModelApiShape` (`@appstrate/core/sidecar-types`) gain `google-generative-ai`, Gemini's wire: its URL names the model, its body does not. A `Record` keyed on the shapes needs the new key.
 - `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.

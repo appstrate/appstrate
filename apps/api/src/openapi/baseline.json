@@ -59038,6 +59038,10 @@
                             "lookup": {
                               "type": "boolean",
                               "const": true
+                            },
+                            "client": {
+                              "type": "boolean",
+                              "const": true
                             }
                           },
                           "required": ["type", "id", "name", "arguments"],

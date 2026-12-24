@@ -2,11 +2,12 @@
 // Copyright 2026 Appstrate
 
 /**
- * Harness tools — the two tools {@link PiRunner} itself offers the model, as
+ * Harness tools — the tools {@link PiRunner} itself offers the model, as
  * Pi extensions: `output` ({@link buildOutputExtension}), registered when the
- * agent declares an `output.schema`, and `publish_file`
+ * agent declares an `output.schema`, `publish_file`
  * ({@link buildPublishFileExtension}), registered around an injected
- * uploader.
+ * uploader, and the calling application's own tools
+ * ({@link buildClientToolsExtension}), which run nothing here.
  *
  * Delivery: the runner passes each extension an `emit` function that records
  * the call's step (`output`, `file_published`) in the run's transcript; a
@@ -19,6 +20,7 @@
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { compileCached } from "@appstrate/core/schema-validation";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { StartRunFile } from "@appstrate/core/start-run-client";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
@@ -61,6 +63,21 @@ function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
   };
 }
 
+type Validator = ReturnType<typeof compileCached>;
+
+/** The validator of `schema`, or its compile error's message. */
+function validatorOf(schema: Record<string, unknown>): Validator | string {
+  try {
+    return compileCached(asJSONSchemaObject(schema));
+  } catch (err) {
+    return getErrorMessage(err);
+  }
+}
+
+/** What the last value given to `validate` broke, a line each. */
+const violationsOf = (validate: Validator): string =>
+  (validate.errors ?? []).map((e) => `  - ${e.instancePath || "/"} ${e.message}`).join("\n");
+
 /**
  * Build the `output` Pi extension for an agent that declares `outputSchema`:
  * the schema becomes the `data` argument schema (the model sees it in the tool
@@ -82,13 +99,7 @@ export function buildOutputExtension(
   // `compileCached` throws on it too, so refusing here changes the failure's
   // timing and legibility, not the run's outcome. `validate` is the validator,
   // or the compile error's message.
-  const validate = ((): ReturnType<typeof compileCached> | string => {
-    try {
-      return compileCached(asJSONSchemaObject(outputSchema));
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err);
-    }
-  })();
+  const validate = validatorOf(outputSchema);
   const dataSchema: Record<string, unknown> = {
     ...outputSchema,
     description:
@@ -121,11 +132,8 @@ export function buildOutputExtension(
           );
         }
         if (!validate(data)) {
-          const errors = (validate.errors ?? [])
-            .map((e) => `  - ${e.instancePath || "/"} ${e.message}`)
-            .join("\n");
           throw new Error(
-            `Output validation failed:\n${errors}\n\n` +
+            `Output validation failed:\n${violationsOf(validate)}\n\n` +
               `Please call output() again with all required fields correctly typed.`,
           );
         }
@@ -137,6 +145,59 @@ export function buildOutputExtension(
     },
     emit,
   );
+}
+
+/**
+ * Build the Pi extension of the calling application's tools, in the order given. A call that
+ * succeeds is handed over: the driver, which knows it by its stamp, records no response and stops
+ * the loop. `refusal`, when given, is asked first: the text it answers refuses the call.
+ */
+export function buildClientToolsExtension(
+  tools: readonly ClientTool[],
+  refusal?: (tool: string) => Promise<string | undefined>,
+): ExtensionFactory {
+  return (pi) => {
+    for (const { name, description, parameters } of tools) {
+      const validate = validatorOf(parameters);
+      pi.registerTool({
+        name,
+        label: name,
+        description: description || name,
+        parameters: unsafeSchema<Record<string, unknown>>(parameters),
+        // The runner activates them, after every tool of the agent's.
+        defaultActive: false,
+        // Pi coerces what it validates ("5" for a number), and the application is given the
+        // arguments as the model wrote them: they must hold as they are.
+        prepareArguments: (args) => {
+          if (typeof validate === "string") {
+            throw new Error(`The parameters of \`${name}\` cannot be compiled: ${validate}`);
+          }
+          const checked = structuredClone(args);
+          if (!validate(checked)) {
+            throw new Error(
+              `Validation failed for tool "${name}":\n${violationsOf(validate)}\n\n` +
+                "Call it again with arguments its schema accepts.",
+            );
+          }
+          if (!Bun.deepEquals(checked, args)) {
+            throw new Error(
+              `Validation failed for tool "${name}": a value is not of the type its schema ` +
+                "declares (a number written as text, for example). Call it again with exact types.",
+            );
+          }
+          return args as Record<string, unknown>;
+        },
+        async execute(): Promise<PiToolResult> {
+          const refused = await refusal?.(name);
+          if (refused) throw new Error(refused);
+          return {
+            content: [{ type: "text", text: "Handed over to the application." }],
+            details: undefined,
+          };
+        },
+      });
+    }
+  };
 }
 
 /**

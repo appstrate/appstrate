@@ -12170,6 +12170,8 @@ export interface components {
                 };
                 /** @constant */
                 lookup?: true;
+                /** @constant */
+                client?: true;
             })[];
             message?: string;
             /** @enum {string} */

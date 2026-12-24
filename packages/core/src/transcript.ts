@@ -20,9 +20,11 @@
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message. A
  * chat turn the platform starts because runs ended opens on one too ({@link RUNS_ENDED_REASON}).
  *
- * System instructions. A run's transcript opens with one `system` message: the instructions its
+ * System instructions. A run's transcript holds one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
- * however many requests carry them; its `user` message is then the run's task alone. A
+ * however many requests carry them; its `user` message is then the run's task alone. It opens the
+ * transcript, but for the application's results (`tool` messages) to the calls the run before
+ * handed over, which come first: they belong right after those calls. A
  * conversation records none: the chat's system prompt is the assistant's server-side
  * configuration, rebuilt every turn, not the conversation's history, and the store refuses a
  * `system` message on a conversation.
@@ -88,6 +90,11 @@ const toolCallPartSchema = z.strictObject({
    * can fold the call among the consultations before its response lands.
    */
   lookup: z.literal(true).optional(),
+  /**
+   * The tool is the calling application's (`@appstrate/core/client-tools`). Of a run that
+   * succeeded, such a call with no response was handed over; a refused one has its error.
+   */
+  client: z.literal(true).optional(),
 });
 const storedToolCallPartSchema = toolCallPartSchema.extend({
   signature: z.string().min(1).optional(),

@@ -74,10 +74,15 @@ export interface UsageSnapshot {
  */
 export const MAX_OUTPUT_REJECTIONS = 5;
 
-/** What a host knows of a tool call when it is made: how it is shown, whether it only looks up. */
+/**
+ * What a host knows of a tool call when it is made: how it is shown, whether it only looks up,
+ * whether its tool is the calling application's.
+ */
 export interface ToolCallStamp {
   presentation?: ToolPresentation;
   lookup?: true;
+  /** Its success hands the call over: no response is recorded, and the loop is settled. */
+  client?: true;
 }
 
 /** What a host keeps of one tool response in place of Pi's raw result. */
@@ -126,10 +131,10 @@ export interface TranscriptDriverOptions {
    */
   outputRequired?: boolean;
   /**
-   * Called synchronously at the end of a turn once `output` has settled the loop: the host stops
-   * it. Not before, so the calls made beside `output` run to their end.
+   * Called synchronously at the end of a turn once `output`, or a call handed over, has settled
+   * the loop: the host stops it. Not before, so the calls made beside it run to their end.
    */
-  onOutputSettled?: () => void;
+  onLoopSettled?: () => void;
   /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
   contextWindow?: { tokens: number; assumed?: boolean };
   /**
@@ -148,8 +153,10 @@ export interface TranscriptDriver {
     level: TranscriptStepLevel,
     data: Record<string, unknown>,
   ): Promise<void>;
-  /** `output` succeeded: the loop is complete. */
-  readonly outputCompleted: boolean;
+  /** The loop is complete: `output` succeeded, or a call was handed over. */
+  readonly completed: boolean;
+  /** A call was handed over to the calling application. */
+  readonly handedOver: boolean;
   /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
   deferOutput(): void;
   usage(): TokenUsage;
@@ -325,9 +332,13 @@ export function createTranscriptDriver(
   let outputDeferring = 0;
   let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;
-  const outputSettled = (): boolean => outputCompleted || outputExhausted !== undefined;
-  // The loop's own early stop after `output` is a requested stop too.
-  const stopRequested = (): boolean => options.stopRequested?.() === true || outputSettled();
+  /** The latest message's calls to the application's tools; some models use an id again. */
+  const clientCalls = new Set<string>();
+  let handedOver = false;
+  const completed = (): boolean => outputCompleted || handedOver;
+  const loopSettled = (): boolean => completed() || outputExhausted !== undefined;
+  // The loop's own early stop once settled is a requested stop too.
+  const stopRequested = (): boolean => options.stopRequested?.() === true || loopSettled();
 
   const pending = new Set<Promise<void>>();
   const track = (work: () => void | Promise<void>): Promise<void> => {
@@ -423,6 +434,7 @@ export function createTranscriptDriver(
         case "toolCall": {
           if (!block.id || !block.name) return [];
           const stamp = options.toolCallStamp?.(block.name, block.arguments);
+          if (stamp?.client) clientCalls.add(block.id);
           const args = block.arguments ?? {};
           const kept = boundContent(args, limit);
           return [
@@ -437,6 +449,7 @@ export function createTranscriptDriver(
                 : {}),
               ...(stamp?.presentation ? { presentation: stamp.presentation } : {}),
               ...(stamp?.lookup ? { lookup: true as const } : {}),
+              ...(stamp?.client ? { client: true as const } : {}),
             },
           ];
         }
@@ -463,9 +476,10 @@ export function createTranscriptDriver(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
       stopRequested(),
     );
+    clientCalls.clear();
     const parts = assistantParts(message);
     const model = options.model ?? message.model;
-    // A request the loop stopped before the model wrote anything (the stop after `output`, a
+    // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
     // cancel between two requests) is no message: counted and latched, never recorded.
     if (finishReason !== "cancelled" || parts.length > 0) {
       void emitEntry(
@@ -495,6 +509,10 @@ export function createTranscriptDriver(
     if (event.toolCallId) {
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
+      if (!isError && clientCalls.has(event.toolCallId)) {
+        handedOver = true;
+        return; // Its response is the application's to give.
+      }
       const kept = options.toolResponse?.(
         event.toolName ?? "",
         event.result,
@@ -517,7 +535,7 @@ export function createTranscriptDriver(
         ],
       });
     }
-    if (!options.outputRequired || outputSettled()) return; // The first verdict stands.
+    if (!options.outputRequired || loopSettled()) return; // The first verdict stands.
     if (event.toolName !== OUTPUT_TOOL_NAME) {
       if (!isError) outputDeferrals = 0;
       return;
@@ -593,7 +611,7 @@ export function createTranscriptDriver(
         return;
       case "turn_end":
         if (event.message?.role === "assistant") latch(event.message);
-        if (outputSettled()) options.onOutputSettled?.();
+        if (loopSettled()) options.onLoopSettled?.();
         return;
       case "agent_end": {
         const last = event.messages?.findLast((message) => message.role === "assistant");
@@ -633,8 +651,11 @@ export function createTranscriptDriver(
   return {
     emitEntry,
     emitStep,
-    get outputCompleted() {
-      return outputCompleted;
+    get completed() {
+      return completed();
+    },
+    get handedOver() {
+      return handedOver;
     },
     deferOutput() {
       outputDeferring += 1;
