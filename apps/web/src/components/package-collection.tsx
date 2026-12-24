@@ -22,8 +22,7 @@ import { PackageCard, PackageCardSkeleton } from "./package-card";
 import { PackagesTable } from "./packages-table";
 import { ListFooter, ListToolbar, type ColumnMenuSpec, type FilterSpec } from "./list-toolbar";
 import { readerFiltered } from "../lib/list-filters";
-import { showsTeamEmpty } from "../lib/space-filter";
-import { EmptyState, NoMatchState, SpaceFilterEmpty } from "./page-states";
+import { EmptyState, NoMatchState } from "./page-states";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import type { ListState } from "../lib/list-params";
 import type { ListView } from "../stores/list-view-store";
@@ -84,11 +83,6 @@ export interface PackageCollectionProps {
    * only draws these, next to the ones this component owns.
    */
   extraFilters?: FilterSpec[];
-  /**
-   * Given while the space filter narrows `items`: how many rows it hides, so an empty list that
-   * hides some offers to widen (`showsTeamEmpty`) instead of the page's own empty state.
-   */
-  spaceNarrowing?: { hiddenCount: number; message: string; showAll: () => void };
   /** Whether an agent card offers its run button. A catalogue's cannot. */
   cardRun?: boolean;
   /** The list spans several spaces: each card names its row's spaces. */
@@ -122,7 +116,6 @@ export function PackageCollection({
   activityFilter = true,
   originLabels,
   extraFilters = NO_FILTERS,
-  spaceNarrowing,
   cardRun = true,
   spanning = false,
   actions,
@@ -203,20 +196,13 @@ export function PackageCollection({
   // the bar and the count above and below it never move. An early return above
   // the toolbar would cost an empty list its bar and make it re-offer the
   // page's own actions as unlabelled icons.
-  const emptyBody =
-    spaceNarrowing &&
-    showsTeamEmpty({
-      readerFiltered: filtering,
-      hiddenCount: spaceNarrowing.hiddenCount,
-    }) ? (
-      <SpaceFilterEmpty message={spaceNarrowing.message} showAll={spaceNarrowing.showAll} />
-    ) : filtering ? (
-      <NoMatchState message={t("list.noMatch")} onReset={list.reset} />
-    ) : (
-      <EmptyState message={emptyMessage} hint={emptyHint} icon={emptyIcon} compact>
-        {emptyAction}
-      </EmptyState>
-    );
+  const emptyBody = filtering ? (
+    <NoMatchState message={t("list.noMatch")} onReset={list.reset} />
+  ) : (
+    <EmptyState message={emptyMessage} hint={emptyHint} icon={emptyIcon} compact>
+      {emptyAction}
+    </EmptyState>
+  );
 
   const placeholder = cardPlaceholder ?? (
     <PackageCardSkeleton

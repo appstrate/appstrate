@@ -4,14 +4,14 @@ import { useTranslation } from "react-i18next";
 import { CheckCheck } from "lucide-react";
 import { useUnreadRunCount, useMarkAllRunsRead } from "../hooks/use-run-reads";
 import { PageHeader } from "../components/page-header";
-import { NoMatchState, SpaceFilterEmpty } from "../components/page-states";
+import { NoMatchState } from "../components/page-states";
 import { ListToolbar, type FilterSpec } from "../components/list-toolbar";
 import { readerFiltered } from "../lib/list-filters";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useListParams } from "../lib/list-params";
 import { RunList } from "../components/run-list";
 import { PageActionsMenu } from "../components/page-actions-menu";
-import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
+import type { RunKindFilter } from "../hooks/use-paginated-runs";
 import { useRunLevelFilter } from "../hooks/use-run-level-filter";
 import { useRunModeFilter } from "../hooks/use-run-mode-filter";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
@@ -19,7 +19,6 @@ import { useRunFacets } from "../hooks/use-run-facets";
 import { useAgentFilter } from "../hooks/use-agent-filter";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
-import { showsTeamEmpty } from "../lib/space-filter";
 
 /**
  * Filters live in the URL (a filtered list is a link). Kind takes one value on the wire: squaring
@@ -50,21 +49,10 @@ export function RunsPage() {
   // « Tout marquer comme lu » marks what the list shows: the working space, or each space
   // admitting the list that the space filter keeps.
   const { spaceIds } = spaceFilter;
-  const teamPreset = spaceFilter.mode === "team";
   const shownSpaces = spaceIds ? runSpaces.filter((s) => spaceIds.includes(s.id)) : runSpaces;
   const list = useListParams(FILTER_PARAMS);
   const levels = useRunLevelFilter(list, "root");
   const mode = useRunModeFilter(list);
-  // The lines of personal spaces, which the team default hides. A disabled query keeps serving its
-  // cached `data`: gate the figure on `teamPreset`, not just the fetch.
-  const hiddenPage = useFirstRunsPage({
-    spanning: true,
-    spaces: { spaceKind: "personal" },
-    level: levels.level,
-    limit: 1,
-    enabled: teamPreset,
-  });
-  const hiddenCount = teamPreset ? (hiddenPage.data?.total ?? 0) : 0;
   const unreadCount = useUnreadRunCount({ spanning, spaces: spaceFilter.runs });
   const markAllRead = useMarkAllRunsRead();
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.runs"));
@@ -98,10 +86,6 @@ export function RunsPage() {
   // stay as ticked.
   const kind: RunKindFilter | undefined = kinds.length === 1 ? kinds[0] : undefined;
   const filtered = Boolean(search) || readerFiltered(filters);
-  const teamEmpty = showsTeamEmpty({
-    readerFiltered: filtered,
-    hiddenCount,
-  });
 
   return (
     <div>
@@ -148,15 +132,9 @@ export function RunsPage() {
             columns={columns}
           />
         )}
-        // A filtered list that finds nothing ran out of matches: the way out is the filter. When
-        // only the space filter narrows, the way out is every space.
+        // A filtered list that finds nothing ran out of matches: the way out is the filter.
         emptyState={
-          teamEmpty ? (
-            <SpaceFilterEmpty
-              message={t("common:spaceFilter.empty.runs")}
-              showAll={spaceFilter.showAll}
-            />
-          ) : filtered ? (
+          filtered ? (
             <NoMatchState message={t("runs.emptyFiltered")} onReset={list.reset} />
           ) : undefined
         }

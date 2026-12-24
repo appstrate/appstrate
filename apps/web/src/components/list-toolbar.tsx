@@ -83,11 +83,10 @@ export interface FilterSpec {
   options: FilterOption[];
   onChange: (values: string[]) => void;
   /**
-   * The values the screen starts on; its presence means the dimension carries a default (ticked
-   * or not). While it is offered the row stays open, so the list's narrowing is explained and can
-   * be undone, and the values it holds (or none) never count as a filter the reader set.
+   * The value the screen starts on, for a `single` dimension that always holds one. It opens the
+   * row, which explains the list's narrowing, and never counts as a filter the reader set.
    */
-  defaultValues?: readonly string[];
+  defaultValue?: string;
   /** The value that narrows nothing, for a dimension that always holds one: named, never counted. */
   everything?: string;
   /** One value at most (the endpoint takes one): a radio list, a pick closes the menu. */
@@ -295,7 +294,7 @@ export function ListToolbar({
   actions?: ReactNode;
 }) {
   const { t } = useTranslation("common");
-  // Defaults count too: the badge and the open row are what explain a short list.
+  // A default counts too: the badge and the open row are what explain a short list.
   const activeCount = narrowingCount(filters);
 
   const [choice, setChoice] = useState<boolean | null>(null);

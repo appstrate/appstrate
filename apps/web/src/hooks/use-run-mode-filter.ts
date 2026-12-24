@@ -16,7 +16,7 @@ export function useRunModeFilter(list: Pick<ListState, "values" | "setValues">) 
     label: t("runs.filterMode"),
     single: true,
     values: [picked],
-    defaultValues: ["all"],
+    defaultValue: "all",
     everything: "all",
     options: [
       { value: "all", label: t("runs.modeAll") },

@@ -28,7 +28,7 @@ describe("keepsRunRows", () => {
       status: [{ status: "failed" }, { status: "failed,timeout" }],
       unread: [{ unread: true }, { unread: false }],
       period: [{ period: "7d" }, { period: "24h" }],
-      spaceKind: [{ spaceKind: "team" }, { spaceKind: "personal" }],
+      spaceKind: [{ spaceKind: "team" }, { spaceIds: "spc_a" }],
       spaceIds: [{ spaceIds: "spc_a" }, { spaceIds: "spc_a,spc_b" }],
       level: [{ level: "root" }, { level: "sub" }],
       inConversation: [{ inConversation: true }, { inConversation: false }],

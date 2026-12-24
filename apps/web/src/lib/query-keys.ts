@@ -11,7 +11,7 @@
 
 import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
-import type { SpaceKind } from "./space-filter";
+import type { RunSpaceScope } from "./space-filter";
 import type { RunPeriod } from "./run-period";
 
 type Id = string | null | undefined;
@@ -77,7 +77,7 @@ interface RunListFilters {
   status?: string;
   unread?: boolean;
   period?: RunPeriod;
-  spaceKind?: SpaceKind;
+  spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;
   level?: "root" | "sub";
   inConversation?: boolean;

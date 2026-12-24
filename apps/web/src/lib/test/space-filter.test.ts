@@ -1,37 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  inSpaces,
-  nextSpaceParam,
-  resolveSpaceFilter,
-  showsTeamEmpty,
-  withAllSpaces,
-  withSpaceChoice,
-} from "../space-filter.ts";
+import { inSpaces, nextSpaceParam, resolveSpaceFilter, withSpaceChoice } from "../space-filter.ts";
 
 const team = { id: "spc_team", personal: false };
 const team2 = { id: "spc_team2", personal: false };
 const mine = { id: "spc_me", personal: true };
 
 describe("resolveSpaceFilter", () => {
-  it("defaults to the team preset when the parameter is absent", () => {
+  it("shows every space when the parameter is absent, the personal one included", () => {
     expect(resolveSpaceFilter(null, [team, mine, team2])).toEqual({
       offered: true,
       preset: true,
-      mode: "team",
-      spaceIds: ["spc_team", "spc_team2"],
-      runs: { spaceKind: "team" },
+      ticked: [],
+      spaceIds: undefined,
+      runs: {},
     });
   });
 
-  it("does not narrow on `all`", () => {
-    expect(resolveSpaceFilter("all", [team, mine])).toEqual({
+  it("narrows to the team spaces on `team`, the run list by kind", () => {
+    expect(resolveSpaceFilter("team", [team, mine, team2])).toEqual({
       offered: true,
       preset: true,
-      mode: "all",
-      spaceIds: undefined,
-      runs: {},
+      ticked: ["team"],
+      spaceIds: ["spc_team", "spc_team2"],
+      runs: { spaceKind: "team" },
     });
   });
 
@@ -39,7 +32,7 @@ describe("resolveSpaceFilter", () => {
     expect(resolveSpaceFilter("spc_me,spc_team2", [team, mine, team2])).toEqual({
       offered: true,
       preset: true,
-      mode: "custom",
+      ticked: ["spc_me", "spc_team2"],
       spaceIds: ["spc_me", "spc_team2"],
       runs: { spaceIds: ["spc_me", "spc_team2"] },
     });
@@ -47,69 +40,55 @@ describe("resolveSpaceFilter", () => {
 
   it("drops ids of spaces that do not admit the list, and repeated ones", () => {
     const state = resolveSpaceFilter("spc_gone,spc_me,spc_me,garbage", [team, mine]);
-    expect(state.mode).toBe("custom");
     expect(state.spaceIds).toEqual(["spc_me"]);
   });
 
   it("reads a pick left empty, or any garbage, as absent: a URL is user input", () => {
     for (const raw of ["spc_gone", "everything", "", ","]) {
       const state = resolveSpaceFilter(raw, [team, mine]);
-      expect(state.mode, raw).toBe("team");
-      expect(state.spaceIds, raw).toEqual(["spc_team"]);
+      expect(state.ticked, raw).toEqual([]);
+      expect(state.spaceIds, raw).toBeUndefined();
+      expect(state.runs, raw).toEqual({});
     }
   });
 
-  it("has no preset without a personal space: every space is the default", () => {
-    const state = resolveSpaceFilter(null, [team, team2]);
-    expect(state).toEqual({
-      offered: true,
-      preset: false,
-      mode: "all",
-      spaceIds: undefined,
-      runs: {},
-    });
-    expect(resolveSpaceFilter("spc_team2", [team, team2]).mode).toBe("custom");
-  });
-
-  it("has no preset without a team space", () => {
-    const state = resolveSpaceFilter(null, [mine, { id: "spc_me2", personal: true }]);
-    expect(state.offered).toBe(true);
-    expect(state.preset).toBe(false);
-    expect(state.mode).toBe("all");
+  it("has no preset unless both kinds of space admit the list: `team` narrows nothing", () => {
+    for (const spaces of [
+      [team, team2],
+      [mine, { id: "spc_me2", personal: true }],
+    ]) {
+      expect(resolveSpaceFilter("team", spaces)).toEqual({
+        offered: true,
+        preset: false,
+        ticked: [],
+        spaceIds: undefined,
+        runs: {},
+      });
+    }
+    expect(resolveSpaceFilter("spc_team2", [team, team2]).spaceIds).toEqual(["spc_team2"]);
   });
 
   it("offers nothing with fewer than two spaces", () => {
-    expect(resolveSpaceFilter(null, [mine])).toMatchObject({ offered: false, mode: "all" });
-    expect(resolveSpaceFilter("spc_me", [mine])).toMatchObject({
-      offered: false,
-      mode: "all",
-      spaceIds: undefined,
-    });
-    expect(resolveSpaceFilter(null, [])).toMatchObject({ offered: false, spaceIds: undefined });
+    const nothing = { offered: false, ticked: [], spaceIds: undefined, runs: {} };
+    expect(resolveSpaceFilter(null, [mine])).toMatchObject(nothing);
+    expect(resolveSpaceFilter("spc_me", [mine])).toMatchObject(nothing);
+    expect(resolveSpaceFilter(null, [])).toMatchObject(nothing);
   });
 });
 
 describe("nextSpaceParam", () => {
-  it("ticking the preset goes back to team: the parameter is removed", () => {
-    // From all (nothing ticked) and from a pick (the preset joins the picked ids).
-    expect(nextSpaceParam(["team"], true)).toBeNull();
-    expect(nextSpaceParam(["spc_a", "team"], true)).toBeNull();
+  it("ticking the preset writes it, over any space ticked before", () => {
+    expect(nextSpaceParam(["team"])).toBe("team");
+    expect(nextSpaceParam(["spc_a", "team"])).toBe("team");
   });
 
-  it("unticking the preset widens to every space", () => {
-    expect(nextSpaceParam([], true)).toBe("all");
+  it("ticking spaces picks them", () => {
+    expect(nextSpaceParam(["spc_a"])).toBe("spc_a");
+    expect(nextSpaceParam(["spc_a", "spc_b"])).toBe("spc_a,spc_b");
   });
 
-  it("ticking spaces from all picks them", () => {
-    expect(nextSpaceParam(["spc_a"], true)).toBe("spc_a");
-    expect(nextSpaceParam(["spc_a", "spc_b"], true)).toBe("spc_a,spc_b");
-  });
-
-  it("unticking down to nothing goes back to every space", () => {
-    expect(nextSpaceParam([], true)).toBe("all");
-    // Without the preset, every space is the default: no parameter.
-    expect(nextSpaceParam([], false)).toBeNull();
-    expect(nextSpaceParam(["spc_a"], false)).toBe("spc_a");
+  it("unticking down to nothing goes back to every space: the parameter is removed", () => {
+    expect(nextSpaceParam([])).toBeNull();
   });
 });
 
@@ -134,22 +113,6 @@ describe("inSpaces", () => {
   });
 });
 
-describe("showsTeamEmpty", () => {
-  const base = { readerFiltered: false, hiddenCount: 3 };
-
-  it("speaks when the team preset hides something and the reader filtered nothing", () => {
-    expect(showsTeamEmpty(base)).toBe(true);
-  });
-
-  it("stays quiet when nothing exists elsewhere: the page's own empty state wins", () => {
-    expect(showsTeamEmpty({ ...base, hiddenCount: 0 })).toBe(false);
-  });
-
-  it("stays quiet when the reader filtered", () => {
-    expect(showsTeamEmpty({ ...base, readerFiltered: true })).toBe(false);
-  });
-});
-
 describe("withSpaceChoice", () => {
   it("writes the value, keeping the other parameters", () => {
     const next = withSpaceChoice(new URLSearchParams("status=failed&q=x"), "spc_a,spc_b");
@@ -159,24 +122,14 @@ describe("withSpaceChoice", () => {
   });
 
   it("removes the parameter on null, keeping the other parameters", () => {
-    const next = withSpaceChoice(new URLSearchParams("space=all&kind=inline"), null);
+    const next = withSpaceChoice(new URLSearchParams("space=team&kind=inline"), null);
     expect(next.has("space")).toBe(false);
     expect(next.get("kind")).toBe("inline");
   });
 
   it("does not mutate the URL it was given", () => {
     const prev = new URLSearchParams("a=1");
-    withSpaceChoice(prev, "all");
+    withSpaceChoice(prev, "team");
     expect(prev.has("space")).toBe(false);
-  });
-});
-
-describe("withAllSpaces", () => {
-  it("leaves the link alone when not spanning", () => {
-    expect(withAllSpaces("/o/acme/s/spc_a/runs", false)).toBe("/o/acme/s/spc_a/runs");
-  });
-
-  it("adds the parameter when spanning", () => {
-    expect(withAllSpaces("/o/acme/s/spc_a/runs", true)).toBe("/o/acme/s/spc_a/runs?space=all");
   });
 });

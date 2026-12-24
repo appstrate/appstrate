@@ -31,8 +31,8 @@ interface UseRunsOptions<Field extends keyof EnrichedRun = keyof EnrichedRun> {
   /** Every space the reader reaches (`GET /api/orgs/{orgId}/runs`); ignored for a schedule's list. */
   spanning?: boolean;
   /**
-   * Narrows an org-wide list to team or personal spaces (`space_kind`) or to these spaces
-   * (`spaceId`); ignored off the org-wide route.
+   * Narrows an org-wide list to the team spaces (`space_kind`) or to these spaces (`spaceId`);
+   * ignored off the org-wide route.
    */
   spaces?: RunSpaceScope;
   /** Roots or sub-runs only; every run when absent. Ignored for a schedule's list, whose runs are roots. */

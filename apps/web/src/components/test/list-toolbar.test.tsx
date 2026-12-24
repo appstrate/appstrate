@@ -69,11 +69,11 @@ describe("ticking a value", () => {
 });
 
 describe("picking on a single-value dimension", () => {
-  const single = (values: string[], defaultValues?: string[]): FilterSpec => ({
+  const single = (values: string[], defaultValue?: string): FilterSpec => ({
     ...filters()[0]!,
     single: true,
     values,
-    defaultValues,
+    defaultValue,
   });
 
   it("replaces the previous value, and unticking it empties the dimension", () => {
@@ -83,9 +83,9 @@ describe("picking on a single-value dimension", () => {
   });
 
   it("changes nothing when picked again on a dimension that always holds a value", () => {
-    expect(pickedValues(single(["all"], ["root"]), "all")).toBeNull();
-    expect(pickedValues(single(["root"], ["root"]), "root")).toBeNull();
-    expect(pickedValues(single(["root"], ["root"]), "all")).toEqual(["all"]);
+    expect(pickedValues(single(["all"], "root"), "all")).toBeNull();
+    expect(pickedValues(single(["root"], "root"), "root")).toBeNull();
+    expect(pickedValues(single(["root"], "root"), "all")).toEqual(["all"]);
   });
 });
 
@@ -185,72 +185,55 @@ it("opens the row for a filter set from outside the bar, unless the reader shut 
 });
 
 describe("a default value", () => {
-  const spaceFilter: FilterSpec = {
-    id: "space",
-    label: "Espaces",
-    values: ["team"],
-    options: [{ value: "team", label: "Espaces d'équipe" }],
+  const level = (value: string): FilterSpec => ({
+    id: "level",
+    label: "Niveau",
+    single: true,
+    values: [value],
+    defaultValue: "root",
+    everything: "all",
+    options: [
+      { value: "root", label: "Runs racines" },
+      { value: "all", label: "Tous les runs" },
+    ],
     onChange: () => {},
-    defaultValues: ["team"],
-  };
+  });
 
   it("opens the row and counts, to say why the list is short", () => {
-    const html = render(<ListToolbar filters={[spaceFilter]} onReset={() => {}} />);
+    const html = render(<ListToolbar filters={[level("root")]} onReset={() => {}} />);
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("Espaces");
+    expect(html).toContain("Runs racines");
     expect(html).toMatch(/>1</);
   });
 
   it("does not count while it is on the value that narrows nothing", () => {
-    const count = (values: string[]) =>
-      narrowingCount([{ ...spaceFilter, everything: "all", values }]);
-    expect(count(["all"])).toBe(0);
-    expect(count(["team"])).toBe(1);
-    expect(narrowingCount([{ ...spaceFilter, values: ["all"] }])).toBe(1);
+    expect(narrowingCount([level("all")])).toBe(0);
+    expect(narrowingCount([level("root")])).toBe(1);
+    expect(narrowingCount([{ ...level("all"), everything: undefined }])).toBe(1);
   });
 
   it("is not a filter the reader set: no reset", () => {
-    const html = render(<ListToolbar filters={[spaceFilter]} onReset={() => {}} />);
+    const html = render(<ListToolbar filters={[level("root")]} onReset={() => {}} />);
     expect(html).not.toContain("Réinitialiser");
-    expect(readerFiltered([spaceFilter])).toBe(false);
+    expect(readerFiltered([level("root")])).toBe(false);
   });
 
-  it("opens a row that was shut at first render once the default appears", () => {
-    // « Tous les espaces » turned on while on the page: nothing was active at first render.
-    expect(filterRowOpen(null, [spaceFilter])).toBe(true);
+  it("leaves the reader's choice of the row in charge", () => {
+    expect(filterRowOpen(null, [level("root")])).toBe(true);
+    expect(filterRowOpen(false, [level("root")])).toBe(false);
     expect(filterRowOpen(null, filters())).toBe(false);
-  });
-
-  it("stays open when the reader unticks the default", () => {
-    const unticked = { ...spaceFilter, values: [] };
-    expect(filterRowOpen(null, [unticked])).toBe(true);
-    expect(readerFiltered([spaceFilter])).toBe(false);
-    expect(readerFiltered([unticked])).toBe(false);
-    expect(render(<ListToolbar filters={[unticked]} onReset={() => {}} />)).toContain(
-      'aria-expanded="true"',
-    );
-  });
-
-  it("leaves the reader's choice in charge", () => {
-    expect(filterRowOpen(false, [spaceFilter])).toBe(false);
     expect(filterRowOpen(true, filters())).toBe(true);
   });
 
-  it("counts a custom pick as the reader's filter, with the reset", () => {
-    const picked = { ...spaceFilter, values: ["spc_a"] };
-    expect(readerFiltered([picked])).toBe(true);
-    expect(render(<ListToolbar filters={[picked]} onReset={() => {}} />)).toContain(
+  it("counts any other value as the reader's filter, with the reset", () => {
+    expect(readerFiltered([level("all")])).toBe(true);
+    expect(render(<ListToolbar filters={[level("all")]} onReset={() => {}} />)).toContain(
       "Réinitialiser",
     );
   });
 
-  it("is a default as a set: the same values in another order are not a filter", () => {
-    const two = { ...spaceFilter, defaultValues: ["a", "b"], values: ["b", "a"] };
-    expect(readerFiltered([two])).toBe(false);
-  });
-
   it("shows the reset once the reader filters something besides it", () => {
-    const all = [spaceFilter, ...filters({ status: ["failed"] })];
+    const all = [level("root"), ...filters({ status: ["failed"] })];
     expect(readerFiltered(all)).toBe(true);
     expect(render(<ListToolbar filters={all} onReset={() => {}} />)).toContain("Réinitialiser");
   });
