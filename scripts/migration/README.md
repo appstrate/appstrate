@@ -789,7 +789,7 @@ Verification, read-only (`after` of the script is the same count):
 ```sql
 SELECT count(*) FROM transcript_entries
 WHERE kind = 'message'
-  AND entry @> '{"role":"assistant","parts":[{"type":"tool_call","name":"run_and_wait"}]}'::jsonb;
+  AND entry::jsonb @> '{"role":"assistant","parts":[{"type":"tool_call","name":"run_and_wait"}]}';
 ```
 
 Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.

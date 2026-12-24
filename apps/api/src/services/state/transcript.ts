@@ -239,11 +239,14 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
-/** The messages holding the tool call `id`, or its response. The entry of a step has no `parts`. */
+/**
+ * The messages holding the tool call `id`, or its response. The entry of a step has no `parts`.
+ * One `ANY`, not two tests: each cast parses the whole entry again.
+ */
 function holdsToolCall(id: string): SQL {
-  const holds = (type: "tool_call" | "tool_call_response") =>
-    sql`${transcriptEntries.entry}::jsonb @> ${JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] })}::jsonb`;
-  return or(holds("tool_call"), holds("tool_call_response"))!;
+  const holding = (type: "tool_call" | "tool_call_response") =>
+    JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] });
+  return sql`${transcriptEntries.entry}::jsonb @> ANY (ARRAY[${holding("tool_call")}, ${holding("tool_call_response")}]::jsonb[])`;
 }
 
 /**
