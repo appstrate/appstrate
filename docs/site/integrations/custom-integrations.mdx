@@ -62,7 +62,7 @@ This is the shape of the shipped Stripe integration, with your own scope:
 }
 ```
 
-- `credentials.schema` is a JSON Schema that drives the hosted form the user fills in.
+- `credentials.schema` is a JSON Schema 2020-12 that drives the hosted form the user fills in. A `$schema` that names another draft is refused.
 - `delivery.http` says where the platform puts the credential. `{$credential.<field>}` reads a field of the connection's credential. The only other template expression the platform evaluates is `{$variable.<name>}`, which reads a declared [connection variable](#connection-variables).
 - `_meta["dev.appstrate/api"]` opts the auth into the `api_call` tool. Without it the integration exposes no `api_call`, and the import refuses a manifest whose `default_tools` names `api_call` anyway.
 - `default_tools` is what an agent gets when it does not select tools itself.

@@ -315,6 +315,35 @@ function parseWithSchema(
   return { valid: true, errors: [], manifest: result.data };
 }
 
+/** The one dialect a manifest writes its JSON Schemas in (AFPS §5). */
+const JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+
+/** Its schemas whose `$schema` names another one, on which `@afps-spec/schema` throws. */
+function foreignDialectIssues(manifest: Record<string, unknown>): ManifestIssue[] {
+  const schemas: [path: string, schema: unknown][] = [];
+  if (manifest.type === "agent") {
+    schemas.push(
+      ["input.schema", asRecord(manifest.input).schema],
+      ["output.schema", asRecord(manifest.output).schema],
+    );
+  } else if (manifest.type === "integration") {
+    schemas.push(["variables.schema", asRecord(manifest.variables).schema]);
+    for (const [key, auth] of Object.entries(asRecord(manifest.auths))) {
+      const { schema } = asRecord(asRecord(auth).credentials);
+      schemas.push([`auths.${key}.credentials.schema`, schema]);
+    }
+  }
+  return schemas.flatMap(([path, schema]) => {
+    const { $schema } = asRecord(schema);
+    const accepted = [undefined, JSON_SCHEMA_DIALECT, `${JSON_SCHEMA_DIALECT}#`] as unknown[];
+    if (accepted.includes($schema)) return [];
+    const message =
+      `\`$schema\` is ${JSON.stringify($schema)}, but AFPS takes JSON Schema 2020-12 only: ` +
+      `write the schema in that dialect, and leave \`$schema\` out or set it to "${JSON_SCHEMA_DIALECT}"`;
+    return [{ path, message }];
+  });
+}
+
 /** Where a manifest configures the packages each `dependencies` table names. */
 const DEPENDENCY_CONFIGURATION: Readonly<Record<string, string>> = {
   integrations: "integrations_configuration",
@@ -410,6 +439,11 @@ export function validateManifest(
     );
   }
   if (errors.length > 0) return { valid: false, errors };
+
+  const issues = foreignDialectIssues(obj);
+  if (issues.length > 0) {
+    return { valid: false, errors: issues.map((i) => `${i.path}: ${i.message}`), issues };
+  }
 
   // Dispatch purely on the root `type` discriminator.
   if (type === "agent") return parseWithSchema(agentManifestSchema, raw);

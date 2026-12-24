@@ -138,6 +138,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `manifestHasRequiredAuth` is true when `connectionRequirement` is `required`: an integration stating `_meta["dev.appstrate/connection"].requirement: "required"` counts, as one with an auth marked `_meta["dev.appstrate/auth"].required: true` already did. The per-auth flag is still read.
 - **BREAKING** — `@appstrate/core/image-ref`: the version contract compares the platform with `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` (the image of the `pi` runner the sidecar starts), not with the retired agent image. `RuntimeImageTrio` takes `runnerImage` in place of `piImage`, `RuntimeImageTagMismatch` reports `runnerTag` in place of `piTag`, and `RuntimeImageMember` (the `oddOneOut` value) is `"platform" | "sidecar" | "runner"`, `"runner"` replacing `"pi"`. The rule itself is unchanged: the two images compared literally, the platform joining only when all three are release versions, a digest-pinned ref exempt.
 
+### Fixed
+
+- `validateManifest` (`@appstrate/core/validation`) reports a JSON Schema whose `$schema` names another draft than 2020-12 as an issue on that schema. It threw Ajv's `no schema with key or ref`.
+
 ### Removed
 
 - **`@appstrate/core/etag`** (`versionEtag`, `parseVersionEtag`) — **BREAKING**, the whole subpath. The strong ETag of a version is its number between double quotes: write `"${version}"`.

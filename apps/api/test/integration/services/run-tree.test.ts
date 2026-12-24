@@ -292,6 +292,15 @@ describe("run trees", () => {
       expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, rootRunId: parent.id });
     });
 
+    it("a child, named or inline, stores what PostgreSQL refuses of its input as U+FFFD", async () => {
+      const parent = await hostedParent();
+      const input = { note: "a\u0000b\uD800" };
+      for (const request of [{ kind: "agent" as const, packageId: agentId }, inline()]) {
+        const { runId } = await launch(parent.id, { ...request, input });
+        expect((await rowOf(runId)).input).toEqual({ note: "a\uFFFDb\uFFFD" });
+      }
+    });
+
     it("a child, named or inline, is paid by who pays its parent's launch, whatever model the parent runs on", async () => {
       const key = await seedOrgModelProviderKey({
         orgId: ctx.orgId,

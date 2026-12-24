@@ -67,6 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With `tools: "*"`, a run left with no tool of an integration, because they are blocked, not approved or unusable, is marked degraded and names them.
 - A text response an `api_call` writes to a file (`responseMode.toFile`) keeps the exact bytes the upstream sent, an encoding other than UTF-8 included. In runs the platform executes, one over the size limit is cut and reported beside the body (`"truncated": true`, or a line under the status), never inside it, and a binary one is refused without `toFile` too.
 - A run whose integration receives its OAuth token by environment variable or file starts with a refreshed token when the stored one is about to expire. If the provider has revoked it, the integration is dropped with `no_delivery` and the cause in `detail`.
+- A manifest whose JSON Schema names another draft than 2020-12 in `$schema` is refused with a `400` naming the schema (`input.schema`, `output.schema`, an integration's `credentials.schema` or `variables.schema`), wherever a manifest is taken: an inline run, its dry run, a remote run, and the creation, save, publication and import of a package. It answered `500 internal_error`.
+- A NUL character or an unpaired surrogate in the text a run is launched with is replaced with `U+FFFD`, which the run then reads: its input at every launch (the Responses API, a schedule and a child run included), an inline run's manifest and prompt, a remote run's `contextSnapshot`, and the input values an agent stores. PostgreSQL stores neither, and the launch answered `500 internal_error`.
 
 ### Upgrade and client changes
 
