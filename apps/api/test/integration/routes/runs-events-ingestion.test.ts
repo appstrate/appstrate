@@ -75,12 +75,16 @@ const RUN_SECRET = "a".repeat(43); // matches mintSinkCredentials base64url(32 b
 /** serialization_failure — transient: the ingest must roll back so the runner retries. */
 const TRANSIENT_SQLSTATE = "40001";
 
+/** The type `HttpSink` sends a body in: an event is a CloudEvent, the end of the run plain JSON. */
+const sentAs = (body: string) =>
+  "specversion" in JSON.parse(body) ? "application/cloudevents+json" : "application/json";
+
 function signedHeaders(secret: string, body: string) {
   const msgId = `msg_${crypto.randomUUID()}`;
   const timestampSec = Math.floor(Date.now() / 1000);
   const headers = sign({ msgId, timestampSec, body, secret });
   return {
-    "Content-Type": "application/json",
+    "Content-Type": sentAs(body),
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],

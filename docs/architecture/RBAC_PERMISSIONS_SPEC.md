@@ -2,48 +2,57 @@
 
 Who may do what, where. Two layers, one vocabulary:
 
-- **Organization roles** — a fixed, platform-defined set (`owner`, `admin`, `member`, `guest`). They govern the org itself: membership, billing, spaces as a catalog, org-wide infrastructure (models, credentials, OAuth clients). Not customizable.
-- **Space roles** — a bundle of space-level permissions, assigned per `(space, user)`. Five presets ship with the platform (`admin`, `builder`, `operator`, `runner`, `viewer`); an org may define its own bundles. This is where granularity lives.
+- **Organization roles**: a fixed set (`owner`, `admin`, `member`, `guest`). They govern the
+  organization itself: membership, billing, the catalog of spaces, org-wide infrastructure (models,
+  credentials, OAuth clients). Not customizable.
+- **Space roles**: a bundle of space-level permissions, assigned per `(space, user)`. Five presets
+  ship with the platform (`admin`, `builder`, `operator`, `runner`, `viewer`), and an organization
+  may define its own bundles. This is where granularity lives.
 
-A space is the **unit of access**, not just the unit of scoping. "Who can see this agent" is answered by "who is a member of its space". There is no per-resource ACL, and this document explains why (§13).
+A space is the **unit of access**, not only of scoping. "Who can see this agent" is answered by "who
+is a member of its space". There is no per-resource ACL (§13).
 
-Effective permissions for a request = permissions of the caller's org role ∪ permissions of the caller's role in the current space, intersected with the credential's ceiling (API-key scopes, OIDC scopes). Every guard is one `Set.has("resource:action")`.
+A request's effective permissions are the caller's org-role permissions plus the permissions of their
+role in the current space, intersected with the credential's ceiling (API-key scopes, OIDC scopes).
+Every guard is one `Set.has("resource:action")`.
 
-> **Scope.** Everything below describes this repository. The billing half of §10 — billing managers, the billing contact and the Stripe customer email — lives in `packages/module-billing`, an opt-in workspace module loaded only when `MODULES` names `@appstrate/module-billing`. A build that does not load it has no module declaring `principalPermissions`, and that surface resolves to nothing. Open items are in §12.
+> **Scope.** This document describes this repository. The billing half of §10 (billing managers, the
+> billing contact, the Stripe customer email) lives in `packages/module-billing`, loaded only when
+> `MODULES` names `@appstrate/module-billing`. Without it, no module declares `principalPermissions`
+> and that surface resolves to nothing. Open items are in §12.
 
 **Product terminology** (English / French):
 
-| Term                                     | Meaning                                                                                                                     |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Users / Utilisateurs**                 | Everyone belonging to an organization, including guests, regardless of their organization role.                             |
-| **Members / Membres**                    | Users who have access to a space, through either an explicit assignment or implicit membership.                             |
-| **Standard user / Utilisateur standard** | The display label for the organization role `member`. This is one organization role, not the collective name for its users. |
+| Term                                     | Meaning                                                                                                              |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Users / Utilisateurs**                 | Everyone belonging to an organization, guests included, whatever their organization role.                            |
+| **Members / Membres**                    | Users who have access to a space, through an explicit assignment or implicit membership.                             |
+| **Standard user / Utilisateur standard** | The display label of the organization role `member`: one role, not the collective name for the organization's users. |
 
-Technical identifiers stay unchanged: `member`, `org_members`, `space_members`, `members:*` and existing API paths retain their current meaning. An implicit space member is still a member even without a `space_members` row.
+Identifiers keep their names: `member`, `org_members`, `space_members`, `members:*` and the API
+paths. An implicit space member is a member even without a `space_members` row.
 
-Related: `SPACES.md` (space resolution on the wire), `/SECURITY.md` §Layer 5 (permission guards, at the repository root), `/docs/NO_TRANSITIONAL_CODE.md` (migration doctrine). The OSS/EE split itself is `OSS_EE_SPEC.md`, which lives in the PRIVATE `appstrate/docs` repository and is deliberately not linked from here.
-
----
+Related: `SPACES.md` (space resolution on the wire), `/SECURITY.md` §Layer 5 (permission guards, at
+the repository root), `/docs/NO_TRANSITIONAL_CODE.md` (migration doctrine).
 
 ## 1. Decisions
 
-| #   | Question               | Decision                                                                                                                                                                                                                                                                                                                             | Why                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | OSS or EE?             | **All of it is OSS core.** Org roles, space membership, visibility, the five presets (`SPACE_ROLE_PRESETS`) **and custom roles** — defining a bundle, editing one, granting one, previewing one. The `roles:*` permissions are the whole gate; no deployment-level feature sits on top.                                              | Gating custom roles behind `features.custom_roles` was the original decision — the one reversed here, exactly as that decision said it would be ("flipping the decision later is deleting one check"). An RBAC surface where the presets ship but the escape hatch does not is a permission model users cannot fit to their own org. The billing module owns `billing` and gates nothing the platform owns. |
-| 2   | `guest` now?           | **Yes.** `guest` is an org role with no implicit space access: a guest sees exactly the spaces they were added to.                                                                                                                                                                                                                   | It is what makes "org users" and "space members" two different things (Linear guest, Notion guest, Vercel contributor). Without it every member sees every open space and the space layer only nuances a role.                                                                                                                                                                                              |
-| 3   | Default space          | Always `open`; every `member` is implicitly in it with the space's default preset. Cannot be made `closed`/`private` (DB check).                                                                                                                                                                                                     | Notion's default teamspace. An org needs one place a new member lands.                                                                                                                                                                                                                                                                                                                                      |
-| 4   | Who edits custom roles | **Org owner/admin only** (`roles:write`). Space admins **assign** roles inside their space (`space-members:change-role`) within their effective permission ceiling, but never define them. Presets are code, not rows, and are immutable.                                                                                            | GitHub: custom repo roles are org-level definitions applied per repo. Role definitions edited by someone who does not hold every permission is a privilege-ceiling problem; org admins already hold everything, so there is none.                                                                                                                                                                           |
-| 5   | Straddling resources   | Classified one by one in §3. Notably: packages are authored **from a space** (space-level `agents:write` etc.); `webhooks` splits into `webhooks` (space) and `org-webhooks` (org); `chat_sessions` carries a `space_id`; `integrations:configure` (OAuth clients + defaults, session-only) is separate from `integrations:install`. | A straddler that keeps one name across both levels can only be gated by an ad-hoc role check outside RBAC. Splitting the vocabulary is what puts each half behind an ordinary guard.                                                                                                                                                                                                                        |
-| 6   | Existing `viewer` rows | There is no org `viewer`: read-only reach is org `guest` + an explicit `viewer` row per space.                                                                                                                                                                                                                                       | Read-only-everywhere is a space concern. `guest` + explicit rows does not widen on spaces created later; `member` would grant the open-space default preset.                                                                                                                                                                                                                                                |
-| 7   | Billing                | **Not an org role.** `@appstrate/module-billing` owns two concepts: **billing managers** (org users granted `billing:*` through a generic per-principal permission hook) and a **billing contact** (an email, not necessarily a user, plus CC list; set as the Stripe customer email).                                               | Core carries zero billing vocabulary — a `billing` value in the `org_role` enum would break that. GitHub's billing manager is exactly "a member with extra org-level grants".                                                                                                                                                                                                                               |
-
-Considered and rejected: §13.
-
----
+| #   | Question                      | Decision                                                                                                                                                                                                                                             | Why                                                                                                                                                                   |
+| --- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | OSS or EE?                    | **All of it is OSS core**: org roles, space membership, visibility, the five presets (`SPACE_ROLE_PRESETS`) **and custom roles**. The `roles:*` permissions are the whole gate; no deployment feature sits on top.                                   | Presets without custom roles would be a permission model an organization cannot fit to itself. The billing module owns `billing` and gates nothing the platform owns. |
+| 2   | `guest`?                      | **Yes.** An org role with no implicit space access: a guest sees exactly the spaces they were added to.                                                                                                                                              | It makes "organization users" and "space members" two different things. Without it every member sees every open space, and the space layer only nuances a role.       |
+| 3   | Default space                 | Always `open`: every `member` is implicitly in it with the space's default preset. It cannot be `closed` or `private` (DB check).                                                                                                                    | An organization needs one place a new member lands.                                                                                                                   |
+| 4   | Who edits custom roles        | **Org owner and admin only** (`roles:write`). Space admins **assign** roles in their space (`space-members:change-role`) within their own effective permissions, and never define them. Presets are code, not rows, and cannot be edited.            | A role definition edited by someone who does not hold every permission is a privilege-ceiling problem. Organization admins hold everything, so there is none.         |
+| 5   | Resources spanning two levels | Each is classified in §3. Packages are authored **from a space**; webhooks split into `webhooks` (space) and `org-webhooks` (organization); `chat_sessions` carries a `space_id`; `integrations:configure` is separate from `integrations:install`.  | One name across both levels can only be gated by an ad-hoc role check outside RBAC. Splitting the name puts each half behind an ordinary guard.                       |
+| 6   | Read-only reach               | There is no org `viewer`: read-only reach is org `guest` plus an explicit `viewer` row per space.                                                                                                                                                    | Read-only everywhere is a space concern. `guest` with explicit rows does not widen when a space is created later; `member` would grant the open-space default.        |
+| 7   | Billing                       | **Not an org role.** `@appstrate/module-billing` owns **billing managers** (users granted `billing:*` through a generic per-principal hook) and a **billing contact** (an email, not necessarily a user, plus a CC list; the Stripe customer email). | Core carries no billing vocabulary, which a `billing` value in the `org_role` enum would break.                                                                       |
 
 ## 2. Why authorization is hand-rolled
 
-Better Auth provides identity only — sessions, magic link, social, the OIDC provider (`packages/db/src/auth.ts`). Its organization, admin and apiKey plugins are not used and `createAccessControl` has zero occurrences: every rule below is this codebase's own, for the reasons in §13.1.
+Better Auth provides identity only — sessions, magic link, social, the OIDC provider
+(`packages/db/src/auth.ts`). Its organization, admin and apiKey plugins are not used and
+`createAccessControl` has zero occurrences: every rule below is this codebase's own, for the reasons in
+§13.1.
 
 ---
 
@@ -61,134 +70,304 @@ Organization
     └── space role per user   preset (admin | builder | operator | runner | viewer) or custom
 ```
 
-Every permission string belongs to exactly **one level**, org or space (§3.4). An org role grants org-level strings only; a space role grants space-level strings only. The union is the caller's effective set in that space.
+Every permission string belongs to exactly **one level**, org or space (§3.4). An org role grants
+org-level strings only; a space role grants space-level strings only. The union is the caller's
+effective set in that space.
 
 ### 3.2 Org roles
 
-| Role     | Org-level grants                                                                                       | Space access                                                                         |
-| -------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `owner`  | everything, incl. `org:delete`                                                                         | implicit `admin` in every space                                                      |
-| `admin`  | everything except `org:delete` and `org:update`                                                        | implicit `admin` in every space                                                      |
-| `member` | `org:read`, `members:read`, `roles:read`, `spaces:read`, `models:read`, `llm-proxy:call`, module reads | implicit `default_role` in every **open** space; explicit rows elsewhere             |
-| `guest`  | `org:read`, `spaces:read`, `models:read`, `llm-proxy:call`                                             | **explicit rows only** — no implicit membership anywhere, not even the default space |
+| Role     | Org-level grants                                                                                                                              | Space access                                                                        |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `owner`  | everything, `org:delete` included                                                                                                             | implicit `admin` in every team space                                                |
+| `admin`  | everything except `org:delete` and `org:update`                                                                                               | implicit `admin` in every team space                                                |
+| `member` | `org:read`, `members:read`, `roles:read`, `spaces:read`, `models:read`, `llm-proxy:call`, `model-provider-credentials:connect`, module grants | implicit `default_role` in every **open** space; explicit rows elsewhere            |
+| `guest`  | `org:read`, `spaces:read`, `models:read`, `llm-proxy:call`, `model-provider-credentials:connect`                                              | **explicit rows only**: no implicit membership anywhere, not even the default space |
 
-Who may change whose org role stays a pure function (`packages/shared-types/src/member-role-policy.ts`): nobody manages themselves; an owner manages every other member, owners included, and is the only one who may assign `owner`; an admin manages `member`/`guest` and may assign `guest`/`member`/`admin`. `owner` is reached only through a role CHANGE on someone already a member (`PUT /api/orgs/:orgId/members/:userId`, targets `ORG_ROLES`) — never through an invitation nor an OIDC `signupRole`, which stay `ASSIGNABLE_ORG_ROLES = ["guest", "member", "admin"]`. There is no ownership-transfer endpoint: a transfer is a promotion followed by the old owner leaving or being demoted by another owner.
+**Who may change whose role** is a pure function (`packages/shared-types/src/member-role-policy.ts`):
 
-**An org has any number of owners and always at least one.** Every exit from the owner role — leaving, removal, demotion — takes `lockOrganizationRow` (`lib/db-helpers.ts`: `SELECT … FROM organizations … FOR NO KEY UPDATE`, which does not queue behind the `FOR KEY SHARE` child inserts take), then locks the target's `org_members` row, and the set only ever shrinks under that lock. Removal and demotion are acts of an owner on ANOTHER member (nobody manages themselves); the acting owner's row is READ under the ownership lock — not locked itself, but stable, because every writer of an org role takes that lock first — so an owner always remains and no `last_owner` case exists there. Leaving is the one exit that can empty the set: `leaveOrganization` counts the other owners in the SAME transaction, and none left is **409 `last_owner`** ("promote another member to owner first, or delete the organization") — the only operation that returns it. Promotion to owner takes the same lock, so the owner set has one writer at a time. The decision is taken on rows as they stand under the lock: the routes do not pre-read the membership, the service reads the target's role AND the acting member's role there and decides (404, 403 or 409). A role preview (§6.7) never reaches member MANAGEMENT: its personas are `member`/`guest`, which the `members:*` route guards already refuse. Leaving has no `members:*` guard, so a leave sent under a preview acts on the caller's REAL membership row — the persona does not change what is removed; the SPA disables the button during a preview.
+- nobody manages themselves;
+- an owner manages every other member, owners included, and alone may assign `owner`;
+- an admin manages `member` and `guest`, and may assign `guest`, `member` or `admin`.
 
-**Owner changes and leaving need the first-party dashboard session.** Any change that grants the owner role or acts on an owner (promote to owner, demote or remove an owner), and leaving the org, is refused with **403** unless `authMethod === "session"` (§7) — API keys, OAuth delegates, MCP and CLI tokens alike, even when their user is an owner. Asking `principalKind === "user"` is not enough: self-registered MCP clients (DCR/CIMD) are instance-level and resolve to a `user` principal, so a prompt-injected MCP agent acting for an owner could otherwise seize or strip ownership, or walk its user out of the org. These are acts on membership itself, and only the person at the dashboard performs them.
+`owner` is reached only by changing the role of an existing member
+(`PUT /api/orgs/:orgId/members/:userId`, targets `ORG_ROLES`). Invitations and OIDC `signupRole`
+stay within `ASSIGNABLE_ORG_ROLES = ["guest", "member", "admin"]`. There is no transfer endpoint: a
+transfer is a promotion, then the old owner leaves or is demoted by another owner.
 
-**Leaving.** `POST /api/orgs/:orgId/leave` (`leaveOrganization`) lets any member leave, `204`. Dashboard session only (above; API keys, OAuth, MCP and CLI tokens → 403), membership is the whole gate (no RBAC permission), and the last owner gets 409 `last_owner`. It is the same exit as a removal (§3.6 Offboarding), audited `org.member_left` (removal keeps `org.member_removed`), `after: { orphanedSpaceIds, revokedApiKeyIds }`.
+**An organization has any number of owners, always at least one.**
 
-Rule: **`space_members` never holds an owner or admin.** Their access is implied by the org role; an explicit row is refused at write (409 `redundant_space_role`) and deleted by the service when a user is promoted to admin/owner. That promotion records the deleted rows as `revokedSpaceAssignments` in the `org.member_role_updated` audit `before`, because the rows themselves are gone and a later demotion does not restore them: demoting an admin to member drops them to implicit membership, which is the honest reading of "no longer an admin".
+- Every exit from the owner role (leave, removal, demotion) and every promotion takes
+  `lockOrganizationRow` (`lib/db-helpers.ts`: `SELECT … FROM organizations … FOR NO KEY UPDATE`,
+  which does not queue behind the `FOR KEY SHARE` of child inserts), then locks the target's
+  `org_members` row. So the owner set has one writer at a time.
+- Removal and demotion are acts of one owner on another, and the acting owner's row is read under
+  that lock. An owner therefore always remains: these paths have no `last_owner` case.
+- Leaving is the one exit that can empty the set. `leaveOrganization` counts the other owners in the
+  same transaction; none left is **409 `last_owner`** ("promote another member to owner first, or
+  delete the organization"). No other operation returns it.
+- The service decides on the rows as they stand under the lock (404, 403 or 409); routes do not
+  pre-read the membership.
+- A role preview (§6.7) never reaches member management: its personas are `member` and `guest`,
+  which the `members:*` guards refuse. Leaving has no `members:*` guard, so a leave sent under a
+  preview removes the caller's **real** membership; the SPA disables the button during a preview.
+
+**Owner changes and leaving need the first-party dashboard session.** Granting the owner role, acting
+on an owner (promote, demote, remove) and leaving are **403** unless `authMethod === "session"` (§7):
+API keys, OAuth delegates, MCP and CLI tokens alike, even for an owner. `principalKind === "user"` is
+not enough, because self-registered MCP clients (DCR/CIMD) resolve to a `user` principal: a
+prompt-injected MCP agent acting for an owner could otherwise seize or strip ownership, or walk its
+user out of the organization.
+
+**Leaving.** `POST /api/orgs/:orgId/leave` (`leaveOrganization`) lets any member leave (`204`), with
+membership as the whole gate (no permission). It is the same exit as a removal (§3.6 Offboarding),
+audited `org.member_left` (a removal is `org.member_removed`), `after: { orphanedSpaceIds,
+revokedApiKeyIds }`.
+
+**`space_members` never holds an owner or admin.** Their access comes from the org role, so an
+explicit row is refused (409 `redundant_space_role`), and promoting a user to admin or owner deletes
+their rows. The `org.member_role_updated` audit keeps the deleted rows as `revokedSpaceAssignments`
+in `before`: a later demotion does not restore them, and drops the user to implicit membership.
 
 ### 3.3 Space roles
 
-**Presets** are constants in `apps/api/src/lib/permissions.ts`, like the org matrix beside them — not rows. A new space-level permission joins the right preset in the same commit that adds it, with no data migration — for the presets. Whether a role shows the Studio is not a permission but a **display attribute** of the role (every preset shows it; `space_roles.shows_studio` for a custom role, default `true`); see §8.
+**Presets** are constants in `apps/api/src/lib/permissions.ts`, beside the org matrix, not rows. A
+new space-level permission joins its presets in the commit that adds it, with no data migration.
+Whether a role shows the Studio is not a permission but a **display attribute** of the role (every
+preset shows it; `space_roles.shows_studio` for a custom role, default `true`); see §8.
 
-| Preset     | Intent                               | Grants                                                                                                                                                                                                                                                                                                                                                                             |
-| ---------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admin`    | run the space                        | every space-level permission                                                                                                                                                                                                                                                                                                                                                       |
-| `builder`  | author and operate                   | everything except `space-settings:*`, `space-members:*` and `api-keys:*`                                                                                                                                                                                                                                                                                                           |
-| `operator` | use what is built                    | `agents:read/run`, `skills:read`, `runs:read/cancel` (own runs only — `runs:read-all` is `admin`/`builder`), `files:read`, `schedules:read`, `persistence:read`, `integrations:read/connect/disconnect`, `credential-proxy:call-own` (own connections, outside a run — `credential-proxy:call` is `admin`/`builder`), `end-users:read/write`, `chat:read/write`, `mcp:read/invoke` |
-| `runner`   | launch what is built, see only yours | `agents:run`, `runs:read/cancel` (own runs only), `files:read`, `persistence:read`, `integrations:read/connect/disconnect`, `chat:read/write`, `mcp:read/invoke`. **Not** `agents:read`, `skills:read`, `schedules:read`, `end-users:*`, `runs:read-all`, nor any `:write` — a runner launches what someone else built and never reads its content.                                |
-| `viewer`   | look                                 | the `:read` actions of `operator` (so `api-keys:read`, `space-members:read` and `webhooks:read` are **not** viewer's — they are `admin`'s)                                                                                                                                                                                                                                         |
+| Preset     | Intent                               | Grants                                                                                                                |
+| ---------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `admin`    | run the space                        | every space-level permission                                                                                          |
+| `builder`  | author and operate                   | everything except `space-settings:*`, `space-members:*` and `api-keys:*`                                              |
+| `operator` | use what is built                    | listed below                                                                                                          |
+| `runner`   | launch what is built, see only yours | listed below                                                                                                          |
+| `viewer`   | look                                 | the `:read` actions of `operator` (not `api-keys:read`, `space-members:read` or `webhooks:read`, which are `admin`'s) |
 
-The presets are a lattice, not a chain: `viewer ⊂ operator ⊂ builder ⊂ admin` and `runner ⊂ operator`, but `runner` and `viewer` are **incomparable** — a runner launches what it cannot read, a viewer reads what it cannot launch. `SPACE_ROLE_PRESETS` is a display order; "stronger than" is computed from the matrix (`presetsStrictlyStrongerThan`), which is what a module's `presets` list must be upward-closed under (§3.5).
+- `operator`: `agents:read`, `agents:run`, `skills:read`, `runs:read`, `runs:cancel` (own runs only:
+  `runs:read-all` is `admin` / `builder`), `files:read`, `schedules:read`, `persistence:read`,
+  `integrations:read`, `integrations:connect`, `integrations:disconnect`, `credential-proxy:call-own`
+  (own connections, outside a run; `credential-proxy:call` is `admin` / `builder`), `end-users:read`,
+  `end-users:write`, `chat:read`, `chat:write`, `mcp:read`, `mcp:invoke`.
+- `runner`: `agents:run`, `runs:read`, `runs:cancel` (own runs only), `files:read`,
+  `persistence:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`,
+  `chat:read`, `chat:write`, `mcp:read`, `mcp:invoke`. It has **no** `agents:read`, `skills:read`,
+  `schedules:read`, `end-users:*`, `runs:read-all` or any `:write`: a runner launches what someone
+  else built and never reads its content.
 
-**Custom roles** are rows in `space_roles` (§5): an org-scoped `key`, a display name, and `permissions text[]` validated at write against the loaded space-level vocabulary (core + modules that declared `level: "space"`). A string the validator does not know is a 400 naming it — same posture as `validateScopes` for API keys. A permission that becomes unknown later (module unloaded) is ignored at resolve time; `Set.has` never sees it. The set must also read what it acts on: an action requires its resource's `R:read` when that resource has one, because every page it opens loads something first. Core exceptions live in one table, `READ_REQUIREMENT_OVERRIDES` (`apps/api/src/lib/permissions.ts`), commented with the route behind each exemption; module resources have none. For example, `agents:run` requires a runs read (`runs:read` or `runs:read-all`), not `agents:read`: a launch is read back as a run, and `runner` launches agents it cannot read. `end-users:write` and `api-keys:create` were refused as exemptions: they work alone over the API, but custom roles serve dashboard users, where every such page lists first. A set missing a read is a 400 naming each missing read, never silently widened. Adding a `read` action to an existing resource needs a script widening the stored roles.
+The presets are a lattice, not a chain: `viewer ⊂ operator ⊂ builder ⊂ admin` and
+`runner ⊂ operator`, but `runner` and `viewer` are **incomparable**. `SPACE_ROLE_PRESETS` is a display
+order; "stronger than" is computed from the matrix (`presetsStrictlyStrongerThan`), which a module's
+`presets` list must be upward-closed under (§3.5).
 
-Custom roles cannot hold org-level strings. There is no "space-level custom role that also manages members of the org".
+**Custom roles** are rows of `space_roles` (§5): an org-scoped `key`, a display name, and
+`permissions text[]`.
 
-Scheduled runs re-resolve their user's space role at every fire and require
-`agents:run`. Revoking the explicit membership, closing an implicitly accessible
-space or removing that permission disables the schedule and records a failed run.
-End-user schedules retain their pinned-space identity check.
+- They hold space-level strings only, checked at write against the loaded vocabulary (core plus
+  modules declaring `level: "space"`). An unknown string is a 400 naming it, as `validateScopes` does
+  for API keys. One that becomes unknown later (module unloaded) is ignored at resolve time.
+- A role must **read what it acts on**: an action needs its resource's `R:read` when the resource has
+  one, because every page it opens loads something first. A missing read is a 400 naming each one,
+  never a silent widening.
+- Core exceptions are one table, `READ_REQUIREMENT_OVERRIDES` (`lib/permissions.ts`), each commented
+  with its route; module resources have none. For example, `agents:run` needs a runs read
+  (`runs:read` or `runs:read-all`), not `agents:read`: a launch is read back as a run, and a `runner`
+  launches agents it cannot read. `end-users:write` and `api-keys:create` have no exception: they work
+  alone over the API, but custom roles serve dashboard users, whose pages list first.
+- Adding a `read` action to an existing resource needs a script widening stored roles.
 
-**A schedule's actor splits its governance**. `schedules:write` / `schedules:delete` let a caller
-write schedules running as themselves. A schedule running as ANOTHER identity runs every fire with
-that identity's reach — every connection it holds — so naming such an actor, and any write to a
-schedule whose stored actor is one, takes authority over that identity
-(`mayGovernScheduleActor`, `apps/api/src/routes/schedules.ts`):
+**Scheduled runs** re-resolve their user's space role at every fire and need `agents:run`. Revoking
+the explicit membership, closing an implicitly accessible space or removing that permission disables
+the schedule and records a failed run. End-user schedules keep their pinned-space identity check.
 
-- another platform member (`actor.userId` other than the caller's): an org role in
-  `ORG_ROLES_WITH_FULL_ACCESS` (`owner`, `admin`) on the user's own credential, read through
-  `callerOrgRole` (the role pinned at admission, or a view-as persona's). An API key or a
-  third-party OAuth client is refused. A `builder`, a custom role and a space `admin` whose org
-  role is `member` all get `403 forbidden`;
-- an end user of the space (`actor.endUserId` other than the caller): whoever may already borrow
-  one. That is an API key, which does with `Appstrate-User`, and a caller holding
-  `api-keys:create` in the space, who could mint that key. A `builder` holds no `api-keys:*`, so
-  it gets `403 forbidden`.
+**A schedule's actor splits its governance.** `schedules:write` / `schedules:delete` cover schedules
+running as the caller. One running as another identity runs every fire with that identity's reach,
+every connection included, so naming such an actor, and any write to such a schedule, takes authority
+over the identity (`mayGovernScheduleActor`, `apps/api/src/routes/schedules.ts`):
 
-The refusal carries `param: actor` on schedule creation and on a `PATCH` that changes the actor —
-asked before the membership lookup, so a refused caller cannot probe who is a member either — and
-none on a `PATCH` (whatever the fields, enabling and disabling included) or `DELETE` of a schedule
-already running as such an identity, asked before the body is read.
+- **another platform member**: an org role in `ORG_ROLES_WITH_FULL_ACCESS` (`owner`, `admin`) on the
+  user's own credential (`callerOrgRole`: the role pinned at admission, or a view-as persona's). An
+  API key or third-party OAuth client is refused. A `builder`, a custom role and a space `admin` whose
+  org role is `member` get `403 forbidden`.
+- **an end-user of the space**: whoever may already borrow one. That is an API key, through
+  `Appstrate-User`, and a caller holding `api-keys:create` in the space, who could mint that key. A
+  `builder` holds no `api-keys:*`, so it gets `403 forbidden`.
 
-The member a schedule runs as still writes it. The SPA's actor picker (`ActorSelect`) lists
-other members to org owners and admins and end users to holders of `api-keys:create`; anyone else
-is offered themselves and the actor the field started on. The schedule views hide the write
-controls of a schedule the caller could not write — the server decides (`403`), the SPA only
-shapes the UI.
+The refusal carries `param: actor` on creation and on a `PATCH` changing the actor, asked before the
+membership lookup so a refused caller cannot probe who is a member. A `PATCH` (enable and disable
+included) or `DELETE` of a schedule already running as such an identity is refused before the body is
+read, with no `param`. The member a schedule runs as still writes it.
 
-Run visibility does not grant access to an agent's imposed input values. Without
-`agents:read`, registered-agent run responses return `input: null`, including launch,
-lists, cancellation and long polling. This also protects historical values after
-locks change or an agent is reactivated. Inline inputs remain visible; execution
-and authorized server-side reruns retain the complete stored input. `rerun_from`
-hands that input to a new run, so replaying a run the caller did not launch takes
-`agents:read` beside `runs:read-all`, and replaying one's own a right to read runs
-(`continuesRun`, `lib/run-visibility.ts`).
+The SPA's actor picker (`ActorSelect`) lists other members to org owners and admins and end-users to
+holders of `api-keys:create`; others are offered themselves and the field's starting actor. Schedule
+views hide write controls the caller lacks. The server decides; the SPA only shapes the UI.
+
+**Run visibility does not show an agent's imposed input values.** Without `agents:read`, responses for
+runs of a registered agent return `input: null` (launch, lists, cancellation, long polling), which
+also protects past values after locks change or an agent is reactivated. Inline inputs stay visible,
+and execution and server-side reruns keep the full stored input. `rerun_from` hands that input to a
+new run, so replaying a run another launched takes `agents:read` beside `runs:read-all`, and replaying
+one's own takes a right to read runs (`continuesRun`, `lib/run-visibility.ts`).
 
 ### 3.4 Permission vocabulary by level
 
-Org-level (granted by org roles; resource rows live at the org):
+The level of each core resource is declared once, `CORE_RESOURCE_LEVELS`
+(`@appstrate/core/permissions`), and a unit test checks every `CoreResource` has one.
+`SPACE_LEVEL_PERMISSIONS` / `ORG_LEVEL_PERMISSIONS` derive from it and type the presets and the
+custom-role validator: a preset listing an org-level string is a TypeScript error.
 
-| Resource                                | Actions                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `org`                                   | `read`, `update`, `settings`, `delete`    | `update` = name/slug, owner only (`PATCH /api/orgs/:orgId`). `settings` = `PATCH /api/orgs/:orgId/settings`, owner+admin. Two permissions rather than one, because the two routes have different audiences.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `members`                               | `read`, `invite`, `remove`, `change-role` | Finally enforced by guards; the who-manages-whom policy stays the second layer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `roles`                                 | `read`, `write`, `delete`                 | Custom space-role definitions. `read` is held by every org role except `guest` — delegated space administrators use the filtered space catalog (§6.4), including org guests. `write`/`delete` are owner/admin, and that is the whole gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `spaces`                                | `read`, `write`, `delete`                 | `read` = list (filtered, §6.3). `write` = create. Per-space edits are `space-settings:write`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `models`                                | `read`, `write`, `delete`                 | org-wide infrastructure                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `model-provider-credentials`            | `read`, `write`, `delete`, `connect`      | Org credentials (`write`, `delete`) and personal (`connect`, §3.7). `connect`: member and guest; a personal key spends its holder's money, never the organization's, and never picks the model. Not in API-key or end-user OIDC scopes (§7).                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `api-keys`                              | —                                         | space-level, because a key is space-bound (`api_keys.space_id NOT NULL`) — actions in the space table below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `llm-proxy`                             | `call`                                    | `/api/llm-proxy` is not space-scoped; metered per org. Granted to member and guest.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `org-integrations`                      | `configure`                               | Any access change of an integration OAuth client that has or gets an axis of the organization (`all_team_spaces`), and the org default (`routes/org-integrations.ts`). It also writes the organization's connection block and lifts it, which takes a credential acting org-wide (`configuresOrgIntegrations`). Session-only, never API-key-grantable. Governance per client: `clientActions` and, for an access change, `accessChangeRefusal` (`services/oauth-clients.ts`). Its holder sees every client of the organization: a client reaching no space it sees answers `404` to everyone else, never to it. A system integration's client must reach some space (`400 validation_failed` on `access` otherwise). |
-| `org-agents`                            | `configure`                               | An agent's settings at the organization level, which every space inherits (`PATCH /api/org-packages/{scope}/{name}/settings`; see `docs/architecture/SPACES.md`). Never API-key-grantable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `oauth-clients`, `access-grants` (oidc) | module-declared                           | owner/admin. `oauth_client.space_id` nullable stays an implementation detail of the oidc module; the permission is org-level.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `org-webhooks` (webhooks)               | `read`, `write`, `delete`                 | The `level = "org"` half of the webhooks vocabulary; `webhooks` below is the space half.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `billing` (module-billing)              | `read`, `manage`                          | §10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+**Org-level** (granted by org roles):
 
-Space-level (granted by space roles; resource rows carry `space_id`):
+| Resource                     | Actions                                   | Notes                                                                                    |
+| ---------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `org`                        | `read`, `update`, `settings`, `delete`    | below                                                                                    |
+| `members`                    | `read`, `invite`, `remove`, `change-role` | the who-manages-whom policy (§3.2) is a second layer                                     |
+| `roles`                      | `read`, `write`, `delete`                 | custom space roles; `write` / `delete` are owner and admin                               |
+| `spaces`                     | `read`, `write`, `delete`                 | `read` = list, filtered (§6.3); `write` = create                                         |
+| `models`                     | `read`, `write`, `delete`                 | org-wide infrastructure                                                                  |
+| `model-provider-credentials` | `read`, `write`, `delete`, `connect`      | below                                                                                    |
+| `llm-proxy`                  | `call`                                    | `/api/llm-proxy` is not space-scoped, metered per organization; member and guest too     |
+| `org-integrations`           | `configure`                               | below                                                                                    |
+| `org-agents`                 | `configure`                               | an agent's organization-level settings (`SPACES.md`); never API-key-grantable            |
+| `oauth-clients` (oidc)       | `read`, `write`, `delete`                 | owner and admin; `oauth_clients.space_id` is an oidc detail, the permission is org-level |
+| `access-grants` (oidc)       | `read`, `delete`                          | owner and admin; never API-key-grantable                                                 |
+| `org-webhooks` (webhooks)    | `read`, `write`, `delete`                 | the `level = "org"` half of webhooks                                                     |
+| `billing` (module-billing)   | `read`, `manage`                          | §10                                                                                      |
 
-| Resource              | Actions                                                                                 | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `space-settings`      | `write`                                                                                 | `PATCH /api/spaces/:id` (name, settings, visibility, default role, icon, colour, `credential_proxy_open` — the direct-access switch of `docs/architecture/SPACES.md`; a personal space takes none of them, its name included: `409 personal_space_immutable`), and the space's auth configuration — `/api/spaces/:id/smtp-config[/test]` and `/api/spaces/:id/social-providers/:provider`, read included (the resource has one action: nobody reads a space's mail relay without administering it). Preset `admin` only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `space-members`       | `read`, `invite`, `remove`, `change-role`                                               | Preset `admin` only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `agents`              | `read`, `write`, `configure`, `delete`, `run`, `share`                                  | Authoring happens from a space; the package row is org-scoped, and its content is read by a caller holding `read` in a space where it is placed, whichever space the request comes from (§6.8). `configure` also gates ACTIVATION, configuration and DEACTIVATION of an agent in a space (`POST`/`PATCH`/`DELETE /api/spaces/:id/packages`) — activating decides which space runs an agent, it does not author one. A draft, its versions and its identity are governed by the agent's HOME space alone (§6.9). `run` also grants the summary projection of three read routes — the agent list, the agent detail, and the resolved model the launch form reads (`GET /api/agents/{scope}/{name}/model`) — which carries `input`, `output`, the enforced timeout and `dependencies.integrations` (a launcher connects the accounts, and holds `integrations:connect` to do it) but no manifest, prompt, authoring history, nor the skills the agent is built from (`dependencies.skills`, absent rather than empty); every other agent route still requires `read`. Composing an inline agent — `POST /api/runs/inline`, `/api/runs/inline/validate`, and `POST /api/runs/remote` with `source.kind: "inline"` — is not a grant of its own: it requires `write` AND `run`, so `admin`/`builder` compose and `operator`/`runner` do not.                                                                                                                                                                            |
-| `skills`              | `read`, `write`, `delete`                                                               | same; `write` is also the space-activation permission for those types                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `integrations`        | `read`, `write`, `delete`, `install`, `uninstall`, `configure`, `connect`, `disconnect` | `configure` = the OAuth clients of the integrations homed in the space (create, edit, delete, access without an axis of the organization, chosen spaces included: holding it in a chosen space alone changes nothing, and the integration's governor needs no permission in the space it chooses, only to see it: an added space the caller does not see is a `404`, as for a package's `space_ids`) + a space's choice of its default client, and the space's reads of the credential proxy's call journal, `GET /api/integrations/calls`, `GET /api/integrations/{packageId}/usage` and, with `agents:read`, `GET /api/integrations/{packageId}/unused-access` (`routes/integrations.ts`; their organization twins read each space under the same permissions; the agent and the actor of a call are named only where the reader holds `runs:read-all`); a client with an axis of the organization, and every client of a system integration, is governed by `org-integrations:configure`. Moving the home of an integration (`PUT /api/packages/{scope}/{name}/home`) moves the governor of its clients, present or future: it also needs `configure` in both the previous and the new home. Session-only, never API-key-grantable, so a key cannot reach it even when its creator holds it. `install`/`uninstall` are the space-ACTIVATION permissions for this type — the grant keeps the spelling its role rows carry, the act is spelled activate / deactivate (§6.10).                                    |
-| `connection-requests` | `read`, `write`                                                                         | Ask members of the space to connect an integration auth with a scope set, and follow the answers (`/api/connection-requests`). Presets `admin` and `builder`. A recipient answers with `integrations:connect` (`GET …/received`, `POST …/{id}/decline`), and a request only goes to members who hold it in the space. Never API-key-grantable, and creating or cancelling a request mounts `requireDashboardSession` (a cookie session only, as the tool-policy writes) and is kept out of the MCP catalog (`modules/mcp/catalog.ts`): a request notifies people. `GET …/recipients` (`connection-requests:write`) lists the members it can be addressed to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `runs`                | `read`, `read-all`, `cancel`, `delete`                                                  | `read` is the runs the principal launched, its own schedules' runs included; `read-all` widens it to every run in the space — colleagues', end-users', and the actor-less rows older launch paths left. `admin`/`builder` hold `read-all` by derivation, `operator`/`viewer` do not, and a custom role can grant it. `cancel` gates the ACTION; visibility gates WHICH rows, so a run the caller may not read answers 404, never 403. `delete` gates the bulk delete of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs` — no row to filter, so that route also requires `read-all`) and the debug-level log lines of the realtime run stream; a role holding it needs a runs read (either one).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `files`               | `read`, `delete`                                                                        | per-file container ACL unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `schedules`           | `read`, `write`, `delete`                                                               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `persistence`         | `read`, `delete`                                                                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `end-users`           | `read`, `write`, `delete`                                                               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `api-keys`            | `read`, `create`, `revoke`                                                              | preset `admin` only. A key delegates its creator's effective set in that space (§7.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `credential-proxy`    | `call`, `call-own`                                                                      | `/api/credential-proxy/{proxy,tools,tools/call,connections}`, authed `POST /api/integrations/{packageId}/discover`; a space switch bars them (below). `call` = outside a run (no `X-Run-Id`), the connections usable in the space, own and shared into it, through the resolver's cascade without pins, org defaults included (the rows a run in the space binds for that caller); for a run (`X-Run-Id`), the actor's own in-flight remote run (`requireCallerRun`), reaching what that run bound. `call-own` = outside a run, the caller's own connections only: an integration under an enforced org default answers `403 call_permission_required`, and a call for a run is refused. `call` implies `call-own`: every permission set the request context holds is closed under that implication (`withImpliedPermissions`, `@appstrate/core/permissions`), so every one of these routes guards on `call-own` and a credential holding `call` alone passes them. An unauthenticated integration binds no connection, so either permission reaches it outside a run (the `call` / `call-own` reach distinction does not apply). Neither depends on `agents:run`. `admin` and `builder` hold `call` by derivation; `operator` holds `call-own`; `runner` and `viewer` hold neither. A custom role grants either, and an API key carries each from a creator who holds it (§7.1). The base name is the wide one, unlike `runs:read` / `runs:read-all`, because a published permission name never changes meaning. |
-| `webhooks` (webhooks) | `read`, `write`, `delete`                                                               | the `level = "space"` half                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `chat` (module-chat)  | `read`, `write`                                                                         | organization-scoped conversation; origin and touched spaces filter it (§5); acts only where `chat:write`, `chat:read` and `mcp:read` all hold                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `mcp` (mcp)           | `read`, `invoke`                                                                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+- **`org`**: `update` is the name and slug, owner only (`PATCH /api/orgs/:orgId`). `settings` is
+  `PATCH /api/orgs/:orgId/settings`, owner and admin. Two permissions because the audiences differ.
+- **`roles:read`** is held by every org role but `guest`. A delegated space administrator, a guest
+  included, uses the filtered space catalog instead (§6.4).
+- **`model-provider-credentials`**: `write` / `delete` manage organization credentials; `connect`
+  manages one's own personal ones (§3.7), granted to member and guest. A personal key spends its
+  holder's money and never picks the model. Not in API-key or end-user OIDC scopes (§7).
+- **`org-integrations:configure`** governs any access change of an integration OAuth client that has
+  or gets an organization axis (`all_team_spaces`), and the organization's default client
+  (`routes/org-integrations.ts`). It also writes and lifts the organization's connection block, which
+  takes a credential acting org-wide (`configuresOrgIntegrations`). Session-only, never
+  API-key-grantable. Its holder sees every client of the organization, including one no space it sees
+  reaches (`404` for others). Per-client rules: `clientActions` and `accessChangeRefusal`
+  (`services/oauth-clients.ts`); a system integration's client must reach some space.
 
-**Direct access is a barrier above the grants.** A space admin (`space-settings:write`) sets `spaces.credential_proxy_open = false` to close every door above outside a run, the tool listing and call of unauthenticated integrations included (not the editor's sync of an unauthenticated server, which asks no proxy right): each answers `403 credential_proxy_closed` whatever the caller holds — `call`, `call-own`, the `admin` preset, organization owner or admin — because the check (`reachOutsideRun`, `services/credential-proxy/access.ts`) reads the space, not the role. The MCP module declares the two integration tools from the same function (`reachOutsideRunIfPermitted`): withheld by the space, they are explained (`get_me`, `credential_proxy_closed` naming the space) rather than refused as a grant the caller lacks. A call for a run (`X-Run-Id`) and the runs the platform executes are unaffected. A personal space refuses the setting (`409 personal_space_immutable`).
+**Space-level** (granted by space roles; rows carry `space_id`):
 
-The level is declared once, in core, next to the resource: `CORE_RESOURCE_LEVELS: Record<CoreResource, "org" | "space">`, and a unit test asserts every `CoreResource` has one. `SPACE_LEVEL_PERMISSIONS` / `ORG_LEVEL_PERMISSIONS` derive from it and are what the custom-role validator and the preset typing use — a preset that lists an org-level string is a TypeScript error.
+| Resource              | Actions                                                                                          | Notes                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `space-settings`      | `write`                                                                                          | preset `admin` only; below                       |
+| `space-members`       | `read`, `invite`, `remove`, `change-role`                                                        | preset `admin` only                              |
+| `agents`              | `read`, `write`, `configure`, `delete`, `run`, `share`                                           | below                                            |
+| `skills`              | `read`, `write`, `delete`, `share`                                                               | `write` also activates a skill in a space        |
+| `integrations`        | `read`, `write`, `delete`, `install`, `uninstall`, `configure`, `connect`, `disconnect`, `share` | below                                            |
+| `connection-requests` | `read`, `write`                                                                                  | presets `admin` and `builder`; below             |
+| `runs`                | `read`, `read-all`, `cancel`, `delete`                                                           | below                                            |
+| `files`               | `read`, `delete`                                                                                 | the per-file container ACL also applies          |
+| `schedules`           | `read`, `write`, `delete`                                                                        | actor governance in §3.3                         |
+| `persistence`         | `read`, `delete`                                                                                 |                                                  |
+| `end-users`           | `read`, `write`, `delete`                                                                        |                                                  |
+| `api-keys`            | `read`, `create`, `revoke`                                                                       | preset `admin` only; a key is space-bound (§7.1) |
+| `credential-proxy`    | `call`, `call-own`                                                                               | below                                            |
+| `webhooks` (webhooks) | `read`, `write`, `delete`                                                                        | the `level = "space"` half                       |
+| `chat` (module-chat)  | `read`, `write`                                                                                  | the conversation is organization-scoped (§5)     |
+| `mcp` (mcp)           | `read`, `invoke`                                                                                 | `viewer` holds `read` only                       |
+
+A chat acts in a space only where `chat:write`, `chat:read` and `mcp:read` all hold (`SPACES.md`,
+"Chat across spaces").
+
+#### `space-settings:write`
+
+It covers `PATCH /api/spaces/:id` (name, settings, visibility, default role, icon, colour and
+`credential_proxy_open`; a personal space takes none of them: `409 personal_space_immutable`) and the
+space's authentication configuration, `/api/spaces/:id/smtp-config[/test]` and
+`/api/spaces/:id/social-providers/:provider`, reads included: nobody reads a space's mail relay
+without administering it.
+
+#### `agents`
+
+- A package row is org-scoped. Its content is read by a caller holding `read` in a space where it is
+  placed, whatever space the request comes from (§6.8).
+- `configure` also gates activation, configuration and deactivation of an agent in a space
+  (`POST /api/spaces/{id}/packages`, `PATCH` / `DELETE /api/spaces/{id}/packages/{scope}/{name}`):
+  activating decides which space runs an agent, not who authors it.
+- A draft, its versions and its identity are governed by the agent's **home** space alone (§6.9).
+- `run` also grants a summary of three reads: the agent list, the agent detail and the resolved model
+  the launch form reads (`GET /api/agents/{scope}/{name}/model`). The summary carries `input`,
+  `output`, the enforced timeout and `dependencies.integrations` (a launcher connects the accounts and
+  holds `integrations:connect` for it), but no manifest, prompt, history or `dependencies.skills`
+  (absent, not empty). Every other agent route needs `read`.
+- Composing an inline agent (`POST /api/runs/inline`, `/api/runs/inline/validate`,
+  `POST /api/runs/remote` with `source.kind: "inline"`) is no grant of its own: it needs `write` **and**
+  `run`, so `admin` and `builder` compose and `operator` and `runner` do not.
+
+#### `integrations`
+
+- `configure` covers the OAuth clients of integrations homed in the space: create, edit, delete and
+  access without an organization axis, chosen spaces included, plus a space's choice of default
+  client. Holding it in a chosen space alone changes nothing, and the integration's governor needs
+  only to see a space to choose it (an unseen added space is `404`).
+- It also covers the space's reads of the credential proxy's call journal
+  (`GET /api/integrations/calls`, `GET /api/integrations/{packageId}/usage`, and with `agents:read`,
+  `GET /api/integrations/{packageId}/unused-access`); their organization twins read each space under
+  the same permissions. A call's agent and actor are named only to holders of `runs:read-all`.
+- A client with an organization axis, and every client of a system integration, is governed by
+  `org-integrations:configure`.
+- Moving an integration's home (`PUT /api/packages/{scope}/{name}/home`) moves the governor of its
+  clients, so it needs `configure` in both homes.
+- `configure` is session-only and never API-key-grantable, so a key cannot use it even when its
+  creator holds it.
+- `install` / `uninstall` are the activation permissions of this type; the act is called activate /
+  deactivate (§6.10). The strings keep their spelling because role rows and API-key scope lists carry
+  them: renaming a grant is a data migration.
+
+#### `connection-requests`
+
+Asking members of a space to connect an integration with a scope set, and following the answers
+(`/api/connection-requests`; `GET …/recipients` lists who can be asked). A recipient answers with
+`integrations:connect` (`GET …/received`, `POST …/{id}/decline`), and a request only goes to members
+who hold it there. Never API-key-grantable. Creating and cancelling need a cookie session
+(`requireDashboardSession`) and are kept out of the MCP catalog, because a request notifies people.
+
+#### `runs`
+
+- `read` shows the runs the principal launched, its own schedules' included. `read-all` widens to
+  every run of the space: colleagues', end-users' and runs with no actor. `admin` and `builder` hold
+  `read-all`; `operator` and `viewer` do not; a custom role may grant it.
+- `cancel` gates the action, and visibility gates which rows: a run the caller may not read is 404,
+  never 403.
+- `delete` gates bulk deletion of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs`, which also
+  needs `read-all`, having no row to filter) and the debug log lines of the realtime run stream. A
+  role holding it needs a runs read.
+
+#### `credential-proxy`
+
+It guards `/api/credential-proxy/{proxy,tools,tools/call,connections}` and the authenticated
+`POST /api/integrations/{packageId}/discover`.
+
+- `call`, outside a run (no `X-Run-Id`): the connections usable in the space, own and shared into it,
+  through the resolver's cascade without pins, organization defaults included. For a run
+  (`X-Run-Id`): the actor's own in-flight remote run (`requireCallerRun`), reaching what it bound.
+- `call-own`, outside a run only, and the caller's own connections only. An integration under an
+  enforced org default answers `403 call_permission_required`; a call for a run is refused.
+- `call` implies `call-own`: every permission set is closed under that
+  (`withImpliedPermissions`), so routes guard on `call-own`. The base name is the wide one, unlike
+  `runs:read` / `runs:read-all`, because a published permission name never changes meaning.
+- An unauthenticated integration binds no connection, so either permission reaches it outside a run.
+  Neither depends on `agents:run`.
+- `admin` and `builder` hold `call`; `operator` holds `call-own`; `runner` and `viewer` neither. A
+  custom role may grant either, and an API key carries each from a creator who holds it (§7.1).
+
+**Direct access is a barrier above the grants.** A space admin (`space-settings:write`) who sets
+`spaces.credential_proxy_open = false` closes every door above outside a run, the listing and call of
+unauthenticated integrations included (not the editor's sync of an unauthenticated server). Each
+answers `403 credential_proxy_closed` whatever the caller holds, organization owners and admins
+included, because `reachOutsideRun` (`services/credential-proxy/access.ts`) reads the space, not the
+role. The MCP module derives its two integration tools from the same function
+(`reachOutsideRunIfPermitted`); withheld by the space, they are explained (`get_me`,
+`credential_proxy_closed`) rather than refused as a missing grant. Calls for a run and platform runs
+are unaffected. A personal space refuses the setting (`409 personal_space_immutable`).
 
 ### 3.5 Module contract
 
-`ModulePermissionContribution` (`packages/core/src/module.ts`) is a discriminated union on `level`, because a single `grantTo: OrgRole[]` cannot express a space-level grant.
+`ModulePermissionContribution` (`packages/core/src/module.ts`) is a discriminated union on `level`,
+because one `grantTo: OrgRole[]` cannot express a space-level grant.
 
 ```ts
 type ModulePermissionContribution = {
@@ -204,157 +383,440 @@ type ModulePermissionContribution = {
 };
 ```
 
-`level: "org"` requires `grantTo` and forbids `presets`; `level: "space"` the reverse, enforced by the type and again at boot. `presets` must additionally be **upward-closed** under the preset lattice (§3.3): naming a preset also names every preset that already grants a superset of it, or the stronger role would hold less than the weaker one for that one resource. A boot error, not a warning. `runner` and `viewer` are incomparable, so a read resource may be granted to `viewer` without `runner` and an action resource to `runner` without `viewer`. Every contributing module declares its level: there is no default, and a `grantTo` on a space-level entry is refused rather than read charitably (`NO_TRANSITIONAL_CODE.md` §1). Presets must also **read what they act on**: a preset granted an action on a module resource with a `read` action must be granted that `read` too — the §3.3 rule, which exempts no module resource — so no preset is the dead end a custom role is refused as. Also a boot error, judged against every space string the module declares, granted to a preset or not.
+`level: "org"` requires `grantTo` and forbids `presets`; `level: "space"` the reverse. The type and
+boot both enforce it. Every contribution declares its level: there is no default, and `grantTo` on a
+space entry is refused (`NO_TRANSITIONAL_CODE.md` §1). Two more rules are boot errors:
 
-A second, new module surface — `principalPermissions` — is the generic mechanism a module uses to grant **org-level** strings to a specific user rather than to a role. `module-billing` uses it for billing managers (§10). Signature and caching in §4.2.
+- `presets` must be **upward-closed** under the preset lattice (§3.3): naming a preset also names every
+  preset that grants a superset of it, or a stronger role would hold less than a weaker one.
+  `runner` and `viewer` are incomparable, so a read may go to `viewer` without `runner`, and an action
+  to `runner` without `viewer`.
+- A preset granted an action on a module resource that has a `read` action must be granted that `read`
+  too (§3.3, with no exception), so no preset is the dead end a custom role is refused as. It is judged
+  against every space string the module declares, granted to a preset or not.
+
+A second surface, `principalPermissions`, lets a module grant **org-level** strings to a specific user
+rather than to a role. `module-billing` uses it for billing managers (§10); signature and caching in
+§4.2.
 
 ### 3.6 Personal spaces
 
-`spaces.owner_user_id` names the ONE member a space belongs to — "Mon espace", one per member per organization, `visibility = 'private'`, never the default space. It is a **structural property of the row**, not a role and not a feature flag: three DB CHECKs hold it (`spaces_personal_is_private`, `spaces_personal_not_default`, `spaces_orphaned_is_personal`) and a partial unique index (`uq_spaces_org_owner`) holds the one-per-member rule.
+A personal space ("Mon espace") is the private workshop of one member: one per member per
+organization, `visibility = 'private'`, never the default space. `spaces.owner_user_id` names that
+member. It is a property of the row, not a role or a feature flag, held by three DB CHECKs
+(`spaces_personal_is_private`, `spaces_personal_not_default`, `spaces_orphaned_is_personal`) and a
+partial unique index (`uq_spaces_org_owner`).
 
-**Resolver.** `resolveSpaceRole` reads that column FIRST, before the org role:
+#### Who the space resolves for
 
-```ts
-if (space.ownerUserId !== null) {
-  if (space.ownerUserId !== callerId) return null;
-  if (orgRole === "owner" || orgRole === "admin") return { preset: "admin" };
-  // The chosen role: the member's own override, else the org default
-  // (organizations.personal_space_role_id, else organizations.personal_space_preset_role, else admin).
-  // The default is decoded here only (personalSpaceDefaultRef).
-  const chosen = memberRow ? memberRow.ref : personalSpaceDefaultRef(personalDefault);
-  // member: chosen + the four deletes once below admin.
-  // guest: chosen ∩ operator + the four deletes, always (guestPersonalRole).
-  return orgRole === "guest" ? guestPersonalRole(chosen) : withPersonalSpaceFloor(chosen);
-}
-```
+`resolveSpaceRole` reads that column **first**, before the org role:
 
-So an organization owner or admin resolves to `null` in somebody else's personal space, and because the space is `private` every caller renders that `null` as **404**: it does not exist for them.
+- anyone but the owner resolves to `null`, organization owners and admins included, and every caller
+  renders that as **404**;
+- an owner who is an org `owner` or `admin` holds `admin`;
+- any other owner holds the **chosen role**: their own override, else the organization's
+  `personal_space_role`.
 
-**The OAuth clients of an integration homed in a personal space are the owner's alone** (`services/oauth-clients.ts`, `loadVisibleClientRow`). An integration's clients are governed by its home (§6.10), so an organization administrator holding `org-integrations:configure` gains no authority over them: a client of an integration whose home is another member's personal space answers **404** on every read and write of its door (`PUT …/access`, `PATCH`, `DELETE`) and the organization's list of that integration's clients (`GET /api/org-integrations/…/auths/{authKey}/clients`) answers 404 too, whatever the client reaches (an axis that reaches team spaces the caller sees included). The owner keeps the governance of what touches no axis (edit, delete, choosing spaces); turning an axis on or off on such a client asks for the organization's authority AND the home's governor (`accessChangeRefusal`), which nobody but the owner who is also an organization administrator holds: the same two authorities as a package axis, never one of them alone. A system integration has no home: `org-integrations:configure` alone, as before. `homeMoveRefusal` reads the same governance (both homes of a move).
+The fourth argument, `callerId`, is the user whose personal space is reachable.
+`callerPersonalOwnerId` (`lib/view-as.ts`) is the single answer to who that is: the user of a `user`
+principal, whatever the transport (§7). It is `null` for a **delegate** (an API key carries its
+creator's authority, not their privacy), an **end-user** and a **role preview** (a persona has no
+personal space, and `X-View-As` naming one is `400 invalid_view_as`). `applySpacePermissions` also
+refuses a personal space (404) to a principal with no org role, such as an OIDC end-user token, which
+would otherwise keep its strategy's fixed permissions there.
 
-The owner's own role depends on their org role. An organization owner or admin holds `admin`. Anyone else holds the **chosen role**: their own override if they have one, otherwise the organization's `personal_space_role`. A `member` holds the chosen role plus the four deletes (below). A `guest` holds the chosen role **limited to `operator`** (the intersection of their permissions) plus the four deletes, always: a guest never holds more than `operator`, and restricting the default never gives them more. A default of `admin` therefore gives a guest `operator` with the four deletes, and a custom default with `shows_studio: false` hides the Studio from the guest as well. The owner holds that role in full, `credential-proxy` included: `call` for `admin`, `call-own` for a guest's `operator`. A guest is an external identity with no implicit reach into any space (§3.2), invited to USE one thing; the `operator` ceiling keeps them from authoring and launching arbitrary agents on the organization's LLM budget, which is precisely what their org role withholds, whatever the default says. `operator` is receive-and-run: read, launch, manage their own connections, no `<type>:write`. That constraint is honoured by package placement (§6.10): **activating a package in one's OWN personal space (one the rule above lets land there) requires none of the type's activation grants** (`spacePackagePermission(type, op)` — `agents:configure` for an agent, `integrations:install` / `integrations:uninstall` for an integration, `<type>:write` for the rest; those STRINGS keep the spelling their `space_roles` rows and every API key's scope list carry, because a grant is data and renaming one is a migration of rows, while the ACT is spelled activate / deactivate everywhere else). `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}` are the one PAIR of doors, a personal space included, and `gateSpacePackageWrite` skips both the coarse and the exact grant check when the target space's `owner_user_id` is the caller (`callerPersonalOwnerId`): **ownership IS the authorization**, and an `operator` holds none of those grants — requiring them would mean a recipient could never take up what somebody offered them. Putting it back down is the same act under the other verb, so `deactivate` is waived with `activate` and by the same test. What is NOT skipped: the catalog read, so a package the caller cannot reach is a 404 in their own space too, and the placement itself, re-read under the share row's lock inside `activatePackage`'s transaction. `configure` keeps its grant even at home — `modelId` and `generation` on `PATCH /api/spaces/{id}/packages/{scope}/{name}` spend the organization's LLM budget, which is precisely what a guest's org role withholds, and that `PATCH` carries nothing but configuration. An owner holding `operator` (a guest, or a member under a default or override of `operator`) therefore switches on and off what was offered to them, and never chooses the model it runs on.
+`packageAccessSpaces` filters personal spaces in SQL too (`owner_user_id IS NULL OR
+owner_user_id = $caller`): there is one per member, and filtering in TypeScript would grow every
+catalog read with the headcount.
 
-**What a personal space receives.** Three things and nothing else: what its owner creates (the package's home), what the deployment activates by default (system packages, and for integrations the runtime-bound ones) and what it DERIVES from its owner's team memberships (§6.10: a package or OAuth client that a team space where the owner holds `agents:run` reaches; for a package, one that team has active and the owner reads there). The derivation is computed at read time and stored nowhere (`services/space-reach.ts`); a personal space has no offer axis and takes no share, so a share or an access body naming one is `400 validation_failed`, coded `personal_space`. Switching a derived package off at home is the owner's own decision: a `space_packages` row in a personal space other than its home's is a decision (`placed_by_offer = true`), never a placement. A person is never a share target, and connections never derive.
+#### What the owner holds
 
-**The org default and the member override.** The org default (`personal_space_role` on the wire: a role reference, `{ preset_role }` or `{ custom_role_id }` naming one of the org's custom space roles, absent = `{ preset_role: "admin" }`; the same shape as the member override) is stored in the organization's columns, the same two shapes as `space_members`, never both (CHECK `organizations_personal_space_role_one_shape`: `num_nonnulls(personal_space_preset_role, personal_space_role_id) <= 1`, both null = `admin`): a preset in `organizations.personal_space_preset_role` (CHECK `organizations_personal_space_preset_valid` keeps it to the five presets), a custom role in `organizations.personal_space_role_id` (composite FK `(personal_space_role_id, id)` to `space_roles (id, org_id)`, `ON DELETE RESTRICT`, so always a role of the same org). It is not a key of `org_settings`: the settings wire projects it from the two columns. `updateOrgSettings` writes one shape and clears the other in one statement. The default is the role an org member holds in their OWN personal space; a guest holds it limited to `operator`. A member's (or guest's) own `space_members` row on that space overrides it. It is written only by `PUT /api/orgs/{orgId}/members/{userId}/personal-space-role` and dropped by its `DELETE` (`members:change-role`). The `PUT` refuses an owner or admin target (409 `redundant_space_role`); a guest may be given any role, held limited to `operator` like the default.
+The chosen role gets a floor and, for a guest, a ceiling:
 
-On a change of the member's org role, the override is **kept**, except on a promotion to owner or admin, which clears it, as the org exit does. The delete runs in the role change's transaction, before the promotion's revocation of space rows, so the audit's `revokedSpaceAssignments` never names the personal space; an implicit clearing is recorded as `personalSpaceRoleCleared` in the `org.member_role_updated` audit entry. Each member of `GET /api/orgs/{orgId}` carries two fields for a caller holding `members:change-role` (omitted for everyone else): `personal_space_role`, the override as a role reference (`null` only means no override; always `null` for an owner or admin), and `personal_space_default_role` (a role reference plus its display `name`; `custom_role_id`, never the role's mutable key), the role that member would hold by the default alone, guest ceiling applied. `GET …/personal-space-role/impact` takes the candidate as `preset_role` or `custom_role_id` (exactly one).
+- a `member` short of `admin` holds it plus the four deletes (`PERSONAL_CAP_DELETE_PERMISSIONS`:
+  `agents:delete`, `skills:delete`, `integrations:delete`, `schedules:delete`), so nothing already
+  there becomes impossible to stop or remove;
+- a `guest` holds it **intersected with `operator`**, plus the four deletes, always. A default of
+  `admin` still gives a guest `operator`; a custom default with `shows_studio: false` hides the Studio
+  from the guest too.
 
-The chosen role carries, for a member short of `admin` and for a guest always, `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete` (`PERSONAL_CAP_DELETE_PERMISSIONS`, the ref's `plus`, added after a custom bundle is partitioned), so nothing already in the space becomes impossible to stop or remove. A custom default is resolved in the same statement as the space (a left join of `psr`, an alias of `space_roles`, on `psr.id = organizations.personal_space_role_id`: `PERSONAL_SPACE_DEFAULT_COLUMNS` and `personalSpaceDefaultOn`), and decoded only by the owner branch. A PATCH naming a custom role share-locks its row (`FOR KEY SHARE`, `lockOrgSpaceRole`, which also checks it belongs to the org), as does an override naming one, and `deleteSpaceRole` locks it `FOR UPDATE` before counting `organizations.personal_space_role_id = id` among the role's holders (409 `role_in_use`, `org_default: true`); the FK is the backstop behind that count. An OIDC client's sign-up policy (`signup_space_assignments`) naming the role holds it the same way (409 `role_in_use` with `signup_assignment_count`). What follows describes the `operator` role (a guest's, or a member's under such a default or override); another role withholds what it does not grant the same way. They do not create, edit, publish, share, configure or compose (no `agents:write`, so no inline run: `403 inline_run_not_allowed_in_space`, which names the caller's other spaces that allow it in `active_in_spaces`). Nobody renames a personal space: its stored name is never shown (each reader sees their own words for it), and `PATCH /api/spaces/:id` refuses every field there (`409 personal_space_immutable`). Running, activating and deactivating (ownership waives the grants), connecting and the deletes above stay. A plain launch runs the active agent’s latest published version and returns `404 no_published_version` if it has none. For an explicit draft launch, the package’s **home space** decides (§6.10). A member gets `403 draft_not_writable` for a draft homed in their capped personal space. They can run a shared agent’s draft there when they hold write access in its team home. Existing schedules keep the draft selectors authorized when they were written (§6.10). The role is computed on every request, never stored, so an access check follows the setting at once (an open session of a member keeps its cached permissions until its next read of `GET /api/spaces`). Schedules are the exception: under a role without `agents:run` (a narrower default or override) each schedule of that space disables itself at its next firing (`disabled_reason: actor_invalid`), and restoring the role does NOT re-enable it. Re-enable it explicitly. The setting is read in the SAME statement as the space and the membership (§4.4), by joining `organizations` — no cache, and no `c.get("orgSettings")`, which token-authenticated requests do not carry.
+A guest is an external identity invited to **use** one thing (§3.2), so the ceiling keeps them from
+authoring and launching arbitrary agents on the organization's LLM budget. The role held includes
+`credential-proxy`: `call` for `admin`, `call-own` for `operator`.
 
-`callerId` is the fourth argument, passed explicitly by every call site — it is the user whose personal spaces are reachable. The fifth, `personalDefault`, is the org's personal-space default as raw columns (`PERSONAL_SPACE_DEFAULT_COLUMNS`: the preset column and the joined custom role), read in the same statement; a call site whose space cannot be personal passes `null`, and resolving a personal space for its owner with `null` throws. It is the caller's id whenever the credential DECLARES itself a **`user`** principal — the platform user themselves, whatever the transport (§7) — and `null` for a **delegate** (an API key is pinned to one space and carries its creator's authority, not their privacy), for an **end-user**, and under a **role preview** (a persona has no personal space, and `X-View-As` naming one is a 400 `invalid_view_as`). `lib/view-as.ts` → `callerPersonalOwnerId` is the single answer to "who is that".
+**Ownership is the authorization for activation.** In their own personal space, the owner activates
+and deactivates a package with none of the type's activation grants (`spacePackagePermission`:
+`agents:configure`, `integrations:install` / `uninstall`, `<type>:write` for the rest).
+`POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}` skip the coarse
+and the exact grant check there (`coarseSpacePackageGate`, `gateSpacePackageWrite`); requiring the
+grants would mean an `operator` could never take up what somebody offered them. Three things are not
+skipped:
 
-`packageAccessSpaces` narrows in SQL as well (`owner_user_id IS NULL OR owner_user_id = $caller`): with one personal space per member, loading the organization's spaces to filter them in TS would grow every catalog read with the headcount.
+- the catalog read, so a package the caller cannot reach is a 404 at home too;
+- the placement, re-read under the share row's lock in `activatePackage`'s transaction;
+- `configure`: `modelId` and `generation` on the placement `PATCH` spend the organization's LLM
+  budget, so an `operator` switches an offered agent on and off and never chooses its model.
 
-**Admin non-access, and the two acts that remain.** Owners and admins neither read nor write a personal space. Combined with §6.9 (write authority is the home space) they never need to: a package shared out of a personal space is edited by its author, wherever it runs. The home is the only authority there is — `holdsHomeAuthority` has one branch and no other — so nothing falls back over a package homed in someone's personal space. What is left applies to an **orphaned** space only — one whose owner has left the organization — and both acts are audited:
+The `operator` role, whether a guest's or a member's under such a default, withholds the rest:
 
-| Route                                  | Permission                            | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /api/spaces/:id/convert-to-team` | org `spaces:write`, API keys refused  | Body `{ name }`, required, the team space's name (validated as on create): `owner_user_id = NULL`, `orphaned_at = NULL`, `name` written in the same transaction, `visibility` stays `private`. No `space_members` row is written: only an orphaned space converts, so its former owner is not a member and has no standing. Audit `space.converted_to_team`. Nothing is withdrawn: an orphaned personal space derives nothing (§6.10), so converting it only widens what its members reach |
-| `POST /api/spaces/:id/sweep-now`       | org `spaces:delete`, API keys refused | Runs the offboarding routine on ONE orphaned space now. Audit `space.swept`                                                                                                                                                                                                                                                                                                                                                                                                                |
+- no create, edit, publish, share, configure or compose. An inline run is
+  `403 inline_run_not_allowed_in_space`, whose `active_in_spaces` names the caller's spaces that
+  allow it;
+- a plain launch runs the active agent's latest published version (`404 no_published_version` if it
+  has none);
+- an explicit draft launch is decided in the package's **home** (§6.10): `403 draft_not_writable` for
+  a draft homed in the capped personal space, allowed for a shared agent's draft with write access in
+  its team home.
 
-**404 before 409 on all three acts.** `DELETE /api/spaces/:id`, `convert-to-team` and `sweep-now` share ONE decision (`assertSpaceAdminAct`, `services/spaces.ts`), because a named 409 on a LIVE personal space that is not the caller's would confirm that the id IS somebody's personal space — the one fact every other route withholds from them. The rule, in order:
+Running, activating, deactivating, connecting and the deletes above stay.
 
-- a **team space**: `delete` proceeds; the two personal-space acts are 409 `space_not_personal`.
-- a personal space the caller **owns**: 409, named — `personal_space_not_deletable` for the delete, `personal_space_not_orphaned` for the other two. They can see the space, so the reason discloses nothing.
-- a personal space that is **orphaned**, to an owner or admin: the act runs. Such a space is already listed to them, so there is nothing left to withhold. `delete` is still 409 `personal_space_not_deletable`: `sweep-now` is the route that empties it first.
-- anything else — a live personal space that is not the caller's: **404**. "The caller's" is `callerPersonalOwnerId`, so an **API key** and a **role preview** are never the owner: a key holds its creator's authority, not their privacy, and a named 409 from it would be the one route confirming that an id is their personal space.
+The role is computed on every request, never stored, and read in the same statement as the space
+(§4.4), joining `organizations`: no cache, and not `c.get("orgSettings")`, which token requests do not
+carry. An open dashboard session keeps its cached permissions until its next `GET /api/spaces`.
+Schedules are the exception: under a role without `agents:run`, each schedule of that space disables
+itself at its next firing (`disabled_reason: actor_invalid`), and restoring the role does not
+re-enable it.
 
-A LIVE personal space is therefore never convertible. Taking over an active member's private workspace is not an administrative act; the transfer exists to keep what a DEPARTING member built.
+#### The organization default and a member's override
 
-**A personal space holds no non-human identity.** Three creations refuse one, all with a 409 and all for the same reason — such an identity outlives, or never had, the one person the space exists for:
+The default is a role reference, `{ preset_role }` or `{ custom_role_id }`; absent means
+`{ preset_role: "admin" }`. It is stored in two organization columns, the two shapes of
+`space_members`, never both:
 
-| Route                                                | Code                                    |
+| Column                                     | Constraint                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `organizations.personal_space_preset_role` | CHECK `organizations_personal_space_preset_valid`: one of the five presets                      |
+| `organizations.personal_space_role_id`     | composite FK `(personal_space_role_id, id)` to `space_roles (id, org_id)`, `ON DELETE RESTRICT` |
+
+CHECK `organizations_personal_space_role_one_shape` keeps at most one of the two. The default is not a
+key of `org_settings`: the settings wire projects it from the columns, and `updateOrgSettings` writes
+one shape and clears the other in one statement. A custom default is resolved in the same statement as
+the space (`PERSONAL_SPACE_DEFAULT_COLUMNS`, `personalSpaceDefaultOn`).
+
+A member's or guest's own `space_members` row on their personal space overrides the default:
+
+- it is written only by `PUT /api/orgs/{orgId}/members/{userId}/personal-space-role` and removed by
+  its `DELETE` (`members:change-role`);
+- the `PUT` refuses an owner or admin target (409 `redundant_space_role`);
+- it survives a change of org role, except a promotion to owner or admin, which clears it in the same
+  transaction. The audit records `personalSpaceRoleCleared`, and `revokedSpaceAssignments` never names
+  the personal space.
+
+`GET /api/orgs/{orgId}` gives a holder of `members:change-role` two fields per member (omitted for
+others): `personal_space_role`, the override (`null` = none, and always `null` for owners and admins),
+and `personal_space_default_role` (the reference plus a display `name`), the role the default alone
+would give that member, guest ceiling applied. `GET /api/orgs/{orgId}/personal-space-role/impact`
+takes a candidate default (exactly one of `preset_role` or `custom_role_id`) and tells what it would
+stop.
+
+A custom role named by the default or an override is share-locked while it is written
+(`lockOrgSpaceRole`, `FOR KEY SHARE`). `deleteSpaceRole` locks it `FOR UPDATE` before counting its
+holders, and answers **409 `role_in_use`** (`org_default: true` for the default,
+`signup_assignment_count` for an OIDC client's `signup_space_assignments`).
+
+#### What a personal space receives
+
+Three things and nothing else:
+
+- what its owner creates there (the package's home);
+- what the deployment activates by default (system packages, and runtime-bound integrations);
+- what it **derives** from the owner's team memberships (§6.10): a package or OAuth client reaching a
+  team space where the owner holds `agents:run`.
+
+The derivation is computed at read time and stored nowhere (`services/space-reach.ts`). A personal
+space has no offer axis and takes no share: a share or access body naming one is
+`400 validation_failed`, coded `personal_space`. Switching a derived package off at home is the
+owner's decision, kept as a `space_packages` row with `placed_by_offer = true`, never a placement. A
+person is never a share target, and connections never derive.
+
+**OAuth clients of an integration homed in a personal space are the owner's alone**
+(`loadVisibleClientRow`, `services/oauth-clients.ts`). Clients are governed by the integration's home
+(§6.10), so `org-integrations:configure` gives no authority over them: every read and write on another
+member's client is **404**, and so is the organization's list of that integration's clients, whatever
+the client reaches. The owner keeps the governance of what touches no axis: edit, delete, choosing
+spaces. Turning an organization axis on or off on such a client takes the organization's authority
+**and** the home's (`accessChangeRefusal`), which only an owner who is also an organization
+administrator holds.
+
+A system integration has no home, so `org-integrations:configure` alone governs it.
+`homeMoveRefusal` reads the same rule for both homes of a move.
+
+#### Administrative acts
+
+Owners and admins neither read nor write a personal space. They never need to: a package shared out
+of a personal space is edited by its author, wherever it runs, because write authority is the home
+space (§6.9). Two audited acts exist, for an **orphaned** space only (its owner left the organization):
+
+| Route                                  | Permission                            | Effect                                                    |
+| -------------------------------------- | ------------------------------------- | --------------------------------------------------------- |
+| `POST /api/spaces/:id/convert-to-team` | org `spaces:write`, API keys refused  | makes it a team space; audit `space.converted_to_team`    |
+| `POST /api/spaces/:id/sweep-now`       | org `spaces:delete`, API keys refused | runs the offboarding sweep on it now; audit `space.swept` |
+
+`convert-to-team` takes `{ name }`, required and validated as on creation, and in one transaction
+clears `owner_user_id` and `orphaned_at`. `visibility` stays `private` and no `space_members` row is
+written: the former owner is no member and has no standing. Organization defaults and pins the space
+lacks come into force there (`SPACES.md`, "Connections"). Nothing is withdrawn, since an orphaned
+personal space derives nothing, so converting only widens what its members reach.
+
+`DELETE`, `convert-to-team` and `sweep-now` share one decision (`assertSpaceAdminAct`,
+`services/spaces.ts`), which answers **404 before 409**, because a named 409 on someone else's live
+personal space would confirm that the id is one:
+
+| Target                                         | `DELETE`                           | `convert-to-team`, `sweep-now`    |
+| ---------------------------------------------- | ---------------------------------- | --------------------------------- |
+| team space                                     | proceeds                           | 409 `space_not_personal`          |
+| the caller's own live personal space           | 409 `personal_space_not_deletable` | 409 `personal_space_not_orphaned` |
+| orphaned personal space, caller owner or admin | 409 `personal_space_not_deletable` | runs                              |
+| anything else                                  | 404                                | 404                               |
+
+"The caller's own" is `callerPersonalOwnerId`, so an API key and a role preview are never the owner. A
+live personal space is therefore never convertible: conversion keeps what a departing member built.
+
+#### No non-human identity
+
+Such an identity outlives, or never had, the one person the space exists for:
+
+| Route                                                | 409 code                                |
 | ---------------------------------------------------- | --------------------------------------- |
 | `POST /api/api-keys`                                 | `personal_space_takes_no_keys`          |
 | `POST /api/end-users`                                | `personal_space_takes_no_end_users`     |
 | `POST /api/oauth/clients` (space-level, oidc module) | `personal_space_takes_no_oauth_clients` |
 
-A key carries no user, so `callerPersonalOwnerId` is `null` for it and the resolver would answer `null` here: a key minted in a personal space would 404 on every request it ever made. An end-user is an external identity somebody else signs in as, and an OAuth client is the automation that lets them — both would point at a space that exists for exactly one member and goes away with them. A 409 rather than a 404 in all three because the caller is necessarily that space's owner — nobody else reaches it. `applySpacePermissions` additionally refuses a personal space to any principal with no org role (an OIDC end-user token) with a **404**, because such a principal never reaches `resolveSpaceRole` and would otherwise keep its strategy's fixed allowlist there.
+A key carries no user, so it would 404 on every request there. An end-user and an OAuth client would
+point at a space that goes away with its one member. It is a 409 rather than a 404 because only the
+owner reaches the space.
 
-**Write rules.** `owner_user_id` is not a body field anywhere (`POST /api/spaces` is `.strict()`). `PATCH /api/spaces/:id` accepts `name` only — `visibility`, `default_role`, `icon` or `color` on a personal space is **409 `personal_space_immutable`** (the SPA draws a personal space as its owner, so it has no appearance of its own). `DELETE /api/spaces/:id` is **409 `personal_space_not_deletable`**: the space goes away through offboarding, not by an administrative act. The generic `space_members` doors (`POST`/`PATCH`/`DELETE /api/spaces/:id/members…`) targeting one are **409 `personal_space_has_no_members`** — a personal space has exactly one member, its owner, and the only row it holds is that owner's override of the org default, which has its own door (above); collaboration goes through a team space. Deferred grants (an invitation's `space_assignments`, an OAuth signup policy's `signup_space_assignments`) are refused at write with a 400 and excluded again at apply.
+#### Write rules
 
-**Provisioning.** One seam, `provisionMember(tx, orgId, userId, role)`, behind all four membership doors — org creation, invitation accept, OIDC auto-provision, first-boot bootstrap — writing the membership row and the personal space in the SAME transaction. Org creation and bootstrap go through `provisionOrg` (`@appstrate/db/provision-org`, which also brings the DEFAULT space into the org transaction); `ensurePersonalSpace` is one upsert on `uq_spaces_org_owner`, so two concurrent provisions cannot both insert. `GET /api/spaces` only reads; `scripts/migration/0076-provision-personal-spaces.ts` provisions the members who joined before a membership came with a space.
+- `owner_user_id` is no body field anywhere (`POST /api/spaces` is `.strict()`).
+- `PATCH /api/spaces/:id` refuses **every** field, the name included: 409 `personal_space_immutable`.
+  Each reader sees their own words for the space, drawn as its owner.
+- `DELETE /api/spaces/:id` is 409 `personal_space_not_deletable`: it goes through offboarding.
+- The `space_members` doors (`/api/spaces/:id/members…`) answer 409 `personal_space_has_no_members`.
+  The one row a personal space holds is its owner's override, which has its own door (above).
+- An invitation's `space_assignments` and an OIDC client's `signup_space_assignments` naming one are
+  refused with a 400 at write, and skipped again at apply.
 
-**Offboarding.** Leaving (`leaveOrganization`) and being removed (`removeMember`) share ONE exit path, `removeMemberInTx` (`apps/api/src/services/organizations.ts`), under the ownership lock of §3.2, so a resource tied to the membership is cleaned up in exactly one place and the two exits have the same effects: the `org_members` row is deleted; the member's notifications in the org are deleted; their explicit `space_members` rows are deleted; their personal space is stamped `orphaned_at`; their schedules in the org are disabled (and their repeatable jobs dropped after commit); their API keys in the org are revoked (`revoked_at`); and their OAuth tokens bound to this org are DELETED (`services/oauth-token-revocation.ts`), never marked `revoked`: Better Auth treats a revoked refresh token presented again as stolen and deletes every refresh token of the (client, user) pair, on every resource, which would end the same client's grants on other orgs. Refresh and opaque access tokens of this org's own org-level OAuth clients are deleted outright. Every MCP grant the member holds on this org's endpoints (the org's, `/api/mcp/o/<orgId>`, and each space's) is ended as a grant revocation ends one (`endOAuthAccessInOrg`): the endpoint is withdrawn from the tokens (a token also covering another org's endpoint keeps it), from the member's consent to the client, and the grant's watermark is raised, so an MCP-bound JWT already issued is refused from its next request, and a refresh that read its token before the exit is refused at issuance. A JWT of an org-level client cannot be revoked server-side: it stays valid until its TTL (1 h by default), bounded meanwhile by the per-request membership check, which refuses it while the user is out and would accept it again only on a re-invite inside that TTL. API-key creation takes the creator's `org_members` row lock (`lockOrgMember`), so a key minted concurrently with the exit either commits first and is revoked with the rest, or finds no membership and is refused. OAuth token issuance and refresh do NOT take that lock, so a token of an org-level client minted concurrently with the exit, or the first issuance of an MCP grant landing between the exit's read and its commit, can escape it — a narrow race, a known limitation. Apart from those short-lived JWTs and that race, nothing the membership authorized revives on a re-invite — the personal space is the one deliberate exception, below. The token revocation also closes a silent re-join: token minting, refresh and introspection included, auto-provisions a member through an `allowSignup` client (§7.2), so a background refresh would otherwise re-add someone who left. Signing in again INTERACTIVELY through such a client does re-join — a deliberate act. Tokens of INSTANCE-level clients that are not bound to the org (no org MCP audience) are not revoked: membership is re-checked on every use. Every connection the departed member shared stops being shared (`unshareConnectionsOfOwnersWithoutAccess`), other members' schedules naming one are disabled, and the rows themselves stay, owned by them and usable by nobody else (follow-up, §12). After the exit commits, the service (not the routes) emits `onOrgMemberRemove(orgId, userId)` so a module drops what it granted to the pair — `@appstrate/module-billing` deletes the billing-manager row (§10). Best-effort, like every module event: a failing handler is logged, not retried.
+#### Provisioning
 
-The personal space is not deleted: the exit stamps `spaces.orphaned_at` inside its transaction instead of deleting anything. For 30 days (`PERSONAL_SPACE_GRACE_DAYS`) the space is listed to owners and admins with `access: "none"` and an `orphaned_at` on the wire — the ONE exception to `isSpaceVisibleTo` — so it can be converted; a re-invite inside the window clears the stamp and hands the space back untouched. After that the hourly `personal-space-sweeper` worker, or `sweep-now`, empties and deletes it. The question each homed package turns on is whether it is PLACED in another space of the organization — the ONE placement predicate of §6.9, asked of every space but the one being emptied: a `space_packages` row in any other space (`isPlacedElsewhere`, `apps/api/src/services/package-placement.ts`). If it is, the package is re-homed to the organization's **default space** — read inside the sweep's own transaction (`is_default = true`, `FOR SHARE`) — and nothing else is written but the new home's row, made the home's own and never an offer row (`normalizeHomeRow`): every other space keeps the row that places the package there, so each keeps it on every page and its schedules keep firing. The default space needs no row of its own: it HOSTS the package now, which is what a home is. The consequence is deliberate and the sweeper's docstring states it — the package, its draft included, becomes readable from the default space, that is to say from the organization, and a builder of the default space may write it. That is precisely what « a package of the organization that belongs to no team » means (§6.9). If it is placed nowhere else, the package is deleted with its artifacts: it was private to somebody who is gone and no other space could ever see it.
+`provisionMember(tx, orgId, userId, role)` writes the membership row and the personal space in one
+transaction, for invitation accept and OIDC auto-provisioning. Organization creation and first-boot
+bootstrap go through `provisionOrg` (`@appstrate/db/provision-org`), which also creates the default
+space. `ensurePersonalSpace` is one upsert on `uq_spaces_org_owner`, so concurrent provisions cannot
+insert two. `GET /api/spaces` only reads.
 
-**A row switched off saves a package, exactly as one switched on does**, and the axis is deliberate rather than generous. "Switched on elsewhere" is nobody's rule: Google Workspace splits a departing user's Drive on SHARED versus not — including the unshared files is a separate, explicit opt-in — Figma keeps a draft its author shared before removal readable by everyone it was shared with, and n8n makes transfer-or-delete an operator's choice rather than a policy. Asking `enabled` instead would destroy a published package its author had shared with a colleague who had not switched it on yet. It is also the only reading that keeps ONE placement predicate: a sweeper asking `enabled` would be the single place in the platform answering "is this package present elsewhere" with a second definition, which is the drift §6.9 and §6.10 exist to prevent. Then the existing `deleteSpace` path runs, which is why it takes a `"sweeper"` actor. During the window a package homed in the orphaned space and placed elsewhere is **writable by nobody**: its home still exists and no live principal reaches it, and the home is the only authority there is (§6.9). This is accepted and intended — the alternative is handing a departed author's drafts to the whole organization the moment they leave. `convert-to-team` ends it early; the sweeper ends it at 30 days by re-homing the package to the default space.
+#### Offboarding
 
-`spaces.owner_user_id` is `ON DELETE RESTRICT`, and this **deviates from the plan**, which said the account-deletion path would call the sweeper first: there is no user hard-delete path in this codebase (`grep -rn deleteUser` finds none), so there was nothing to wire. What `RESTRICT` buys instead is that any future path — or an operator's ad-hoc `DELETE FROM "user"` — fails loudly with `23503` until it sweeps the personal spaces first, rather than cascading somebody's private drafts away unreviewed.
+Leaving (`leaveOrganization`) and removal (`removeMember`) share one exit, `removeMemberInTx`
+(`services/organizations.ts`), under the ownership lock of §3.2. In that transaction:
 
-**Not gated.** Personal spaces are OSS and structural (no feature flag, which would put two paths in the resolver). The billing module counts spaces for nothing today; if a space limit is ever added there, it counts `WHERE owner_user_id IS NULL` — otherwise the feature is a tax on every member.
+- the `org_members` row, explicit `space_members` rows, notifications, run read marks and connection
+  requests addressed to the member are deleted (a request with no recipient left goes too);
+- their personal model credentials and pairings are deleted (§3.7);
+- their API keys in the organization are revoked (`revoked_at`);
+- their personal space is stamped `orphaned_at`;
+- their schedules are disabled (`actor_left_org`), and the jobs dropped after commit;
+- every connection they shared stops being shared (`unshareConnectionsOfOwnersWithoutAccess`), and
+  schedules naming one are disabled. The rows stay, owned by them and usable by nobody else (§12);
+- their OAuth tokens bound to the organization are **deleted** (`endOAuthAccessInOrg`,
+  `services/oauth-token-revocation.ts`), never marked `revoked`: Better Auth treats a revoked refresh
+  token presented again as stolen, and would delete every refresh token of that (client, user) pair,
+  other organizations included.
+
+For tokens, "bound to the organization" means:
+
+- refresh and opaque access tokens of the organization's own OAuth clients;
+- every MCP grant on its endpoints (`/api/mcp/o/<orgId>` and each space's): the endpoint is withdrawn
+  from the tokens and the consent (a token covering another organization's endpoint keeps it), and the
+  grant's watermark rises, so an MCP-bound JWT already issued is refused at its next request.
+
+Two gaps remain, both bounded:
+
+- a JWT of an organization-level client cannot be revoked server-side. The per-request membership
+  check refuses it while the user is out; it would work again only on a re-invite within its TTL
+  (1 h by default);
+- token issuance does not take the membership lock, so a token minted concurrently with the exit can
+  escape it. API-key creation does take it (`lockOrgMember`), so a key is either revoked with the rest
+  or refused.
+
+Deleting tokens also closes a silent re-join, since minting, refresh and introspection auto-provision
+a member through an `allowSignup` client (§7.2). Signing in again interactively through such a client
+does re-join. Tokens of instance-level clients with no organization audience are not revoked:
+membership is re-checked on every use.
+
+After the commit the service emits `onOrgMemberRemove(orgId, userId)`, so a module drops what it
+granted to the pair (`@appstrate/module-billing` deletes the billing manager, §10). Apart from the two
+gaps and the personal space, nothing the membership authorized revives on a re-invite.
+
+#### The 30-day window and the sweep
+
+For `PERSONAL_SPACE_GRACE_DAYS` (30) the orphaned space is listed to owners and admins with
+`access: "none"` and `orphaned_at`, the one exception to `isSpaceVisibleTo`, so it can be converted. A
+re-invite in the window clears the stamp and returns the space untouched. During the window a package
+homed there and placed elsewhere is **writable by nobody**, on purpose: the alternative hands a
+departed author's drafts to the organization the moment they leave.
+
+Then the hourly `personal-space-sweeper`, or `sweep-now`, empties and deletes the space
+(`emptyAndDeletePersonalSpace`). It refuses while a run is in progress. For each package homed there:
+
+- **placed elsewhere** (`isPlacedElsewhere`: a `space_packages` row in another space that is not an
+  offer's own decision, or an organization offer): it is re-homed to the **default space**. Every
+  space keeps its row and schedules keep firing; the new home's row is made the home's own, never an
+  offer row (`normalizeHomeRow`). Builders of the default space may now write it,
+  which is what "a package of the organization that belongs to no team" means;
+- **placed nowhere else**: the package and its artifacts are deleted.
+
+A row switched **off** saves a package as one switched on does. It keeps one placement predicate, and
+it keeps a package an author shared with a colleague who had not switched it on yet.
+
+`spaces.owner_user_id` is `ON DELETE RESTRICT`: deleting a user row fails (`23503`) until their
+personal spaces are swept, rather than cascading private drafts away.
+
+#### Not gated
+
+Personal spaces are part of the core and have no feature flag. The billing module counts no spaces; a
+space limit, if one is added, must count only `WHERE owner_user_id IS NULL`, or every member pays for
+the feature.
 
 ### 3.7 Personal model connections
 
-A model credential (`model_provider_credentials`) is organization-owned when `owner_user_id` is NULL, and personal when it names its member (`owner_user_id`, deleted with the user). The rule is the same for an API key and for a subscription (an `oauth2` provider): the auth mode decides how the credential is transported, not who owns it. A credential is a **connection** of a model configuration (`model_configs`, `config_id`): models belong to the configuration, are served by its connections, and are never bound to one. The endpoint belongs to the configuration, fixed by a `models:write` holder (`PATCH /api/model-configs/{id}`), so a personal key goes only to the host an administrator chose.
+A model credential (`model_provider_credentials`) belongs to the organization when `owner_user_id` is
+NULL, and to a member otherwise (deleted with the user). API keys and subscriptions (an `oauth2`
+provider) follow the same rule: the auth mode decides how a credential is carried, not who owns it.
 
-- **Who spends it.** Only a `"user"` principal (§7) pays with a personal credential, and only on a configuration provided by members (`model_configs.provided_by = 'members'`): the session, the CLI and MCP instance tokens, the chat loopback. `requestPayerUserId(c)` (`services/model-providers/credential-chain.ts`, over `isUserPrincipal`) is the one answer, and every model door reads it. An API key, a third-party OAuth token (`"delegate"`), an end user and a schedule spend organization credentials only, whatever the caller's organization role. The chain itself: `docs/architecture/MODEL_ALIASES.md`, "Who pays".
-- **Visibility.** `read` lists every credential of the organization. Without it a caller lists its own personal credentials only, never the built-in rows, and a delegate owns none. A credential the caller may not see answers 404.
-- **Creation.** `owner_type` (`org` | `user`, default `org`) names the owner on both creation doors, `POST /api/model-provider-credentials` (an API key) and `POST /api/model-providers-oauth/pairing` (a subscription), under one rule: `org` takes `write`, `user` takes `connect`. A pairing records the owner chosen there (`model_provider_pairings.owner_user_id`) and its minter (`user_id`), and the credential its redeem creates has that owner.
-- **Redeem.** The redeem authenticates with the pairing token alone, so it judges the pairing's minter again: under the membership lock, with the minter's current role, by the predicates of the mint. It counts the minter's organization role alone: a permission held only through a per-principal module grant (§4.2) counts at the mint, a request, and not at the redeem. A creation needs the permission its owner needs (`write` for an organization credential, `connect` for a personal one); a reconnect needs the reconnection rule below on the credential as it is at that moment. A minter demoted or removed between mint and redeem is refused. The token is spent before the redeem is judged, so a refusal is recorded on the pairing (`model_provider_pairings.failed_at`) and the minter's poll reads `failed`; a retry takes a new pairing.
-- **Editability.** An organization credential is changed with `write`. A personal credential is changed (label, key, deletion) by its owner alone, holding `connect` or `write`, except that a holder of `delete` may delete any personal credential, as a break-glass path; deleting an organization credential takes `delete` too. A row the caller may not edit answers 404: an unknown id and a foreign one look the same.
-- **Reconnection.** `POST /api/model-providers-oauth/pairing` with a `credentialId` reconnects that credential; `owner_type` beside it is a 400, since the owner is the credential's. The caller reconnects an OAuth credential they may edit: an organization one with `write`; a personal one as its owner holding `connect` or `write`, while its configuration is provided by members. A target the caller may not reconnect answers 404. A reconnect updates the credential it names and changes no owner.
-- **Why a guest holds `connect`.** A guest's own key spends the guest's money, never the organization's budget, and never chooses the model. A personal connection only pays on a configuration provided by members, for a model the organization lists, the same limit §3.6 puts on a guest's personal space.
-- **Policy.** `model_configs.provided_by` (`organization` default | `members`), per configuration: only the connections of that side serve (`connectionFitsSide`, `services/model-providers/credential-chain.ts`). Changing the side takes `models:write`. Refusal codes and the rules of each side: `docs/site/integrations/llm-models.mdx`. The sibling `personal_space_role` of the org settings wire (stored in `organizations.personal_space_preset_role` / `personal_space_role_id`, not in `org_settings`) sets members' default role in their own personal space (§3.6). `docs/architecture/MODEL_ALIASES.md` states the 30-second bound of a token a sidecar already holds.
-- **Org exit.** Leaving or being removed from the organization deletes the member's personal credentials and their pairings in the exit transaction (`removeMemberInTx`, §3.6). A connection is no model's binding, so deleting one never waits on `org_models`. Organization credentials stay, a subscription the member connected included: it keeps serving the models of its configuration until someone deletes it or its vendor account revokes it, which flags it for reconnection.
+A credential is a **connection** of a model configuration (`model_configs`, `config_id`): models
+belong to the configuration and are served by its connections. The endpoint belongs to the
+configuration and is set by a `models:write` holder (`PATCH /api/model-configs/{id}`), so a personal
+key only goes to a host an administrator chose.
 
----
+**Who spends it.** Only a `user` principal (§7) pays with a personal credential, and only on a
+configuration with `provided_by = 'members'`: the session, CLI and MCP instance tokens, the chat
+loopback. `requestPayerUserId(c)` (`services/model-providers/credential-chain.ts`, over
+`isUserPrincipal`) is the one answer, read by every model door. API keys, third-party OAuth tokens
+(`delegate`), end-users and schedules spend organization credentials only, whatever the org role. The
+chain: `MODEL_ALIASES.md`, "Who pays".
+
+**Visibility.** `read` lists every credential of the organization. Without it, a caller lists only
+their own personal ones, never the built-in rows, and a delegate owns none. A hidden credential is 404.
+
+**Creation.** Both doors, `POST /api/model-provider-credentials` (API key) and
+`POST /api/model-providers-oauth/pairing` (subscription), take `owner_type` (`org` default, `user`):
+`org` takes `write`, `user` takes `connect`. A pairing records the owner
+(`model_provider_pairings.owner_user_id`) and its minter (`user_id`), and the redeemed credential gets
+that owner.
+
+**Redeem.** The redeem authenticates with the pairing token alone, so it judges the minter again,
+under the membership lock and with their current role:
+
+- a creation needs `write` (organization) or `connect` (personal); a reconnection needs the rule below
+  on the credential as it then is;
+- only the organization role counts: a permission held through a per-principal module grant (§4.2)
+  counts at the mint, not at the redeem;
+- the token is spent before the judgement, so a refusal is recorded
+  (`model_provider_pairings.failed_at`), the minter's poll reads `failed`, and a retry needs a new
+  pairing.
+
+**Editing and deleting.** An organization credential is edited with `write` and deleted with `delete`.
+A personal one (label, key, deletion) is changed by its owner alone, holding `connect` or `write`,
+except that a `delete` holder may delete any personal credential. A row the caller may not edit is 404.
+
+**Reconnection.** `POST /api/model-providers-oauth/pairing` with a `credentialId` reconnects that
+credential and changes no owner (`owner_type` beside it is a 400). It takes `write` for an
+organization credential, and ownership plus `connect` or `write` for a personal one whose
+configuration is still provided by members. Otherwise 404.
+
+**Policy.** `model_configs.provided_by` (`organization` default, or `members`) decides which side's
+connections serve (`connectionFitsSide`); changing it takes `models:write`. Refusal codes and the
+rules of each side: `docs/site/integrations/llm-models.mdx`. A guest holds `connect` because their own
+key spends their own money, never the organization's, never chooses the model, and only pays on a
+configuration provided by members. `MODEL_ALIASES.md` states the 30-second bound of a token a sidecar
+already holds.
+
+**Org exit.** Leaving or removal deletes the member's personal credentials and pairings in the exit
+transaction (§3.6). A connection is no model's binding, so deleting one never waits on `org_models`.
+Organization credentials stay, a subscription the member connected included, until someone deletes it
+or its vendor revokes it (which flags it for reconnection).
 
 ## 4. Enforcement
 
 ### 4.1 Resolver
 
+`lib/space-role.ts`:
+
 ```ts
-type SpaceRoleRef =
-  | { preset: SpaceRolePreset; within?: Permission[]; plus?: Permission[] }
-  | { custom: SpaceRoleRow; within?: Permission[]; plus?: Permission[] };
+type SpaceRoleRef = (
+  { kind: "preset"; preset: SpaceRolePreset } | { kind: "custom"; role: CustomSpaceRole }
+) & { within?: readonly Permission[]; plus?: readonly Permission[] };
 // spacePermissions(ref) = (base ∩ within) ∪ plus — both the platform's own, never stored.
 
-function resolveSpaceRole(orgRole, space, memberRow, callerId, personalDefault?): SpaceRoleRef | null {
-  // A personal space belongs to one member and to nobody else — §3.6, ahead of
-  // the org role. `callerId` is null for an API key, an end-user or a preview.
+function resolveSpaceRole(
+  orgRole,
+  space,
+  memberRow,
+  callerId,
+  personalDefault,
+): SpaceRoleRef | null {
+  // A personal space belongs to one member and to nobody else: ahead of the org role (§3.6).
   if (space.ownerUserId !== null) {
     if (space.ownerUserId !== callerId) return null;
-    if (orgRole === "owner" || orgRole === "admin") return { preset: "admin" };
-    // The chosen role (override, else the org default; none → null). A member:
-    // + four deletes below admin. A guest: ∩ operator + four deletes. See §3.6.
-    const chosen = memberRow ? memberRow.ref : personalSpaceDefaultRef(personalDefault);
-    if (chosen === null) return null;
-    return orgRole === "guest" ? guestPersonalRole(chosen) : withPersonalSpaceFloor(chosen);
+    if (hasFullAccess(orgRole)) return ADMIN_ROLE_REF; // org owner or admin
+    // Override, else the org default; a member's floor and a guest's ceiling on top.
+    return personalSpaceRoleOf(orgRole, memberRow?.ref ?? personalSpaceDefaultRef(personalDefault));
   }
-  if (orgRole === "owner" || orgRole === "admin") return { preset: "admin" };
-  if (memberRow) return memberRow.ref;                    // explicit wins over implicit
-  if (orgRole === "member" && space.visibility === "open") return { preset: space.defaultRole };
-  return null;                                            // guest, or closed/private without a row
+  if (hasFullAccess(orgRole)) return ADMIN_ROLE_REF;
+  if (memberRow) return memberRow.ref; // explicit wins over implicit
+  if (orgRole === "member" && space.visibility === "open")
+    return { kind: "preset", preset: space.defaultRole };
+  return null; // guest, or closed / private without a row
 }
-
-effective(space) = ceiling( orgPermissions ∪ spacePermissions(resolveSpaceRole(...)) )
 ```
 
-`orgPermissions = ORG_ROLE_PERMISSIONS[orgRole] ∪ module org-level grants ∪ principalPermissions(user, org)`.
-`principalPermissions` is consulted for a **`user`** principal only (§7): a delegate's ceiling never contains a `mayGrant` string, so the skipped lookup changes nothing but the query.
-`ceiling(S) = scopeCeiling ? implied(S) ∩ implied(scopeCeiling) : implied(S)` — the API-key scope list or the OIDC scope claim; absent for cookie sessions. `implied` closes a set under the core implications (`withImpliedPermissions`, `@appstrate/core/permissions`: `runs:read-all` ⇒ `runs:read`, `credential-proxy:call` ⇒ `credential-proxy:call-own`).
+- `callerId` is passed explicitly at every call site, with no default: one would hand a key its
+  creator's personal space.
+- `personalDefault` is the organization's default, read in the statement that reads the space. It is
+  `null` for a team space; an owner short of full access resolved without it throws.
 
-`null` on a space-scoped route is a **403 `not_a_space_member`** for `open`/`closed` spaces and a **404** for `private` ones (the space does not exist for that caller; the same reasoning that makes an unreachable package id answer the opaque `agent_not_found` instead of naming itself, §6.9).
+The effective set in a space is `ceiling(orgPermissions ∪ spacePermissions(ref))`.
+
+- `orgPermissions` = `ORG_ROLE_PERMISSIONS[orgRole]` ∪ module org-level grants ∪
+  `principalPermissions(user, org)` (a `user` principal only, §7).
+- `ceiling(S)` = `implied(S) ∩ implied(scopeCeiling)` when there is a scope ceiling (API-key scopes or
+  the OIDC scope claim), else `implied(S)`. A cookie session has none. `implied` closes a set under the
+  core implications (`withImpliedPermissions`: `runs:read-all` implies `runs:read`,
+  `credential-proxy:call` implies `credential-proxy:call-own`).
+
+A `null` role on a space-scoped route is **403 `not_a_space_member`** for an `open` or `closed` space
+and **404** for a `private` one, which does not exist for that caller. It is the reasoning that answers
+`agent_not_found` for an unreachable package instead of naming it (§6.9).
 
 ### 4.2 Pipeline
 
 Four context keys carry the answer:
 
-| Key              | Set by                                            | Value                                                                                                                        |
-| ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `orgPermissions` | auth pipeline, once org role is known             | org-level effective set                                                                                                      |
-| `scopeCeiling`   | auth pipeline                                     | API-key `scopes`, OIDC scope claim; `undefined` for sessions                                                                 |
-| `permissions`    | auth pipeline **and** `requireSpaceContext`       | `ceiling(orgPermissions)` at first; `ceiling(orgPermissions ∪ spacePermissions)` once the space is resolved                  |
-| `viewAs`         | `resolveViewAs`, before every `permissions` write | Validated role preview, or unset. Narrows the two sets above to a lesser persona's; `user` and `orgRole` stay REAL. See §6.7 |
+| Key              | Set by                                          | Value                                                        |
+| ---------------- | ----------------------------------------------- | ------------------------------------------------------------ |
+| `orgPermissions` | auth pipeline, once the org role is known       | org-level effective set                                      |
+| `scopeCeiling`   | auth pipeline                                   | API-key `scopes`, OIDC scope claim; `undefined` for sessions |
+| `permissions`    | auth pipeline, then `requireSpaceContext`       | org-level set at first; org ∪ space once the space is known  |
+| `viewAs`         | `resolveViewAs`, before any `permissions` write | a validated role preview, which narrows both sets (§6.7)     |
 
-`makePermissionGuard` keeps reading `permissions` and nothing else. A route outside `SPACE_SCOPED_PREFIXES` sees org-level permissions only; a space-level string can therefore never be satisfied on an org route, which is the property we want (a `builder` cannot `agents:write` through a non-space path, because there is none).
+`makePermissionGuard` reads `permissions` and nothing else. A route outside `SPACE_SCOPED_PREFIXES`
+sees org-level permissions only, so a space-level string is never satisfied on an org route: a
+`builder` cannot `agents:write` through a non-space path, because there is none.
 
-`requireSpaceContext` gains the membership step: read the space row JOINED to the `space_members` row for `(spaceId, userId)` — one statement, §4.4; for a caller with an org role and no role preview it is also the space∈org lookup (`loadSpaceAccess` filters on `(id, orgId)`), otherwise it follows `validateSpaceInOrg` — run the resolver on that pair, write `permissions`, set `c.set("spaceRole", ref)` and `c.set("space", …)` to the row that was judged. For API-key callers the pinned space goes through the same step — the key's **creator** is the user whose membership is resolved (§7.1).
+`requireSpaceContext` resolves membership. For a caller with an org role and no role preview, the
+membership join is also the space-in-organization check (`loadSpaceAccess` filters on the pair):
 
-`principalPermissions` is a module member, not a hook — every module that declares it contributes and the answers are unioned, which is neither dispatch mode `ModuleHooks` offers:
+1. It reads the space row joined to the caller's `space_members` row, in one statement (§4.4).
+2. It runs the resolver on that pair and writes `permissions`.
+3. It sets `spaceRole` to the reference and `space` to the row that was judged.
+
+An API key's pinned space goes through the same step, resolving the membership of the key's
+**creator** (§7.1).
+
+#### `principalPermissions`
+
+A module member (not a hook) that grants org-level strings to a specific user:
 
 ```ts
 principalPermissions?: {
@@ -363,87 +825,150 @@ principalPermissions?: {
 };
 ```
 
-It is awaited once per request in the pipeline, for a `user` principal only (§7) — the grant is an attribute of the human, so every transport that IS them takes it. It is not evaluated for a delegate or an end-user token: a module may only declare session-only strings in `mayGrant` (never `apiKeyGrantable` / `endUserGrantable` ones), so those ceilings could not contain the result anyway. Each module's answer is filtered to its own `mayGrant` — an undeclared string is dropped and logged, never granted — and a throwing resolver is isolated (logged, contributing nothing), because a billing outage must not lock every admin out of the org. Results are cached with the `@appstrate/core/cache` primitive under `(orgId, userId)`, TTL 10s, and invalidated through the pg_notify bus by the module's own writes calling the core-exported `invalidatePrincipalPermissions(orgId, userId)` — a module that contributes this member owns its invalidation, the same way `module-billing` owns its billing cursor. Both arguments are required: the call drops exactly one principal on every replica, and a write touching N principals names each of them. There is no org-wide form, because the cache is keyed by the pair rather than prefixed by org — a blanket clear would drop every organization's principals to save the caller a loop. `mayGrant` is validated at boot against `ORG_LEVEL_PERMISSIONS` ∪ the loaded modules' `level: "org"` contributions, minus everything API-key- or end-user-grantable; a violation is a boot error naming the module and the string. With no module declaring the member the pipeline never reads the cache at all.
+- Every declaring module contributes, and the answers are unioned, which neither dispatch mode of
+  `ModuleHooks` offers.
+- It is awaited once per request, for a `user` principal only (§7): the grant belongs to the human, so
+  every transport that is them takes it. `mayGrant` may hold session-only strings only (never
+  `apiKeyGrantable` or `endUserGrantable` ones), so a delegate's ceiling could not contain them.
+- Each answer is filtered to the module's own `mayGrant`; an undeclared string is dropped and logged.
+  A throwing resolver is logged and contributes nothing, so a billing outage cannot lock admins out.
+- Results are cached (`@appstrate/core/cache`) under `(orgId, userId)` for 10 s. The module owns
+  invalidation: its writes call `invalidatePrincipalPermissions(orgId, userId)`, one principal per
+  call, which drops it on every replica through `pg_notify`. There is no org-wide form.
+- `mayGrant` is validated at boot against the org-level vocabulary (core plus module `level: "org"`
+  contributions) minus everything API-key- or end-user-grantable.
+- With no module declaring it, the pipeline never reads the cache.
 
-The same union is what `GET /api/orgs` and `GET /api/me/orgs` expose in their `permissions` field, through one helper (`listCallerOrganizations`, `apps/api/src/lib/principal-permissions.ts`, which returns the `role` beside it), so the two listings cannot answer differently for the same caller.
+`GET /api/orgs` and `GET /api/me/orgs` expose the same union in `permissions`, through one helper
+(`listCallerOrganizations`, `lib/principal-permissions.ts`, which returns `role` beside it).
 
-The `/api/orgs/:orgId*` family is exempt from `requireOrgContext` (the org is in the path, not in `X-Org-Id`), so the pipeline's permission step never runs for it. **One middleware** stands in — `orgPathContext` (`apps/api/src/middleware/org-path-context.ts`), mounted at the app root ahead of the orgs router AND of every module router, preceded by `apiKeyOrgScopeGuard` for the cross-org pin. It derives from the membership row for session and `deferOrgResolution` callers only, applies `scopeCeiling`, and unions the same principal grants; every other credential keeps the ceiling-limited set the pipeline already wrote. A module mounting under `/api/orgs/:orgId/…` (oidc's `access-grants`) inherits it and derives nothing of its own: a second derivation reading the membership row would overwrite the ceiling, letting an API key scoped to `runs:read` reach those routes with its creator's full org authority.
+#### The `/api/orgs/:orgId*` family
+
+Its org is in the path, not in `X-Org-Id`, so it skips `requireOrgContext` and the pipeline's
+permission step. `orgPathContext` (`middleware/org-path-context.ts`) stands in, mounted at the app
+root ahead of the orgs router and every module router, after `apiKeyOrgScopeGuard` (the cross-org
+pin). For session and `deferOrgResolution` callers it derives permissions from the membership row,
+applies `scopeCeiling` and unions the principal grants; every other credential keeps the set the
+pipeline wrote. A module mounting under `/api/orgs/:orgId/…` (oidc's `access-grants`) inherits it and
+derives nothing: a second derivation from the membership row would overwrite the ceiling, letting an
+API key scoped to `runs:read` act there with its creator's full org authority.
 
 ### 4.3 Guards
 
-`makePermissionGuard(required)` and its three façades. Audit on denial, once. There is no `requireAdmin()`, no `requireOwner()` and no `requireOrgRole()`: the only shape is `requirePermission(resource, action)`. The `who-manages-whom` policy runs **inside** the handler after the guard.
+`makePermissionGuard(required)` has three façades: `requirePermission`, `requireCorePermission` and
+`requireModulePermission`. A denial is audited once. There is no `requireAdmin()`, `requireOwner()` or
+`requireOrgRole()`. The who-manages-whom policy runs inside the handler, after the guard.
 
-Modules keep gating their own routes with `requireModulePermission`. A module that mounts a space-level resource on a route family outside `SPACE_SCOPED_PREFIXES` must resolve the space itself (webhooks already does, from an explicit `spaceId` field) and call the same exported `applySpacePermissions(c, space)` helper so that `permissions` carries the space slice — otherwise its guard can never pass for a non-admin, which is fail-closed and therefore the right default.
+A module mounting a space-level resource outside `SPACE_SCOPED_PREFIXES` must enter the space itself,
+with `enterSpaceContext(c, spaceId)` from `@appstrate/core/permissions` (webhooks and oidc do).
+Otherwise its guard never passes for a non-admin, which fails closed.
 
-Guards are also **introspectable**. Every guard `makePermissionGuard` builds stamps the permission string it will test (`PERMISSION_REQUIREMENT_MARKER`), and `requireAnyPermission` stamps the disjunction in the `a|b` form its audit already records. The platform reads those back off Hono's own route table, the way Hono itself matches — a prefix mount gates everything beneath it — and turns them into a per-operation requirement, answered by a lookup over `METHOD` plus the OpenAPI path template (`apps/api/src/lib/route-requirements.ts`, `GET /api/agents/{scope}/{name}`). Only a terminal handler SERVES an operation; middleware adds its guards to what it covers and serves nothing, and the two catch-alls — the `/api/*` 404 and the SPA fallback — are marked as not operations, so neither passes for a route. One mount says something no permission string can: a guard mounted behind a space re-scope (`markSpaceRescope`, `requireSpaceFromParam` in `routes/spaces.ts`) is enforced in the space the PATH names rather than the one the caller entered, so it is reported separately and never filters what the caller is shown. A handler that decides on the row it loads (a file ACL, a package's home space, `requirePackageInOrg`) declares nothing: the named permissions are what the mounts ask, and the row's refusal reaches the caller as the route's own problem+json error (§13.10, §13.13). A guard stamp carrying no requirement string reads as no requirement. The point of deriving it is that what the model is shown can follow the mounts: the MCP surface is built on this map rather than on a second declaration of the same fact, because a per-operation list in the OpenAPI document drifts away from the mount silently while a marker carried by the middleware cannot (`middleware/handler-marker.ts` states the doctrine). None of it moves the boundary — the guard decides, and a derived requirement only decides what is shown. The join is enforced at boot: `registerPlatformApp()` (`apps/api/src/lib/platform-app.ts`) refuses to start when a documented operation has no route serving it, since that operation would otherwise be published as needing nothing. `apps/api/test/unit/modules/mcp/catalog-requirements.test.ts`, in the default CI unit job, holds the rest: every `/api/` operation, whatever its method, must name a permission or appear in that file's allowlist with the authority that stands in for a mounted guard — a row-decided route included, and the hand-written predicates (`canReadRuns`, `canRunAgents`, `canComposeInline`, the chat capabilities, the web chip) are pinned to the guards of the operations they stand for.
+A by-id operation whose space comes from the row it loads wraps its terminal in
+`withAuthorizedRow(loadAndAuthorize, act)`. The platform checks the row's space before the action runs
+or reads a write body, which is how an MCP call is held to the space it was authorized for.
+
+#### Deriving what each operation needs
+
+The MCP surface must show a caller only what they can do. It derives that from the mounts, not from a
+second list in the OpenAPI document, which would drift silently.
+
+- Each guard stamps the permission it tests (`PERMISSION_REQUIREMENT_MARKER`); `requireAnyPermission`
+  stamps `a|b`.
+- `lib/route-requirements.ts` reads the stamps off Hono's route table, matching as Hono does (a prefix
+  mount gates everything under it), and keys them by method and OpenAPI path template.
+- Only a terminal handler serves an operation. The `/api/*` 404 and the SPA fallback are marked as not
+  operations.
+- A guard behind a space re-scope (`markSpaceRescope`, `requireSpaceFromParam` in `routes/spaces.ts`)
+  applies in the space the **path** names, so it is reported apart and never filters what is shown.
+- A handler deciding on the row it loads (a file ACL, a package's home, `requirePackageInOrg`)
+  declares nothing: the row's refusal reaches the caller as the route's own error (§13.10, §13.13).
+  `withAuthorizedRow` stamps its own marker (`AUTHORIZED_ROW_MARKER`).
+- None of this moves the boundary. The guard decides; a derived requirement only decides what is shown.
+
+Two checks keep it whole. `registerPlatformApp()` (`lib/platform-app.ts`) refuses to start when a
+documented operation has no route serving it. `test/unit/modules/mcp/catalog-requirements.test.ts`
+requires every `/api/` operation to name a permission or appear in its allowlist with the authority
+standing in for a guard, and pins the hand-written predicates (`canReadRuns`, `canRunAgents`,
+`canComposeInline`, the chat capabilities, the web chip) to the guards of the operations they stand
+for.
 
 ### 4.4 One snapshot per decision
 
-`resolveSpaceRole` takes three mutable inputs: `orgRole` (`org_members`), the space row (`visibility`, `default_role`, `owner_user_id`) and the explicit row (`space_members`). Each writer of them commits on its own, so read in separate statements they can pair states that never coexisted — and that pair can grant what no committed state did. With `open` + default `admin` and an explicit `viewer` row, an administrator who closes the space and then deletes the row expects `viewer`, then `viewer`, then nothing; a space read before the first write and a membership read after the second answer `admin`.
+`resolveSpaceRole` takes three mutable inputs: `orgRole`, the space row (`visibility`,
+`default_role`, `owner_user_id`) and the explicit `space_members` row. Read in separate statements,
+they can pair states that never coexisted, and that pair can grant what no committed state did.
 
-So the rule is:
+Example: a space is `open` with default `admin` and a member has an explicit `viewer` row. An
+administrator closes the space, then deletes the row, expecting `viewer`, `viewer`, then nothing. A
+space read before the first write and a membership read after the second answer `admin`.
 
-- **The space row and the explicit row are always read in ONE statement** — `spaces LEFT JOIN space_members LEFT JOIN space_roles`. One statement is one snapshot under `READ COMMITTED`; a transaction around several statements is not. `loadSpaceAccess` (`lib/space-lookup.ts`) is the single-space form, and `membershipOn` / `customRoleOn` / `MEMBERSHIP_COLUMNS` (`lib/space-role.ts`) are what a multi-row reader joins (`GET /api/spaces`, `package-access`, and `GET /api/spaces/:id/members`, which pairs every org member with their own row). Under a role preview the caller's rows are not read at all: the persona's overlay is fixed for the request.
-- **`orgRole` is pinned at admission**, like every other org-level grant the request carries (`orgPermissions`, §4.2): `requireOrgContext` reads it once and the space step reuses it. Re-reading it in the space statement would make the org half and the space half of `permissions` answer two different instants. A caller with no admission — the scheduler revalidating a frozen actor at fire time — reads it in the same statement as the rest (`loadSpaceAccess` returns it).
-- **The row that authorized the request is the row the request sees.** `applySpacePermissions` owns `c.set("space")`, and sets it to the row it judged, not to the lookup that found the space. A write that decides on that row therefore decides on the state its own authorization saw. A reader resolving OTHER users' roles (`GET /api/spaces/:id/members`) is not deciding for the caller: it re-reads the space with their rows, one statement per the rule above.
-- **A write whose authority depends on the space's access columns is conditioned on them.** `PATCH /api/spaces/:id` checks the caller may grant the resulting default role against `c.get("space")`; `updateSpace` then writes `visibility` / `default_role` only `WHERE` both still hold the judged values, and answers 409 `space_access_changed` otherwise. Membership writes (§6.4) need no such guard: they are bounded by what the ACTOR may grant, which is pinned with the rest of the request, and they already serialise against org-role changes on the `org_members` row (`lockOrgMember`, `apps/api/src/services/space-members.ts` — the same `FOR UPDATE` row lock that org-role changes and org exits take, so a space grant, a role change and a leave or removal of the same member are serialised).
+The rules:
 
-What stays open is the window every request-scoped authorization has: a request admitted with `builder` keeps `builder` until it ends. That is the contract, not a race — and nothing narrower is achievable without re-resolving authority under a lock inside every write, which §13.8 rejects.
+- **The space row and the explicit row are read in one statement** (`spaces LEFT JOIN space_members
+LEFT JOIN space_roles`): one snapshot under `READ COMMITTED`, which a transaction around several
+  statements is not. `loadSpaceAccess` (`lib/space-lookup.ts`) is the single-space form; multi-row
+  readers join `membershipOn` / `customRoleOn` / `MEMBERSHIP_COLUMNS` (`lib/space-role.ts`). Under a
+  role preview the caller's rows are not read: the persona's overlay is fixed for the request.
+- **`orgRole` is pinned at admission**, like every org-level grant the request carries:
+  `requireOrgContext` reads it once and the space step reuses it, so the two halves of `permissions`
+  answer one instant. A caller with no admission (the scheduler revalidating an actor at fire time)
+  reads it in the same statement as the rest.
+- **The row that authorized is the row the request sees.** `applySpacePermissions` sets
+  `c.get("space")` to the row it judged. A reader of other users' roles
+  (`GET /api/spaces/:id/members`) re-reads the space with their rows, in one statement.
+- **A write whose authority depends on the access columns is conditioned on them.**
+  `PATCH /api/spaces/:id` checks the caller may grant the resulting default role against
+  `c.get("space")`, and `updateSpace` writes `visibility` / `default_role` only where both still hold,
+  else 409 `space_access_changed`. Membership writes (§6.4) need no such guard: they are bounded by
+  what the actor may grant, and they serialize with org-role changes and org exits on the
+  `org_members` row lock (`lockOrgMember`, `services/space-members.ts`).
 
----
+What stays is the window of any request-scoped authorization: a request admitted as `builder` keeps
+`builder` until it ends. Closing it would take re-resolving authority under a lock in every write,
+which §13.8 rejects.
 
 ## 5. Data model
+
+The source is `packages/db/src/schema/`; this is its access-control part.
 
 ```sql
 -- enums.ts
 org_role: owner | admin | member | guest
 
--- spaces
-ALTER TABLE spaces
-  ADD COLUMN visibility   text NOT NULL DEFAULT 'open'
-    CHECK (visibility IN ('open', 'closed', 'private')),
-  ADD COLUMN default_role text NOT NULL DEFAULT 'operator'
-    CHECK (default_role IN ('admin', 'builder', 'operator', 'runner', 'viewer')),
-  ADD CONSTRAINT spaces_default_is_open CHECK (NOT is_default OR visibility = 'open');
+-- spaces (access columns)
+visibility    text NOT NULL DEFAULT 'open'     CHECK (visibility IN ('open', 'closed', 'private'))
+default_role  text NOT NULL DEFAULT 'operator' CHECK (default_role IN ('admin', 'builder', 'operator', 'runner', 'viewer'))
+CONSTRAINT spaces_default_is_open CHECK (NOT is_default OR visibility = 'open')
 
--- personal spaces (§3.6)
-ALTER TABLE spaces
-  ADD COLUMN owner_user_id text REFERENCES "user"(id) ON DELETE RESTRICT,
-  ADD COLUMN orphaned_at   timestamptz,
-  ADD CONSTRAINT spaces_personal_is_private   CHECK (owner_user_id IS NULL OR visibility = 'private'),
-  ADD CONSTRAINT spaces_personal_not_default  CHECK (owner_user_id IS NULL OR NOT is_default),
-  ADD CONSTRAINT spaces_orphaned_is_personal  CHECK (orphaned_at IS NULL OR owner_user_id IS NOT NULL);
-CREATE UNIQUE INDEX uq_spaces_org_owner ON spaces(org_id, owner_user_id) WHERE owner_user_id IS NOT NULL;
+-- spaces: personal spaces (§3.6)
+owner_user_id text REFERENCES "user"(id) ON DELETE RESTRICT
+orphaned_at   timestamptz
+CONSTRAINT spaces_personal_is_private   CHECK (owner_user_id IS NULL OR visibility = 'private')
+CONSTRAINT spaces_personal_not_default  CHECK (owner_user_id IS NULL OR NOT is_default)
+CONSTRAINT spaces_orphaned_is_personal  CHECK (orphaned_at IS NULL OR owner_user_id IS NOT NULL)
+UNIQUE INDEX uq_spaces_org_owner (org_id, owner_user_id) WHERE owner_user_id IS NOT NULL
 
 -- custom role definitions (org-scoped)
 CREATE TABLE space_roles (
-  id          text PRIMARY KEY,                       -- srl_ + uuid, shape-guarded like spc_
-  org_id      uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  key         text NOT NULL,                          -- slug, unique per org, never a preset name
-  name        text NOT NULL,
-  description text,
-  permissions text[] NOT NULL,                        -- validated ⊆ assignable space permissions at write
-  shows_studio boolean NOT NULL DEFAULT true,         -- the role shows the Studio's screens (display attribute, not a permission)
-  created_by  text REFERENCES "user"(id) ON DELETE SET NULL,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  updated_at  timestamptz NOT NULL DEFAULT now(),
+  id           text PRIMARY KEY,                 -- srl_ + uuid
+  org_id       uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  key          text NOT NULL,                    -- slug, unique per org, never a preset name
+  name         text NOT NULL,
+  description  text,
+  permissions  text[] NOT NULL,                  -- assignable space permissions, checked at write
+  shows_studio boolean NOT NULL DEFAULT true,    -- display attribute, not a permission
+  created_by   text REFERENCES "user"(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (org_id, key),
   CHECK (key NOT IN ('admin', 'builder', 'operator', 'runner', 'viewer'))
 );
-CREATE INDEX idx_space_roles_created_by ON space_roles(created_by);   -- referencing side of SET NULL
 
--- the personal-space default: a preset or a custom role, as space_members holds a role
-ALTER TABLE organizations
-  ADD COLUMN personal_space_preset_role text,
-  ADD COLUMN personal_space_role_id text,
-  -- composite, so the role is one of this organization's
-  ADD CONSTRAINT organizations_personal_space_role_fk
-    FOREIGN KEY (personal_space_role_id, id) REFERENCES space_roles(id, org_id) ON DELETE RESTRICT,
-  ADD CONSTRAINT organizations_personal_space_role_one_shape
-    CHECK (num_nonnulls(personal_space_preset_role, personal_space_role_id) <= 1),
-  ADD CONSTRAINT organizations_personal_space_preset_valid
-    CHECK (personal_space_preset_role IS NULL OR personal_space_preset_role IN ('admin', 'builder', 'operator', 'runner', 'viewer'));
-CREATE INDEX idx_organizations_personal_space_role_id ON organizations(personal_space_role_id);
+-- organizations: the personal-space default, a preset or a custom role (§3.6)
+personal_space_preset_role text
+personal_space_role_id     text
+FOREIGN KEY (personal_space_role_id, id) REFERENCES space_roles(id, org_id) ON DELETE RESTRICT
+CHECK (num_nonnulls(personal_space_preset_role, personal_space_role_id) <= 1)
 
 -- explicit membership
 CREATE TABLE space_members (
@@ -456,38 +981,34 @@ CREATE TABLE space_members (
   PRIMARY KEY (space_id, user_id),
   CHECK (num_nonnulls(preset_role, custom_role_id) = 1)
 );
-CREATE INDEX idx_space_members_user_id        ON space_members(user_id);
-CREATE INDEX idx_space_members_custom_role_id ON space_members(custom_role_id);
-CREATE INDEX idx_space_members_added_by       ON space_members(added_by);
 
 -- invitations carry the space assignments applied on accept
-ALTER TABLE org_invitations
-  ADD COLUMN space_assignments jsonb NOT NULL DEFAULT '[]';
+org_invitations.space_assignments jsonb NOT NULL DEFAULT '[]'
   -- [{ "space_id": "spc_…", "preset_role": "builder" } | { "space_id": "spc_…", "custom_role_id": "srl_…" }]
-  -- validated by zod at invite time; an ADMIN invitation with a non-empty list is a 400
-  -- (an admin already runs every space). Every other role may carry an empty list:
-  -- these are TEAM-space grants, and the member's own personal space (§3.6) is not one.
 
--- OAuth organization signup uses the same assignment entries
-ALTER TABLE oauth_clients
-  ADD COLUMN signup_space_assignments jsonb NOT NULL DEFAULT '[]';
-
--- a chat conversation belongs to its organization and author; its origin space
--- (chat_sessions.space_id, nullable) plus the spaces it touched (chat_session_spaces) form
--- the touched set that filters it and gates who may open it; chat_sessions.restricted
--- limits it to the origin space
+-- OIDC organization sign-up uses the same entries
+oauth_clients.signup_space_assignments jsonb NOT NULL DEFAULT '[]'
 ```
+
+A chat conversation belongs to its organization and author. Its origin space (`chat_sessions.space_id`,
+nullable) and the spaces it touched (`chat_session_spaces`) form the set that filters it;
+`chat_sessions.restricted` limits it to the origin space.
 
 Design notes:
 
-- **Presets are not rows** so the preset-or-custom choice is two nullable columns with a `num_nonnulls` check rather than one column mixing a key and an id. Both halves are DB-enforced: presets by CHECK, customs by FK.
-- **`ON DELETE RESTRICT` on `custom_role_id`**: deleting a role still assigned is a 409 naming the count. Reassign first. (GitHub silently drops access on delete; a loud refusal is more in keeping with this codebase.) Pending invitations also block deletion; OAuth signup policies are validated again at signup (§7.2).
-- **`default_role` is a preset only.** A custom default for open spaces is YAGNI; it would need a second nullable column and a third check for one setting nobody asked for.
-- **Space delete cascade** (`SPACES.md` §Delete cascade) gains `space_members` for free through the FK; nothing to add to `deleteSpace`.
-- **Org delete** cascades `space_roles` via `org_id`; the org row's own `personal_space_role_id` goes with it, so its `RESTRICT` does not block the cascade.
-- `visibility` is a `text` with a CHECK, not a pg enum — same choice as `webhooks.level`; adding a value is a migration either way and text spares the enum-rewrite dance.
-
----
+- **Presets are not rows**, so "preset or custom" is two nullable columns under a `num_nonnulls` check.
+  Presets are enforced by CHECK, custom roles by FK.
+- **`ON DELETE RESTRICT` on `custom_role_id`**: deleting an assigned role is a 409 naming the count;
+  reassign first, so no access disappears silently. Pending invitations also block it; OIDC sign-up
+  policies are checked again at sign-up (§7.2).
+- **Invitation assignments** are checked at invite time. An `admin` invitation with a non-empty list is
+  a 400 (an admin already runs every space). They name team spaces only.
+- **`default_role` is a preset only**: a custom default for open spaces would need a second column and
+  a third check.
+- **Deletes**: space delete removes `space_members` through the FK (`SPACES.md`, "Delete cascade").
+  Organization delete cascades `space_roles`, and the organization's own `personal_space_role_id` goes
+  with its row, so its `RESTRICT` does not block.
+- `visibility` is `text` with a CHECK rather than a pg enum, as `webhooks.level`.
 
 ## 6. HTTP surface
 
@@ -495,472 +1016,1363 @@ Casing per `docs/CASING_CONVENTIONS.md`: snake_case on the wire, with the `id`/`
 
 ### 6.1 Org users — `/api/orgs/:orgId/members`
 
-Guarded by `requirePermission("members", …)`; the assignable-role policy runs in the service, under the ownership lock (§3.2). An invitation's `role` accepts `admin | member | guest`; a role change (`PUT …/members/:userId`, `changeMemberRole`) also accepts `owner`, from an owner on a dashboard session only (§3.2). `leaveOrganization` (`POST /api/orgs/:orgId/leave`) answers **409 `last_owner`** when the caller is the last owner; `changeMemberRole` and `removeMember` never do, since an acting owner always remains (§3.2). The invite body carries `space_assignments` — grants in TEAM spaces: admins require an empty list, every other role may carry explicit grants or none (a guest with none is the sharing invitation of §6.10 — their own personal space is the grant), and every space and custom-role reference must belong to the organization. Acceptance consumes the role and assignments returned by the atomic token claim, so an edit committed before the claim takes effect. It applies the grants in the membership transaction; deleted targets are skipped and logged.
+Guarded by `requirePermission("members", …)`; the assignable-role policy runs in the service, under the
+ownership lock (§3.2).
 
-One pending invitation exists per (organization, email) — the partial unique index `uq_org_invitations_pending`. A second create for an address that already has a valid pending row is a 409 `invitation_already_pending` carrying its `invitation_id`, not a cancel-and-replace: the first link stays valid and its assignments stay. An expired row is cancelled so a fresh invitation can follow it.
+- An invitation's `role` is `admin`, `member` or `guest`. A role change
+  (`PUT …/members/:userId`, `changeMemberRole`) also accepts `owner`, from an owner on a dashboard
+  session only.
+- `POST /api/orgs/:orgId/leave` answers **409 `last_owner`** to the last owner. `changeMemberRole` and
+  `removeMember` never do (§3.2).
+- The invitation body carries `space_assignments`, grants in **team** spaces. Admins require an empty
+  list; other roles may carry grants or none (a guest with none is the sharing invitation of §6.10:
+  their personal space is the grant). Every space and custom role must belong to the organization.
+- Acceptance takes the role and assignments returned by the atomic token claim, so an edit committed
+  before the claim takes effect. Grants are applied in the membership transaction; deleted targets are
+  skipped and logged.
+- One invitation is pending per (organization, email) (`uq_org_invitations_pending`). A second create
+  for a valid pending address is **409 `invitation_already_pending`** with its `invitation_id`: the
+  first link and its assignments stay. An expired row is cancelled so a new one can follow.
 
 ### 6.2 Roles — `/api/roles` (org-scoped)
 
-| Method   | Path                    | Permission     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------- | ----------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/api/roles`            | `roles:read`   | presets (`kind: "preset"`, read-only, with their permission list) + custom rows (`kind: "custom"`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `POST`   | `/api/roles`            | `roles:write`  | `{ key, name, description?, permissions[] }` → 201                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `PATCH`  | `/api/roles/:id`        | `roles:write`  | name/description/permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `DELETE` | `/api/roles/:id`        | `roles:delete` | 409 `role_in_use` with `{ member_count, pending_invitation_count, signup_assignment_count, org_default }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `GET`    | `/api/roles/vocabulary` | `roles:read`   | the space-level strings a custom role may hold, grouped by resource; each entry is `{ permission, action, api_key_grantable, requires_one_of }`, `requires_one_of` listing the reads a role holding the permission must hold one of, canonical first (empty when none, §3.3). No `level` field: a custom role holds space-level strings by construction, so reporting the level on every entry would be one constant repeated. End-user grantability is absent for the same reason — it is a property of an OIDC token's scope claim, not of a bundle a space role may hold |
+| Method   | Path                    | Permission     | Notes                                                                         |
+| -------- | ----------------------- | -------------- | ----------------------------------------------------------------------------- |
+| `GET`    | `/api/roles`            | `roles:read`   | presets (`kind: "preset"`, read-only, with their permissions) and custom rows |
+| `POST`   | `/api/roles`            | `roles:write`  | `{ key, name, description?, permissions[] }` → 201                            |
+| `PATCH`  | `/api/roles/:id`        | `roles:write`  | name, description, permissions                                                |
+| `DELETE` | `/api/roles/:id`        | `roles:delete` | 409 `role_in_use` while held                                                  |
+| `GET`    | `/api/roles/vocabulary` | `roles:read`   | the strings a custom role may hold, grouped by resource                       |
 
-Object discriminator: `object: "role"`. Audit: `role.created` / `role.updated` / `role.deleted`.
+- The 409 carries `member_count`, `pending_invitation_count`, `signup_assignment_count` and
+  `org_default`.
+- A vocabulary entry is `{ permission, action, api_key_grantable, requires_one_of }`.
+  `requires_one_of` lists the reads a role holding the permission must hold one of, canonical first
+  (empty when none, §3.3). There is no `level` field, since every entry is space-level.
+- Object discriminator `object: "role"`; audit `role.created` / `role.updated` / `role.deleted`.
 
 ### 6.3 Spaces — `/api/spaces`
 
 `GET /api/spaces` filters by caller:
 
-| Caller        | Sees                                                                                                            |
-| ------------- | --------------------------------------------------------------------------------------------------------------- |
-| owner / admin | all spaces                                                                                                      |
-| member        | `open` (implicit) + `closed` (listed, `access: "none"`, cannot enter) + `private` **only** with an explicit row |
-| guest         | explicit rows only                                                                                              |
-| API key       | its own space only (unchanged), and never a personal space                                                      |
+| Caller        | Sees                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| owner / admin | all team spaces                                                                                               |
+| member        | `open` (implicit), `closed` (listed, `access: "none"`, cannot enter), `private` **only** with an explicit row |
+| guest         | explicit rows only                                                                                            |
+| API key       | its own space only, never a personal space                                                                    |
 
-A caller's OWN personal space is in every listing, nobody else's is — except an ORPHANED one, listed to owners and admins with `access: "none"` so they can convert or sweep it (§3.6). Each item carries `personal: boolean`; `orphaned_at` is added on the owner/admin projection only. The owner of a personal space is deliberately not named on the wire.
+A caller's own personal space is in every listing, nobody else's, except an orphaned one, listed to
+owners and admins with `access: "none"` so they can convert or sweep it (§3.6). Each item carries
+`personal`; the owner/admin projection adds `orphaned_at`. The owner is deliberately not named on the
+wire.
 
-Each item gains `visibility`, `default_role`, `access: "member" | "none"`, `role` (a role reference with its display name, `{ preset_role, name }` or `{ custom_role_id, name }`, or `null`) and `permissions: string[]` — the caller's effective set in that space, already ceiling-applied. The SPA reads nothing else to decide what to render (§8).
+Each item also carries `visibility`, `default_role`, `access: "member" | "none"`, `role` (a role
+reference with its display name, or `null`) and `permissions`, the caller's effective set there with
+the ceiling applied. The SPA reads nothing else to decide what to render (§8).
 
-`PATCH /api/spaces/:id` moves from `spaces:write` to `space-settings:write` and accepts `visibility` and `default_role`. Setting `visibility` to anything but `open` on the default space is a 400 (the DB check backs it). Changing a default preset (including on a closed/private space), or opening a space with that preset, must not grant permissions beyond the actor's effective set in that space. That check reads the space row the request was authorized against, so the write is conditioned on it (§4.4): a concurrent change to `visibility` or `default_role` makes the PATCH a 409 `space_access_changed`. `POST` stays `spaces:write`; the creator is **not** given a row — they are an admin already, or they could not create.
+`PATCH /api/spaces/:id` takes `space-settings:write` and accepts `visibility` and `default_role`:
+
+- anything but `open` on the default space is a 400 (the DB check backs it);
+- changing a default preset, or opening a space with it, must not grant more than the actor's own
+  effective set there;
+- the write is conditioned on the values that check read (§4.4): a concurrent change makes it
+  409 `space_access_changed`.
+
+`POST /api/spaces` takes `spaces:write`. The creator gets no membership row: they are an admin already,
+or could not create.
 
 ### 6.4 Space members — `/api/spaces/:id/members`
 
-| Method   | Path                              | Permission                  | Notes                                                                                                                                                                                                                                                    |
-| -------- | --------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/api/spaces/:id/members`         | `space-members:read`        | explicit rows always; the IMPLICIT ones (`source: "org_role" \| "open_space"`) are the org directory seen through a space and need `members:read` too, so a guest holding preset `admin` here manages what the space granted and enumerates nothing else |
-| `POST`   | `/api/spaces/:id/members`         | `space-members:invite`      | exactly one of `userId` or `email`, plus exactly one role reference; existing org member only; 409 for owner/admin or an existing explicit row                                                                                                           |
-| `PATCH`  | `/api/spaces/:id/members/:userId` | `space-members:change-role` |                                                                                                                                                                                                                                                          |
-| `DELETE` | `/api/spaces/:id/members/:userId` | `space-members:remove`      | removing a `member` from an open space leaves them implicit — the route says so in the response (`access_after: "implicit" \| "none"`)                                                                                                                   |
+| Method   | Path                              | Permission                  | Notes                                                                                               |
+| -------- | --------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/spaces/:id/members`         | `space-members:read`        | explicit rows; implicit ones need `members:read` too                                                |
+| `POST`   | `/api/spaces/:id/members`         | `space-members:invite`      | one of `userId` or `email`, plus one role reference                                                 |
+| `PATCH`  | `/api/spaces/:id/members/:userId` | `space-members:change-role` |                                                                                                     |
+| `DELETE` | `/api/spaces/:id/members/:userId` | `space-members:remove`      | the response says `access_after: "implicit" \| "none"` (a `member` in an open space stays implicit) |
 
 Audit: `space.member_added` / `space.member_role_changed` / `space.member_removed`.
 
-`POST` only creates an explicit row; it never updates a prior assignment or substitutes for `PATCH`. Email lookup trims and lowercases an exact address inside the current organization. Unknown and outside-org addresses return the same 404. The space page can add an existing org user by email without exposing the org directory; inviting a new org user remains a separate `members:invite` action through the organization Users page.
+- Implicit rows (`source: "org_role" | "open_space"`) are the organization directory seen through a
+  space, so a guest holding preset `admin` manages what the space granted and enumerates nothing else.
+- `POST` only creates an explicit row, for an existing organization member: 409 for an owner, admin or
+  an existing row. An email is trimmed, lowercased and matched exactly inside the organization; unknown
+  and outside addresses answer the same 404. Inviting a new user is a `members:invite` action.
 
-All explicit assignments, including self-changes, must be subsets of the actor's effective, credential-ceilinged space permissions. Removing a row is subject to the same check on the implicit preset it exposes. An invite-only, change-role-only (with the `space-members:read` it requires) or settings-only custom role cannot use delegation to obtain permissions it lacks. Full space admins can manage every preset, including restoring a member whose explicit role lowered them.
+**The subset rule** bounds both ends:
 
-The same subset rule bounds the **target**, not only the role handed out: `PATCH` and `DELETE` are refused (403) unless the actor's effective set already contains everything the target's CURRENT explicit role grants — a member may only be re-roled or removed by someone who could have granted them that role. Without it the grant-side check is silent exactly where it matters: a removal in a `closed` or `private` space exposes no implicit role at all, so `space-members:remove` (with its read) and nothing else would eject a preset-`admin` member of the same space, and `space-members:change-role` (with its read) and nothing else would demote them. Self-removal and self-changes stay permitted (an actor always holds their own role). Owners and admins hold preset `admin` everywhere, so the bound never binds them; the spec states no last-admin rule, and none is enforced.
+- the role handed out (self-changes included) must be within the actor's effective,
+  credential-ceilinged space permissions; a removal is judged on the implicit preset it exposes;
+- the **target**: `PATCH` and `DELETE` are 403 unless the actor already holds everything the target's
+  current explicit role grants. Without it, removal in a `closed` space exposes no implicit role, so
+  `space-members:remove` alone would eject a preset-`admin` member. Self-removal and self-changes stay
+  permitted.
 
-That rule is checked where the actor is present. The DEFERRED assignments — the `space_assignments` an org invitation carries, and the ones an OAuth-signup policy applies when an end user first arrives (`apps/api/src/services/space-assignments.ts`) — are validated for org ownership and for the preset/custom role rules only, because the assignment is applied later, without the actor and without a request to read a ceiling from. What holds the guarantee there is the permission that reaches the route in the first place: `members:invite` and `members:change-role` are ORG-level and granted to `owner` and `admin` alone, and those two hold every space-level permission in every space (`resolveSpaceRole` returns preset `admin` for them). An actor who can create such an invitation therefore cannot name a role they do not already hold — the subset check would be vacuous, not skipped. Granting either permission to `member` or `guest` would silently break that, so `apps/api/test/unit/lib/deferred-assignment-authority.test.ts` refuses the grant.
+So an invite-only or change-role-only custom role cannot use delegation to gain permissions. Full space
+admins manage every preset, restoring a member they or another lowered. Owners and admins hold `admin`
+everywhere, so the bound never binds them. There is no last-admin rule.
 
-`GET /api/spaces/:id/roles` accepts any of `space-members:invite`, `space-members:change-role` or `space-settings:write` — one `requireAnyPermission([…])` (`apps/api/src/middleware/require-permission.ts`), which audits the denial naming every alternative. It returns the standard role objects filtered by the same grantability predicate as writes, and is available to guest space administrators. The frontend uses it for membership roles and default presets without duplicating authorization rules.
+**Deferred assignments** (an invitation's `space_assignments`, an OIDC sign-up policy's,
+`services/space-assignments.ts`) are checked for organization ownership and role rules only: they are
+applied later, with no actor to read a ceiling from. The guarantee holds because `members:invite` and
+`members:change-role` are granted to `owner` and `admin` alone, who hold every space permission
+everywhere. Granting either to `member` or `guest` would break it;
+`test/unit/lib/deferred-assignment-authority.test.ts` refuses the grant.
+
+`GET /api/spaces/:id/roles` accepts any of `space-members:invite`, `space-members:change-role` or
+`space-settings:write` (`requireAnyPermission`, which audits the denial naming all three). It returns
+the roles the caller may grant, by the same predicate as the writes, to guest space administrators
+too. The frontend uses it for membership roles and default presets.
 
 ### 6.5 Org list — `GET /api/orgs`
 
-Each item gains `permissions: string[]` (org-level effective set, principal grants included). `role` stays for display. Org detail returns `members: []` without `members:read` and `invitations: []` without `members:invite`; `org:read` alone never exposes the directory, invitation tokens or deferred space grants.
+Each item carries `permissions`, the org-level effective set with principal grants; `role` stays for
+display. Organization detail returns `members: []` without `members:read` and `invitations: []` without
+`members:invite`: `org:read` alone never exposes the directory, invitation tokens or deferred grants.
 
 ### 6.6 OpenAPI
 
-Every new route in `apps/api/src/openapi/paths/`, 403 documented on every guarded route (the static analyzer in `scripts/verify-openapi.ts` enforces it), `bun run openapi:baseline` regenerated. `detect:breaking` flags `viewer` leaving the role enum and `PATCH /api/spaces/:id` changing its permission — both intended.
+Every route is described in `apps/api/src/openapi/paths/`, with a 403 on every guarded one
+(`scripts/verify-openapi.ts` enforces it). A contract change regenerates the baseline
+(`bun run openapi:baseline`), which `detect:breaking` compares against.
 
 ### 6.7 Role preview — `X-View-As`
 
-An owner or administrator can have any authenticated request answered as a lesser _persona_ — an org role (`member` | `guest`), optionally with a preset or custom role in one space — to see what a role reaches before assigning it. It is a pure restriction computed from the caller's own session: nothing is minted, `user` and `orgRole` stay real, and it is applied at the sites that already write `permissions` (§4.2, key `viewAs`).
+An owner or administrator can have any authenticated request answered as a lesser **persona**: an org
+role (`member` or `guest`), optionally with a preset or custom role in one space. It shows what a role
+reaches before assigning it. It only restricts: nothing is minted, `user` and `orgRole` stay real, and
+it is applied where `permissions` is written (§4.2).
 
-Three carriers, one validation, and one vocabulary shared by every end (`@appstrate/core/permissions`):
+The vocabulary is shared by every end (`@appstrate/core/permissions`):
 
-| Constant                | Value              | Carries                                                                                                                                                                                                           |
-| ----------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VIEW_AS_HEADER`        | `X-View-As`        | `org_role=member; space=spc_…; role=preset:viewer` — `space` and `role` optional as a PAIR; `role` is `preset:<admin\|builder\|operator\|runner\|viewer>` or `custom:<srl_ id>`. Sent by `buildScopingHeaders()`. |
-| `VIEW_AS_QUERY`         | `view_as`          | The same grammar on `/api/realtime/*`, where `EventSource` cannot send headers. The header is REFUSED there, never ignored.                                                                                       |
-| `VIEW_AS_ACTIVE_HEADER` | `X-View-As-Active` | Response marker, `1`, on every response produced under a validated persona and only then.                                                                                                                         |
+| Constant                | Value              | Carries                                                                                     |
+| ----------------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `VIEW_AS_HEADER`        | `X-View-As`        | `org_role=member; space=spc_…; role=preset:viewer`, sent by `buildScopingHeaders()`         |
+| `VIEW_AS_QUERY`         | `view_as`          | the same grammar on `/api/realtime/*`, where `EventSource` sends no header (header refused) |
+| `VIEW_AS_ACTIVE_HEADER` | `X-View-As-Active` | response marker `1`, on every response produced under a validated persona                   |
 
-The chat module's in-process loopback carries the persona in its signed claims instead, so a tool call the engine makes under a preview reaches exactly what the previewed role reaches.
+`space` and `role` go together; `role` is `preset:<preset>` or `custom:<srl_ id>`. The chat module's
+in-process loopback carries the persona in its signed claims, so a tool call made under a preview
+reaches what the previewed role reaches.
 
-Eligibility is cookie sessions and the CLI/instance token, real org role owner or admin. Every refusal is a refusal of the REQUEST, never a fall-back to the caller's real permissions, and `VIEW_AS_REFUSAL_CODES` is the complete set:
+Only cookie sessions and the CLI/instance token may carry one, and only for a real `owner` or `admin`.
+A refusal refuses the **request**, never falls back to real permissions. `VIEW_AS_REFUSAL_CODES`:
 
-| Code                  | Status | When                                                                                                                                                                                    |
-| --------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_view_as`     | 400    | The header does not parse (bad grammar, unknown key, `space` without `role`)                                                                                                            |
-| `view_as_unsupported` | 400    | The credential cannot carry a persona: API keys, OIDC dashboard/end-user tokens, MCP bearers. Cookie sessions and the CLI/instance token — which authenticate the user themselves — can |
-| `view_as_forbidden`   | 403    | Real role not owner/admin, or role not grantable by the caller in that space                                                                                                            |
-| `view_as_not_found`   | 404    | The space, the custom role or the organization the persona names is not the caller's                                                                                                    |
+| Code                  | Status | When                                                                                    |
+| --------------------- | ------ | --------------------------------------------------------------------------------------- |
+| `invalid_view_as`     | 400    | the value does not parse (grammar, unknown key, `space` without `role`)                 |
+| `view_as_unsupported` | 400    | the credential cannot carry a persona: API keys, OIDC dashboard or end-user tokens, MCP |
+| `view_as_forbidden`   | 403    | real role not owner or admin, or role not grantable by the caller in that space         |
+| `view_as_not_found`   | 404    | the space, custom role or organization named is not the caller's                        |
 
-`GET /api/orgs` and `GET /api/me/orgs` are exempt from `requireOrgContext`, so on those two the persona needs `X-Org-Id` to say which organization it applies to: without it `400 invalid_view_as`, and naming an org the caller is not a member of is `404`. Every other row in those listings stays the caller's real role.
+`GET /api/orgs` and `GET /api/me/orgs` skip `requireOrgContext`, so a persona there needs `X-Org-Id`
+to say which organization it applies to (without it, `400 invalid_view_as`; a non-member org is 404).
+The other rows of those listings keep the real role.
 
-**Client rule: on any of the four codes, drop the persona** — do not retry the request without the header, do not keep previewing. A plain `404 not_found` answered UNDER an active persona is a different thing: the previewed role's own wall (a private space it cannot see), and the preview must be left standing for it. That is why the discriminator is a code and not the absence of the marker.
+- **Client rule: on any of the four codes, drop the persona.** Do not retry without the header. A plain
+  `404 not_found` under an active persona is the previewed role's own wall, and the preview stays.
+- A persona carries no per-principal module grant (billing managers, say): that belongs to the person.
+- **Writes are allowed**, so "can this role run an agent" is testable; the audit row records
+  `after.viewAs` beside the real `actor_id`. A run launched under a preview executes with the real
+  actor and the run's server-minted credentials: the run plane carries no persona.
 
-A persona carries no per-principal (module) grants: a grant a module made to the administrator personally — the billing module's billing managers, say — is an attribute of that person, not of the role being previewed.
+**Restriction only, never mint.** Minting a token for the previewed profile is how a "view as" feature
+leaks accounts, and a preview the server does not enforce is worse than none. For the same reason:
 
-Writes are allowed under a persona: blocking them would make "can this role run an agent" untestable, and the persona is a strict downgrade whose audit row (`after.viewAs`, beside the real `actor_id`) names it. A **run** launched under a preview still executes with the real actor and the run's own server-minted credentials — the run plane carries no persona. The chat module's loopback is the one exception, and it exists because that hop re-enters the API as the caller rather than leaving it.
-
-**Principle: restriction only, never mint.** The persona is computed from the caller's own session and can only remove; no token is minted or swapped for it — the 2018 Facebook "View As" breach was a preview that minted an access token for the viewed profile, and 30M tokens were stolen. The prior art the design follows is [WordPress _View Admin As_](https://wordpress.org/plugins/view-admin-as/) (a non-destructive downgrade of one's own capabilities, with one visible exit) and [Retool](https://docs.retool.com/apps/guides/app-management/share) (preview as a first-class mode of the editor); the counter-example is [Airtable's interface preview](https://support.airtable.com/docs/managing-and-sharing-interfaces), which [reportedly](https://community.airtable.com/interface-designer-12/interface-is-not-allowing-collaborator-to-add-new-item-to-single-select-field-38458) "at times uses the permissions of the actually logged in user" — a preview the server does not enforce is worse than none.
-
-**Not done, deliberately.** Eligibility stops at org owner/admin, so "never elevate" is trivially true; widening it to a space `admin` previewing a lower role in their own space is a change to the eligibility check plus a space-half intersection (§4.2). Previewing a specific USER (`{ user_id }`, reading their real rows) reuses every carrier here but needs a policy of its own — consent, notification, and no writes — and is not built. Previewing a credential is not planned: an API key's reach is already inspectable from its scopes.
+- eligibility stops at org owner and admin, so "never elevate" is trivially true. A space admin
+  previewing a lower role would need a changed eligibility check and a space-half intersection (§4.2);
+- previewing a specific user is not supported: it needs its own policy (consent, notice, no writes);
+- previewing a credential is not offered: an API key's reach is readable from its scopes.
 
 ### 6.8 Package catalogs and shared mutations
 
-`GET /api/spaces/:id/packages` filters the space's placement rows by the caller's type-specific read permissions, with the credential ceiling applied, and `GET /api/spaces/:id/packages/:scope/:name` gates on `spaces:read` **and** the row's own type `:read` — the detail route can never answer for a type the listing hides.
+Two questions, two views:
 
-**The library is the map of PLACEMENTS**, and both of its shapes project the same two axes: the HOME that governs a package, and the `space_packages` rows that place it elsewhere and say whether each space holding one runs it. Every row is a package; every entry of its `placements` array is one space the package is placed in and the caller reads for that type:
+| View        | Answers                                      | Lists                            |
+| ----------- | -------------------------------------------- | -------------------------------- |
+| **Index**   | what can I launch here? (usage)              | the **active** set only          |
+| **Library** | what is placed here, in what state? (manage) | every placement, one switch each |
 
-- `via` — WHY it is there, for a built-in package, `system` unless the space has no row and only the organization offer activates it (`organization`); for other packages, `home`; a row outside the home (`shared`); or `organization`, an offer to the organization reaches this space (§6.10) and it holds no row of its own.
-- `state` — whether that space RUNS it, read from the ONE activation rule (§6.10) and not from a projection of its own: `active` (a row saying `enabled`, or with no row the deployment's default or an offer to the organization), `inactive` (a row saying `false` — switched off, or placed by somebody who could not switch it on there), `none` (no row, no default switching the package on without one and no offer to the organization). The ROW ALWAYS WINS, a system package included — `inactive` is a real answer for one. A `shared` entry always has a row, so it reads `active` or `inactive`; `none` is left to a home nobody has activated in and a shipped package the deployment does not switch on.
-- `shared_by` — who placed it, on `via: "shared"` entries alone. `null` there when the row was left by a home MOVE (§6.9) rather than placed by a person, when that account is gone, and once they have LEFT the organization: the name is reached THROUGH the organization's membership rows, so a former member's name is not something a library page can hand back.
+A package's draft, versions and identity are shared by every space it is placed in, and
+`packages.home_space_id` alone says who may change them (§6.9). A package id the caller cannot see is
+404; one they see but do not govern is 403. Bulk requests authorize every target before changing any.
 
-The same answer is served for ONE package and ONE space by the integration detail, `GET /api/integrations/{packageId}`: its `availability` is the library's projection for the current space (`via`, `state`, `shared_by`, `access`, `allowed_actions`, `active_by_default`) — read from the shared library projection narrowed to that package, under the route’s own grant (`integrations:read` on GET, `integrations:configure` on PATCH) (`packageAvailabilityIn`), never recomputed. `via` itself is stated once, by `placementVia` (`services/package-activation.ts`), beside the activation rule it shares its inputs with; `GET /api/me/context` (MCP `get_me`) carries it as `via` on each integration it lists, `null` for one the caller holds a connection of that this space does not place. A row an offer no longer explains reads `shared`, as the SQL mirror below reads it.
+`GET /api/spaces/:id/packages` filters the space's placement rows by the caller's per-type read
+permissions, ceiling applied. `GET /api/spaces/:id/packages/:scope/:name` needs `spaces:read` **and**
+the row's type `:read`, so the detail never answers for a type the listing hides.
 
-So a placement nobody has switched on is not a section of its own: it is an `inactive` placement on the package's own row, behind the same switch as every other space. NEITHER shape carries a `shared` section — one act, one control. A placement waiting for its recipient and one somebody switched off read the same, deliberately (§6.10): the difference is `shared_by`, not a state.
+#### The library: the map of placements
 
-**The library is the MANAGEMENT view; the index pages are the USAGE view.** Two questions, two pages, one answer each. "What can I launch here?" is the INDEX — `GET /api/agents`, `GET /api/packages/{agents|skills|integrations}`, and the dashboard, navigation and run/schedule pickers built on them — and it renders the ACTIVE set and nothing else, from the same `activeHereSql()` the run gate and the caller-context hints read (§6.10), so nothing it lists is a control the doors would refuse. "What is placed here, and in what state?" is the LIBRARY — origin, `state`, one switch per row. Switching on a package placed here by somebody else, switching a package back on and switching a shipped integration on are all that page's acts. An index therefore carries no inactive row and no switched-off badge, and its empty state names the library as where the rest of the space's packages live. The two pages read ONE rule apiece and the narrower is a conjunct of the wider, so a package can be in the library and not in the index, and never the other way round.
+Both library shapes project two axes: the **home** that governs a package, and the `space_packages`
+rows that place it elsewhere and say whether each space runs it. Every row is a package, and each entry
+of its `placements` is one space it is placed in that the caller reads for that type:
 
-A package the index does not list is still REACHABLE: its detail answers 200 (§6.10), it is editable by whoever holds its home's `write` (§6.9), and the library and a direct URL are the two ways in. The detail says so in one line — switched off in this space — beside the activation action, which is the same `POST /api/spaces/{id}/packages` door the library's switch calls.
+- `via`, why it is there. For a built-in package: `system`, or `organization` when a reach alone
+  activates it (no row, or an offer row). Otherwise: `home`, `shared` (a placement row outside the
+  home) or `organization` (the package reaches the space, which holds no placement row, §6.10).
+- `state`, whether the space runs it, from the one activation rule (§6.10): `active` (a row `enabled`,
+  or no row and a deployment default or a reach), `inactive` (a row `false`: switched off, or placed by
+  someone who could not switch it on there), `none` (nothing switches it on). The row always wins,
+  system packages included. A `shared` entry has a row, so it is `active` or `inactive`.
+- `shared_by`, who placed it, on `shared` entries only. `null` when a home move left the row (§6.9),
+  when the account is gone, or once its owner left the organization: the name is read through the
+  organization's memberships.
 
-**The map never PROPOSES a deployment integration in a personal space, and never HIDES a real row there either** — the two halves, in that order. A personal space lists a shipped integration with the activation state the deployment, organization and space give it. A derived reach (§6.10) that alone makes it active there is reported as `via: "organization"`. A `space_packages` row is not a proposal, though: it is a decision its owner already made, so once the row exists the placement is rendered like any other — `via: "system"`, and `state` from the one activation rule, `inactive` for a row saying `false` and `active` for one saying `enabled`. Skipping it would hide a state its owner set and could no longer see, and the switch that would undo it with it.
+A placement nobody switched on is an `inactive` entry like any other: there is no separate "shared"
+section, and a placement waiting for its recipient reads like one switched off. `via` is stated once,
+by `placementVia` (`services/package-activation.ts`). A row an offer no longer explains reads `shared`.
 
-`GET /api/library` is the organization-wide map, graded by the caller: any member's own credential may open it, API keys receive 403. It returns the spaces whose own library (`GET /api/spaces/{id}/library`) the caller reads — accessible spaces where they hold `spaces:read` — so it is the union of those per-space pages: an owner's or admin's whole map, a member's or guest's own spaces. A package with no readable placement is listed, with empty placements, when its home grants the caller `<type>:share` and one of those spaces is a team space that could receive it. A package and its per-space metadata require type-specific read permission in at least one accessible space where the package is PLACED — homed there or holding a row there (§6.9); placements in spaces the caller cannot read are omitted. System packages remain available with that read permission. That credential gate is the PAGE's and nothing more: it says who may open the map, not who governs any package on it. It is asked once, from the caller's auth method, and every row it returns is still governed by its own home (§6.9) — there is no reach that answers for a package instead of its home. It is an ACTIONABLE map rather than a report: the administrator moves a home, withdraws a placement, and switches a package on in a space it was never placed in — that last one is `POST /api/spaces/{id}/packages`, which places it there, switched on, when they hold `<type>:share` in the home (§6.10), so a chip appears in the audience and the switch stays on.
+The integration detail `GET /api/integrations/{packageId}` serves the same projection for one package
+and one space as `availability` (`via`, `state`, `shared_by`, `access`, `allowed_actions`,
+`active_by_default`), from the shared library projection (`packageAvailabilityIn`), under
+`integrations:read` on GET and `integrations:configure` on PATCH. `GET /api/me/context` (MCP `get_me`)
+carries the same `via` per integration, `null` for one the caller holds a connection of that the space
+does not place.
 
-`GET /api/spaces/:id/library` is the same projection narrowed to ONE space, which is what makes it that space's own page rather than an organization map, and its rows are widened to exactly what the caller could still put there, so the listing never proposes a package the activation route would refuse: for a TEAM destination, what is already placed there, plus what the caller may place — a package whose home they hold `<type>:share` in (the row's `allowed_actions` holds `choose_spaces`), and system packages; for a PERSONAL destination, the placed alone plus system packages other than integrations, because placing into somebody's own space from that page is somebody else's act and a personal space takes only home, offer and deployment defaults (§3.6). Package types also require read permission in that target space. The route enforces personal-space privacy and API-key pinning. Space package management uses this local view and retains the type-specific activation permissions; organization administration is never required.
+**Personal spaces.** A deployment integration is listed there with the state the deployment,
+organization and space give it, and a derived reach that alone makes it active reads
+`via: "organization"` (§6.10). A real row is never hidden: it is its owner's decision, so it renders
+with its `state` and the switch that undoes it.
 
-A package's draft, versions and identity are shared across every space it is placed in, and **`packages.home_space_id` alone says who may change them** — see §6.9. Hidden catalog ids return 404; a package the caller can see but does not govern returns 403. Bulk requests authorize all targets before modifying any.
+#### The library endpoints
 
-Activating or importing an existing package also requires readable source access and the target space's activation permission.
+`GET /api/library` is the organization-wide map. Any member's own credential may open it; API keys get 403.
 
-**One read rule for every door that hands over a package's content.** The content doors are the type detail (`GET /api/packages/{agents|skills|integrations}/{scope}/{name}`), its version list, version info and version detail, the file explorer (`…/files`, `…/files/content`), the archive download (`…/{version}/download`, `draft` included), the source of a fork, the organization-level package settings (`/api/org-packages/{scope}/{name}/settings`, and the agent and integration an organization pin or default names, `/api/org-integrations`), and the MCP `describe` of a skill and `read` of a `skill://` URI. Each mounts the content-read gate (`requirePackageContentRead`, or `requireForkSourceRead` for a fork's source, `middleware/guards.ts`; the skill reader, and `/api/org-integrations`, whose routes name two packages (`readableAgent`, `configurableIntegration`), call the function itself), which asks ONE question through ONE function (`assertPackageContentRead`, `lib/package-access.ts`): does the caller hold `<type>:read` in a space where the package is PLACED (its home, an own row that is not an offer row, a reach, §6.10; a system package wherever that read is held), over the caller's reach `packageAccessSpaces` (persona and credential ceiling applied)? The request's space (`X-Space-Id`) never authorizes the read. It decides what is DISPLAYED: the detail's per-space projection (`active`, the last and running runs, the stored input values, whose locked values need `agents:read` in that space and none of which, the organization's level included, is served where the agent is not placed there, and `availability`, which is `null` where the package is not placed there and absent where the caller lacks the type's read there) and, for a fork, the destination. A `skill://` URI's space decides whether the skill is served there (it must be placed there, a chat turn's claim included) and, for a credential bound to a set of spaces, which space the read enters (below). §6.9 refuses "home AND wherever I am browsing from" for writes, and the same refusal applies to reads: the per-space state belongs to the placement and is served by the placement's own doors. A caller who reads the package in no such space gets the opaque 404 an absent id gets. A 403 comes only from the credential's ceiling (`requireCeiling` / `requireAnyCeiling`, §7.1): on a door whose path names the type (detail, versions), when its scopes lack that type's read (`agents:read` and `agents:run` for an agent's detail); on a door whose path does not (files, file content, download, fork), when they hold no package type's read at all, a ceiling lacking only the row's own type answering the 404, since naming the type would confirm the package. `agents:run`, which lets a `runner` know an agent exists (§3.4), reads none of it: the agent detail opens at sight level (`agents:read` or `agents:run` in a placed space, `assertCatalogPackageAccess`) and returns its whole content only where `agents:read` holds in a placed space, the §3.4 summary otherwise. A credential pinned to one space keeps its pin. A credential bound to a set of spaces (the chat's loopback bearer) reaches only the space the request entered (§7.3), so it reads content from that space, as it reads a file named by id; a `skill://` read (`resources/read`, `describe` of a skill, `skills/list`) enters the space its URI names when the set holds it (`callerReachableSpaces(…, enters)`, `lib/reachable-spaces.ts`). Both gates carry the handler marker `isPackageContentRead`, so a conformance test reads the content doors off the Hono route table. The file routes answer `Vary: X-Org-Id` alone: the request's space decides neither the access nor the bytes, and their `private, no-cache` revalidation re-runs the read.
+- It returns the spaces whose own library the caller reads (where they hold `spaces:read`).
+- A package needs the type's read in at least one of them where it is placed; placements in unread
+  spaces are omitted. System packages show with that read.
+- A package with no readable placement is listed with empty placements when its home grants
+  `<type>:share` and a team space could receive it.
+- The page's gate says only who may open it: each row is still governed by its own home (§6.9).
+- It is actionable: an administrator moves a home, withdraws a placement, or places a package in a new
+  space with `POST /api/spaces/{id}/packages` (`<type>:share` in the home, §6.10).
 
-Not content doors: the EXECUTION doors (`requireActiveAgent()`, `POST /api/runs/remote`, the launch of a child run, the scheduler tick, §6.9) and the doors of a PLACEMENT in the request's space: an agent's `model`, `proxy`, `run-size`, `input-settings`, `persistence`, `runs`, `schedules` and `connection-readiness`, the library, the served skills, `GET /api/spaces/{id}/packages/{scope}/{name}` and its `run-config`, activation, and the integration detail `GET /api/integrations/{packageId}`, which is the space's view of an integration (its connections, its `availability`) and whose content counterpart is the package detail. `GET …/home` answers at sight level: it says where a package is, not what it holds.
+`GET /api/spaces/:id/library` is the same projection for **one** space, widened only to what the caller
+could put there, so it never proposes a package activation would refuse:
 
-Exports check readable source access; REST and MCP bundle routes use the same policy. Caller-authored inline manifests must have read access to every existing named dependency before readiness can expose metadata or a run can consume content. Runtime resolution of already-authorized stored agents retains its existing dependency contract.
+- **team** space: what is placed, plus what the caller may place (packages whose home they hold
+  `<type>:share` in, shown with `choose_spaces` in `allowed_actions`, and system packages);
+- **personal** space: only what is placed (system packages included). Nothing is proposed for placing
+  there (§3.6).
+
+The types also need read in that space. The route enforces personal-space privacy and API-key
+pinning. Organization administration is never required.
+
+#### Index pages list the active set
+
+`GET /api/agents`, `GET /api/packages/{agents|skills|integrations}`, and the dashboard, navigation and
+pickers built on them list what is **active** here, from the same `activeHereSql()` the run gate reads
+(§6.10). So an index has no inactive row and no "switched off" badge, and its empty state points to the
+library. A package can be in the library and not the index, never the reverse.
+
+A package the index does not list stays reachable: its detail answers 200, its home's writers can edit
+it, and the detail shows that it is switched off here beside the activation action.
+
+Activating or importing an existing package also needs readable source access and the target space's
+activation permission.
+
+#### One read rule for every content door
+
+A **content door** hands over what a package holds. The doors are:
+
+- the type detail (`GET /api/packages/{agents|skills|integrations}/{scope}/{name}`), version list,
+  version info and version detail;
+- the file explorer (`…/files`, `…/files/content`) and archive download (`…/{version}/download`, the
+  `draft` one included);
+- the source of a fork;
+- the organization-level package settings (`/api/org-packages/{scope}/{name}/settings`) and the agent
+  and integration an organization pin or default names (`/api/org-integrations`);
+- the MCP `describe` of a skill and `read` of a `skill://` URI.
+
+Each mounts `requirePackageContentRead` (or `requireForkSourceRead`, `middleware/guards.ts`), except
+the skill reader and `/api/org-integrations`, which call the function. All ask one question of one
+function, `assertPackageContentRead` (`lib/package-access.ts`): does the caller hold `<type>:read` in a
+space where the package is **placed**, over `packageAccessSpaces` (persona and ceiling applied)? Placed
+means its home, an own row that is not an offer row, or a reach (§6.10); a system package, wherever
+that read is held.
+
+- **The request's space (`X-Space-Id`) never authorizes the read.** It decides where a fork lands and
+  what is displayed: the detail's per-space fields (`active`, last and running runs, stored input
+  values, `availability`).
+  Stored values are not served where the agent is not placed, and locked ones need `agents:read` there.
+  `availability` is `null` where not placed and absent without the type's read there.
+- A caller who reads it nowhere gets the opaque 404 of an absent id.
+- A 403 comes only from the credential's ceiling (`requireCeiling` / `requireAnyCeiling`, §7.1). Where
+  the path names the type, its read must be in the scopes (`agents:read` and `agents:run` for an
+  agent's detail). Where it does not (files, download, fork), a ceiling with no package read is 403,
+  and one lacking only this type is 404, so the type is not confirmed.
+- `agents:run`, which lets a `runner` know an agent exists (§3.4), reads no content: the agent detail
+  opens at sight level (`assertCatalogPackageAccess`) and returns everything only with `agents:read` in
+  a placed space, the §3.4 summary otherwise.
+- A credential bound to one space keeps its pin. One bound to a set (the chat's loopback bearer) reads
+  only from the space the request entered (§7.3). A `skill://` read enters the space its URI names when
+  the set holds it (`callerReachableSpaces`, `lib/reachable-spaces.ts`), and serves a skill only where
+  it is placed.
+
+Both gates carry the marker `isPackageContentRead`, so a conformance test reads the content doors off
+the route table. The file routes answer `Vary: X-Org-Id` alone and revalidate `private, no-cache`.
+
+**Not content doors:**
+
+- the execution doors (§6.9);
+- the doors of a placement in the request's space: an agent's `model`, `run-size`, `input-settings`,
+  `persistence`, `runs`, `schedules` and `connection-readiness`, the library, served skills,
+  `GET /api/spaces/{id}/packages/{scope}/{name}` and its `run-config`, activation, and
+  `GET /api/integrations/{packageId}` (the space's view of an integration);
+- `GET …/home`, which answers at sight level: where a package is, not what it holds.
+
+Exports check readable source access, REST and MCP bundle routes alike. A caller-authored inline
+manifest needs read access to every existing dependency it names before readiness shows metadata or a
+run consumes content.
 
 ### 6.9 Package write authority — the home space
 
-`packages.home_space_id` names the ONE space whose `<type>:write` (or `<type>:delete`) authorizes editing, publishing, restoring, renaming and deleting a package. Every other space it is placed in **consumes** it: a placement grants use and per-space configuration (`space_packages`), never a say over the draft. **A package of the organization is ALWAYS homed in a space of that organization**, and the database says so rather than the code remembering to: `packages_org_package_has_home` — `CHECK (org_id IS NULL OR ephemeral OR home_space_id IS NOT NULL)`, drizzle `0067` — governs every write to the table. The organization's DEFAULT space is the home of the packages that belong to no team: owners and admins reach every space anyway, and a builder of the default — **and an API key pinned to the default carrying `<type>:write`, which is the same authority read from the same home** — write them there, which is what a default space is for. `NULL` survives for exactly the two rows the constraint names, and neither is a home: a SYSTEM package (`org_id IS NULL` — a delivery, readable everywhere, governed by nobody in the organization) and an inline run's ephemeral shadow row (`ephemeral`, which no package route can reach, and which a home would make blocking for its space's deletion through `ON DELETE RESTRICT`).
+`packages.home_space_id` names the **one** space whose `<type>:write` (or `:delete`) authorizes
+editing, publishing, restoring, renaming and deleting a package. Every other space it is placed in
+**consumes** it: a placement grants use and per-space configuration, never a say over the draft.
 
-The home is set at creation, from the space the creation ran in: the package routes, a ZIP/bundle/GitHub import and a fork (the DESTINATION space, not the source's home). EVERY creation of an organization package resolves a space first — the package routes, the imports, the fork, the default agent and a module's post-install hook, and an org-level MCP bearer, which acts in the space each call names (`space_id`, [SPACES.md](./SPACES.md#resolving-the-space-on-the-wire)) — so no live path writes one without a home; the constraint is what makes that an invariant rather than a habit. The boot sync of SYSTEM packages writes `org_id IS NULL` and no home, and an inline run's shadow row writes `ephemeral` and no home: the two exceptions the constraint names, and `insertShadowPackage` says which one it is. `assertPackageMutationAccess` (`apps/api/src/lib/package-access.ts`) is the single reader.
+#### Every organization package has a home
 
-`assertPackageMutationAccess` asks that ONE question. There is no second permission check against the space the request happens to come from: `requirePackageInOrg()` is the whole authorization of a mutation route, and the routes carrying it have no `requirePermission(resource, "write")` beside it. Adding one back would restore the conjunction "home AND wherever I am browsing from", i.e. cost a builder the edit of their own package from any space where they only read. The home lookup runs through `packageAccessSpaces` → `effectiveInSpace`, so it already applies the view-as persona and the credential ceiling, and an API key is already pinned to its own space. A placement WRITE (`POST /api/spaces/{id}/packages` when it places, `POST …/shares`, `DELETE …/shares/{spaceId}`, the root placement of a bundle import) is the one exception: it asks `placementAccessSpaces` (the credential's reach, not the call's space), through `assertPackageReachableForPlacement` and `assertPackageShareAccessForPlacement` (`assertPlacementRemovalAccess` for the withdrawal, `heldPlacementAuthority` for the bundle root). The routes that DO keep a current-space guard are the ones acting on the placement rather than the package — activate, deactivate, configure, per-space settings. **Importing over an existing package** (ZIP / bundle / MCP import, `routes/packages.ts` → `handleImport`, `lib/package-access.ts` → `authorizeBundlePackages`) is deliberately in that set even though it also rewrites the draft: an import ACTIVATES it in the current space as well as overwriting, so the current-space `<type>:write` is required by that half of the action, and `assertPackageMutationAccess` then asks the home for the other half. Both are needed; neither substitutes for the other.
+The CHECK `packages_org_package_has_home` (`org_id IS NULL OR ephemeral OR home_space_id IS NOT NULL`)
+governs every write. Only two rows have no home:
 
-**The personal-space sweeper takes the one lock order of the `services/oauth-clients.ts` header**, as the activation doors do: the packages homed in the swept space before the organization row, so it never cycles (`40P01`) with a door holding a package and asking for the organization.
+- a **system** package (`org_id IS NULL`): a delivery, readable everywhere, governed by nobody;
+- an inline run's **shadow row** (`ephemeral`, `insertShadowPackage`): no package route reaches it, and
+  a home would make its space undeletable.
 
-**The mutations that change the authorization graph re-ask the authority against the LOCKED home.** A guard runs before the write, and the home can move in between — `PUT …/{scope}/{name}/home` rewrites `home_space_id` in a transaction of its own — so an authorization granted against home A can be spent on a package that now lives in home B, where the caller may hold nothing. Placing a package outside its home (`placePackage`, behind both `POST …/shares` and the placing branch of `POST /api/spaces/{id}/packages`), withdrawing a placement (`DELETE …/shares/{spaceId}`) and the move itself therefore take the `packages` row inside their own transaction (`FOR SHARE`, `FOR UPDATE` on the move, which rewrites the column) and re-ask the rule against what they hold, refusing with a 403 that names the race. Placing asks it BEFORE `share_target_is_home`, because a caller who no longer governs the package must not learn whether the space they named is its home.
+The home is set at creation from the space the creation ran in: package routes, ZIP / bundle / GitHub
+import, fork (the **destination** space), the default agent, a module's post-install hook, and an
+org-level MCP bearer, which acts in the space each call names
+([SPACES.md](./SPACES.md#resolving-the-space-on-the-wire)). Packages belonging to no team are homed in
+the **default** space, where owners, admins, builders and API keys pinned to it with `<type>:write`
+edit them.
 
-The boundary is deliberate and stops there: an ordinary content write (`PUT` on the draft, publish, restore, delete) is authorized once, by `assertPackageMutationAccess`, and is not re-asked under a lock. Those acts change BYTES, and no authorization anywhere is atomic with its effect — the window is the same one every check in the system has. The three above change WHO MAY SEE or WHO GOVERNS, i.e. the graph the next check will read, and a stale authority spent there grants a reach nobody holds rather than a write somebody held a moment ago.
+#### The write check
 
-**A package's read is granted by its placements: its HOME, and every space it is placed in** (a system package aside, placed everywhere by construction). The caller reads it when they hold `<type>:read` in one of those spaces, whichever space the request comes from (§6.8). `placementGrantsRead(pkg, placedIn, readable)` (`apps/api/src/lib/package-access.ts`) is the in-memory statement of that rule, and it takes those two — there is no third parameter and no third answer. The HOME half keeps a draft nobody has shared visible to its author, and keeps one running only in spaces the author cannot reach visible too; without it write authority would exceed read access, leaving a builder able to `PUT` a package they cannot `GET`. The ROW half is what puts a shared package on the recipient's page at all, `enabled` or not: a package placed there switched off has to be readable — its name, its description, the switch that turns it on — before the recipient has decided anything.
+`assertPackageMutationAccess` (`lib/package-access.ts`) asks one question: does the caller hold the
+authority in the home? `requirePackageInOrg()` is the whole authorization of a mutation route, and
+those routes carry **no** `requirePermission(resource, "write")` beside it. Adding one would restore
+"home **and** the space I am browsing from", costing a builder the edit of their own package from any
+space where they only read. The home lookup runs through `packageAccessSpaces`, so the view-as persona
+and the credential ceiling apply, and an API key stays pinned.
 
-A row IS a placement, so creating one outside the home is the act §6.10 guards, and it has ONE door: `placePackage`, which requires `<type>:share` in the home. Reading A's package from B grants nothing about placing it in B: without share authority, the activation door outside the home only switches on a row that already exists (§6.10).
+Refusals: another organization's package never loads (404) and a system package is a 403
+(`loadGovernedPackage`). Short of the authority, a caller who cannot see the package gets a 404, so
+the id is no existence oracle, and one who sees it without governing it a 403 (`refuseHomeAuthority`).
 
-The rule has TWO readers in TypeScript plus ONE mirror in SQL, and they differ only in the set they compare against: the catalog check above (the content read of §6.8), and the placement gate of the doors acting in one space (`isPackageReadableInSpace`: `requireAgent()`, the execution verdict, activation). The library projection is a third statement of the same two placements, spelled as data rather than as a verdict: the `via` of each entry it emits (§6.8, `placementVia`) is `home`, `shared`, `system` or `organization`, and a package that is none of them gets no entry at all. The SQL mirror is `placedSql(spaceId)` — `source = 'system'` ∨ `home_space_id` = this space ∨ the package reaches this space (`packageReachesSpaceSql`) ∨ an own row here that is not `placed_by_offer` — whose row half is an `EXISTS` on the row (package, this space), matched by `placementRowJoin`, so a query needs no join of `space_packages`. Both live in `apps/api/src/services/package-activation.ts`; `apps/api/src/services/package-placement.ts` holds the writes that take a placement away (`withdrawPlacementPairs`, the reach-aware `withdrawPlacement`, `reconcilePlacementsAfterRehome`) and the existence question the personal-space sweeper asks (`isPlacedElsewhere`). Its callers are the readers that start from the catalogue rather than from a row: the integration reads of a space (`getIntegration`, `listIntegrations`, `services/integration-service.ts`), the integration type guard (`services/integration-connections.ts`) and declared-skill resolution (`services/package-catalog.ts`). The space-package reads (`listSpacePackages`, `getSpacePackage`) start from `space_packages` and filter by `placedSql` too: a decision row is not a placement. `getResolvedRunConfig` asks `placedSql` itself, for an agent only (any other type is the 404 of a package not placed), then reads the settings in force (`getPackageSettingsInForce`), which a package placed with no row has too. No index page reads it: an index answers the narrower question, the ACTIVE set (§6.8), through `activeHereSql()` (§6.10), which needs no placement conjunct because its row branch is a placement and its default branch only switches on packages placed everywhere. The placement half still has to exist beside that narrowing, because an agent homed in a space and switched off there is editable there: the page that reaches it is the LIBRARY, which lists what is PLACED (§6.8), so write authority is never left without a way to the thing.
+Two kinds of write differ:
 
-Everything else stays ACTIVATION-gated, and five things are worth naming because "the home is a read grant" reads as if they were not:
+- **Placement writes** (`POST /api/spaces/{id}/packages` when it places, `POST …/shares`,
+  `DELETE …/shares/{spaceId}`, a bundle import's root placement) ask `placementAccessSpaces`, the
+  credential's reach rather than the call's space (`assertPackageReachableForPlacement`,
+  `assertPackageShareAccessForPlacement`, `assertPlacementRemovalAccess`, `heldPlacementAuthority`).
+- **Writes on a placement** (activate, deactivate, configure, per-space settings) keep a current-space
+  guard.
 
-- TWO middlewares, because they are two questions (`middleware/guards.ts`). **`requireAgent()` asks PLACEMENT** — `isPackageReadableInSpace`, i.e. system ∨ home ∨ a row here — sets the agent on the context and raises ONE refusal, the opaque `404 agent_not_found`, so a space holding no placement learns nothing from it. Every agent route mounts it, except the persistence read, which mounts `requireAgentOrInlineRun()`: the same rule, widened to an inline run's shadow when the caller may read a run of it here. **`requireActiveAgent()` asks the EXECUTABLE verdict** — `agentExecutionBlock`, placed here AND active here — and answers `404 agent_not_active_in_space` on the activation half, naming the space and the one call that fixes it, because this caller can already SEE the agent and an opaque "not found" would send them hunting for a typo. Behind `requireAgent()` its placement half can only mean the placement was withdrawn between the two reads, so that branch answers the opaque `agent_not_found` instead: the caller has just lost sight of the agent, and the named refusal would report a state they are no longer entitled to observe. It is mounted BEHIND the first by the four doors that make an agent run, and by nothing else; it carries a handler marker so that list is read off the Hono route table by a conformance test rather than asserted in prose. The status is 404 for both and never a 403.
-- FOUR execution doors mount `requireActiveAgent()`: `POST /api/agents/{scope}/{name}/run` — a RERUN is `rerun_from` in that route's own body, not a route of its own — `POST /api/responses`, the same launch in OpenAI's wire format, `POST …/schedules` (creation) and `GET …/bundle`. `POST /api/runs/remote` is the FIFTH, and it asks the same verdict inline rather than through the middleware because the resource it resolves is a package of ANY type rather than an agent: `resolveRegistryAgent` (`services/registry-run-resolver.ts`) calls `agentExecutionBlock` and renders the two halves differently. `not_active` is its own generic `404 package_not_active_in_space`, naming the space and the call that switches the package on, because this caller can already see it. `not_placed` is the SAME 404 body a nonexistent id gets, field for field, from the same factory — this route takes a package id straight from the request rather than from a path the placement guard has already narrowed, so a distinguishable refusal would be an existence oracle over every package the organization owns. The draft authority (`403 draft_not_writable`) is asserted AFTER that verdict for the same reason: asking it first answered "this package exists and you may not write it" about a package the caller may not know of. The launch of a named child run (`launchNamedChild`, `services/run-tree-launch.ts`) has no route in front of it and asks the same verdict for its parent's space: `404 agent_not_found`, `404 agent_not_active_in_space`. Everything else about a PLACED agent is a read or a per-space configuration and answers as if the switch did not exist: `GET …/model`, `/persistence`, `/runs`, `/schedules`, the detail, and the writes beside them (`PATCH …/model`, `/input-settings`, `PATCH /api/spaces/{id}/packages/{scope}/{name}`, `DELETE …/runs`, `DELETE …/persistence`). Those are the acts of somebody about to switch the agent back ON, and a guard that hid the agent from them would break the page that carries the switch. The verdict travels in the payload instead — `AgentDetail.active`, the same rule (§6.10). The INDEX carries no such field: it lists the ACTIVE set (§6.8), so every row it returns would answer `true`.
-- the READINESS is a read that REPORTS the refusal, so it mounts neither gate: `GET …/connection-readiness` answers **200** either way and puts `{ field: "agent", code: "agent_not_active" }` FIRST in `errors`, with `blocks_run: true`, beside `integration_not_active`. Every other entry describes something to configure and none of it can run while the space has the agent switched off, which is why that one leads. A 404 there would blank the very panel whose job is to say what blocks the run, on the very page that carries the switch.
-- RUNNING it, from the same predicate: a package readable at home is not thereby executable there, and neither is one placed here and switched OFF. `isPackageActiveHere` asks the activation rule (§6.10) through the ONE SQL expression `activeHereSql()`, so the run gate, the index filter and the hint listing cannot drift. It carries the organization boundary inside that same query (`orgOrSystemFilter`) rather than leaving it to whatever each caller reads next: a boundary held by convention is the one an added caller drops in silence, and the cost of stating it is a predicate on an indexed column. `GET /api/agents` LISTS the ACTIVE set from that same expression: a listed agent is active, but launchable only when its required integrations are active too (each row names its `inactive_required_integrations`, which refuse the launch); what is placed here and switched off is a row of the LIBRARY (§6.8), with the switch that repairs it. The caller-context hints `get_me` serves to every MCP client, the chat included (`listActivePackageHints`, behind `listActiveAgentHints` and `listActiveSkills`) read the ACTIVE set and nothing else, because what they describe to a model is what is switched on for it to invoke (an agent whose required integrations are inactive is still refused at launch). A SCHEDULE is judged at each FIRE too, not only when it was written (`services/scheduler.ts`): whether a space runs a package is a property of the SPACE and can change after the schedule was authored, so switching an agent off stops its cron as well — otherwise deactivating would be a filter on the pages a human looks at while the agent kept running on the space's credentials and the organization's LLM budget. The tick asks the SAME executable predicate the four execution doors ask, from the same function (`agentExecutionBlock`, `apps/api/src/lib/package-access.ts`): PLACED here **and** ACTIVE here, so a cron cannot run what `POST …/run` refuses, and the one caller nobody is watching is not the permissive one. It returns a VERDICT (`"not_placed"` | `"not_active"` | `null`) rather than throwing, because its callers render the refusal on different channels: an RFC-9457 response on the HTTP doors, a visible failed run here. The rule is shared; the sentence each caller shows is its own, and each names the act that repairs it — placing the package there again, or switching it back on. Withdrawing a placement does not leave this to the tick: it disables the package's schedules in that space in the same transaction (`package_removed`, §6.10), and a schedule re-enabled afterwards is what meets `not_placed` here. The refusal is a VISIBLE failed run and the schedule stays ARMED, deliberately not the invalid-actor channel that also disables it: an actor who left the organization is not coming back, whereas switching the agent back on must let the next tick run it.
-- DECLARED DEPENDENCIES escape ACTIVATION but not PLACEMENT, and the two must not be run together. An agent's `dependencies.skills` are resolved from where the DECLARING package lives — its `home_space_id`, or the current space for the two rows that carry none (`resolveDeclaredSkills`, `services/package-catalog.ts`) — because a declared skill is carried into the bundle by the agent that declares it rather than provided by the launching space. That is what keeps an agent SHARED into another space running there with the skills its own home placed beside it, which judging against the launching space would break on the first share. What activation governs is what a space PROVIDES: the caller-context hints, the integration credentials a run may reach (`integration_not_active` in readiness), the type index pages themselves — and, through them, the CLI's `code sync`, which reads `/api/packages/skills` so a skill switched off in a space is not written into the local Claude Code or Codex checkout from it. **Placement is a different axis and this reader asks it like every other** (`placedSql` over a `space_packages` LEFT JOIN on the anchor space): resolving on `org_id` alone made this the one reader that answered for a package no route will show, and the answer is not inert. An UNRESOLVED skill is a blocking readiness error, and readiness is the gate EVERY run origin passes (`resolveRunPreflight` — the agent run route, the scheduler tick, remote, inline), so an org-wide resolution passed the closure through to `RunPackageCatalog`, which carries no placement predicate of its own and hands the bundle the skill's published bytes; the agent detail additionally emitted that skill's `display_name` and `description` live off its draft manifest. A skill homed in somebody's PERSONAL space (§3.6) was reachable that way by declaring its id — including an id nobody has taken yet, since the write gate (`assertPackageDependenciesAccessible`) only judges references whose package already exists and never re-judges one already in the manifest. An unreachable skill is therefore reported exactly as a missing one, `resolved: false` with no name and no description and one message for both — `Required skill '…' is not available to this agent` — because telling them apart is an existence oracle over the whole catalogue, the same reason an unreachable id is a 404 and not a 403. Regression suite: `test/integration/routes/declared-dependency-placement.test.ts`.
+**Importing over an existing package** needs both: the import activates it in the current space, so it
+needs `<type>:write` there, and it rewrites the draft, so `assertPackageMutationAccess` asks the home
+(`handleImport`, `authorizeBundlePackages`).
 
-The two halves are `packages/…/{scope}/{name}` (the package itself — read where it is placed, §6.8) versus `agents/{scope}/{name}/…` (the placement as this space runs it — activation-gated), and the split is the same one §6.9's write rule draws.
+#### Locks
 
-**On the wire**, a package read never carries the raw column. Every shape that names a home — `AgentDetail`, `OrgPackageItem`, `OrgPackageItemDetail`, `LibraryPackageList` — reports the caller’s home access, computed in one place (`homeWireForCaller`, `apps/api/src/lib/package-access.ts`):
+The home can move between a guard and the write. Acts that change **who may see or who governs** a
+package (placing it, `placePackage`; withdrawing a placement; moving the home) take the `packages` row
+in their own transaction (`FOR SHARE`, `FOR UPDATE` for the move) and re-check against it, refusing
+with a 403 naming the race. Placing checks authority **before** `share_target_is_home`, so a caller
+who no longer governs the package cannot learn whether that space is its home. Content writes (draft,
+publish, restore, delete) are checked once: they change bytes, not the graph the next check reads.
 
-- `home_space_id: string | null` — the home's id **only when the caller reaches that space** (its `packageAccessSpaces` set), `null` otherwise. The raw column cannot be published: a package homed in a member's personal space is legitimately readable by everyone it is shared with, and its id would hand each of them a space §3.6 says does not exist for them. `null` therefore means "no home" (a system package) or "not a space you can see", and a client tells the two apart by the row's `source`, never by the `null`.
-- `home_writable: boolean` — whether THIS caller holds the type's `write` in the home, from `holdsHomeAuthority`, the same predicate `assertPackageMutationAccess` enforces. Always emitted, a summary read (`agents:run` without `agents:read`) included: an absent boolean would read as "not answered yet" rather than "no".
-- `home_deletable: boolean` and `home_shareable: boolean` — the same predicate for the type’s `delete` and `share`, respectively. A member capped to `operator` can delete a personal package they can no longer edit (§3.6).
+The personal-space sweeper takes the lock order of the `services/oauth-clients.ts` header: the swept
+space's homed packages before the organization row, so it cannot deadlock with an activation.
 
-The SPA gates edit and publish on `home_writable`, deletion on `home_deletable`, and the move entry on `home_writable` of an owned package, plus, for an integration, `integrations:configure` in both homes (the current one judged from the caller's own listing, so an unseen home hides the entry). The client uses `home_space_id` to name the home, to exclude it from the move dialog's destinations, to offer registering an OAuth client for the home from inside it, and to keep the home off the team rows of a client's access dialog. Whether an integration HAS a home (its clients serve it) is read from `source`, since a `null` also stands for a home the caller cannot see.
+#### Read follows placement
 
-**Moving it** is `PUT /api/packages/{scope}/{name}/home` with `{ "home_space_id": … }`. The field is a space id and it is REQUIRED — `null` is a 400 from the schema, because a home is what an organization package always has. The caller must hold the type's `write` in the current home **and** in the destination, which must be a space they can reach — an unreachable destination answers 404, never confirming it exists. The destination can never be a PERSONAL space — **409 `home_move_into_personal_space`**, checked after the 404 so the route stays no existence oracle: a personal space homes only what is created or forked in it. A move into a personal space would put a team’s package beyond the reach of the organization’s administrators (§3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy, a NEW package homed in the caller's current space.
+A package is read by a caller holding `<type>:read` in a space where it is **placed**: its home and
+every space holding a placement (a system package is placed everywhere), whatever space the request
+comes from (§6.8). `placementGrantsRead(pkg, placedIn, readable)` is the in-memory statement.
 
-The move decides ONE placement, the home it LEAVES, in the SAME transaction, and the body says how: `keep_in_previous_home` (default `true`). Every other space holding a row keeps it, and the row keeps placing the package there: nothing to write. With `true` (`withdrawPlacement`'s `keepUnreached`), in a team space no offer reaches, the old home's row stays and places the package there from now on — an ordinary placement outside the home, which `GET …/shares` lists with no author (`shared_by` NULL: nobody placed it; the home did, until this call) and `DELETE …/shares/{spaceId}` withdraws like any other. In a space an offer reaches, the row becomes an offer row instead (`withdrawPlacement`: `placed_by_offer`, `enabled`, settings and schedules kept, not listed by `GET …/shares`), and a personal old home no offer reaches is withdrawn as with `false`: outside its home a personal space takes the offer only. With `false`, the row is WITHDRAWN (`withdrawPlacement`, §6.10): deleted with its settings, and every enabled schedule of the package in that space disabled with `package_removed`, their jobs removed once committed. An old home that held NO row is left whatever the flag says — nothing places the package there once the home has moved — so its schedules are disabled all the same. Asking it costs no authority beyond the move's own `<type>:write` in both homes: requiring `<type>:share` too would mean a builder holding `write` and not `share` could never move a package cleanly, and withdrawing an access is the safe direction. The audit `package.home_space_changed` records what the move kept as `keptInPreviousHome` — `true` the space's own row, `"offer"` an offer row, `false` withdrawn (or no row) — with `disabledScheduleIds` when any went off.
+- The home half keeps an unshared draft visible to its author, and keeps write access from exceeding
+  read access.
+- The row half puts a shared package on the recipient's page, `enabled` or not: they must read its name
+  and switch before deciding.
 
-That decision is ONE function, `reconcilePlacementsAfterRehome` (`apps/api/src/services/package-placement.ts`), called by the move. The personal-space sweeper, which re-homes a departed author's package to the organization's DEFAULT space when another space still holds it (§3.6), has no such choice to make — the home it leaves is about to be deleted — and does not call it: every other space keeps its row, and nothing else needs writing.
+A row is a placement, so creating one outside the home has one door, `placePackage`, which needs
+`<type>:share` in the home (§6.10). Reading A's package from B grants nothing about placing it in B.
 
-**The move also ACTIVATES the package in its new home**, exactly as creation does (`makeCreateHandler` activates at the home it writes): a package lives where it is written, and arriving in a space that cannot run it would make the move a two-step act with no second button on the page that performed it. Through the activation door ITSELF — `activatePackageWithin`, in the move's own transaction — so `space_packages` keeps a single writer and the act carries the same guarantees a click on the switch carries. Two of them are worth naming. A destination that had deliberately switched the package OFF keeps that decision — the move transfers AUTHORITY, not a verdict about what a space runs. And the act is AUDITED like any other activation, `package.activated` with `after: { spaceId, via: "move" }`, written only when the destination actually started running the package, naming what did it. With `keep_in_previous_home` left `true`, the source keeps its own row as the authorless placement above, so nothing it was running stops.
+The rule has these readers, which must agree:
 
-A space with runs in progress cannot be deleted either: `DELETE /api/spaces/{id}` answers **409 `space_has_active_runs`** while any run in it is `pending` or `running`, for every actor, the offboarding sweeper included (it logs the refusal and retries next pass). The delete cascade-drops `runs` and their transcript entries, so performing it under a live run rips the rows out from under it — the same rule organization deletion has, from the same predicate (`countInProgressRuns`, `services/state/runs.ts`).
+| Reader              | Where                                                                           |
+| ------------------- | ------------------------------------------------------------------------------- |
+| catalog read        | the content doors (§6.8)                                                        |
+| one-space placement | `isPackageReadableInSpace`: `requireAgent()`, the execution verdict, activation |
+| library data        | each entry's `via` (§6.8); a package in none of the four gets no entry          |
+| SQL                 | `placedSql(spaceId)` (`services/package-activation.ts`)                         |
 
-A space that homes a package cannot be deleted: `DELETE /api/spaces/{id}` answers **409 `space_homes_packages`** and names them. Re-homing them silently would move write authority without anyone asking, and deleting them would destroy catalogue entries other spaces are running — so moving them is the caller's act. Inline-run shadow rows carry no home for exactly this reason: a run must not make its space undeletable.
+`placedSql` is: `source = 'system'`, or `home_space_id` is this space, or the package reaches it
+(`packageReachesSpaceSql`), or an own row here that is not `placed_by_offer`. Readers that start from
+the catalog use it: the integration reads of a space, the integration type guard, declared-skill
+resolution, `listSpacePackages` / `getSpacePackage` (a decision row is not a placement) and
+`getResolvedRunConfig` (agents only, then `getPackageSettingsInForce`). No index reads it: an index
+reads the active set. `services/package-placement.ts` holds the writes that remove a placement
+(`withdrawPlacementPairs`, `withdrawPlacement`, `reconcilePlacementsAfterRehome`) and
+`isPlacedElsewhere`.
 
----
+#### Placed is not the same as active
+
+Two middlewares ask two questions (`middleware/guards.ts`):
+
+- `requireAgent()` asks **placement**. It refuses with one opaque `404 agent_not_found`, so a space
+  with no placement learns nothing. Every agent route mounts it, except the persistence read, which
+  mounts `requireAgentOrInlineRun()` (the same, widened to an inline run's shadow for a caller who may
+  read a run of it here).
+- `requireActiveAgent()` asks the **executable verdict** (`agentExecutionBlock`, `lib/package-access.ts`:
+  placed and active here). Only execution doors mount it, behind `requireAgent()`, and its handler
+  marker lets a conformance test read that list off the route table. Switched off is
+  `404 agent_not_active_in_space`, naming the space and the call that fixes it; a placement withdrawn
+  between the two reads answers `agent_not_found`.
+
+The **execution doors** ask that verdict:
+
+| Door                                                                | How it refuses                                                                                                |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `POST /api/agents/{scope}/{name}/run` (a rerun is its `rerun_from`) | `requireActiveAgent()`                                                                                        |
+| `POST /api/responses`                                               | `requireActiveAgent()`                                                                                        |
+| `POST …/schedules` (creation), `GET …/bundle`                       | `requireActiveAgent()`                                                                                        |
+| `POST /api/runs/remote`                                             | `resolveRegistryAgent`, any package type: `package_not_active_in_space`, or the absent-id 404 when not placed |
+| child run launch (`launchNamedChild`)                               | `agent_not_found` / `agent_not_active_in_space`, in the parent's space                                        |
+| every schedule fire                                                 | a visible failed run; the schedule stays armed                                                                |
+
+`POST /api/runs/remote` asks the draft authority (`403 draft_not_writable`) **after** the verdict, or
+it would confirm that a package the caller may not know of exists. A not-placed package there answers
+field for field like an unknown id, since the route takes the id straight from the request.
+
+A schedule is judged at each fire because activation belongs to the space and can change after the
+schedule was written (`services/scheduler.ts`). Deactivation therefore stops the cron without disabling
+it, so switching back on lets the next tick run. Withdrawing a placement disables the schedules
+(`package_removed`, §6.10) in the same transaction.
+
+Everything else about a placed, switched-off agent answers normally: `GET …/model`, `/persistence`,
+`/runs`, `/schedules`, the detail and the writes beside them, so the page with the switch still works.
+The detail carries `active`. `GET …/connection-readiness` answers **200**, listing
+`{ field: "agent", code: "agent_not_active" }` first with `blocks_run: true`.
+
+`isPackageActiveHere` asks the activation rule through `activeHereSql()`, with the organization
+boundary (`orgOrSystemFilter`) in the same query. The run gate, index filters and the hints of
+`get_me` (`listActivePackageHints`) share it. A listed agent launches only when its required
+integrations are active too (`inactive_required_integrations`).
+
+#### Declared dependencies follow the declaring package
+
+An agent's `dependencies.skills` resolve from where the **declaring** package lives (its home, or the
+current space when it has none; `resolveDeclaredSkills`, `services/package-catalog.ts`). A shared
+agent therefore runs with the skills beside it at home. Activation governs what a space **provides**
+(hints, integration credentials, index pages, the CLI's `code sync`), not what an agent carries.
+
+Placement still applies (`placedSql` on the anchor space). Resolving on `org_id` alone would publish a
+skill no route shows, a personal-space skill included, since the write gate
+(`assertPackageDependenciesAccessible`) only judges references that exist at write time. An unreachable
+skill reports exactly like a missing one (`resolved: false`, `Required skill '…' is not available to
+this agent`), or the message would be an existence oracle
+(`test/integration/routes/declared-dependency-placement.test.ts`).
+
+#### On the wire
+
+A package read never carries the raw column. `AgentDetail`, `OrgPackageItem`, `OrgPackageItemDetail`
+and `LibraryPackageList` report the caller's access (`homeWireForCaller`):
+
+| Field            | Value                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `home_space_id`  | the home id **only when the caller reaches it**, else `null`                               |
+| `home_writable`  | caller holds the type's `write` in the home (`holdsHomeAuthority`); always present         |
+| `home_deletable` | the same for `delete` (an `operator` can delete a personal package they cannot edit, §3.6) |
+| `home_shareable` | the same for `share`                                                                       |
+
+A `null` means "no home" (system) or "not a space you can see"; `source` tells which. The raw id would
+hand every reader of a personal-space package the id of a space that does not exist for them (§3.6).
+
+The SPA gates edit and publish on `home_writable`, deletion on `home_deletable`, and the move entry on
+`home_writable` of an owned package (for an integration, also `integrations:configure` in both homes).
+It uses `home_space_id` to name the home and to leave it out of move destinations and client-access
+rows.
+
+#### Moving the home
+
+`PUT /api/packages/{scope}/{name}/home` with `{ "home_space_id": … }` (required; `null` is a 400):
+
+- the caller needs the type's `write` in the current home **and** the destination, which they must
+  reach (else 404);
+- a **personal** destination is **409 `home_move_into_personal_space`**, checked after the 404: a team
+  package there would be out of administrators' reach. `POST …/fork` makes a private copy instead;
+- an integration also needs `integrations:configure` in both homes (403, `homeMoveRefusal`): its OAuth
+  clients follow the home (`moveClientsWithHome`, [SPACES.md](./SPACES.md));
+- the body's `keep_in_previous_home` (default `true`) decides the placement left behind, in the same
+  transaction. Other spaces keep their rows.
+
+| `keep_in_previous_home` and the old home | Result (`withdrawPlacement`)                                                  |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `true`, team space no offer reaches      | the row stays as an ordinary placement, listed with `shared_by: null`         |
+| `true`, a space an offer reaches         | the row becomes an offer row (`placed_by_offer`; settings and schedules kept) |
+| `true`, personal space no offer reaches  | withdrawn (a personal space takes only the offer outside a home)              |
+| `false`                                  | row deleted with its settings; its schedules disabled `package_removed`       |
+
+An old home holding no row is left whatever the flag says, so its schedules are disabled. The move needs
+no `<type>:share`: withdrawing access is the safe direction. The audit `package.home_space_changed`
+records `keptInPreviousHome` (`true`, `"offer"` or `false`) and `disabledScheduleIds`. The decision is
+`reconcilePlacementsAfterRehome`; the personal-space sweeper does not call it, since its old home is
+being deleted (§3.6).
+
+**The move activates the package in its new home**, as creation does, through `activatePackageWithin`
+in the same transaction. A destination that had switched it off keeps that decision, and the audit
+`package.activated` (`after: { spaceId, via: "move" }`) is written only when it starts running.
+
+#### What blocks deleting a space
+
+- **409 `space_has_active_runs`** while any run there is `pending` or `running`, for every actor, the
+  sweeper included (`countInProgressRuns`): deleting would drop runs and transcripts under a live run.
+- **409 `space_homes_packages`**, naming them: moving write authority or destroying shared packages is
+  never done silently. Inline shadow rows have no home, so a run never makes its space undeletable.
 
 ### 6.10 Sharing — placing a package outside its home
 
-**One row, one fact.** A `space_packages` row says the package is **placed** in that space, and its `enabled` column is the space's switch. That is the whole model:
+A package is written in one space, its **home** (§6.9). Sharing places it in another space, where its
+members use it with their own credentials.
 
-| State            | Representation                                                                  |
-| ---------------- | ------------------------------------------------------------------------------- |
-| Not placed       | no row — unless the space is the package's home, or the package is a system one |
-| Placed, inactive | a row saying `enabled = false`                                                  |
-| Placed, active   | a row saying `enabled = true`                                                   |
+#### One row, one fact
 
-- **Placed here** = `source = 'system'` ∨ `home_space_id` = this space ∨ reaches here ∨ an own row here that is not `placed_by_offer` (`placedSql` / `placementGrantsRead`, §6.9).
-- **Active here** = the row's `enabled` when there is one; with none, the deployment's default ∨ an offer to the space's organization (`activeHereSql(spaceId)` / `isActiveHere`, below).
+A `space_packages` row says the package is **placed** in that space; its `enabled` column is the space's
+switch.
 
-`enabled` has no DEFAULT (drizzle `0100`): every INSERT states whether the row it creates is on, so a writer that forgets the column cannot consent on somebody's behalf. `shared_by` (FK to `user`, `ON DELETE SET NULL`) names who placed the package outside its home; it is NULL on a row created at home, on the row a home move leaves behind (§6.9), and on a system package's opt-out row.
+| State            | Representation                                                           |
+| ---------------- | ------------------------------------------------------------------------ |
+| Not placed       | no row, unless the space is the package's home or it is a system package |
+| Placed, inactive | a row with `enabled = false`                                             |
+| Placed, active   | a row with `enabled = true`                                              |
 
-**Why one table suffices.** A package runs with the RECIPIENT's credentials, so switching one on has to be the recipient's own decision — and a placement nobody has switched on yet must not run anywhere. That state needs no table of its own: a row saying `enabled = false` is already excluded by every executable reader, through the single definition of "active here" (`activeHereSql` / `isActiveHere`) and the execution verdict built on it (`agentExecutionBlock`, §6.9). A placement waiting for its recipient passes the same filter as one somebody switched off, so it adds no reader to protect. **Pending and off are therefore ONE state, deliberately**: there is no column telling them apart, and the consent the switch states — activating it means it runs with your credentials — applies to every activation, the first one included.
+- **Placed here**: `source = 'system'`, or this space is the home, or the package reaches it (an offer;
+  for a personal space, the derivation below), or an own row here that is not `placed_by_offer`
+  (`placedSql`, `placementGrantsRead`, §6.9).
+- **Active here**: the row's `enabled` when there is one; with none, the deployment's default or a
+  reach (`activeHereSql`, `isActiveHere`, below).
 
-**Four words.** The ROW is a **placement**. **Share** is the act of placing a package outside its home, and the name of everything that act owns: the routes `…/shares`, the permission `<type>:share`, the column `shared_by`, the library's `via: "shared"`, the audits of a change of reach (`package.access_changed`, `package.space_entered` / `package.space_left`), the wire object `package_share`. **Activate / deactivate** is the switch, `enabled`. **Withdraw** deletes the row, settings and all — the only act that takes a package out of a space. The **offer** is the organization-wide act, a different one: it places nothing by itself row by row but puts the package in every space of the organization through `org_package_offers` (below).
+`enabled` has no database default, so a writer cannot switch a row on by forgetting the column.
+`shared_by` (`ON DELETE SET NULL`) names who placed the package outside its home; it is NULL on a row
+created at home, on the row a home move leaves behind (§6.9) and on a system package's opt-out row.
 
-**A personal space derives what it reaches (#2606).** A personal space is its member's private workshop (drafts, runs, files, chat, connections). It never receives a share, and neither an offer nor an OAuth client has a personal axis. What personal space P of member U reaches of a package or an OAuth client is computed at read time from U's memberships, never stored, with no activation step: P reaches it iff P is its home, OR the deployment activates it by default, OR there is a TEAM space T of the organization where U holds `agents:run` and, for a package, it is ACTIVE in T (a team that switched it off does not hand it over) and U reads it in T (`<type>:read`: `agents:read`, `skills:read` or `integrations:read`), or, for an OAuth client, the client reaches T. The read is part of the rule because U holds their personal-space role in P (`admin` by default), which reads everything placed there: without it a `runner` of T, who launches its agents and reads none (§3.4), would read their prompt and their skills from P (#2632). A client carries no content, so `agents:run` alone derives it. The owner may still switch a derived package off at home: a `space_packages` row in a personal space is always a decision (`placed_by_offer = true`), never a placement, so it goes inert when the owner leaves the team, unless the platform ships the package. An orphaned personal space (no owner) derives nothing. Connections never derive: a connection shared with a team does not serve its members' personal spaces.
+One table is enough because a package runs with the **recipient's** credentials, so switching it on is
+the recipient's decision, and a placement nobody switched on must not run. A row with `enabled = false`
+is already excluded by every executable reader. **Pending and off are one state**: activating, the first
+time included, means "this runs with our credentials".
 
-**The subject of a share is a team space, never a user.** A share targets a TEAM space the caller reaches; there is no "share with Bob". A personal space takes no share (`400 validation_failed` coded `personal_space`, §3.6), and the body names a space and nothing else (`{ spaceId }`, strict). The subject of a SHARE is always a space; what a personal space reaches is derived (above). The organization reads who has what from the offers and the team spaces' rows. A space is already the group primitive (a `closed` space with three members is a group), so no `package_grants`, no audience enum and no user-group table exist.
+Vocabulary:
 
-**Rights come from spaces, never from the placement.** The role in the space a package is placed in decides USE — activating, deactivating, configuring, running, scheduling it there, each under the type's own grant in that space. The role in its HOME decides EDIT (§6.9) — draft, publish, rename, delete, move — and SHARING. A placement never grants edit: the members of B use a package placed in B, they do not change it. Co-editing a package is membership of its home space, or moving it to a team space (`PUT …/home`); the share dialog has no co-edit mode, and points to the home's members page instead.
+- **placement**: the row;
+- **share**: placing a package outside its home, and everything that act owns (`…/shares`,
+  `<type>:share`, `shared_by`, `via: "shared"`, the object `package_share`);
+- **activate / deactivate**: the `enabled` switch;
+- **withdraw**: deleting the row with its settings, the only act that takes a package out of a space;
+- **offer**: the organization-wide act, through `org_package_offers`.
 
-**Share authority is the home space**, the same one §6.9 defines, under a third verb: `<type>:share`. The `admin` and `builder` presets hold it (both derive their grants from the catalog); `operator`, `runner` and `viewer` do not, and no API key ever carries it — the key allowlist is a hand-written list and `share` is absent from it, so `validateScopes` refuses it at mint time. `assertPackageShareAccess` is its reader for a read of the shares, and `assertPackageShareAccessForPlacement` (over `placementAccessSpaces`) for a placement write, beside `assertPackageMutationAccess`, with the same 404/403 split: an id the caller cannot reach stays a 404. A SYSTEM package is a 403: it is already readable in every space, and it has no home to ask (§6.9).
+#### Who may do what
 
-| Route                                                  | Authority                                                                                                                                                                                                          | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/packages/{scope}/{name}/shares`             | `<type>:share` in the home                                                                                                                                                                                         | Places the package through `placePackage` (below). The target is a team space; a personal one is `400 validation_failed` on `spaceId`, coded `personal_space`. The row lands **ON** when the sharer holds the type's `activate` grant in the target, and **OFF** otherwise, for the recipient to switch on: no reach covers a share target (a covered team space is refused below, a system package has no home to share from), so nothing runs there without a row. A team space the offer's team axis covers is `409 space_covered_by_axis`. Landing ON is an activation, judged as the activation door judges one: a row created ON is audited `package.activated` `{ spaceId }` too. Idempotent (`ON CONFLICT DO NOTHING`, 200 either way): an existing row keeps its state and its settings. 404 for a space outside `packageAccessSpaces` and for a non-member; `409 share_target_is_home`; `409 package_has_no_version`, decided inside the transaction — checked before anything is written, so a refused share provisions nothing. The body is the listing's projection of that target, `enabled` included. Audits `package.access_changed` in the home and `package.space_entered` in the target, only when this call created the row                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `GET /api/packages/{scope}/{name}/shares`              | `<type>:share` in the home                                                                                                                                                                                         | Every row outside the home, oldest first (`installed_at`), each with its `enabled`. `shared_by names who placed it only while that person is still a member of THIS organization — the name is reached through the membership rows, so it goes `null`when they leave, exactly as it does in the library — and is`null` on the row a home move left behind                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` | EITHER side: `<type>:share` in the home, OR the type's `deactivate` grant in the target space — waived in the caller's OWN personal space (§3.6). `assertPlacementRemovalAccess`, re-asked against the locked home | WITHDRAWS the placement (`loadPlaceablePackage`, then `assertNotCoveredByAxis`, the check `placePackage` shares, then `withdrawPlacementPairs`; `409 space_covered_by_axis` while the team axis covers it, the only way an offer reaches a team space): the row goes with its settings, and every enabled schedule of the package in that space is disabled with `disabled_reason: package_removed`, in ONE transaction; their repeatable jobs are removed after commit. **204**. `spaceId` is the id of the space that holds the share, the only handle there is; somebody else's personal space answers the 404 a missing row answers, so that id stays opaque. 404 too when the space holds no row outside the home, the home itself included; on the recipient side, a package the caller cannot reach answers the 404 of a nonexistent one, word for word (`assertPackageIsReachable`). The recipient side is an ordinary space grant, so an API key holding the target's `deactivate` withdraws too — the row and its settings go, and every enabled schedule of the package there is disabled, whoever owns it: rights come from the space, and withdrawing is what that grant reaches outside the home. Audits `package.access_changed` in the home, with `authority` (`"home"` \| `"recipient"`, the side that withdrew it) and `disabledScheduleIds` when any went off, and `package.space_left` in the target                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `POST /api/spaces/{id}/packages`                       | the type's `activate` string in the target space — waived in the caller's OWN personal space (§3.6) — plus `<type>:share` in the home when the package is not placed there yet                                     | THE activation door, for a team space and a personal one alike, and for all three package types. In a personal space it switches on what the space reaches (home, deployment default, derived reach, §6.10); deactivating stays free. Idempotent: the status reports what the CALL did — **201** when it put the package on, **200** with the same body when it was already on. So switching one back on after a deactivation is a 201, while the first activation of a package the deployment already switches on (a system one, a runtime-bound integration) is a 200 whose row records a decision that changes nothing. A package already placed in the space is switched on as it stands, settings and all. One that is NOT is placed through `placePackage`, switched on, in the SAME transaction, and only for a caller who holds `<type>:share` in its home (`assertPackageShareAccessForPlacement`: 404 for an id they cannot reach, 403 for one they can see but may not hand out). Without it the door is UPDATE-only outside the home: no row is a 404, never a 403 — a space id can be private — so a withdrawal racing an activation makes the activation refuse rather than recreate the row. An id the caller cannot reach AT ALL answers that same 404 word for word, here and on the `PATCH` and `DELETE` beside it: all three run `assertCatalogPackageAccess` before they look at anything, so none of the three is an existence oracle for a package living in somebody else's space. Audits: `package.access_changed` in the home and `package.space_entered` in the space, written only when this call created the row through `placePackage`, then `package.activated` `{ spaceId }`, written only when the package was not already active — a repeat says nothing new, and a toggle's trail is unreadable when every poll writes to it. An API key never carries `share`, so it activates the already-placed and nothing else |
-| `DELETE /api/spaces/{id}/packages/{scope}/{name}`      | the type's `deactivate` string in that space — waived in the caller's OWN personal space (§3.6)                                                                                                                    | The mirror act: `enabled = false`, **204**, and the row stays exactly where it is with its model, generation settings and stored input values. Switching a package off for a week therefore costs nothing to undo. Its schedules stay ARMED and each fire fails visibly ("not active", §6.9) until somebody switches it back on. TWO acts remove the row, both withdrawals: `DELETE …/shares/{spaceId}`, and a home move out of the space with `keep_in_previous_home: false`. A package that is ON with NO row — a system one, an integration the deployment switches on — gets one written `false` instead: that materialisation is what makes the opt-out survive the next run, since only an explicit row outvotes the default. A package that is not on and has no row is a **404**: there is nothing to switch off. An id the caller cannot reach gets the same 404. Audit `package.deactivated` `{ spaceId }`, written only when the space's answer actually moved — symmetric with `package.activated`, and for the same reason: a log full of no-op deactivations is a log nobody can read a real one out of                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+**Rights come from spaces, never from the placement.**
 
-**ONE door creates a placement outside the home: `placePackage`** (`apps/api/src/services/space-packages.ts`). Its callers are the share route (`sharePackage`, `services/package-shares.ts`), the activation door when the caller brings share authority (`activatePackageWithin` with `placeAs`), and bundle import, which routes its root through that same activation (below). Every precondition lives in it, decided against the `packages` row read `FOR SHARE` in the writing transaction (`loadPlaceablePackage`):
+- The role in the space where a package is placed decides **use**: activate, deactivate, configure,
+  run, schedule, each under the type's grant there.
+- The role in its home decides **edit** (draft, publish, rename, delete, move) and **sharing**.
 
-1. `<type>:share` in the LOCKED home — 403 naming the race. FIRST, because a caller who no longer governs the package must not learn whether the space they named is its home.
-2. The target is not the home — `409 share_target_is_home`.
-3. A published version exists — `409 package_has_no_version`. Outside its home a package runs its latest published version, so a placement of one with nothing published places nothing runnable; the refusal belongs on the only principal who can clear it.
+A placement never grants edit. Co-editing is membership of the home space, or moving the package to a
+team space; the share dialog points to the home's members page.
 
-Then one INSERT, `ON CONFLICT DO NOTHING`, with the caller's `enabled` and `shared_by`.
+**Share authority** is `<type>:share` in the home. `admin` and `builder` hold it; `operator`, `runner`
+and `viewer` do not, and no API key ever does (`share` is absent from the key allowlist, so minting it
+is refused). `assertPackageShareAccess` reads it for listing shares and
+`assertPackageShareAccessForPlacement` for a placement write, with the 404/403 split of §6.9. A system
+package is 403: it is readable everywhere and has no home.
 
-**Every other row a door creates is inside the placement rule already.** `activatePackageWithin` inserts freely only where the package is placed without a row (its home, a system package); `deactivatePackage` only materialises the opt-out of a package ON by default (a system one); `updateSpacePackage` creates a row only where the package is placed without one, with `enabled` = the deployment's default (`isActiveWithoutRow`), so CONFIGURING never activates — anywhere else it UPDATEs an existing row or answers `404 … is not placed in this space`; and the per-space integration settings route (`PATCH /api/integrations/{id}/settings`, `setBlockUserConnections`) materialises its row through `activatePackageWithin` without share authority, keeping the door's verdict. So for an ORGANIZATION package, no row outside its home exists that `placePackage` did not create. A SYSTEM package has no home: those doors legitimately create its row in any space.
+**The target of a share is a team space, never a user.** A personal space takes none
+(`400 validation_failed`, coded `personal_space`), and the body is `{ spaceId }`, strict. A space is
+already the group primitive (a `closed` space with three members is a group), so there is no
+`package_grants` table, audience enum or user group (§13.14).
 
-**ONE function deletes `space_packages` rows: `withdrawPlacementPairs`** (`apps/api/src/services/package-placement.ts`), over `(package, space)` pairs; `revokePackageShare` (`DELETE …/shares/{spaceId}`) calls it once `assertNotCoveredByAxis` has refused a space an offer covers, and `withdrawPlacement` is the reach-aware set form (where an offer still reaches a space the row becomes an offer row instead) for the access door's removed spaces and the home move's old home (`reconcilePlacementsAfterRehome`, §6.9) — and the third caller is the offer's retraction (the private `retractOffers`, §6.10). It deletes the rows with their settings and disables every enabled schedule of that package in those spaces, whoever's, locked in id order in the same transaction, with `disabled_reason: package_removed` — as a connection unshare disables the schedules naming it. Re-placing the package does not re-arm a schedule on its own; re-enabling one is a person's act. Beyond it, only the foreign-key cascades of a package's deletion and a space's remove rows.
+**A personal space derives what it reaches.** It never receives a share, and neither an offer nor an
+OAuth client has a personal axis. For member U, personal space P reaches a package or OAuth client iff:
 
-**Every door takes the one lock order of the `services/oauth-clients.ts` header**, here the `packages` row `FOR SHARE` (`loadPlaceablePackage`), then the `space_packages` row `FOR UPDATE` (`currentPlacement`). The home MOVE takes `packages` `FOR UPDATE` and rewrites `home_space_id`, which decides whether a row may be created without `placePackage` — so the share lock serialises a door against a move while leaving concurrent doors in other spaces untouched. A withdrawal takes `packages` `FOR SHARE` before it deletes, in the same order.
+- P is its home, or
+- the deployment activates it by default, or
+- a team space T where U holds `agents:run` has it: for a package, **active** in T and readable by U
+  there (`agents:read`, `skills:read` or `integrations:read`); for a client, the client reaches T.
 
-`enabled` IS the activation, so it has the two doors and no third spelling. `PATCH /api/spaces/{id}/packages/{scope}/{name}` does not carry it — the body schema is `.strict()`, so a request still sending it is a 400 — and it carries nothing but `modelId`, `generation` and `run_size`, all under `configure` (`skills:write` for a skill), which is the one grant the personal-space waiver does not cover. Its row must already exist: `requirePlacement` makes a missing one a 404, never an implicit placement. Nor does any type get a verb of its own: an integration is activated in a space exactly as an agent and a skill are, through this same pair, because a second family of routes for one type would state the placement rule twice. `gateSpacePackageWrite` therefore takes ONE op per route — `activate` on the `POST`, `deactivate` on the `DELETE`, `configure` on the `PATCH` — with no body to classify, and the coarse half of it (the grant, which needs no package id) runs BEFORE the body is parsed, so a caller holding no grant at all reads a 403 rather than a validation 400. That only the space's owner activates anything in a personal space needs no check of its own: `resolveSpaceRole` answers `null` for everyone else and the space is `private`.
+It is computed at read time, never stored, with no activation step. The read condition exists because
+U's personal role reads everything placed in P: without it a `runner` of T would read from home the
+prompt they cannot read in T. A client carries no content, so `agents:run` alone derives it. The owner
+may switch a derived package off at home; that row is a decision (`placed_by_offer = true`), inert once
+the owner leaves the team unless the platform ships the package. An orphaned personal space derives
+nothing. Connections never derive.
 
-**"Active here" has ONE definition, and the ROW ALWAYS WINS**: the row's `enabled` when the space holds one; when it does not, the deployment's default or an offer that reaches the space. It is written twice and nowhere else (`apps/api/src/services/package-activation.ts` — `activeHereSql(spaceId)` for the queries that filter or project it, over the ONE LEFT JOIN `placementRowJoin(packages.id, spaceId)`, and `isActiveHere(pkg, row)` for the callers that already hold the rows, `pkg.orgOffer` being the offer), and a table-driven test (`package-activation-parity.test.ts`) walks every (type × source × offer × row) cell to keep the twins answering the same. No placement conjunct is needed: a row is a placement of its own, and the default without a row only ever switches on packages the deployment ships, placed in every space by construction, and an offer is placed in every space it reaches too (`packageReachesSpaceSql(spaceId)`, a correlated predicate, so no call site joins anything; `reachesHereFor(packageIds, spaceIds)` (`package-placement.ts`) is the one in-memory loader, a Map spaceId → Set packageId, and `reachesByAxis(axes, spaceRow)` (`space-reach.ts`) answers whether the team axis alone reaches a space row). A query that omits the join loses the row half silently rather than loudly — every package falls back to the default, which is not the same question. Every reader asks THAT question: the run gate (`isPackageActiveHere`), the caller-context hints, `AgentDetail.active`, the library's `state` (§6.8), the type index pages (§6.8), and the integration readiness.
+#### Routes
 
-A SYSTEM package is switchable per space like any other (the one exception: a runtime-bound system integration serves the run's own tools, so `deactivatePackage` refuses it with `400 invalid_request` and the library's `deactivate` verdict reads `runtime_bound`), because `false` on its row is an operator decision the platform must not overrule and a switch that changes nothing is worse than no switch — Figma disables any library, VS Code any extension. The DEFAULT without a row is `source = 'system'`, with one narrowing that belongs to integrations alone: a deployment ships tens of integration packages and switches on only the system integrations bound to the runtime (`listRuntimeBoundSystemIntegrationIds`, `@appstrate/platform`), which are part of the run itself. `SYSTEM_INTEGRATIONS` activates nothing: it offers OAuth clients an administrator may adopt — `activeWithoutRowIntegrationIds()`, read by both twins. Reading `source` there would switch the whole shipped catalogue on in every space. The rest are catalogue entries a space activates deliberately, exactly like an org-authored one.
+| Route                                                  | Authority                                                                      | Effect            |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------ | ----------------- |
+| `POST /api/packages/{scope}/{name}/shares`             | `<type>:share` in the home                                                     | places            |
+| `GET /api/packages/{scope}/{name}/shares`              | `<type>:share` in the home                                                     | lists placements  |
+| `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` | `<type>:share` in the home **or** the type's `deactivate` in the target        | withdraws         |
+| `POST /api/spaces/{id}/packages`                       | the type's `activate` there, plus `<type>:share` in the home if not placed yet | switches on       |
+| `DELETE /api/spaces/{id}/packages/{scope}/{name}`      | the type's `deactivate` there                                                  | switches off      |
+| `PUT /api/packages/{scope}/{name}/access`              | `<type>:share` in the home, plus the offer rule to change the axis             | sets the audience |
 
-**A package that is switched off does not run**, on every door and in one voice. Deactivating is a real refusal rather than a cosmetic filter, so the four execution doors mount `requireActiveAgent()` behind the placement guard (§6.9) and answer `404 agent_not_active_in_space` for an agent placed here and off — `POST /api/agents/{scope}/{name}/run` and a rerun, `POST /api/responses`, schedule creation, `GET …/bundle` — with `POST /api/spaces/{id}/packages` named in the detail. `POST /api/runs/remote` is the FIFTH door and says the same thing about a package of any type, from the same verdict: `package_not_active_in_space` when the space holds it and has it off, and the byte-identical body of a nonexistent id when no placement holds it at all — it resolves a package id handed to it directly, so the two refusals have to be indistinguishable or the route is an existence oracle. An agent that is not readable here at all gets the opaque `agent_not_found` on the other four, so a space holding no placement still learns nothing on any of the five. A SCHEDULE obeys it at every fire, not only at its creation, and from the SAME predicate the doors use: an agent switched off produces a visible failed run naming the switch, and the schedule stays armed so the next tick runs it again once somebody switches it back on. And READING is untouched — every route that answers what an agent IS, or how this space has configured it, answers **200** with the switch off: the detail (`GET /api/packages/agents/{scope}/{name}`), `GET …/model`, `/persistence`, `/runs`, `/schedules`, the readiness, and the writes beside them (`PATCH …/model`, `/input-settings`, `PATCH /api/spaces/{id}/packages/{scope}/{name}`, `DELETE …/runs`, `DELETE …/persistence`). Reading a package and executing it are two questions (§6.9), and a detail page the index has just linked to must not 404 — least of all the page carrying the switch that repairs the state. The verdict travels in the payload instead: **`AgentDetail.active` on the detail**, required, the same rule, so a page that has already loaded the agent needs no second call to learn whether it runs. The INDEX carries no such field — it lists the ACTIVE set (§6.8), and the page that reaches a switched-off agent is the LIBRARY. That is what lets the SPA open such an agent from the library and put **Activer dans cet espace** on its detail — the fix is one call away and it is the reader's own to make.
+In the caller's **own** personal space, `activate` and `deactivate` are waived (§3.6).
 
-**The placement carries no version.** `space_packages` selects no definition at all: it says the package is present here, with its per-space model and input settings. Outside its home, a package runs the **latest published version, always** — publishing IS the rollout, the way Copilot Studio, custom GPTs, n8n and Apps Script all work. That is a POLICY this product chose, not one the field agrees on, and it is stated here rather than in drizzle `0066`'s header because a migration file is permanent while a policy can be revisited: Figma's libraries put the consumer in charge of when an update lands, and that review-and-accept flow was weighed and declined. What it would buy is a recipient's veto over a version they cannot themselves fix; what it costs is the pin column, a `409 version_in_use` guard, an "update available" badge, a re-accept path, and a fleet that quietly stops taking its authors' fixes. A later release may restore the pin — it would be reversing a decision, not repairing an oversight. A recipient cannot repair an agent they do not own, so freezing one on bytes its author has stopped maintaining bought them nothing; the real hazard — a new version demanding an access they have not granted — is handled at the right moment: refused by `409 missing_integration_connection` and its connection offers when the version marks that integration `required`, and otherwise started without it, the launch answering a `warnings[]` item `integration_unbound` that carries the same offer. Dependency versions do not come from the placement either: an agent's manifest ranges resolve against the published catalogue and each run freezes what it resolved.
+##### Share: `POST …/shares`
 
-**READING a package is not EXECUTING it.** A package the caller may read never 404s on its detail page. With no selector named, `defaultDefinitionSelector` answers which definition the projection renders: the DRAFT for a caller who may WRITE the package, because that is the copy they are editing; the latest PUBLISHED version for everybody else; and, when nothing is published at all, the draft in read-only, since hiding it would 404 a page the package list has just linked to. `AgentDetail.definition` and `OrgPackageItemDetail.definition` (`"draft" | "published"`) carry that answer on the wire, so the reader is told which of the two they are looking at instead of inferring it, and the pair `definition: "draft"` with `home_writable: false` is what the SPA renders as "never published — you are seeing the author's work in progress" — one banner, one key, for all three types. The readiness badge and the input-settings editor judge the SAME effective selector, from that same function: a badge that judged other bytes than the page rendered would contradict it. So does the FILE EXPLORER — `GET /api/packages/{scope}/{name}/files` and `…/files/content`, the two routes that materialize a draft tree for a reader (`applyDraftOverlay`) — so a reader who names no `?version` browses the published artifact of a published package and the draft tree of one that has never been published, a system package's stored tree being its published definition either way. And so does the DETAIL PAGE OF EVERY TYPE, not the agent's alone: a skill and an integration project their `content`, their `manifest` and every field derived from it through the same two functions, because their page and their own Files tab were otherwise free to disagree — the Content tab showing the author's working copy of a published skill while the Files tab, in the same second, showed the published bytes. There is one answer to "which definition am I looking at", and the page of every package type, the badge, the input editor and the explorer all read it from `defaultDefinitionSelector`.
+- Places through `placePackage` (below). Target: a team space the offer's team axis does not cover
+  (else `409 space_covered_by_axis`), not the home (`409 share_target_is_home`), with a published
+  version (`409 package_has_no_version`).
+- The row lands **on** when the sharer holds the type's `activate` grant in the target, else **off** for
+  the recipient to switch on. Landing on is an activation, audited `package.activated`.
+- Idempotent, 201 either way: an existing row keeps its state and settings. The body is the listing's
+  entry for the target, `enabled` included, plus `warnings`.
+- 404 for a space the caller cannot reach.
+- Audits `package.access_changed` in the home and `package.space_entered` in the target, only when this
+  call created the row.
 
-LAUNCHING is unchanged: an omitted selector is the published `latest`, and `404 no_published_version` when there is none — never a silent fall-back to the draft. The SPA disables "Lancer" with that reason rather than letting the call fail. The CLI says the same thing from the other side: `appstrate run @scope/agent` with no `@spec` runs the latest published version, and `@draft` is the explicit way to ask for the working copy — a reserved selector like `@published`. Neither can collide with a dist-tag: `latest` is the only one this platform writes, assigned at publication, and both keywords are protected names besides (`isProtectedTag`, `@appstrate/core/dist-tags`), resolved ahead of any tag lookup.
+##### List: `GET …/shares`
 
-**Every EXECUTABLE or EXPORTABLE form of the draft requires `<type>:write` on the package it belongs to** — `403 draft_not_writable`. A head deployment is the developer's, the rule Apps Script states, and there is ONE predicate (`holdsPackageWriteAuthority`, the same question `assertPackageMutationAccess` refuses on) behind a single wording (`assertDraftSelectorAllowed`). The sites, all of them:
+Every placement outside the home in a space the caller can name, offer rows excluded, oldest first,
+with `enabled` and `shared_by`. `shared_by` is `null` once the person has left the organization, and on
+the row a home move left behind.
 
-- `?version=draft` on `POST /api/runs`, on schedule creation and update, on `GET /api/agents/{scope}/{name}/connection-readiness`, on the file explorer's `GET /api/packages/{scope}/{name}/files` and `…/files/content`, and named EXPLICITLY on the detail page of any package type — naming the working copy is an author's act even where the default projection would have shown it anyway. The explorer is in that list for the reason the others are: it hands over the package's own bytes, one path per request, and a caller who loops its index has the working copy on disk. **CLI consequence: `appstrate code sync --target claude-user --source draft` is the author's sync**; `--source published`, the default, is everybody's. A SYSTEM package answers 403 to the named `draft` like everyone else's — nobody writes those — while its stored tree stays readable under every other selector, that tree being its published definition.
-- `dependency_overrides: { "@acme/skill": "draft" }` on the run route, the remote-run route and both schedule writes. The authority asked is the one over THAT dependency, not over the agent that declares it: without this, a caller refused the agent's own draft still ran every declared dependency's draft in the same request. Non-`draft` values stay a pure value concern — they can only name something already published. FORM comes before authority on this one: a key naming nothing the EFFECTIVE manifest declares is a `400` naming that key (`assertDependencyOverrideKeysDeclared`), decided before whose working copy it would have been, or a typo in a dependency id would answer `403 draft_not_writable` and send its reader after a grant they do not need.
-- `stage: "draft"` on `POST /api/runs/remote`, asserted AFTER that route's execution verdict (§6.9): a package the caller holds no placement for has to answer "not found", not "you may not write this".
-- `GET /api/agents/{scope}/{name}/bundle?source=draft`. An exported draft is a draft run with the bytes handed over as well, so refusing it on the run route while serving it here would make that refusal a formality. **Operator consequence: an API key needs `agents:write` to export a draft**, which is what `appstrate run @scope/agent@draft --local` does.
+##### Withdraw: `DELETE …/shares/{spaceId}`
 
-**An export resolves what the run resolves, to the byte.** `?source=draft` is the agent's DRAFT at the root — the half `write` gates above — and every transitive dependency at the PUBLISHED version its manifest range selects, against the published catalogue — for an integration, the version a run's freeze picks (`resolveRunIntegrationVersions`, no overrides: that published version, or the system package's) — which is exactly what a server-side `version=draft` run without `dependency_overrides` executes. Resolving that closure against draft state instead would have shipped the working copy of a skill the run route refuses in the same request: one selector cannot mean two sets of bytes depending on which door asked, and the export is the widest door. A dependency no published version satisfies fails the export the way it fails the run — the same `422 dependency_unresolved`, naming the dependency — rather than falling back. Running a dependency's working copy stays possible through the one act that says so — `dependency_overrides` — which carries the gate above.
+- Authority is either side (`assertPlacementRemovalAccess`, re-checked against the locked home). The
+  recipient side is an ordinary space grant, so an API key holding the target's `deactivate` may too.
+- The row goes with its settings, and every enabled schedule of the package there, whoever owns it, is
+  disabled with `package_removed`, in one transaction. **204**.
+- `409 space_covered_by_axis` while the team axis covers the space.
+- 404 when the space holds no row outside the home. Another member's personal space answers the same
+  404, and so does a package the recipient cannot reach (`assertPackageIsReachable`).
+- Audits `package.access_changed` in the home (`authority: "home" | "recipient"`,
+  `disabledScheduleIds`) and `package.space_left` in the target.
 
-A schedule is judged when it is WRITTEN, not when it fires: the scheduler replays the authority decided at creation, exactly as it replays frozen `connection_overrides`. **A stored value is not an act, though.** On `PATCH /api/schedules/{id}`, `version_override` and each `dependency_overrides` entry are judged only when the body CARRIES the field and its value DIFFERS from the one the row already holds: handing back the selector a schedule has been running on for a month decides nothing about it. A holder of `schedules:write` therefore edits the cron or the input of a draft schedule they did not author (unless it runs as another member or as an end user, which takes authority over that identity whatever the field, §3.3), and it is MOVING one onto the draft — or onto a dependency's draft — that asks for `<type>:write`. Creation judges whatever is present, there being no stored value to compare against.
+##### Activate: `POST /api/spaces/{id}/packages`
 
-**What the model is told follows the same rule.** The agent and skill hints in `GET /api/me/context` carry `home_writable` beside `published`, and every model reads them through the MCP `get_me` tool, the chat's included: its persona names both fields and says a draft-only agent runs with `version=draft` only for a caller who authors it, and cannot be run at all otherwise. `start_run`'s `version` parameter says the same: omitted is the latest published version, `draft` is reserved to write authority and answers `403 draft_not_writable` otherwise.
+One door for team and personal spaces, all three types.
 
-**Importing a bundle whose root is homed elsewhere** follows the activation rule rather than bypassing it (`bundle-import.ts`): it activates the root through `activatePackage`, and when the caller holds `<type>:share` in the root's home it hands that door the same `placeAs` the activation route does, so a root not placed in the current space yet is placed through `placePackage` with all three of its preconditions. When the caller holds no share authority, or a precondition refuses, the response reports `root_active: false` and the refusal is logged at **warn** — a placement that did not happen is an operator-visible fact, not a debug detail.
+- **201** when this call switched the package on, **200** with the same body when it was already on (the
+  first activation of a package already on by default is a 200).
+- A placed package is switched on as it stands, settings included.
+- An unplaced one is placed through `placePackage`, switched on, in the same transaction, only for a
+  caller with `<type>:share` in its home (404 for an id they cannot reach, 403 for one they may not hand
+  out). Without it the door is update-only outside the home: no row is 404, so a withdrawal racing an
+  activation makes the activation refuse rather than recreate the row. An API key never carries
+  `share`, so it activates what is already placed.
+- In a personal space it switches on what the space reaches (home, deployment default, derivation).
+- A package the caller cannot reach at all answers that 404 here and on `PATCH` and `DELETE`
+  (`assertCatalogPackageAccess` runs first).
+- Audits `package.access_changed` and `package.space_entered` when it created the row, then
+  `package.activated` only when the package was not already active.
 
-**Copy control** (`org_settings.restrict_package_copy`, default `false`). Reading a package implies being able to copy it — the default of Notion, Drive and Figma. An organization may close that: at `true`, the THREE routes that hand a whole package to the caller require `<type>:share` in the SOURCE's home space, answering `403 package_copy_restricted` otherwise:
+##### Deactivate: `DELETE /api/spaces/{id}/packages/{scope}/{name}`
 
-| Route                                   | What leaves                                                              |
-| --------------------------------------- | ------------------------------------------------------------------------ |
-| `POST …/fork`                           | A copy, inside the platform — possibly into another organization         |
-| `GET …/{version}/download`              | The version's archive                                                    |
-| `GET /api/agents/{scope}/{name}/bundle` | The agent AND every transitive dependency's stored files, in one archive |
+- Sets `enabled = false`, **204**, keeping the row, model, generation settings and stored input values.
+  Its schedules stay armed and each fire fails visibly (§6.9).
+- A package on with **no** row (system, or a default-on integration) gets one written `false`: only an
+  explicit row outvotes the default.
+- A package that is not on and has no row is 404, as is an id the caller cannot reach.
+- Audits `package.deactivated`, only when the answer actually changed.
 
-The members `/bundle` carries beyond its root are its skills and its integrations, and each is gated on its own (`requireBundleDependencyReadPermissions`, `routes/agents.ts`): the read scope of its TYPE, `skills:read` or `integrations:read`, proven once per type (`403` naming the missing permission; a member of any other type is a `403` too, fail-closed), then the member's own reachability, `assertCatalogPackageAccess` — a member the caller cannot read in any space of its reach answers `404 not_found` (`Package '<id>' not found`), so the export fails whole. Each member is a copy leaving the platform as well, so under `restrict_package_copy: true` it answers the same copy gate as the root, `<type>:share` in ITS OWN home (`assertPackageCopyAllowed`, with the exemptions below): an integration whose `download` would answer `403 package_copy_restricted` fails the export with that same 403 rather than leaving inside the bundle. An API key minted without `integrations:read` therefore cannot export an agent that declares an integration.
+##### Configure: `PATCH /api/spaces/{id}/packages/{scope}/{name}`
 
-`GET …/draft/download` — `version=draft` on `downloadPackageVersion` — is exempt: its caller already holds write authority over that draft (`assertDraftSelectorAllowed`, `403 draft_not_writable` otherwise) and can read it whole through the file explorer, `GET …/files?version=draft`, so the archive hands over nothing that authority does not already reach. `GET /api/agents/{scope}/{name}/bundle?source=draft` keeps the gate: beside the root's draft it carries every dependency's published files, which write authority over the root says nothing about.
+It carries `modelId`, `generation` and `run_size` only, under `configure` (`skills:write` for a skill),
+which the personal waiver does not cover. The schema is `.strict()`, so `enabled` is a 400, and the row
+must hold a row here or reach the space (`requirePlacement`, 404). `gateSpacePackageWrite` takes one op per route (`activate`,
+`deactivate`, `configure`), and the coarse grant check runs before the body is parsed. Only the owner
+activates in a personal space: `resolveSpaceRole` answers `null` for everyone else.
 
-`/bundle` is the widest of the three and the one the gate exists for: read plus an activation is not enough authority to hand a whole package over, or a restricted organization's `download` refusal would be one `appstrate run --local` away from being pointless. The consequence is deliberate and is the flag's meaning, not a regression: **a local CLI run under a restricted organization answers `403 package_copy_restricted`**, because a copy of the agent leaves the platform to perform it. A SERVER-side run is unaffected — it assembles the same bundle and hands it to nobody — and so is the file explorer, which stays open under both settings: it is the dashboard's source view, answering one path per request under the reader's own `<type>:read`, and the type whose whole purpose is to land on a machine (SKILLS) is exempt from the setting anyway. What the setting closes is the three routes that hand a package over in ONE archive, which is what makes a copy cheap; it does not pretend a determined reader cannot retype what they may read.
+#### One door places, one function removes
 
-Without the key, personal spaces open "fork it into mine, then share it on" to every reader, i.e. `share` would protect the link and not the content. SKILLS and SYSTEM packages are exempt on all three: the CLI's `code sync` downloads skills into a local checkout by design and a skill's audience is already the space it is placed in, while a system package is shipped readable in every space of every organization — it has no owning space for a setting about copying OUT of one to protect, and asking its absent home for authority turned the key into "only owners and admins may activate what the deployment ships". The setting is read UNCACHED, like the OIDC SSO gate, and for a cross-organization fork it is the SOURCE organization's setting and the caller's standing there that decide.
+**`placePackage`** (`services/space-packages.ts`) is the one door creating a placement outside the
+home. Its callers: the share route (`sharePackage`), the access door (`setPackageAccess`), activation
+with share authority (`activatePackageWithin` with `placeAs`) and bundle import through that
+activation. Against the locked `packages` row it checks, in order:
 
-**On the wire**, `homeWireForCaller` emits a THIRD field beside §6.9's pair: `home_shareable`, the same predicate for `share`. Four acts ask it — the share, the audience listing, the home side of a withdrawal, and an activation that has to place the package first — and it is not an alias of `home_writable`, since a custom role may hold either without the other. The SPA gates its "Partager…" action on it, and both library shapes use it, serving it on each row as `allowed_actions` `choose_spaces` rather than as a field of its own: to decide which packages `GET /api/spaces/{id}/library` may propose for a team destination at all, and to decide whether the organization map's switch is live in a space where the package is not placed yet. Switching on a placement that landed off asks for no `share`, and neither does withdrawing it from the space it landed in: both are the recipient's acts, authorized by the row plus their own `activate` / `deactivate` grant there — or, in their own personal space, by ownership alone (§3.6).
+1. `<type>:share` in the locked home (403). First, so a caller who no longer governs the package cannot
+   learn whether the target is its home;
+2. the target is not the home (`409 share_target_is_home`), not a personal space (`400`, coded
+   `personal_space`) and not covered by the team axis (`409 space_covered_by_axis`);
+3. a published version exists (`409 package_has_no_version`): outside its home a package runs the latest
+   published version.
+
+Every other door that creates a row stays inside the placement rule: activation inserts only where the
+package is placed without a row (home, system); deactivation materializes only the opt-out of a
+default-on package; `updateSpacePackage` creates one only where placed without a row, with `enabled` =
+`isActiveWithoutRow`, so configuring never activates; the integration settings route
+(`PATCH /api/integrations/{id}/settings`) goes through `activatePackageWithin` without share authority.
+So no organization package has a row outside its home that `placePackage` did not create. A system
+package has no home, and any door may create its row.
+
+**`withdrawPlacementPairs`** (`services/package-placement.ts`) is the one function deleting rows, over
+`(package, space)` pairs. It is called by `revokePackageShare`, by `withdrawPlacement` (the reach-aware
+form: where an offer still reaches the space the row becomes an offer row instead) and by an offer's
+retraction. It disables every enabled schedule of the package there, locked in id order, with
+`package_removed`. Re-placing does not re-arm a schedule. Only the FK cascades of a package or space
+deletion remove rows otherwise.
+
+Every door takes the lock order of the `services/oauth-clients.ts` header: `packages` `FOR SHARE` (the
+offer writer `FOR UPDATE`), then `space_packages` `FOR UPDATE` (`currentPlacement`). The home move takes `packages` `FOR UPDATE`, so it
+serializes against every door without blocking doors in other spaces.
+
+#### "Active here" has one definition
+
+**The row always wins**: its `enabled` when the space holds one, else the deployment's default or a
+reach. It is written twice, in `services/package-activation.ts`: `activeHereSql(spaceId)` (correlated,
+it reads the row itself) and `isActiveHere(pkg, row)` for callers holding the rows.
+`package-activation-parity.test.ts` checks them over every (type, source, row, reach) case. No
+placement test is needed beyond that: a row is a placement, the default without a row only switches on
+packages the deployment ships (placed everywhere), and a reach places wherever it activates. Every
+reader asks this: the run gate
+(`isPackageActiveHere`), the caller-context hints, `AgentDetail.active`, the library's `state`, the
+index pages and integration readiness. The reach half is `packageReachesSpaceSql` in SQL,
+`reachesHereFor` in memory, and `reachesByAxis` (`services/space-reach.ts`) for one space row.
+
+**The default without a row** is `source = 'system'`, except integrations: only the ones bound to the
+runtime are on (`listRuntimeBoundSystemIntegrationIds`, `@appstrate/platform`, read by both twins
+through `activeWithoutRowIntegrationIds()`). `SYSTEM_INTEGRATIONS` activates nothing; it offers OAuth
+clients. A runtime-bound integration cannot be deactivated (`400 invalid_request`, library verdict
+`runtime_bound`). Every other system package can be switched off in a space, and the platform does not
+overrule that.
+
+**A package switched off does not run**, on any door (§6.9). **Reading it is untouched**: the detail,
+model, persistence, runs, schedules, readiness and the writes beside them answer normally, so the page
+carrying the switch works. `AgentDetail.active` is required; index pages carry no field since they list
+only the active set, and the library is how you reach a switched-off agent.
+
+#### A placement carries no version
+
+Outside its home a package runs the **latest published version, always**: publishing is the rollout.
+A recipient cannot repair a package they do not own, so pinning would only strand them on bytes the
+author stopped maintaining. A new version asking for new access is handled at launch: `409
+missing_integration_connection` with its connection offers when that integration is `required`, else
+the run starts without it and answers an `integration_unbound` warning with the same offer. Dependency
+ranges resolve against the published catalog, and each run freezes what it resolved.
+
+#### Reading is not executing
+
+A package the caller may read never 404s on its detail page. With no selector,
+`defaultDefinitionSelector` picks what is shown:
+
+- the **draft** for a caller who may write the package;
+- the latest **published** version for everybody else;
+- the draft, read-only, when nothing is published.
+
+`AgentDetail.definition` / `OrgPackageItemDetail.definition` (`"draft" | "published"`) say which. The
+pair `draft` + `home_writable: false` renders as "never published". The readiness badge, the
+input-settings editor, the file explorer (`applyDraftOverlay`) and every type's detail page use that
+same function, so they never disagree.
+
+**Launching** an omitted selector runs the published `latest`, else `404 no_published_version`, never
+the draft. The CLI's `appstrate run @scope/agent` does the same; `@draft` is explicit, and `draft` and
+`published` are protected tags (`isProtectedTag`).
+
+#### The draft needs write
+
+**Every executable or exportable form of the draft requires `<type>:write` on its package**
+(`403 draft_not_writable`), from one predicate (`holdsPackageWriteAuthority`,
+`assertDraftSelectorAllowed`):
+
+- `?version=draft` on the run route, schedule writes, `connection-readiness`, the file explorer, and
+  named explicitly on any detail page. So `appstrate code sync --source draft` is an author's sync;
+  `--source published` (default) is everybody's. A system package's draft is 403 to everyone.
+- a `dependency_overrides` value of `draft` (run route, remote run, both schedule writes), judged on
+  **that dependency**. A key naming nothing the manifest declares is first a 400 (`assertDependencyOverrideKeysDeclared`), so a typo does not read as
+  a missing grant.
+- `stage: "draft"` on `POST /api/runs/remote`, after its execution verdict.
+- `GET /api/agents/{scope}/{name}/bundle?source=draft`, so an API key needs `agents:write` to export a
+  draft, as `appstrate run @scope/agent@draft --local` does.
+
+**An export resolves what the run resolves.** `?source=draft` takes the agent's draft at the root and
+every transitive dependency at the published version its range selects (integrations as a run's freeze
+picks them, `resolveRunIntegrationVersions`). An unsatisfiable dependency fails with
+`422 dependency_unresolved`.
+
+**A schedule is judged when written**, and the scheduler replays that authority. On
+`PATCH /api/schedules/{id}`, `version_override` and `dependency_overrides` entries are judged only when
+the body carries a value **different** from the stored one, so editing the cron of a draft schedule
+needs no write on the package (the actor rule of §3.3 still applies).
+
+**The model is told the same.** The hints of `GET /api/me/context` carry `home_writable` beside
+`published`; MCP `get_me` and the chat persona say a draft-only agent runs with `version=draft` only
+for a caller who authors it.
+
+#### Bundle import
+
+Importing a bundle whose root is homed elsewhere activates the root (`bundle-import.ts`,
+`activatePackage`), placing it through `placePackage` when the caller holds `<type>:share` in its home.
+Otherwise the response says `root_active: false` and the refusal is logged at warn.
+
+#### Copy control
+
+With `org_settings.restrict_package_copy` (default `false`), the routes that hand over a whole package
+in one archive need `<type>:share` in the **source's** home, else `403 package_copy_restricted`:
+
+| Route                                   | What leaves                                       |
+| --------------------------------------- | ------------------------------------------------- |
+| `POST …/fork`                           | a copy, possibly into another organization        |
+| `GET …/{version}/download`              | the version's archive                             |
+| `GET /api/agents/{scope}/{name}/bundle` | the agent and every transitive dependency's files |
+
+Each dependency in a bundle is checked on its own (`requireBundleDependencyReadPermissions`): the read
+permission of its type (403, as for a type none covers), reachability (`404`, failing the export whole),
+and the copy rule in its own home (`assertPackageCopyAllowed`). So an API key without
+`integrations:read` cannot export an agent that declares an integration.
+
+- `GET …/draft/download` is exempt: its caller already holds write over the draft and can read it whole
+  in the file explorer. `/bundle?source=draft` keeps the gate, since it carries dependencies too.
+- A **local** CLI run under a restricted organization therefore answers 403; a server-side run and the
+  file explorer are unaffected.
+- **Skills and system packages are exempt**: `code sync` downloads skills by design, and a system package
+  is readable in every space with no home to ask.
+
+Without the rule, a reader could fork a package into their personal space and share it on. The setting
+is read uncached, and a cross-organization fork is judged by the source organization.
+
+#### `home_shareable`
+
+`homeWireForCaller` also emits `home_shareable` (§6.9). It gates the share, the listing of placements,
+home-side withdrawal and an activation that places. It is not an alias of `home_writable`: a custom
+role may hold either. The library exposes it per row as `allowed_actions` `choose_spaces`. Switching on
+a placement that landed off, or withdrawing it from the space it landed in, needs no `share`.
+
+#### Offers: the organization level
+
+The audience has three levels, and the space's own row wins:
+
+| Level            | Says                                              | Wins over              |
+| ---------------- | ------------------------------------------------- | ---------------------- |
+| the space's row  | `enabled = true` or `false` (a sticky opt-out)    | everything below       |
+| the organization | an offer reaches the space: placed and active     | the deployment default |
+| the deployment   | `source = 'system'` (integrations: runtime-bound) | nothing                |
+
+An offer (`org_package_offers`, presence means offered) places **and** activates a package in every
+team space, present and future (`all_team_spaces`), except where a space's own row says otherwise. There
+is no "offered but off", no role-dependent reach and no personal axis. With the axis on, spaces are not
+chosen one by one. The reach is computed per space at read time (`packageReachesSpaceSql` over
+`services/space-reach.ts`), never from the caller, so the run gate and the scheduler agree.
+
+**Offer rows.** A row a door creates outside the home while the package is placed there only by the
+offer (activation, opt-out, or configuration) is a **decision**, `placed_by_offer = true`: no
+`<type>:share` placed it. The library reports it `via: "organization"` and `GET …/shares` does not list
+it. A real share sets the flag back to `false`, so it survives the offer's withdrawal. The flag is
+decided at write time (`offerOnlyRow`): `false` in the home; else `true` in a personal space; else
+`true` when an offer reaches the space and the package is not a system one.
+
+#### The access door
+
+`PUT /api/packages/{scope}/{name}/access` (`setPackageAccess`, `services/package-org-offers.ts`) sets
+the whole audience beyond the home. The body is complete and strict:
+`{ all_team_spaces, space_ids }`. Complete over what the caller can name: with the team axis off, a
+stored placement in a space they cannot name is kept (`keepUnnameable`), never deleted unseen.
+
+Validation:
+
+- a space the organization lacks or the caller cannot name is 404;
+- a personal space or the home is `400 validation_failed`, `field: "space_ids[i]"`, coded
+  `personal_space` or `home_space` (`assertAccessSpaceIds`);
+- `all_team_spaces: true` with a non-empty `space_ids` is 400 on `space_ids` (`lib/reach-axes.ts`);
+- a published version is required to create or widen an offer;
+- a system package given `space_ids` is `400 invalid_request`;
+- a package active by the deployment's default takes no axis (`400 invalid_request`); narrowing or
+  removing an existing offer is accepted.
+
+In one transaction (`packages` `FOR UPDATE`) it:
+
+1. writes the offer row, or deletes it when the axis is off;
+2. makes the explicit placements outside the home equal `space_ids`: `placePackage` for each added space
+   (on where the package already ran or the caller may activate, else off), `withdrawPlacement` for each
+   removed one;
+3. turns every explicit team row into an offer row when the axis goes on (settings and schedules kept);
+4. retracts the offer from the team spaces no longer reached (`retractOffers`).
+
+**Authority.** Every call needs `<type>:share` in the home, judged before the body is read and again
+under the lock (`callerPlacementAuthority`); a system package has no home, so it needs the offer rule.
+**Changing the axis** also needs the offer rule (`callerMayOffer`): an organization owner or admin on a
+user credential not confined to spaces (never an API key), whose scope ceiling leaves `<type>:share`.
+
+**Answer.** `200 { all_team_spaces, space_ids, warnings }`, idempotent: an identical body writes and
+audits nothing. `space_ids` lists only spaces the caller may name. One `package.access_changed` in the
+home (`before`, `after`, naming unseen spaces too, and `disabledScheduleIds`), plus
+`package.space_entered` / `package.space_left` per space.
+
+**Warnings.** An offer of an agent does **not** cascade to the integrations and skills it declares.
+`warnings[]` carries one `integration_not_offered` per declared integration neither offered nor active by
+default (`offerClosureWarnings`), plus activation warnings (`integration_not_active`, …) for added
+spaces where the package landed on and did not run before.
+
+`POST …/shares` and `DELETE …/shares/{spaceId}` remain for an actor who sees one space; both are
+`409 space_covered_by_axis` under the team axis.
+
+#### When the reach shrinks
+
+Turning the axis off drops the team spaces it reached that `space_ids` does not name: **the client
+states what it keeps**. Every `placed_by_offer` row outside the new reach is deleted
+(`withdrawPlacementPairs`), and the package's armed schedules there are disabled (`package_removed`),
+spaces holding no row included. Untouched: the home (now merely inactive if nothing else activates), a
+real placement `space_ids` keeps, and everything while the deployment's default activates the package.
+
+While the offer stands, `withdrawPlacement` turns a row into an offer row (keeping `enabled` and
+settings) instead of deleting it. The personal-space sweeper counts an offer as a placement elsewhere,
+so an offered package is re-homed, never deleted. Schedule creation and re-enabling lock the package and
+recheck activity, and the offer writer's `FOR UPDATE` serializes it against every row writer.
+
+#### In the library
+
+Each row carries `access` (`{ all_team_spaces, space_ids }`, the body the access door takes) and
+`allowed_actions`: `set_axis` (may change the team axis) and `choose_spaces` (may change `space_ids`).
+A default-active package shows `active_by_default` and no `set_axis`, unless an offer already stands.
+
+#### OAuth clients and connections
+
+They follow the same shape (`lib/reach-axes.ts`, `services/space-reach.ts`): one `access`, team axis or
+chosen spaces, never both. Turning the axis on deletes a client's chosen rows and a connection's shares.
+A client has no item door. A connection's item doors (`PUT`/`DELETE …/shares/{spaceId}`, and the
+`/api/me` twins) answer `409 space_covered_by_axis` under the axis.
+
+| Subject      | Door                                                                   | Authority to change the organization axis                                                                                       | Why                                                                   |
+| ------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Package      | `PUT /api/packages/{scope}/{name}/access`                              | `<type>:share` in the home and `callerMayOffer`                                                                                 | it places authors' work in spaces they do not govern                  |
+| OAuth client | `PUT /api/integrations/{id}/oauth-clients/{clientId}/access`           | `org-integrations:configure` and `integrations:configure` in the integration's home (the former alone for a system integration) | a registration governed by its integration's home                     |
+| Connection   | `PUT …/connections/{id}/access`, `PUT /api/me/connections/{id}/access` | the owner; turning it on also needs an org owner or admin with `integrations:configure` (`share_all_team_spaces`)               | it spends the owner's credential; narrowing that consent asks nothing |
+
+The predicates are `callerMayOffer`, `accessChangeRefusal` and `connectionActions`; each takes the
+subject's governance first, then the organization's right to widen.
+
+A client of a system integration has no home, so its access must reach some space
+(`400 validation_failed` on `access`, coded `reaches_no_space`).
+
+The spaces chosen one by one are checked as a package's are (404, or `400 validation_failed` on
+`space_ids[i]`; a connection has no home, and its item doors keep `400 invalid_share_target`). Each
+access door records `<prefix>.access_changed` (prefixes `package`, `integration.oauth_client`,
+`integration.connection`) under the home (a client's: its integration's home, the
+organization for a system integration) and `<prefix>.space_entered` / `space_left` per space. Only the
+platform's own withdrawals of a connection share record `integration.connection.share_removed`, with a
+`reason`.
+
+**Narrowing** a client out of a space deletes that space's default choice of it (`clearChoicesNaming`,
+widening back restores none). Narrowing a client or connection out of a space disables the other
+actors' enabled schedules there naming the connection (`connection_out_of_client_reach` for a client,
+`connection_unshared` for a share). Where its owner loses it there too (always for a client), the
+owner's are disabled as well and it leaves their pins there (`forgetConnectionsInSpaces`). An admin pin
+or organization default of that space naming it refuses the narrowing (`409 connection_pinned`). A pin
+or default never blocks deleting its space.
+
+**Default OAuth client.** It is resolved at read time, never copied by a client write:
+
+1. the organization's **enforced** default, if any: another client is `409 oauth_client_enforced`,
+   whatever the door;
+2. else the space's choice;
+3. else the organization default reaching the space;
+4. else the single client reaching it;
+5. else `409 oauth_client_default_missing`.
+
+`PUT …/default-client` with `client_ref: null` always succeeds; the list answers the result as `default`
+and, for a space, `automatic` (what it resolves to with no choice). Enforcement
+(`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`) and the reset of
+spaces' choices (`POST …/default-client/reset`, plus `integrations:configure` in each named space, all
+or nothing) take `org-integrations:configure` on a credential not narrowed to a space.
+
+#### The dashboard
+
+One dialog, « Accès » (« Gérer l'accès… »), decides owner, access and activation: an owner select
+(`PUT …/home`), then « Qui y a accès » (« Tous les espaces d'équipe », or spaces chosen one by one),
+with no personal-space choice.
+
+One save sends, in this order:
+
+1. the move, then a re-read of the library row;
+2. `PUT …/access`;
+3. per space, a switch-on, a switch-off or (without the home's share) a withdrawal.
+
+A narrowing asks for confirmation with client-side counts. That order is the contract for API clients
+too, published in the descriptions of `PUT …/access` and `PUT …/home`.
+
+The team-spaces control is the one connection sharing uses (`SPACES.md`). The home reads as ownership
+(« Appartient à l'organisation », « Appartient à l'équipe X », « Vous appartient »). The owner select is
+enabled for a reader with `<type>:write` in the home (plus `integrations:configure` for an
+integration), and absent for a system package. A client's dialog shows its integration's owner the same
+way. Wire fields stay `home_*`.
 
 ---
 
-**The audience has THREE levels: the space, the organization, the deployment.** A package (integration, skill or agent) may be OFFERED to its organization: `org_package_offers (org_id, package_id, …)`, presence = offered. An offer means "every team space of the organization", present and future (`all_team_spaces`); there is no personal axis, and no role-dependent reach. The team axis stands alone, as in GitHub's `all|selected` visibility: with it on, no space is chosen one by one. Otherwise a team space can be chosen ONE BY ONE, by a placement (`placePackage`, a `space_packages` row with `placed_by_offer = false`, `<type>:share` in the home): that is no part of the offer. An offer places AND activates the package in every team space that holds no row of its own; there is no "offered but off" state. A personal space is outside all of this: it derives what it reaches from its owner's team memberships (§6.10 above). The reach is computed per space at read time (`packageReachesSpaceSql`, `services/package-activation.ts`, over the one rule of `services/space-reach.ts`; in memory, `reachesHereFor`), never from the caller's identity, so the run gate and the scheduler read the same verdict.
-
-| Level               | Says                                              | Wins over                |
-| ------------------- | ------------------------------------------------- | ------------------------ |
-| The space's own row | `enabled = true` / `false` (sticky opt-out)       | everything below         |
-| The organization    | the offer reaches the space ⇒ placed and active   | the deployment's default |
-| The deployment      | `source = 'system'` (integrations: runtime-bound) | nothing                  |
-
-Because the row wins, a space switches an offered package off with `DELETE /api/spaces/{id}/packages/{scope}/{name}` (`enabled = false`, kept). A row a door creates outside the package's home while the package is placed there only by the offer (activating it, that opt-out, or configuring it: model, settings) is a DECISION about the offer, not a placement: `space_packages.placed_by_offer = true`, since no `<type>:share` placed it. Activating an offered package already active answers 200 and upserts such a row (`enabled = true`), like a default-on system package. `placePackage` (a real share) sets the flag back to `false`, also over an existing offer row, so a share survives the offer's withdrawal. The library reports an offer row `via: "organization"`, never `shared`, and `GET …/shares` does not list it.
-
-**The access door**: `PUT /api/packages/{scope}/{name}/access` (`setPackageAccess`, `services/package-org-offers.ts`), the one door of a package's audience beyond the home. The body is the WHOLE access (RFC 9110 PUT, strict, every field required): `{ all_team_spaces, space_ids }`, the team axis and the team spaces chosen one by one (any other field, or a missing one, is a 400). A `space_ids` the organization does not hold, or one the caller cannot name, is a `404`; a personal space or the package's home is a `400 validation_failed` with one problem per offender, `field: "space_ids[i]"`, `code: "personal_space"` or `"home_space"`: the one answer of the three access doors (`assertAccessSpaceIds`, `services/space-reach.ts`), where `POST …/shares` answers the same `personal_space` problem on `spaceId` and keeps its `409 share_target_is_home`. `all_team_spaces: true` with a non-empty `space_ids` is `400 validation_failed` on `space_ids` (`lib/reach-axes.ts`). One transaction, in the one lock order of the `services/oauth-clients.ts` header (`packages` `FOR UPDATE`): it writes the offer row (deleted when the axis is off), makes the explicit placements outside the home (rows with `placed_by_offer = false`) equal `space_ids` (`placePackage` for each added space: ON where the package ran before the call, an axis this call turns off included, or where the caller may activate, OFF otherwise; `withdrawPlacement` for each removed one, which keeps the row as an offer row where an offer still reaches the space), turns every explicit team row into an offer row when the team axis goes on (the chosen list is cleared: `enabled`, settings and schedules kept), then retracts the offer from the team spaces the axis no longer reaches (`retractOffers`). A published version is required whenever the offer is created or widened; a system package given `space_ids` is `400 invalid_request` on `space_ids` (its rows are the deployment's, never an audience). **Authority.** Every call on a package homed in a space needs `<type>:share` in that home, judged by the route before the body is read (`403` whatever the body) and re-judged under the `packages` lock in `setPackageAccess` (`callerPlacementAuthority`); a system package has no home, so every call on it needs the offer rule. Changing the axis ALSO needs that offer rule: an organization owner or admin (`hasFullAccess`, `lib/permissions.ts`) acting through a user credential unconfined to spaces (never an API key or a space-pinned credential) whose scope ceiling leaves `<type>:share` (§7.1), `callerMayOffer`. A body that keeps the axis as it stands needs nothing beyond the home's `share`. A package active by the deployment's default takes no wider offer (`400 invalid_request` when the body would set the axis); narrowing or removing an existing offer is accepted. The answer is `200 { all_team_spaces, space_ids, warnings }` (the `ReachAccess` component, the same one the library's `access` carries, plus the warnings; `space_ids` lists only the spaces the caller may name in it, and the library's `access.space_ids` the same set; a placement in another space is kept), idempotent: an identical body writes and audits nothing. One audit event, `package.access_changed` in the home, with `before` and `after` (`allTeamSpaces`, `spaceIds`, which name the spaces the caller cannot see too: only the answer's `space_ids` is filtered) and the `disabledScheduleIds` a narrowing disabled, plus `package.space_entered` / `package.space_left` in each space the package began or stopped reaching (the same recorder serves the OAuth-client and connection access doors, prefixes `integration.oauth_client` and `integration.connection`). The granular item doors stay for actors who see one space: `POST …/shares` and `DELETE …/shares/{spaceId}`; both are `409 space_covered_by_axis` for a team space the offer's team axis covers (turn the axis off through `PUT …/access`). **An offer of an agent does not cascade**: the integrations and skills it declares are neither offered nor activated by it. The response's `warnings[]` carries one `integration_not_offered` item per declared integration that is not offered (`offerClosureWarnings`, `services/package-org-offers.ts`) that is not active by default, so the caller can offer it too (the dashboard proposes « Offrir aussi »). The activation warnings (`integration_not_active`, …) join them, each with a `package.activated` audit in its space, for an added space only where the package landed ON and did not run before the call: none for a space the team axis this call turns off already reached.
-
-Schedule creation and re-enabling lock the package and recheck its activity before writing. The offer writer takes the `packages` row `FOR UPDATE`, which serializes it against every row writer (they hold `FOR SHARE`), so a withdrawal never races a concurrent activation or revocation.
-
-**When the reach shrinks**, the spaces left behind lose the package in the same transaction (`retractOffers`): turning the axis off through `PUT …/access`. **The client states what it keeps**: a team space keeps the package only if it is in `space_ids` or the team axis covers it, so `PUT …/access` with `all_team_spaces: false` drops the team spaces the axis reached that `space_ids` does not name (rows that stood on the offer deleted, armed schedules disabled with `package_removed`). The spaces outside the new reach lose what stood on the offer: every `placed_by_offer` row (the flag is decided at write time) is deleted through `withdrawPlacementPairs`, and the armed schedules of the package are disabled (`package_removed`) in every such space, those holding a row of their own that stood on the offer and those holding none. Not touched: the package's home (still placed, now merely inactive: its schedules fail visibly like any deactivated package's), a real placement (a row with `placed_by_offer = false` that `space_ids` keeps), and everything when the deployment's default still activates the package. **`placed_by_offer` is decided when the row is written** (`offerOnlyRow`, `services/space-packages.ts`: `false` in the package's home; elsewhere `true` for a package the deployment does not ship, and in a personal space always) and retraction deletes exactly the rows that carry it, so a row that stood on the offer and one the space chose are told apart by the column, never by a re-read of the offer. While the package stays offered, `withdrawPlacement` (the home move's `keep_in_previous_home: false`, `reconcilePlacementsAfterRehome`) does not delete the row: it turns it into a `placed_by_offer` row, keeping `enabled` (a sticky opt-out included) and the settings, and leaves the schedules armed. The personal-space sweeper counts an offer as a placement elsewhere: an offered package is re-homed, never deleted with its author's space.
-
-The library carries `access` (`{ all_team_spaces, space_ids }`, the body `PUT …/access` takes: its axis is the organization's raw offer, whatever the space asked about) and the caller's verdicts `allowed_actions` per package (§6.8: `set_axis` may change the team axis, `choose_spaces` may change `space_ids`); A package active by the deployment's default alone (`isActiveByDefault`, `active_by_default` on the wire) takes no axis: `PUT …/access` answers `400 invalid_request` when the axis would be set, and `allowed_actions` omits `set_axis` unless an offer already stands, so it can still be turned off.
-
-**OAuth clients and connections follow the same shape** (`lib/reach-axes.ts`, `services/space-reach.ts`): one `access` read and written, the team axis alone (`all_team_spaces: true` with a non-empty `space_ids` is `400 validation_failed` on `space_ids`; turning it on deletes the client's chosen rows and the connection's shares), and `PUT …/access` the only door of a client (no item door). The item doors of a connection (`PUT`/`DELETE …/shares/{spaceId}`, and the `/api/me` twins) answer `409 space_covered_by_axis` for a team space the axis covers. **Who changes the organization axis, per subject.** One predicate would hide three different consents, so the table states what each door asks and why it differs (changing a published permission would break the package and connection doors):
-
-| Subject                                                                             | Authority to turn an organization axis on or off                                                                                                                                    | Why                                                                                                                                                                             |
-| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Package (`PUT /api/packages/{scope}/{name}/access`)                                 | `<type>:share` in the package's home AND the organization owner or admin role through an unconfined user credential (`callerMayOffer`, `lib/package-access.ts`)                     | The offer places a package the home's authors wrote in spaces they do not govern: the author's right to share plus the organization's right to widen.                           |
-| OAuth client (`PUT /api/integrations/{id}/oauth-clients/{clientId}/access`)         | `org-integrations:configure` AND `integrations:configure` in the integration's home (`org-integrations:configure` alone for a system integration, which has no home)                | A client is a credential of the organization's registration at a provider, governed by its integration's home like the integration itself (§3.6 for a personal home).           |
-| Connection (`PUT …/connections/{id}/access`, `PUT /api/me/connections/{id}/access`) | The connection's owner only; turning `all_team_spaces` on also needs the owner to hold the organization owner or admin role with `integrations:configure` (`share_all_team_spaces`) | The connection is the owner's credential and consent: the axis spends it in every current and future team space; turning it off narrows that consent and asks for nothing more. |
-
-The three predicates stay in their modules (`callerMayOffer`, `accessChangeRefusal`, `connectionActions`); each takes the subject's own governance first, then the organization's right to widen it.
-
-**A space's default OAuth client is resolved at read time**, never copied into the space by a client write: the space's choice, else the org default reaching the space, else the single client reaching it, else `409 oauth_client_default_missing`; while the organization enforces its default (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`, `org-integrations:configure`, any credential not narrowed to a space) that default is the answer before any choice, and another client is refused with `409 oauth_client_enforced` whatever the door or credential, the rule living in the service; `PUT …/default-client` with `client_ref: null` always succeeds, and the list answers it as `default` and, for a space, `automatic` (what the space resolves to with no choice). The organization drops the choices of spaces it names with `POST /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset` (`org-integrations:configure`, any credential not narrowed to a space, plus `integrations:configure` in each named space: an unseen space is a `404`, the whole request or nothing). **Narrowing** a client out of a space deletes that space's choice of it (`clearChoicesNaming`; widening it back restores none). Narrowing a client or a connection out of a space disables every enabled schedule there naming the connection, the owner's included, and drops it from the owner's pins there (`forgetConnectionsInSpaces`); an admin pin or an org default of that space naming it refuses the narrowing (`409 connection_pinned`). A pin or default stored in a space does not refuse deleting that space. The space chosen one by one are checked as a package's are (`assertAccessSpaceIds`: `404` for an unknown or unnameable space, `400 validation_failed` on `space_ids[i]` coded `personal_space` or `home_space`; a connection has no home to name, and its item doors keep their own `400 invalid_share_target`). A schedule a client narrowing disables carries `disabled_reason: connection_out_of_client_reach` (the client no longer reaches the space), where `connection_unshared` stays the withdrawal of a share and a member's departure. Each `PUT …/access` records `<prefix>.access_changed` under the home (a client's: its integration's home, the organization level for a system integration) and `<prefix>.space_entered` / `<prefix>.space_left` in each space (the item doors record the same pair; only the platform's own withdrawals of a connection share still write `integration.connection.share_removed`, with a `reason`).
-
-**The dashboard** decides a package's owner, access and activation in one dialog, « Accès » (« Gérer l'accès… », opened from a catalog entry or the package's own page): an owner select (`PUT …/home`, written first), then « Qui y a accès » (« Tous les espaces d'équipe », current and future, the axis, or team spaces chosen one by one, the placements); it offers no personal-space choice, since a personal space derives its reach (§6.10). One save sends the move, re-reads the library row, then one `PUT …/access`, then per space a switch-on (`POST /api/spaces/{id}/packages`), a switch-off (`DELETE /api/spaces/{id}/packages/{scope}/{name}`) or, for a reader without the home's share, a withdrawal (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`); a narrowing asks for confirmation with the counts of the spaces it leaves, computed client-side. That order, and what a refused step leaves standing, is the contract an API client follows too: it is published in the descriptions of `PUT …/access` and `PUT …/home`. The team-spaces control is the one connection sharing uses (`all_team_spaces` of a connection, `docs/architecture/SPACES.md`). The package's home reads as ownership: « Appartient à l'organisation » (the default space), « Appartient à l'équipe X », « Vous appartient », and « Accès » shows it as its owner select, enabled for a reader with `<type>:write` in the home (and `integrations:configure` there for an integration, whose OAuth clients follow it), absent for a system package; the wire fields stay `home_*`. A client's access dialog shows its integration's owner the same way; the client has no owner of its own.
-
 ### 6.11 A run's transcript
 
-A run's transcript is the run's record, and it follows the run's read rule: `runs:read` serves the runs the caller launched, `runs:read-all` the space's (`GET /api/runs/{id}/transcript`, `GET /api/realtime/transcript?runId=`, and the MCP follow, which all ask `runTranscriptWithheld`, `services/state/transcript.ts`, for what to leave out).
+A run's transcript follows the run's read rule: `runs:read` for the runs the caller launched,
+`runs:read-all` for the space's. `GET /api/runs/{id}/transcript`, `GET /api/realtime/transcript?runId=`
+and the MCP follow all ask `runTranscriptWithheld` (`services/state/transcript.ts`) what to leave out.
+`GET /api/runs/{id}/progress` quotes `log` lines and tool names for the run and the runs below it, under
+the same rule asked of each run.
 
-`GET /api/runs/{id}/progress` quotes a transcript's `log` lines and names the tool being called, for the run and the runs below it. It follows the same read rule, asked of each run listed, and withholds nothing more: it carries no message.
+Two messages carry the agent's definition:
 
-Two messages of it carry the agent's definition, and are served on top of that rule only to a reader of the agent's content:
+- `system`: the platform's instructions (identity, environment, communication contract, skill and
+  integration catalogs, deliverables, output format and schema);
+- `user`, the first one: this run's data (input with its imposed values, files, checkpoint, pinned
+  slots, memory), then `---`, then the agent's `prompt.md`.
 
-- `system` is the platform's instructions (identity, environment, communication contract, the skills and integrations catalogs, deliverables, output format and schema);
-- `user`, the first one, is the task: this run's data (the input with its editor-imposed values, files, checkpoint, pinned slots, memory), then `---`, then the agent's `prompt.md` template, last.
+| Run                                       | `system` and first `user` are served to           |
+| ----------------------------------------- | ------------------------------------------------- |
+| registered agent                          | holders of `agents:read` in the run's space       |
+| inline run                                | every reader of the run (it is their own request) |
+| system agent (`packages.source = system`) | nobody (`runs.input` still follows `agents:read`) |
+| no run row                                | nobody                                            |
 
-Both are served to a reader holding `agents:read` in the run's space, and to every reader of an inline run, whoever launched it: its package is that launch's own request, as its `input` is, and holds no agent's content to keep from a reader of the run. On any other run a reader without `agents:read` gets neither. On a registered agent's run this is the rule `runs.input` follows. A system agent's run (`packages.source = "system"`) is stricter: they are served to nobody, `agents:read` included, as the agent's detail never serves a system agent's prompt, whereas `runs.input` is still served to an `agents:read` reader. A run with no row serves neither.
+A run's tool calls are served cut at 2 KiB. One call named by `tool_call_id` is served whole only to a
+reader given both messages: a call can quote the task. A reader given neither also gets no
+`compaction` step, whose summary holds it.
 
-A reader given neither is also served every tool call cut at 2 KiB, the call it names with `tool_call_id` included: a call can quote the task. A reader given both reads a named call whole.
-
-What the record holds of other resources follows the record's rule, not those resources' doors: the tool calls and their results (a `pin` call's arguments, a `recall_memory` result) and, in the `user` message, the checkpoint and the pinned slots the run was given. `persistence:read` and `persistence:delete` govern the persistence routes (`GET /api/agents/{scope}/{name}/persistence`: `persistence:delete` reads every actor's rows, otherwise the caller's own and the shared ones), not the transcript; `GET /api/runs/{id}` serves `runs.checkpoint` under the same run read. A credential that must not see an actor's persistence must therefore not hold a read of that actor's runs.
+What the record holds of other resources follows the record's rule, not those resources' doors: tool
+calls and results (a `pin` call, a `recall_memory` result), and the checkpoint and pinned slots in the
+first `user` message. `persistence:read` / `persistence:delete` govern
+`GET /api/agents/{scope}/{name}/persistence` (and its `/api/orgs/{orgId}` form), not the transcript:
+there `persistence:delete` reads every actor's rows, else the caller reads their own and the shared
+ones. `GET /api/runs/{id}` serves `runs.checkpoint` under the run read. A credential that must not see an actor's persistence must not
+read that actor's runs.
 
 ## 7. Credentials other than a cookie
 
-Every credential DECLARES what it is, in the required `principalKind` member of the `AuthResolution` a strategy returns (`@appstrate/core/module`, the same shape as `firstPartyLoopback`). Every gate that asks WHO the caller is reads that declared kind — `c.get("principalKind")`, through the one-line `isUserPrincipal(c)` (`apps/api/src/lib/principal.ts`): the personal-space answer (`callerPersonalOwnerId`, §3.6), per-principal grants (`principalGrants`, §4.2), the cross-organization fork gate (`assertForkSourceAccess`, §6.9), `applySpacePermissions`' end-user branch, and every route that refuses a caller who is not a person — their profile and password, first-boot setup, creating a space or an organization, the administrative acts of §3.6, the organization listings' bound-org filter and the library page. The `/me/connections` routes do not refuse a non-person: a `user` principal reaches every connection it owns across organizations, any other kind is bound to its org (and pinned space, if any), and a delegated credential is further capped by its scope ceiling (§7.1).
+Every credential **declares** what it is: the required `principalKind` of the `AuthResolution` a
+strategy returns (`@appstrate/core/module`). Every gate asking **who** the caller is reads it, through
+`isUserPrincipal(c)` (`lib/principal.ts`).
 
-| `principalKind` | Means                                                                                                                                                                                                         | Declared by                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `"user"`        | the platform user themselves, by any transport: reaches their personal spaces (§3.6), takes their per-principal grants (§4.2), may invoke their membership in another organization (the cross-org fork check) | cookie session · OIDC `oauth2-instance` (CLI device-flow, MCP instance token) · the chat module's loopback bearer (§7.4) |
-| `"delegate"`    | the user's authority under a ceiling of its own, never their identity: a scope filters permission strings and cannot withhold what only BEING them reaches                                                    | API key (`api_key`) · OIDC `oauth2-dashboard` (third-party OAuth client)                                                 |
-| `"end_user"`    | an external identity, not a member; `endUser` is set iff this kind                                                                                                                                            | OIDC `oauth2-end-user` · API key + `Appstrate-User` impersonation                                                        |
+| `principalKind` | Means                                                                                                                             | Declared by                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `user`          | the platform user by any transport: their personal spaces (§3.6), per-principal grants (§4.2), memberships in other organizations | cookie session; OIDC `oauth2-instance` (CLI device flow, MCP instance token); the chat loopback (§7.4) |
+| `delegate`      | the user's authority under its own ceiling, never their identity                                                                  | API key (`api_key`); OIDC `oauth2-dashboard` (third-party client)                                      |
+| `end_user`      | an external identity, not a member; `endUser` is set iff this kind                                                                | OIDC `oauth2-end-user`; API key with `Appstrate-User`                                                  |
 
-A new strategy declares its kind or is refused at its first request: the pipeline throws a 500 on a missing or unknown value, and on `"end_user"` disagreeing with `endUser` presence — fail loud, never a default bucket. The three other inputs are left with the questions they actually answer. `authMethod === "api_key"` is read only where the question is about the key OBJECT rather than its holder — its space or org binding (`apiKeyOrgScopeGuard`, `packageAccessSpaces`' pin, revoking a key that lives in another space). `authMethod === "session"` is read where the question IS the first-party cookie transport — `requirePlatformRealm`'s realm check, the platform-admin storage-deletion surface, the org ownership and exit gates (granting `owner`, demoting or removing an owner, `leaveOrganization`, §3.2) and the listing and declining of a person's pending invitations (`listMyInvitations`, `declineMyInvitation`, behind `requireDashboardSession`, which also refuses the session re-entering through the MCP dispatch: answering an invitation is a person's click), which refuse a `user` arriving by any other transport on purpose, and would be handed to every user-kind token if they asked the declared kind instead. `deferOrgResolution` is read only where the question is WHEN the pipeline resolves org and permissions (`viewAsTransportGuard` §6.7, org resolution §4.2); none of the three is an identity signal, and no gate reads one as one.
+A scope filters permission strings and cannot withhold what only **being** someone reaches, which is why
+a delegate is not the user. A strategy that declares a missing or unknown kind, or `end_user`
+disagreeing with `endUser`, is a 500 at its first request: never a default bucket.
+
+The kind answers the personal-space question (`callerPersonalOwnerId`), per-principal grants
+(`principalGrants`), the cross-organization fork gate (`assertForkSourceAccess`), the end-user branch of
+`applySpacePermissions`, and every route refusing a non-person (profile and password, first-boot setup,
+creating a space or organization, the acts of §3.6, the organization listings' bound-org filter, the
+library). The `/me/connections` routes serve any kind: a `user` reaches every connection it owns across
+organizations, another kind is bound to its organization (and pinned space) and capped by its ceiling.
+
+Three other inputs answer other questions, and none is an identity signal:
+
+| Input                      | Read where the question is                                                                                                                                                                                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authMethod === "api_key"` | about the key object: its space or org binding (`apiKeyOrgScopeGuard`, the pin of `packageAccessSpaces`, revocation)                                                                                                                                                             |
+| `authMethod === "session"` | the first-party cookie itself: `requirePlatformRealm`, platform-admin storage deletion, org ownership and exit gates (§3.2), a person's invitations (`listMyInvitations`, `declineMyInvitation`, behind `requireDashboardSession`, which also refuses the MCP dispatch re-entry) |
+| `deferOrgResolution`       | **when** the pipeline resolves org and permissions (`viewAsTransportGuard` §6.7, §4.2)                                                                                                                                                                                           |
 
 ### 7.1 API keys
 
 `permissions = scopes ∩ the creator's effective set in the key's space`.
 
-- Mint: `validateScopes(scopes, creatorEffective)` where `creatorEffective` is the creator's effective set in the key's space. Non-grantable → 400; beyond the creator → filtered. Unchanged in kind. The effective set is closed under the core implications, so a scope a held grant implies is held: a creator whose role names `credential-proxy:call` alone mints a `call-own` key, and `runs:read-all` alone a `runs:read` key.
-- Request: the pipeline pins `spaceId` from the key row; `requireSpaceContext` resolves the **creator's** membership in that space and applies the ceiling `scopes`. A creator who lost the space (removed, demoted to guest without a row) leaves the key with `scopes ∩ orgPermissions` — nearly nothing, and the key 403s in that space. That is the live-ceiling semantics this design chose; no revocation sweep for a SPACE change. Leaving or being removed from the ORG is different: the exit revokes the creator's keys in that org (§3.6 Offboarding), because `validateApiKey` only inner-joins `org_members` and an unrevoked key would come back to life on a re-invite.
-- `principalKind: "delegate"` — a key is its creator's authority, not their privacy: it never reaches a personal space (§3.6, `callerPersonalOwnerId` is `null` for it) and never takes its creator's per-principal grants, whose strings its scope ceiling could not hold anyway.
-- `api-keys:*` is a space-level permission held by preset `admin`. A `builder` cannot mint keys.
-- `integrations:configure`, `org-integrations:configure` and `org-agents:configure` are never API-key-grantable: the property "a key cannot do this even if its creator can" is expressed in the vocabulary, not in a role check.
-- `connection-requests:read` and `connection-requests:write` are never API-key-grantable: a request notifies members, so it stays a person's act. Creating and cancelling one also mount `requireDashboardSession` (the dashboard's own cookie session, as the tool-policy writes) and are absent from the MCP catalog, so a token holding the permission is refused too. A recipient's own routes are `integrations:connect`, which a key may hold: any credential that can connect for a member (their session, a key they created, a token of theirs) reads and declines their requests too. Deliberate: a decline notifies nobody, and connecting afterwards still answers the request.
-- `credential-proxy:call` and `credential-proxy:call-own` are both API-key-grantable: a key carries either from a creator who holds it (§3.4), whether `scopes` lists it or is omitted, and one asked for by a creator who does not hold it narrows away like any scope above them. A key holding `call` alone calls the proxy for a run and outside one, on every connection usable in the space; a key holding `call-own` alone reaches its creator's own connections outside a run only.
-- `runs:read-all` is API-key-grantable — a headless supervisor needs the space-wide run view — and never end-user-grantable: it is absent from `OIDC_ALLOWED_SCOPES`, so an end-user principal stays on its own runs whatever a client asks for.
-- A key may mutate a package only when its pinned space is the package's HOME and its scopes grant the type's mutation permission (§6.9). Other placements do not add authority or veto it. Every organization package has a home, so that comparison always has both sides; a SYSTEM package has none and is a 403 for every principal.
-- Core org-administration routes refuse API keys through non-grantable `org:*` / `members:*` / `roles:*` permissions. The OIDC module deliberately exposes `oauth-clients:*` as org-level, admin-tier, API-key-grantable authority for headless client administration. `oauth-clients:write` includes redirect, secret and org signup-policy administration (already including `signupRole: "admin"`); a space pin does not narrow this org-level authority.
-- An act authorized by OWNERSHIP rather than a role grant is capped by the credential's scope ceiling directly, since `permissions` never enters the decision: `requireCeiling(resource, action)` (`middleware/require-permission.ts`) passes a request with no ceiling and otherwise requires the permission in `scopeCeiling`, refusing with the same 403 and audit hook as `requirePermission`. The one predicate, `ceilingAllows` (`lib/permissions.ts`), also caps the file ACL's creator lifecycle (`files:delete`). `requireAnyCeiling([...])` is its disjunction, recorded `a|b`. Guarded routes: `GET /api/me/connections` and `GET /api/me/connections/{connectionId}/calls`, the owner's read of the credential proxy's call journal (`integrations:read`), `PATCH /api/me/connections/{connectionId}` (`integrations:connect`), `DELETE /api/me/connections/{connectionId}` and `GET /api/me/connections/{connectionId}/handoff` (`integrations:disconnect`), `GET /api/me/integration-pins` (`integrations:read`), `PUT` and `DELETE /api/me/integration-pins/{agentPackageId}/integrations/{integrationPackageId}` (`integrations:connect`), the six `/api/notifications` routes (`runs:read|runs:read-all`), `POST /api/uploads` (`agents:run`). The realtime streams, which authenticate outside the pipeline, ask for each channel what the HTTP route reading its rows asks: `connection_update` the ceiling of `GET /api/me/connections` (`integrations:read`); `chat_session_update` the `chat:read` grant every `/api/orgs/:orgId/chat/*` route requires, which no key holds (`chat:read` is never key-grantable); the two run channels (`run_update`, `run_metric`) `runs:read` or `runs:read-all` in the effective set. `GET /api/realtime/runs` multiplexes them, so it drops what the caller may not receive and answers 403 only when none of the requested channels remains; the single-run and per-agent streams, which carry runs alone, require a run read. `GET /api/realtime/transcript` asks what the read of its owner asks: a run's (`runId`) the run read and the rule of `GET /api/runs/{id}` on the row (`mayReadRun`: the run in the caller's org and space, its own or any with `runs:read-all`), refused with the same 404; a conversation's (`chat_session_id`) the dashboard session cookie alone, as the chat's own routes, and the `conversationAccess` hook, answered by the module owning conversations from the caller's reach, refused with a 404. `GET /api/orgs/{orgId}/realtime` (cookie session only) carries `run_update` and `chat_session_update` for every space of the organization, each frame judged by its own space's grants (`readableSpacesAcross`, the preamble of the lists spanning spaces); it ends when an authorization change may have moved them, and the client reconnects; the space streams end on the same changes in their org, and every stream on the revocation of the credential it was opened with. The route table records these apart, as `ceilingRequirements` (`lib/route-requirements.ts`), never as `requirements`: a session holder without the permission still performs the act, so the MCP catalog filters a session on none of them. It does filter a delegated caller: `isGranted` asks its `scopeCeiling` for each, so MCP reports an operation as not granted when the credential's scopes omit a ceiling requirement; `describe` of an operation shows them as `ceiling_permissions`. The chat module's loopback token carries the user's resolved permissions as its ceiling (§7.4), so ownership acts through the assistant follow the same caps: a `viewer`, whose preset holds no `integrations:disconnect`, removes a connection from the dashboard, not through the assistant.
+- **Mint** (`validateScopes`): a non-grantable scope is a 400; one beyond the creator is filtered out.
+  The creator's set is closed under the core implications, so a creator holding `credential-proxy:call`
+  alone may mint a `call-own` key, and `runs:read-all` alone a `runs:read` key.
+- **Request**: the pipeline pins `spaceId` from the key row; `requireSpaceContext` resolves the
+  **creator's** membership there and applies `scopes`. A creator who lost the space leaves the key with
+  `scopes ∩ orgPermissions`, nearly nothing: a live ceiling, with no revocation sweep. Leaving the
+  **organization** revokes their keys (§3.6), or a re-invite would revive them.
+- **Kind** `delegate`: a key never reaches a personal space and takes no per-principal grant.
+
+Grantability:
+
+| Permission                                                                     | API key             | Note                                                                                    |
+| ------------------------------------------------------------------------------ | ------------------- | --------------------------------------------------------------------------------------- |
+| `api-keys:*`                                                                   | never               | held by preset `admin`, which mints keys; a `builder` cannot                            |
+| `integrations:configure`, `org-integrations:configure`, `org-agents:configure` | never               | "a key cannot do this even if its creator can" lives in the vocabulary                  |
+| `connection-requests:read` / `:write`                                          | never               | a request notifies members, so it stays a person's act                                  |
+| `credential-proxy:call`, `call-own`                                            | yes                 | from a creator who holds it (§3.4)                                                      |
+| `runs:read-all`                                                                | yes, never end-user | a headless supervisor needs the space-wide view; absent from `OIDC_ALLOWED_SCOPES`      |
+| `oauth-clients:*` (oidc)                                                       | yes                 | org-level admin authority for headless client administration, unnarrowed by a space pin |
+
+- `connection-requests` create and cancel also need `requireDashboardSession` and are absent from the
+  MCP catalog. The recipient routes are `integrations:connect`, so any credential that can connect for a
+  member reads and declines their requests: a decline notifies nobody.
+- `oauth-clients:write` covers redirect URIs, secrets and the organization sign-up policy, `signupRole:
+"admin"` included.
+- Other organization administration refuses keys through the non-grantable `org:*`, `members:*` and
+  `roles:*`.
+- A key changes a package only when its pinned space is the package's **home** and its scopes grant the
+  type's permission (§6.9); a system package is 403 for everyone.
+
+#### Ownership acts are capped by the ceiling
+
+An act authorized by **ownership** rather than a role grant never consults `permissions`, so the
+ceiling is applied directly: `requireCeiling(resource, action)` passes a request with no ceiling and
+otherwise needs the permission in `scopeCeiling`, refusing like `requirePermission` (403 and audit).
+`requireAnyCeiling([...])` is its disjunction. `ceilingAllows` (`lib/permissions.ts`) is the one
+predicate; it also caps the file ACL's creator lifecycle (`files:delete`).
+
+It is mounted on:
+
+- the `/api/me/connections*` routes: reads and the owner's call journal (`integrations:read`), changes
+  (`integrations:connect`), deletion and handoff (`integrations:disconnect`), and
+  `/api/me/integration-pins`;
+- the `/api/notifications` routes and their cross-space twins (`runs:read|runs:read-all`);
+- file reads (`files:read`) and `POST /api/uploads` (`agents:run`);
+- package and integration routes that span spaces (`routes/packages.ts`, `org-packages.ts`,
+  `org-integrations.ts`, `cross-space-reads.ts`).
+
+The route table records these as `ceilingRequirements`, never `requirements`
+(`lib/route-requirements.ts`): a session without the permission still performs the act, so the MCP
+catalog filters no session on them. It does filter a delegated caller (`isGranted` asks its
+`scopeCeiling`), and `describe` shows them as `ceiling_permissions`. The chat loopback carries the
+user's resolved permissions as its ceiling (§7.4), so a `viewer`, who has no
+`integrations:disconnect`, removes a connection from the dashboard but not through the assistant.
+
+#### Realtime streams
+
+They authenticate outside the pipeline and ask for each channel what the HTTP route asks:
+
+| Channel or stream                | Needs                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------ |
+| `connection_update`              | the ceiling of `GET /api/me/connections` (`integrations:read`)           |
+| `chat_session_update`            | `chat:read`, which no key holds                                          |
+| `run_update`, `run_metric`       | `runs:read` or `runs:read-all`                                           |
+| single-run and per-agent streams | a run read                                                               |
+| transcript, `runId`              | the run read and `mayReadRun` on the row, else 404                       |
+| transcript, `chat_session_id`    | the dashboard session cookie and the `conversationAccess` hook, else 404 |
+
+`GET /api/realtime/runs` multiplexes the channels: it drops what the caller may not receive and is 403
+only when no requested channel remains. `GET /api/orgs/{orgId}/realtime` (cookie only) carries
+`run_update` and `chat_session_update` for every space, each frame judged by its space's grants
+(`readableSpacesAcross`). A stream ends when an authorization change may have moved its grants, or its
+credential is revoked, and the client reconnects.
 
 ### 7.2 OIDC tokens (oidc module)
 
-- `dashboard_user` tokens (`principalKind: "delegate"`): ceiling = scope claim; org slice from the subject's org role; space slice resolved per request from the subject's membership in the pinned/header space. Same path as a session with a `scopeCeiling`. A third-party client is the user's authority under a ceiling, never their identity: the ceiling filters permission strings, while reaching a personal space is a role resolution no scope names — a client holding `agents:read` would read the subject's private drafts and the consent screen could not refuse it.
-- `end_user` tokens (`principalKind: "end_user"`, `endUser` set with it): the fixed `OIDC_ALLOWED_SCOPES` allowlist (`apps/api/src/modules/oidc/auth/scopes.ts`) plus `endUserGrantable` module entries, single space, own rows only (`apps/api/src/lib/actor.ts`). End-users are not space members and never appear in `space_members`. Their strategy supplies no synthetic org role, so the membership resolver preserves their fixed permissions in open, closed and private spaces. Cross-space requests remain forbidden.
-- Ownership-authorized acts are capped by the scope claim through `requireCeiling`, exactly as for an API key (§7.1). An `end_user` token reaches the `/api/me` connection routes only with the matching `integrations:*` scope in its claim; an instance token outside MCP carries no ceiling and is not capped; one bound to an MCP resource is capped when its scopes are partial (§7.3).
-- Instance tokens (env-provisioned instance clients, `resolveInstanceUser`): `principalKind: "user"` — the CLI device flow and the MCP instance token authenticate the human themselves — with `deferOrgResolution: true`, which says only that the org comes from `X-Org-Id` per request. A scope claim limits only the token bound to an MCP resource (§7.3).
+| Token                                      | Kind       | Ceiling and reach                                                                                                                  |
+| ------------------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard_user`                           | `delegate` | the scope claim; org slice from the subject's role, space slice from their membership in the pinned or header space                |
+| `end_user`                                 | `end_user` | `OIDC_ALLOWED_SCOPES` (`modules/oidc/auth/scopes.ts`) plus `endUserGrantable` module entries; one space, own rows (`lib/actor.ts`) |
+| instance (env-provisioned instance client) | `user`     | the person themselves (`resolveInstanceUser`), with `deferOrgResolution`: the org comes from `X-Org-Id`                            |
 
-Org-level OAuth clients store `signupRole` and `signupSpaceAssignments` (wire camelCase consistent with the existing OAuth DTO; assignment entries use shared snake_case). Guest policies may omit assignments: the new member receives a personal space. Admin policies require none; member policies may have explicit grants. Space- and instance-level clients cannot configure these org signup assignments.
+- A third-party client is never the user: a ceiling filters permission strings, while reaching a personal
+  space is a role resolution no scope names, so a client holding `agents:read` would read private drafts
+  the consent screen could not refuse.
+- End-users are not space members and never appear in `space_members`. Their strategy supplies no org
+  role, so their fixed permissions apply in open, closed and private spaces alike, within their space.
+- Ownership acts are capped by the scope claim (`requireCeiling`, §7.1). An `end_user` token reaches the
+  `/api/me` connection routes only with the matching `integrations:*` scope; an instance token outside
+  MCP has no ceiling; one bound to an MCP resource is capped when its scopes are partial (§7.3).
 
-On the first successful org signup, membership and all assignments commit atomically. Deleted spaces/custom roles cause a clear signup configuration error and no partial membership. An admin repairs the client's assignment list before new signups can resume. Existing org members always keep their current role and memberships, even if the current signup policy is closed or stale. Signup configuration does not continually synchronize members or grant future spaces.
+**Organization sign-up.** Organization-level OAuth clients store `signupRole` and
+`signupSpaceAssignments` (camelCase like the OAuth DTO; entries snake_case). A guest policy may omit
+assignments (the member gets a personal space), an admin policy requires none, a member policy may
+grant. Space- and instance-level clients cannot set them. On a first sign-up, membership and all
+assignments commit atomically; a deleted space or role fails the sign-up with a configuration error and
+no partial membership. Existing members keep their role and memberships. The policy never syncs members
+or grants future spaces.
 
 ### 7.3 MCP (mcp module)
 
-The scopes of an OAuth token bound to an MCP resource bind on top of its subject's role (`mcpTokenCeiling`, `apps/api/src/modules/oidc/auth/claims.ts`). A token carrying both `mcp:read` and `mcp:invoke` has no ceiling: the live role decides. A token missing one has every permission but that one in its `scopeCeiling`, on the request and on its in-process dispatches, so `mcp:read` alone reads and calls no acting tool. A POST the token's scopes do not cover is refused `403` `insufficient_scope`, whose `WWW-Authenticate` names the scopes needed (`requireTokenScopes`, `apps/api/src/modules/mcp/router.ts`). Any other `403` carries no challenge: a new token would not change it.
+**Token scopes bind on top of the role** (`mcpTokenCeiling`, `modules/oidc/auth/claims.ts`). A token
+with both `mcp:read` and `mcp:invoke` has no ceiling: the live role decides. A token missing one gets
+every permission but that one as `scopeCeiling`, on the request and its in-process dispatches, so
+`mcp:read` alone reads and calls no acting tool. A POST the scopes do not cover is 403
+`insufficient_scope`, with a `WWW-Authenticate` naming the scopes needed (`requireTokenScopes`,
+`modules/mcp/router.ts`). Other 403s carry no challenge: a new token would not change them.
 
-An organization-bound MCP bearer reaches the spaces where its subject holds an MCP role. Operation discovery reports the mounted route's space contract. An organization operation dispatches without a request space. For a space-dependent call the destination can come from the operation's arguments, an explicit choice or the connection context. The dispatch enforces the caller's permissions there. A caller with no MCP role in any reachable space receives 403 at admission. The chat's loopback bearer allowlists the turn's spaces (`credentialSpaceIds`), its origin space alone when the conversation is limited; each of its requests reaches only the space it entered, so it reads a file named by id and a package's content (§6.8) from that space; a `skill://` read enters the space its URI names when the set holds it. It carries a `user` principal, so its access to the caller's personal space follows the same rule as the caller's own request. See [space resolution and conversation history](SPACES.md#resolving-the-space-on-the-wire).
+**Organization-bound bearer.** It reaches the spaces where its subject holds an MCP role (none: 403 at
+admission). Discovery reports each route's space contract. An organization operation dispatches with no
+space; a space operation takes its destination from the arguments, an explicit choice or the connection
+context, and dispatch enforces the caller's permissions there.
 
-A space-bound MCP bearer (`aud` is `<APP_URL>/api/mcp/o/:org/s/:space`) pins its space exactly as a space API key does: the strategy sets the space from the audience, `requireSpaceContext` refuses an `X-Space-Id` naming another space, and `pinnedSpaceScopeGuard` refuses `/api/spaces/:id` for another space. The space URL, which is the only place such a bearer is accepted, caps it exactly as a space API key carrying every grantable scope is, and confines whatever else reaches it the same way, an organization-bound bearer or a session (`confineToEndpointSpace`, `lib/auth-pipeline.ts`): bound to that org, pinned to that space, the API-key scope allowlist (`getApiKeyAllowedScopes()`) narrowing its `scopeCeiling`, on the request and on its in-process dispatches. The subject's live organization role is narrowed by it, so an organization-only permission (`members:*`, `org:update`, …) is out of reach, and neither the subject's other spaces nor their other organizations are listed. On the organization's URL, an organization-bound bearer keeps the re-entry behaviour above.
+**Space-bound bearer** (`aud` = `<APP_URL>/api/mcp/o/:org/s/:space`) pins its space as a space API key
+does: the strategy sets the space from the audience, another `X-Space-Id` is refused, and
+`pinnedSpaceScopeGuard` refuses another `/api/spaces/:id`.
+
+The **space URL** is the only place such a bearer is accepted, and it confines whatever else reaches it
+the same way, an organization bearer or a session (`confineToEndpointSpace`, `lib/auth-pipeline.ts`):
+bound to that organization and space, the API-key scope allowlist (`getApiKeyAllowedScopes()`)
+narrowing its ceiling. Organization-only permissions (`members:*`, `org:update`, …) are out of reach,
+and neither other spaces nor other organizations are listed. On the organization URL, an
+organization-bound bearer keeps the behaviour above.
+
+**The chat's loopback bearer** allowlists the turn's spaces (`credentialSpaceIds`), its origin space
+alone when the conversation is limited. Each request reaches only the space it entered, so it reads a
+file by id and a package's content (§6.8) from there; a `skill://` read enters the space its URI names
+when the set holds it. It is a `user` principal, so personal-space access follows the caller's own. See
+[space resolution and conversation history](SPACES.md#resolving-the-space-on-the-wire).
 
 ### 7.4 Module-minted loopbacks (chat module)
 
-The chat module mints its own bearers for the platform calls it makes on the caller's behalf (`packages/module-chat/src/loopback-auth.ts`): the signing secret is generated in memory at module init and never leaves the process, and a token lives one turn. Each carries the caller's already-resolved identity and permission set — no re-derivation, no amplification; the platform-MCP bearer drops every `skills:*` when the conversation's skill discovery is off — and the role preview in force, in the SIGNED claims, because the re-entered request builds its own headers (§6.7).
+The chat module mints its own bearers for the platform calls it makes on the caller's behalf. The
+minting and the strategy live in `@appstrate/runner-pi/loopback-token`; `module-chat` instantiates the
+strategy (`loopback-auth.ts`). The signing secret is generated in memory when the module loads and never
+leaves the process.
 
-The strategy therefore declares `principalKind: "user"`: the loopback IS the caller, by another transport, so personal spaces and per-principal grants answer for the engine's turn exactly as they answer for the `/api/orgs/:orgId/chat` request that minted it. Every token of the strategy declares `serverMinted` (`@appstrate/core/module`): built from the process-local secret, it never reached a browser and carries none of the CSRF risk the credential proxy refuses a cookie for, so the proxy accepts it like an allowlisted bearer (`lib/bearer-only.ts`). The chat is therefore offered the MCP integration tools on exactly the rule any MCP client is — `mcp:invoke`, a proxy permission, the space's `credential_proxy_open` — and `call_integration_tool` re-enters the proxy routes with the same token. Only the INFERENCE bearer also declares `firstPartyLoopback`, the one capability the LLM proxy admits outside its allowlist; the platform-MCP bearer never does, so it is never replayed against the inference proxy.
+| Bearer                                | Permissions                                             | Lifetime                       |
+| ------------------------------------- | ------------------------------------------------------- | ------------------------------ |
+| inference (`mintLoopbackToken`)       | `llm-proxy:call`, `models:read`                         | 60 s, minted per provider call |
+| platform MCP (`mintMcpLoopbackToken`) | the caller's resolved set over the turn's spaces (§7.3) | 30 minutes, spans the turn     |
+
+- A token carries the caller's identity and permissions, with no re-derivation or amplification. The
+  MCP bearer drops every `skills:*` when the conversation's skill discovery is off.
+- It carries the role preview in the signed claims, because the re-entered request builds its own
+  headers (§6.7).
+- It declares `principalKind: "user"`: the loopback is the caller by another transport, so personal
+  spaces and per-principal grants answer as they do for the chat request that minted it.
+- Every token declares `serverMinted` (`@appstrate/core/module`): it never reached a browser, so the
+  credential proxy accepts it like an allowlisted bearer (`lib/bearer-only.ts`). The chat thus gets the
+  MCP integration tools on the same rule as any MCP client: `mcp:invoke`, a proxy permission and the
+  space's `credential_proxy_open`. `call_integration_tool` re-enters the proxy routes with the same
+  token.
+- Only the **inference** bearer declares `firstPartyLoopback`, the one capability the LLM proxy admits
+  outside its allowlist. The MCP bearer never does, so it cannot be replayed there.
 
 ---
 
 ## 8. SPA
 
-`usePermissions()` is rewritten, not extended:
+Every gate is a permission check on the permission the server checks for that action:
 
 ```ts
-const { can, orgRole } = usePermissions();
-can("agents:write"); // current space's `permissions` ∪ current org's `permissions`
+const { can, orgRole, showsStudio } = usePermissions();
+can("agents:write"); // the working space's `permissions`, or the organization's outside a space
 ```
 
-There are no `isOwner` / `isAdmin` / `isMember` helpers: every gate is a `can(...)` on the permission the server actually checks for that action. The org-settings layout hides a tab when the caller holds none of the tab's permissions; the space switcher lists only `access: "member"` spaces (`closed` ones appear disabled with a "request access" hint, `private` ones do not appear); `RunAgentButton` renders on `agents:run`.
+There are no `isOwner` / `isAdmin` / `isMember` gates. The organization settings hide a tab the caller
+holds no permission for; the space switcher lists `access: "member"` spaces (`closed` ones appear
+disabled with a "request access" hint, `private` ones not at all); `RunAgentButton` renders on
+`agents:run`. The role strings are display only.
 
-The UI separates organization administration from sharing a space:
+### Organization administration and space sharing
 
-- **Org settings › Users** is the central list of all organization accounts, including guests. Its invitation button opens a modal for a standard user, an administrator or a guest (a guest invitation may carry no space assignment at all — their personal space then holds what the organization offers); onboarding offers only the first two. Onboarding uses the same invitation form inline with those two roles. Pending invitations can be edited in a modal, including changing a role to guest and assigning spaces; they remain pending until acceptance.
-- **Space settings › Members** shows each user's implicit or explicit access (§6.4) in an Access column named by its source — assigned, open space, organization role — and, for an organization role, the role itself qualified by its scope ("Owner of the organization"), while the space `admin` preset is labelled "Space admin" everywhere so the two administrators never share a word. Adding an existing organization user uses the member selector when the caller can read the organization directory, or exact email otherwise. A separate option to invite someone new appears only with the organization permission `members:invite`: it creates a pending guest invitation with the current space and selected space role. The confirmation offers the invitation link and a link to manage pending invitations in the central Users page. The same page lists, under the members, the pending invitations whose assignments include this space — the same rows the Users page shows, never a fake member — with edit, copy-link and cancel. One pending invitation exists per (organization, email): a second invite for a pending address is refused with 409 `invitation_already_pending` (partial unique index `uq_org_invitations_pending`, 0056 §H) and the form points to the existing invitation's editor, so adding a second space extends one invitation instead of silently replacing the first and invalidating its link. A guest space administrator can add existing organization users but cannot create an organization invitation without that organization permission.
-- **Org settings › Roles** displays read-only presets and custom-role administration, the latter to a holder of `roles:write` / `roles:delete`. The custom-role editor loads `GET /api/roles/vocabulary`, supports searching permissions and reports loading failures. It applies `requires_one_of`: ticking an action ticks its canonical read when none is held, and a read that a selected action depends on alone is locked (`aria-disabled`) with a hint naming those actions; the server stays the authority (§3.3). Role/default selectors load the grantable catalog for the target space; a failed catalog cannot silently substitute a grantable role.
-- **Role preview** ("view as", §6.7) is entered from two places, both visible only to an owner or an administrator (`useCanPreviewRole()`): a **Prévisualiser un rôle** action at the top of Org settings › Roles and the same action beside "Ajouter un membre" on Space settings › Members. Both open one dialog (`components/view-as-dialog.tsx`) — the org role as described radio options, the space, and that space's grantable role catalog (`GET /api/spaces/:id/roles`, read with the caller's REAL permissions, before the preview starts). Space and role are optional as a pair, matching the header. Entering a persona with a space opens that space's address (its dashboard, or its chat when the preview was entered from the chat; `viewAsEntryPath`, `apps/web/src/lib/view-as-preset.ts`), since that is where its role applies; the persona keeps its space in the `X-View-As` header, whatever address the reader moves to next. While a preview runs, a permanent warning banner above the page header names the persona and the space and carries the only exit; it is not dismissible. Elsewhere the persona is only its org role — an implicit member of open spaces with their `default_role` — and when the user is in such a space the banner appends the role effective there, read from the space listing (answered as the persona). Leaving, switching organization and losing the session all drop it, and so does a refusal (§6.7), with a translated reason.
-- **OAuth organization-client create/edit** uses the shared space-assignment picker for signup policies (§7.2). Selected assignments remain visible when their space or role becomes unavailable, and the form requires repair before saving them. The same validation applies to organization invitations.
+- **Organization settings › Users** lists every account, guests included. Its invitation modal offers
+  a standard user, an administrator or a guest (who may carry no space assignment); onboarding offers
+  the first two. A pending invitation can be edited, role and spaces included.
+- **Space settings › Members** shows each user's implicit or explicit access (§6.4) in an Access column
+  named by its source (assigned, open space, organization role). The space `admin` preset reads "Space
+  admin" everywhere, so it is never confused with an organization administrator.
+  - Adding an existing user uses the member selector with `members:read`, else an exact email.
+  - Inviting someone new needs `members:invite`: it creates a pending guest invitation with this space
+    and role, and offers its link.
+  - Pending invitations naming this space are listed under the members, with edit, copy-link and cancel.
+    A second invite for a pending address is refused (`invitation_already_pending`) and points to the
+    existing invitation, so a second space extends it rather than replacing its link.
+  - The tab accepts `space-members:read` or `space-members:invite`; an invite-only role adds by email
+    without fetching the list.
+- **Organization settings › Roles** shows presets read-only and custom-role administration to holders
+  of `roles:write` / `roles:delete`. The editor loads `GET /api/roles/vocabulary`, applies
+  `requires_one_of` (ticking an action ticks its canonical read; a read an action depends on alone is
+  locked) and the server stays the authority. Role selectors load the grantable catalog of the target
+  space and never substitute a role when it fails.
+- **Ownership** (§3.2): `assignableRolesForMember` offers an owner every role for another member, and
+  an admin `ASSIGNABLE_ORG_ROLES` for guests and members (`packages/shared-types/src/member-role-policy.ts`;
+  `canLeaveOrg` is advisory). Promoting to or demoting from owner asks confirmation.
+- **Quitter l'organisation** (Organization settings › General) is shown to every member, disabled for
+  the sole owner and during a preview. It states the consequences: the personal space's 30-day window,
+  shared connections no longer shared, and onboarding when it was the last organization. After leaving
+  or deleting an organization the SPA moves to another one, or onboarding, without a reload.
+- **OIDC client forms** use the shared space-assignment picker (§7.2). Unavailable selections stay
+  visible and must be repaired before saving. For administrators the Spaces section is disabled, with
+  the reason; switching back restores the draft.
 
-The Users page therefore lists guests without making organization-wide invitation the entry point for sharing a space. Organization and space headings use their respective context. Labels, role descriptions, errors and controls remain usable on narrow screens; resetting an explicit role in an open space explains the restored default access before confirmation. Invitation and OAuth signup forms keep the Spaces section visible but disabled for administrators, explaining their full access to all spaces. Switching back restores the draft selections; administrator requests still send no explicit assignments.
+### Role preview
 
-The space Members tab accepts either `space-members:read` or `space-members:invite`. An invite-only custom role can add an existing org user by exact email without fetching or rendering the member list.
+"View as" (§6.7) is offered to owners and administrators (`useCanPreviewRole()`): **Prévisualiser un
+rôle** on Organization settings › Roles and on Space settings › Members. One dialog
+(`components/view-as-dialog.tsx`) picks the org role, optionally a space and one of its grantable roles
+(read with the real permissions). Entering with a space opens it (`viewAsEntryPath`). While previewing,
+a permanent banner names the persona and carries the only exit. Elsewhere the persona is only its org
+role, and the banner adds the role effective in the current space. Leaving, switching organization,
+losing the session or a refusal drops it.
 
-The SPA's role strings are display only. `packages/shared-types/src/member-role-policy.ts` keeps the assignable-role logic for the org tab — `assignableRolesForMember` (an owner is offered every org role, `owner` included, for any other member; an admin `ASSIGNABLE_ORG_ROLES = ["guest", "member", "admin"]` for guests and members) and `canLeaveOrg` (advisory; the server decides under the lock). Org settings › Users lets an owner promote a member to owner, behind a confirmation, and manage the other owners. Org settings › General's danger zone carries **Quitter l'organisation** for every member, disabled with an explanation for the sole owner and during a role preview; its confirmation states the consequences — the personal space's 30-day window, the member's shared connections no longer shared, and landing on onboarding when it was the last org. Demoting an owner asks for confirmation as well. After leaving or deleting an org the SPA moves to another org, or to onboarding when none is left, without a full reload.
+### The Studio
 
-**The Studio** is the one SPA gate with no API twin, and it is not a permission: it is `shows_studio`, a display attribute of the role, resolved per space (`spaceShowsStudio`, `apps/api/src/lib/space-role.ts`) and carried as `shows_studio: boolean` on each space of `GET /api/spaces` (`false` where the caller holds no role; every preset shows it; an organization owner or admin holds `admin`; a view-as persona resolves its previewed role). Every Studio route (`/o/<org>/s/<space>/…` outside the chat, `isStudioRoute`) asks it beside its permission (`grantsRoute`, `apps/web/src/lib/route-access.ts`), whether its space segment names one space or « Tous les espaces » (`all`). The Organization frame (the organization's settings, the catalogue, a package sheet, « Moi ici ») and the Account frame do not ask it. Where the role hides it, the products toggle drops its Studio tab, `/` opens the chat, and the chat's links into a page of the Studio are not drawn; the reader keeps every permission, so the chat still runs agents for them. The Organization and Account frames stay open without it; the chat keeps the runs and files of its conversations (its context panel), so only the Studio's screens are hidden. The `open` routes (a file, a notification) keep their own rules, and « Tous les espaces » is an address segment like a space id, so an address under it is judged by the same two questions. It hides screens; it does not withhold a capability (the REST API and an MCP client still answer the same grants).
+The Studio is the one gate with no API twin: `shows_studio`, a display attribute of the role, not a
+permission. It is resolved per space (`spaceShowsStudio`, `lib/space-role.ts`) and carried on each
+space of `GET /api/spaces` (`false` without a role; every preset shows it; owners and admins hold
+`admin`; a persona resolves its previewed role).
 
-`features` reaches the SPA as it does for `billing`: through `useAppConfig()`, read by the route's `feature` in `apps/web/src/lib/route-access.ts`, which hides the settings entry (`apps/web/src/pages/settings/navigation.ts`) and gates the page.
+- Every Studio route asks it beside its permission (`isStudioRoute`, `grantsRoute`,
+  `apps/web/src/lib/route-access.ts`), for a space or for « Tous les espaces » (`all`).
+- The Organization and Account frames do not ask it, the `open` routes (a file, a notification) keep
+  their own rules, and the chat keeps the runs and files of its conversations.
+- Where hidden, the products toggle drops its Studio tab, `/` opens the chat and the chat draws no link
+  into the Studio. Permissions are unchanged: the chat still runs agents, and the API answers the same.
+
+A module feature (`billing`) reaches the SPA through `useAppConfig()`: the route's `feature` in
+`route-access.ts` hides the settings entry (`pages/settings/navigation.ts`) and gates the page.
 
 ---
 
 ## 9. Core / module boundary
 
-|                                                        | Core             | Provided by a module   |
+| Surface                                                | Core             | Module                 |
 | ------------------------------------------------------ | ---------------- | ---------------------- |
-| org roles, `guest`                                     | ✅               |                        |
-| `space_members`, visibility, presets, resolver, routes | ✅               |                        |
-| `space_roles` table, validator, the whole `/api/roles` | ✅               |                        |
-| GRANTING a bundle, PREVIEWING one                      | ✅               |                        |
+| org roles, `guest`                                     | yes              |                        |
+| `space_members`, visibility, presets, resolver, routes | yes              |                        |
+| `space_roles`, its validator, `/api/roles`             | yes              |                        |
+| granting and previewing a bundle                       | yes              |                        |
 | billing managers, billing contact, `billing:*`         |                  | `module-billing` (§10) |
-| `principalPermissions` hook                            | contract in core | any module             |
+| `principalPermissions`                                 | contract in core | any module             |
 
-**The whole RBAC surface is OSS, and there is no feature flag over any of it.** `roles:write` / `roles:delete` are the authorization, `canGrantSpaceRole` is the bound on what a grant may reach, and a deployment running no module at all defines, edits, grants and previews bundles. Do not reintroduce a deployment-level licence over platform-owned routes — `packages/module-billing/test/integration/init.test.ts` asserts the module's feature set is `{ billing: true }` and nothing more, and `apps/api/test/integration/modules/zero-footprint.test.ts` proves the four verbs work with zero modules mounted.
+**The whole RBAC surface is OSS, with no feature flag.** `roles:write` / `roles:delete` authorize,
+`canGrantSpaceRole` bounds what a grant may reach, and a deployment with no module defines, edits,
+grants and previews bundles. Do not put a licence over platform routes:
+`packages/module-billing/test/integration/init.test.ts` asserts the module's feature set is
+`{ billing: true }`, and `apps/api/test/integration/modules/zero-footprint.test.ts` proves the role
+verbs work with no module.
 
-Core keeps its zero-billing-vocabulary invariant: core (`apps/api/src`, `packages/*` except `module-billing`) declares no `billing` role, no billing column, no billing permission, no billing route and no billing env var. The SERVED OpenAPI spec and the generated SPA types (`apps/web/src/api/schema.d.ts`) do carry the billing module's contributions (`/api/billing*`, `Billing*` schemas), the same way they carry every in-tree module's, and the SPA renders them only when the server reports `features.billing`.
+Core declares no billing role, column, permission, route or env var. The served OpenAPI and the SPA
+types (`apps/web/src/api/schema.d.ts`) carry the billing module's contributions like any module's, and
+the SPA renders them only when the server reports `features.billing`.
 
 ---
 
 ## 10. Billing (`@appstrate/module-billing`)
 
-Two concepts, deliberately separate:
+Two separate concepts.
 
-**Billing managers** — org users who may act on billing without being admins. Module table `ee_billing_managers(org_id, user_id, added_by, created_at)`, migrated into the platform database by the module itself, managed at `PUT /api/billing/managers` (`billing:manage`), listed in the billing page. The module grants them `billing:read` + `billing:manage` through `principalPermissions` (§4.2) with `mayGrant: ["billing:read", "billing:manage"]`. Role grants stay: `billing:read` → owner/admin/member (a guest does not see the plan), `billing:manage` → owner/admin. GitHub's billing manager, without the enum. The row is keyed on `(org, user)` and does not survive the membership: the module's `onOrgMemberRemove` handler deletes it when the member leaves or is removed (§3.6), so a re-invited ex-billing-manager does not regain `billing:manage`. This applies to exits from this release on: billing-manager rows of members who left BEFORE it are not repaired (the platform's one-off data script carries no billing vocabulary). Known narrow race: `PUT /api/billing/managers` validates membership without a lock, so a save racing an exit can re-insert a row for the ex-member. When the owner the fallback contact resolved to leaves and no `billing_email` is set, the module pushes the new fallback address to the Stripe customer.
+**Billing managers** are organization users who act on billing without being admins.
 
-**Billing contact** — where invoices, receipts and payment alerts go.
+- Table `ee_billing_managers(org_id, user_id, added_by, created_at)`, the module's own; managed at
+  `PUT /api/billing/managers` (`billing:manage`).
+- The module grants them `billing:read` + `billing:manage` through `principalPermissions` (§4.2).
+- Role grants stay: `billing:read` for owner, admin and member (not guest), `billing:manage` for owner
+  and admin.
+- The row does not survive the membership: `onOrgMemberRemove` deletes it (§3.6). The `PUT` checks
+  membership without a lock, so a save racing an exit can re-insert a row for the ex-member.
 
-```sql
-ALTER TABLE ee_billing_accounts
-  ADD COLUMN billing_email text,                       -- NULL = fall back (below)
-  ADD COLUMN billing_cc    text[] NOT NULL DEFAULT '{}';
-```
+**Billing contact** is where invoices, receipts and alerts go: `billing_email` (NULL = fall back) and
+`billing_cc` (at most 5) on `ee_billing_accounts`.
 
-- `PATCH /api/billing/contact` (`billing:manage`) sets both; each address validated; CC capped at 5.
-- Stripe: `customers.create({ email: contact, metadata })` at checkout — `packages/module-billing/src/stripe/checkout.ts` sets no `email`, so Stripe holds no address of its own, and `customers.update` when the contact changes. Stripe then addresses its own receipts correctly; the Dashboard-only "additional recipients" feature is not relied on.
-- `sendBillingEmail` recipients = `billing_email ?? emails of org owners` (ordered by join date, so with several owners "the first owner" is the longest-standing one) ∪ `billing_cc` ∪ emails of billing managers. `getOrgAdminEmails` (fan-out to every admin) is deleted from the module contract, not kept as a fallback.
-- Default at org creation: `billing_email = creator's email` — written by `onOrgCreate`, which already receives `userEmail` (`packages/module-billing/src/onboarding/post-signup.ts`).
-
-The module's `permissionsContribution` entries gain `level: "org"` (§3.5). It depends on `@appstrate/core` as `workspace:*`, so the contract change and its consumer land in the same commit — there is no tag order and no version bump to sequence.
+- `PATCH /api/billing/contact` (`billing:manage`) sets both, each address validated.
+- It is created with the creator's email (`onOrgCreate`, `onboarding/post-signup.ts`).
+- The primary address (`billing_email`, else the longest-standing owner) is the Stripe customer's
+  `email`, set at checkout and updated when the contact changes, or when the owner it fell back to
+  leaves.
+- `sendBillingEmail` recipients: `billing_email` (else the owners' emails), plus `billing_cc`, plus
+  billing managers.
 
 ---
 
 ## 11. Migration
 
-Catalog changes are drizzle migrations; row rewrites are `scripts/migration/` (`docs/NO_TRANSITIONAL_CODE.md`), whose README states the upgrade floor and the scripts above it. Two drizzle files are one-way at boot, so a rollback past them is a restore: `0064` (an older build reads a personal space as an ordinary `private` one and gives every organization admin `admin` in it) and `0066` (it drops `space_packages.version_id`).
+Schema changes are drizzle migrations; row rewrites are `scripts/migration/` scripts
+(`docs/NO_TRANSITIONAL_CODE.md`), whose README states the upgrade floor and the scripts above it.
 
 ---
 
 ## 12. Follow-ups
 
-- **A departed member's connections.** The org exit (§3.6) withdraws every share of the member's `integration_connections`, so no other member's run binds them any more, and a pin or default still naming one fails with `pinned_connection_unavailable`. The rows stay, owned by the departed member and holding a live credential: deleting or reassigning them needs its own decision (delete, reassign, or flag for an admin).
-- **Extending a pending invitation from a space form.** One pending invitation exists per (organization, email), so a second invite for a pending address is refused with 409 `invitation_already_pending` and the administrator edits the existing invitation to add a space (§6.1, §8). Adding the space atomically from the space form would spare that round trip; a frontend read followed by a whole-list `PUT` is not a concurrency-safe merge and is not the shape to build.
+Known limitations:
+
+- **A departed member's connections.** The org exit withdraws every share of their
+  `integration_connections` (§3.6), so no other member's run binds them, and a pin or default naming one
+  fails with `pinned_connection_unavailable`. The rows stay, owned by them, holding a live credential.
+  Deleting or reassigning them needs its own decision.
+- **Extending a pending invitation from a space form.** A second invite for a pending address is
+  refused (§6.1), so the administrator edits the existing one. An atomic "add this space" would save
+  that round trip; a frontend read followed by a whole-list `PUT` is not a safe merge.
 
 ---
 
@@ -968,68 +2380,122 @@ Catalog changes are drizzle migrations; row rewrites are `scripts/migration/` (`
 
 ### 13.1 Better Auth `organization` plugin (dynamic access control + teams)
 
-It has runtime roles (`organizationRole` table, `createRole`, comma-separated roles on `member.role`) and teams (`team`, `teamMember`). Rejected: teams carry **no per-team role or permission** — `hasPermission` is org-level and ignores the active team — so the one thing this spec needs is the one thing the plugin does not do. Adopting it would also replace `org_members`/`org_invitations` and the hand-rolled API keys for no gain. Better Auth stays the identity provider.
+It has runtime roles (`organizationRole` table, `createRole`, comma-separated roles on `member.role`)
+and teams (`team`, `teamMember`). Rejected: teams carry **no per-team role or permission**
+(`hasPermission` is org-level and ignores the active team), which is the one thing this model needs.
+It would also replace `org_members`, `org_invitations` and the API keys for no gain. Better Auth stays
+the identity provider.
 
 ### 13.2 Scope + resource selection ("`agents:read` on these three agents")
 
-Per-resource ACL is ReBAC territory (Zanzibar / OpenFGA / WorkOS FGA): a tuple store, a check API, list-filtering in every query, and a UI to share each thing. Notion does this at page level and it is most of Notion. Rejected; the model here keeps that door open in one specific way — `effective(space)` is computed per request from a resolver, so a later per-resource layer would be a second predicate in the same place, not a rewrite.
+Per-resource ACL is ReBAC (Zanzibar, OpenFGA): a tuple store, a check API, list filtering in every
+query and a UI to share each thing. Rejected. Because `effective(space)` is computed per request from a
+resolver, a per-resource layer would be a second predicate in the same place, not a rewrite.
 
-The real cost of "space = access unit" is that hiding one agent means a new space. If that bites, the cheap next step is a `visibility: "private"` flag on a package (creator-only, filtered in SQL like `actorScopeFilter` filters runs), not an ACL. Splitting a space does not duplicate connections: an org-scoped connection serves every space of its org, and its owner shares it into the new one (`docs/architecture/SPACES.md` → Connections). One a delegated credential (API key, third-party token) creates serves that credential's space only, until its owner's session reconnects it through an org or system OAuth client; a fields or login reconnect renews the secret and keeps the scope.
+The cost of "space = access unit" is that hiding one agent means a new space. If that bites, the cheap
+step is a `visibility: "private"` flag on a package (creator-only, filtered in SQL as `actorScopeFilter`
+filters runs), not an ACL. Splitting a space does not duplicate connections: an org-scoped connection
+serves every space of its organization, and its owner shares it into the new one (`SPACES.md`,
+"Connections"). One created by a delegated credential (API key, third-party token) serves that
+credential's space only, until its owner's session reconnects it through an org or system OAuth client;
+a fields or login reconnect renews the secret and keeps the scope.
 
 ### 13.3 Presets as seeded rows per org
 
-One list for the UI and an FK for everything. Rejected: every new space-level permission would need a `scripts/migration/` rewrite of N×orgs rows to reach the right preset, where a constant reaches it in the same commit. The two-column `space_members` shape keeps DB enforcement for both kinds.
+It would give one list for the UI and an FK for everything. Rejected: each new space permission would
+need a `scripts/migration/` rewrite of N × organizations rows, where a constant reaches the right preset
+in the same commit. The two-column `space_members` shape keeps database enforcement for both kinds.
 
 ### 13.4 Keeping an org-level `viewer`
 
-Vercel keeps a free team-level Viewer. Rejected: with space roles, "read everything" is `member` + a `viewer` default on open spaces, and "read only these" is `guest` + `viewer` rows. A fifth org role would exist to save an admin one setting.
+Rejected: with space roles, "read everything" is `member` plus a `viewer` default on open spaces, and
+"read only these" is `guest` plus `viewer` rows. A fifth org role would only save an admin one setting.
 
 ### 13.5 `billing` as an org role
 
-The obvious SOTA shape (Vercel, GitHub). Rejected on the core/module boundary: the `org_role` enum is core, and a `billing` value there is billing vocabulary in core. `principalPermissions` gives `module-billing` the same outcome and is reusable — SSO group → permission mapping is the next candidate for it.
+The usual shape elsewhere. Rejected on the core/module boundary: the `org_role` enum is core, and a
+`billing` value would put billing vocabulary there. `principalPermissions` gives `module-billing` the
+same outcome and is reusable (an SSO group to permission mapping is a candidate).
 
 ### 13.6 Space-level custom roles editable by space admins
 
-Notion lets teamspace owners set defaults; nobody lets a sub-container admin define permission bundles. A definer who does not hold every permission needs a ceiling check on every edit; org admins hold everything, so restricting definition to them removes the problem instead of solving it.
+Rejected: a definer who does not hold every permission needs a ceiling check on every edit. Organization
+admins hold everything, so restricting definition to them removes the problem.
 
 ### 13.7 Keeping an org-level catalogue authority (`home_space_id IS NULL`)
 
-A package with no home would belong to "the organization's catalogue", written by owners and admins: an authority attached to no container, held by an org role. Instead every organization package is homed, and one that belongs to no team is homed in the DEFAULT space, where the space's own `<type>:write` governs it.
+A package with no home would belong to "the organization's catalog", written by owners and admins: an
+authority attached to no container. Instead every organization package is homed, and one belonging to
+no team is homed in the **default** space, whose own `<type>:write` governs it. Rejected because:
 
-It is rejected for two reasons.
+- **Comparable products keep content in a container whose roles govern it** (shared drives, team
+  spaces, projects), rather than an org-level content authority.
+- **It is a second authority.** No space can express it, so every reader of write authority would ask
+  two questions and every new surface would have to remember the second. One home, one predicate
+  (`holdsHomeAuthority`), one reader (`assertPackageMutationAccess`).
 
-**No comparable has one.** Content lives in a container and the container's roles govern it, everywhere: a Google Shared Drive owns its files and Managers / Content managers edit them; a Notion page lives in a teamspace whose owner sets its permissions; an n8n workflow lives in a project, personal or team, and the project role decides. Dust is the closest system to this one — spaces, agents, a default "Company Data" space — and it moves the same way rather than the other: [dust-tt/dust#32073](https://github.com/dust-tt/dust/pull/32073) gives Company Data a member list precisely so that writing to it stops being admin-only, and refuses to let it be marked restricted because "read on Company Data is workspace-wide by construction". An org-level content authority is the anomaly, not the safeguard.
-
-**It is a second authority, and §6.9 exists to have one.** No space can express such a rule, so every reader of write authority would have to ask two questions and every new surface remember the second. One home, one predicate (`holdsHomeAuthority`), one reader (`assertPackageMutationAccess`).
-
-A setting — "only admins write default-space packages" — was considered and rejected with it: it would reintroduce exactly the second authority, addressed by org role, that a home for every package avoids. **The lever is the default space's own role configuration**, which is the same answer Dust gives.
-
-Be precise about which lever, because one of them does not exist here: the default space cannot be closed. `spaces_default_is_open` (drizzle `0056`) pins it to `visibility = 'open'`, so every org `member` reaches it implicitly, through `default_role` and with no `space_members` row to remove — "remove them from the default space" is not an available act. What an organization actually turns is `default_role` (`PATCH /api/spaces/{id}`), which ships as `operator` and therefore grants no `<type>:write` at all: a builder of the default space edits these packages, not every member, unless somebody has set that default to `builder` or written an explicit membership. The other lever is per package — `PUT /api/packages/{scope}/{name}/home` moves one to a team space.
+A setting "only admins write default-space packages" is rejected for the same reason. **The lever is the
+default space's role configuration.** The default space cannot be closed (`spaces_default_is_open`), so
+every `member` reaches it through `default_role`, which ships as `operator` and grants no
+`<type>:write`: only builders there edit these packages, unless someone sets the default to `builder` or
+writes explicit memberships. The other lever is per package: `PUT …/home` moves one to a team space.
 
 ### 13.8 Locking the space row inside every membership write
 
-Take `spaces` `FOR UPDATE` in `updateSpace` and `FOR SHARE` in every transaction that writes a membership or a run on the strength of a resolved role. Rejected: the role those writes act on was resolved by `applySpacePermissions` before any transaction opened, so the lock serialises the write against a row the authorization never read. Making it mean something requires re-running the resolver inside each writing transaction — a second enforcement point per route, and a lock per write — to shrink a window that every request-scoped authorization has anyway. §4.4 closes what is actually wrong: torn reads (one statement), a request seeing a different space than the one that admitted it (`c.set("space")`), and the one write whose authority depends on the space's own access columns (the conditional `PATCH`).
+`spaces FOR UPDATE` in `updateSpace` and `FOR SHARE` in every write relying on a resolved role.
+Rejected: that role was resolved by `applySpacePermissions` before any transaction, so the lock
+serializes against a row the authorization never read. Making it mean something needs the resolver
+re-run inside every write, to shrink a window every request-scoped authorization has. §4.4 closes what
+is actually wrong: torn reads, a request seeing another row than the one that admitted it, and the one
+write depending on the access columns (the conditional `PATCH`).
 
 ### 13.9 Declaring each operation's permissions in the OpenAPI document
 
-`x-permissions` per operation, or a `security` scope list. Rejected for the reason §4.3 gives: every documented operation would declare its permission twice, and nothing fails when one copy moves. The derivation keeps the door open: publishing it into the document later is one line plus its own baseline churn, off a source that cannot disagree with the routes.
+`x-permissions` per operation, or a `security` scope list. Rejected for the reason of §4.3: each
+permission would be declared twice and nothing would fail when one copy moved. Publishing the derived
+map into the document later is possible, from a source that cannot disagree with the routes.
 
 ### 13.10 Refusing in `invoke_operation` before dispatch
 
-The catalog knows the requirement, so the MCP tool could refuse without ever touching the route. Rejected: that is a second policy engine, and a second one refuses things the route would have allowed — every row-conditional operation (file ACL, `draft_not_writable`, home-space authority, personal-space owner), and every guard enforced in the space the path names, reads as denied from the caller's own permission set and is not. It would also move the denial away from the one place that audits it, §4.3. So `invoke_operation` always dispatches. On a `403` it adds `required_permissions` — the permissions the operation needs in the caller's OWN space, the same half `describe` of an operation filters on, never the `target_space_permissions` it merely shows — and one instruction, report it, do not retry, **only** when the caller's set fails those; a refusal the row or the target space decided keeps the route's own error, because there the caller holds every permission the catalog could name.
+The catalog knows each requirement, so the MCP tool could refuse without calling the route. Rejected:
+a second policy engine refuses things the route would allow (row-decided operations: file ACLs,
+`draft_not_writable`, home authority, personal-space owner; and guards applied in the space the path
+names), and moves the denial away from the one place that audits it.
+
+So `invoke_operation` always dispatches. On a 403, **only** when the caller's own set fails the
+requirement, it adds `required_permissions` (the caller-space half `describe` filters on, never
+`target_space_permissions`) and says to report it and not retry. A refusal the row or target space
+decided keeps the route's own error.
 
 ### 13.11 A capability endpoint for the chat access chip
 
-`GET /api/me/capabilities` answering `{ can_run_agents, can_read_runs, … }`. Rejected as a round-trip carrying booleans the caller can already compute from the permission set it holds. The MCP server declares a tool from the route-table grant of the operation(s) it dispatches to (§4.3). Surfaces with no route table — the chat persona and the web access chip — use pure predicates over the permission set in `@appstrate/core/permissions` (`canReadRuns`, `canRunAgents`, `canComposeInline`), and a conformance test pins those predicates against the guards the routes mount, so neither side can drift from the other. A verdict the client genuinely cannot compute is one that reads a row, and that stays a server-computed field on the resource it belongs to (`home_writable`, §6.8) rather than a new endpoint.
+An endpoint answering `{ can_run_agents, can_read_runs, … }`. Rejected: a round trip for booleans the
+caller computes from the permissions it holds. The MCP server declares a tool from the route-table
+grant of the operations it dispatches to (§4.3). Surfaces with no route table (chat persona, web chip)
+use pure predicates of `@appstrate/core/permissions` (`canReadRuns`, `canRunAgents`,
+`canComposeInline`), pinned to the route guards by a conformance test. A verdict that needs a row stays
+a field of that resource (`home_writable`, §6.8).
 
 ### 13.12 Hiding denied operations from `search`
 
-The operation index in the server instructions lists only what the caller's set grants: it is always in context, and teaching an act the token lacks only buys a refusal. A search is different — the model asking on purpose, usually on the user's behalf ("can you delete X?"). Answering "no such operation" there would be false; answering which permission it needs and that the role lacks it is true, and tells the user what to change. So `search` returns granted operation matches under `operations` and the rest in that section's `denied` with their caller-space `required_permissions`, ids only. An operation the row or the target space decides stays visible for the same reason: hiding it would hide the refusal's explanation.
+The operation index in the server instructions lists only what the caller is granted: it is always in
+context, and teaching an act the token lacks buys a refusal. Search differs: the model asks on purpose,
+often for the user ("can you delete X?"), and "no such operation" would be false. So `search` returns
+granted matches under `operations` and the rest in that section's `denied`, ids with their
+caller-space `required_permissions`. Row-decided operations stay visible for the same reason.
 
 ### 13.13 Marking row-decided operations `conditional`
 
-A passthrough marker middleware on each route whose handler decides on the row it loads, read into a `conditional` flag on `describe` of an operation. Rejected: the flag changed nothing the model could act on — `isGranted` ignored it, and a route whose row may refuse is still one to call — while every such route carried a no-op middleware kept in step by hand. The warning it gave is the refusal itself: the route answers with its own problem+json error naming the reason (`draft_not_writable`, a file ACL's 404), and §13.10 keeps that error intact. The catalog test's allowlist names, per unguarded route, the authority that stands in for a mounted guard.
+A marker on each route deciding on its row, read into a `conditional` flag by `describe`. Rejected: the
+flag changes nothing the model can do (a route whose row may refuse is still one to call) and each such
+route would carry a hand-kept no-op middleware. The route's own error already names the reason
+(`draft_not_writable`, a file ACL's 404), and §13.10 keeps it. The catalog test's allowlist names, per
+unguarded route, the authority standing in for a guard.
 
 ### 13.14 Sharing a package with a person
 
-`POST …/shares` with `target: { kind: "user", userId }`, resolved to the recipient's personal space. Rejected: a personal space that received by share made access depend on two paths (the share and the offer), so the organization could not read who had what from one place; and an admin's activation in their own personal space bypassed the offer altogether, because ownership waives the activation grants (§3.6). A personal space's content is derived from its owner's team memberships (§6.10), never shared: the owner decides at home with a row, and `enabled = false` wins over the derived reach.
+`POST …/shares` with a user target, resolved to their personal space. Rejected: access would depend on
+two paths (share and offer), so the organization could not read who has what from one place, and an
+admin's activation in their own personal space would bypass the offer, since ownership waives the
+activation grants (§3.6). A personal space's content is derived from its owner's team memberships
+(§6.10); the owner decides at home with a row, and `enabled = false` wins over the derived reach.

@@ -1,0 +1,132 @@
+---
+title: Object Storage
+description: Store files and packages on S3, R2 or MinIO, choose who carries the bytes, configure the bucket and repair it.
+---
+
+Appstrate stores uploaded files, run deliverables and package archives. By default they go to a directory (`FS_STORAGE_PATH`), which on Docker is a persisted volume. On one node, that is the recommended setup. Use an S3-compatible bucket when several platform instances share the same data, or when you want the durability of a managed store.
+
+The installer's Tier 3 bundles MinIO and configures it for you. The rest of this page is for a bucket of your own, except [Repair a MinIO volume](#repair-a-minio-volume).
+
+## Use your own bucket
+
+Create the bucket first: the platform checks at boot that it exists and that it may access it, and stops otherwise. Then set these variables in `.env`:
+
+```bash
+S3_BUCKET=appstrate-files
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+# For R2, MinIO or another S3-compatible store. Leave it out for AWS.
+S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+```
+
+Files already stored on disk are not copied to the bucket. See [Moving between tiers](/self-hosting/progressive-infrastructure#moving-between-tiers).
+
+## Who carries the bytes
+
+| Mode                  | How to get it            | Uploads and downloads                                                                                                         |
+| --------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Through Appstrate** | Default                  | Browsers and API clients talk to `APP_URL` only, and the platform streams to and from the bucket. The bucket can stay private |
+| **Direct**            | Set `S3_PUBLIC_ENDPOINT` | The platform signs URLs that are valid for 15 minutes, and clients upload to and download from that endpoint themselves       |
+
+The default mode is the simplest one. It needs a reverse proxy that accepts large request bodies, see [Reverse proxy](/self-hosting/docker-compose#reverse-proxy). Direct mode takes that traffic off the platform.
+
+`S3_PUBLIC_ENDPOINT` must be an address clients can reach, with the S3 API at the root of the domain.
+
+## Configure the bucket
+
+### CORS, in direct mode
+
+Browsers upload straight to the bucket, so its CORS policy must allow `PUT` from the origin of `APP_URL`, with these request headers:
+
+- `Content-Type`
+- `Content-Length`
+- `If-None-Match`
+- `x-amz-checksum-sha256`
+
+A client sends the headers the upload answer gives it, unchanged. They are part of the signature.
+
+### Incomplete multipart uploads
+
+The platform sends large files in parts, and cancels the upload when it fails. If the platform itself stops in the middle, the parts already sent stay in the bucket: they appear in no listing, and AWS and R2 bill them. Add a lifecycle rule that removes them:
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "abort-incomplete-multipart-uploads",
+      "Status": "Enabled",
+      "Filter": {},
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+    }
+  ]
+}
+```
+
+```bash
+aws s3api put-bucket-lifecycle-configuration --bucket appstrate-files \
+  --lifecycle-configuration file://lifecycle.json
+```
+
+MinIO removes them by itself after 24 hours.
+
+### Temporary credentials, in direct mode
+
+A signed URL stops working when the credentials that signed it expire, even if its own 15 minutes are not over. With an IAM role or another temporary session, a link signed just before the session is renewed answers `403`. Use a static access key, or a session that lasts much longer than 15 minutes.
+
+## Objects that will not delete
+
+Deleting a file, a run workspace, a space or an organization removes its database rows at once and queues the stored objects in a deletion outbox. A background worker purges them. Every `STORAGE_DELETION_WORKER_INTERVAL_MS` (default `60000`, see [Environment Variables](/self-hosting/environment-variables)) it claims a batch of due jobs and deletes the objects. A failed job is retried later, with a delay that doubles after each attempt (about one minute at first, capped at 6 hours, with up to 10% jitter). A job is never abandoned: deletion is retried for as long as it takes.
+
+After 8 attempts a job that is still pending is called a **dead letter**. The threshold only makes the job visible, it does not stop the retries. Dead letters are what to look at when disk or bucket usage does not go down after deletions. With the `@appstrate/module-observability` module, the gauges `appstrate.storage_deletion.backlog`, `appstrate.storage_deletion.oldest_pending_age_seconds` and `appstrate.storage_deletion.dead_letters` report the same state.
+
+List the jobs with the platform-admin API:
+
+```bash
+curl "https://your-instance/api/admin/storage-deletion-jobs?status=dead" \
+  -b cookies.txt
+```
+
+| Query parameter | Values                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `status`        | `pending` (default, every job not yet completed), `dead` (pending with 8 or more attempts) or `completed`                |
+| `limit`         | 1 to 200, default 50                                                                                                     |
+| `startingAfter` | The `id` of the last job of the previous page. Follow the `Link` header with `rel="next"` instead of building it by hand |
+
+The answer is `{ "object": "list", "data": [...], "hasMore": false }`, newest first. Each job has `id`, `bucket`, `storage_key` (the key inside the bucket), `reason` (why the object is purged, for example `file_deleted`, `space_deleted` or `run_workspace_deleted`), `attempts`, `next_attempt_at`, `completed_at`, `last_error` (the message of the last failed attempt) and `createdAt`. The list covers every organization of the instance, and a storage key contains a space id and a file name.
+
+To retry a job without waiting for its next scheduled attempt:
+
+```bash
+curl -X POST "https://your-instance/api/admin/storage-deletion-jobs/$JOB_ID/retry" \
+  -b cookies.txt
+```
+
+It answers `{ "id": "...", "retried": true }` and makes the job due immediately, so the next worker pass picks it up. A job that is already completed, or an unknown id, answers `404`. Retrying does not reset the attempt count, so a dead letter stays one until it succeeds. The two calls are limited to 60 and 30 per minute. Fix the cause shown in `last_error` first (the storage backend, its credentials or its permissions), or the retry fails the same way.
+
+Both calls answer `403 Platform admin access required` unless all of these hold:
+
+- You are signed in with a **dashboard session cookie**. An API key is refused, and so is an OIDC token, whatever its scopes.
+- The session belongs to the `platform` audience. A person who signed in as an end-user of a space is refused.
+- Your email address is in `AUTH_PLATFORM_ADMIN_EMAILS`, a comma-separated list compared without regard to case. With the variable empty, nobody qualifies. The account for a listed address is only created with proof that you own it, see [AUTH_MODES.md](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md).
+
+These two routes need no `X-Org-Id`, so an operator who belongs to no organization can call them.
+
+## Repair a MinIO volume
+
+The bundled MinIO runs as uid 65532 and needs a `miniodata` volume that belongs to it. On files owned by root, for example after a restore done as root, it restarts in a loop with `FATAL Unable to initialize backend: Unable to write to the backend`.
+
+Stop the stack (`appstrate stop`, or `docker compose stop`), and find the full name of the volume with `docker volume ls --filter name=miniodata`. Then copy it, and give the original to MinIO:
+
+```bash
+VOLUME=appstrate_miniodata   # the name you found
+IMAGE=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1
+
+docker volume create "${VOLUME}_backup"
+docker run --rm -v "$VOLUME":/from:ro -v "${VOLUME}_backup":/to \
+  --user 0 --entrypoint cp "$IMAGE" -a /from/. /to/
+docker run --rm -v "$VOLUME":/data \
+  --user 0 --entrypoint chown "$IMAGE" -R 65532:65532 /data
+```
+
+Start the stack again. Once MinIO is healthy, delete the copy with `docker volume rm`.

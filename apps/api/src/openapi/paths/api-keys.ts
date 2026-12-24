@@ -111,7 +111,7 @@ export const apiKeysPaths = {
       tags: ["API Keys"],
       summary: "Create an API key",
       description:
-        "Create a new API key. The raw key is returned **once** in the response and cannot be retrieved later. The key is bound to the space named by `X-Space-Id`, which must be a TEAM space: a personal space takes no keys (409 `personal_space_takes_no_keys`), because a key carries no user and so could never resolve one.",
+        'Create a new API key. The raw key is returned **once** in the response and cannot be retrieved later. The key is bound to the space named by `X-Space-Id`, which must be a TEAM space: a personal space takes no keys (409 `personal_space_takes_no_keys`), because a key carries no user and so could never resolve one. A requested scope you do not hold is left out of the key without an error: read `scopes` in the response. A scope no key can carry is `400 invalid_request` with `param: "scopes"`. With `scopes` omitted or empty, the key gets every key-grantable permission you hold in the space.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

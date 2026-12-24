@@ -15,16 +15,18 @@ import {
 } from "../responses.ts";
 
 export const RUN_TOOLS_MCP_DESCRIPTION =
-  "Model Context Protocol server (Streamable HTTP, stateless) serving the tools of the " +
-  "`@appstrate/platform` system integration — `log`, `note`, `pin`, `recall_memory`, " +
-  "`run_history`, `notify` — for one run. Each tool writes at call time: `log` appends a run " +
-  "log, `note` an archive memory, `pin` a pinned slot and, for the `checkpoint` key, the run's " +
-  "checkpoint snapshot that `run_history` returns, `notify` an `agent_message` notification to " +
-  "each recipient of the run (whoever launched it, else the org's owners and admins; an " +
-  "ephemeral run has none and the tool refuses), once per " +
-  `run. Rate-limited to ${RUN_ROUTE_RATE_PER_MIN} ` +
-  "requests a minute per run, one JSON-RPC message per request: a batch (a JSON array) " +
-  "is refused with 400 (`-32600`).";
+  "Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` " +
+  "tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`.\n\n" +
+  "Each tool writes when it is called:\n\n" +
+  "- `log` appends a run log;\n" +
+  "- `note` adds an archive memory;\n" +
+  "- `pin` sets a pinned slot; the `checkpoint` key also sets the run's checkpoint, which " +
+  "`run_history` returns;\n" +
+  "- `notify` sends an `agent_message` notification to whoever launched the run, else to the " +
+  "organization's owners and admins, once per run. An ephemeral run has no recipient and the " +
+  "tool refuses.\n\n" +
+  `Limited to ${RUN_ROUTE_RATE_PER_MIN} requests a minute per run. One JSON-RPC message per ` +
+  "request: a batch (a JSON array) is refused with 400 (`-32600`).";
 
 /** What the MCP transport and the platform's request pipeline answer. */
 export const runToolsMcpResponses = {

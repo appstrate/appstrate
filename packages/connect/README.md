@@ -4,28 +4,45 @@ OAuth2/PKCE, token refresh, credential-proxy primitives, and encrypted credentia
 
 ## Exports
 
-| Symbol                                                        | Description                                                 |
-| ------------------------------------------------------------- | ----------------------------------------------------------- |
-| `encrypt` / `decrypt`                                         | AES-256-GCM versioned-envelope string crypto                |
-| `encryptCredentials` / `decryptCredentials`                   | Object ⇄ encrypted-string helpers                           |
-| `encryptCredentialEnvelope` / `decryptCredentialEnvelope`     | Structured `{ outputs, inputs }` credential envelope (v2)   |
-| `initiateIntegrationOAuth` / `handleIntegrationOAuthCallback` | OAuth2 + PKCE connect flow for integration auths            |
-| `performRefreshTokenExchange`                                 | OAuth2 refresh-token exchange (`RefreshError` on failure)   |
-| `resolveHttpDelivery` / `buildProxyCredentialsPayload`        | Multi-auth credential resolution + `delivery.http` planning |
-| `buildInjectedCredentialHeader` / …                           | Header injection of the platform's credential proxy         |
-| `planMitmAction`                                              | Pure per-integration MITM strip/inject planner              |
+From `@appstrate/connect`:
 
-See `src/index.ts` for the authoritative export surface.
+| Symbol                                                                 | Description                                               |
+| ---------------------------------------------------------------------- | --------------------------------------------------------- |
+| `encrypt` / `decrypt`                                                  | AES-256-GCM versioned-envelope string crypto              |
+| `encryptCredentials` / `decryptCredentials`                            | Object ⇄ encrypted-string helpers                         |
+| `encryptCredentialEnvelope`                                            | Writes the structured `{ outputs, inputs }` envelope      |
+| `decryptCredentialsToStringMap` / `decryptCredentialInputsToStringMap` | Read that envelope's `outputs` or `inputs`                |
+| `initiateIntegrationOAuth` / `handleIntegrationOAuthCallback`          | OAuth2 + PKCE connect flow for integration auths          |
+| `performRefreshTokenExchange` / `performTokenRequest`                  | OAuth2 token requests (`RefreshError` on failure)         |
+| `resolveOAuthEndpoints`                                                | Endpoint discovery (RFC 8414 / OIDC)                      |
+| `discoverProtectedResourceMetadata` / `registerDynamicClient`          | RFC 9728 discovery and RFC 7591 client registration       |
+| `resolveAfpsHttpDelivery` / `buildProxyCredentialsPayload`             | `delivery.http` planning and the credential-proxy payload |
+| `applyInjectedCredentialHeaderToHeaders`                               | Header injection of the platform's credential proxy       |
+| `mintConnectSession` / `verifyConnectSession`                          | Signed tokens of the hosted connect page                  |
+
+Subpaths, for what the barrel does not carry:
+
+| Subpath                                               | Content                                                                 |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| `./connect`                                           | The `connect.login` engine (`runLogin`, `renderTokenGrant`)             |
+| `./integration-mitm-planner`                          | `planMitmAction`, the pure per-integration MITM strip/inject planner    |
+| `./proxy-ca-planner`                                  | `planCaBundle`, the run's CA for the MITM listener                      |
+| `./proxy-primitives`                                  | `buildInjectedCredentialHeader` and the header primitives               |
+| `./llm-request-headers`, `./platform-request-headers` | Which request headers a proxy forwards upstream                         |
+| `./integration-credentials`, `./afps-delivery`        | Credential resolution and delivery planning without the encryption code |
+
+See `package.json` `exports` and `src/index.ts` for the authoritative surface.
 
 ## Auth modes
 
-- **oauth2** — OAuth 2.0 with PKCE, automatic token refresh
-- **api_key** — Single key stored in header
-- **basic** — Username/password Base64
-- **mtls** — Client-certificate authentication (AFPS §7.2)
-- **custom** — Multi-field credential schema rendered as dynamic form
+The auth types of AFPS §7.2. How a value reaches the upstream is declared
+separately, in the manifest's `delivery` block.
 
-## OAuth error classification
+- **oauth2** — OAuth 2.0 with PKCE, automatic token refresh
+- **api_key** — A single key
+- **basic** — Username and password
+- **mtls** — Client-certificate authentication
+- **custom** — Multi-field credential schema rendered as a form
 
 Both the initial token exchange (`handleIntegrationOAuthCallback`) and the refresh flow
 (`performRefreshTokenExchange`) read the token endpoint response through the single reader
@@ -33,16 +50,23 @@ Both the initial token exchange (`handleIntegrationOAuthCallback`) and the refre
 `parseTokenErrorResponse` for non-2xx responses) so revocation handling stays symmetric per
 RFC 6749 §5.2.
 
-| Error class          | Triggered by                           | Caller behavior                              |
-| -------------------- | -------------------------------------- | -------------------------------------------- |
-| `OAuthCallbackError` | initial token exchange (callback path) | distinguish `kind: "revoked" \| "transient"` |
-| `RefreshError`       | token refresh (already-connected path) | same `kind` discriminant                     |
+| Error class          | Triggered by                           |
+| -------------------- | -------------------------------------- |
+| `OAuthCallbackError` | initial token exchange (callback path) |
+| `RefreshError`       | token refresh (already-connected path) |
 
-`kind: "revoked"` (`{"error": "invalid_grant"}` on HTTP 400, 401, or a 2xx without
-`access_token`) means the authorization code or refresh token is dead and the user must
-reconnect. Anything else is `transient` — retry the request, not the entire OAuth flow.
+Both carry a `kind`, which callers must treat differently:
 
-## Scope validation
+| `kind`            | Token endpoint answer                                            | What it means                                 |
+| ----------------- | ---------------------------------------------------------------- | --------------------------------------------- |
+| `revoked`         | `invalid_grant`                                                  | The code or refresh token is dead: reconnect  |
+| `client_rejected` | `invalid_client`, `unauthorized_client`                          | Fix the client registration; the grant stands |
+| `misconfigured`   | `invalid_scope`, `invalid_target`, `unsupported_grant_type`      | A manifest or client defect                   |
+| `transient`       | anything else (network, 5xx, non-JSON body, unknown error codes) | The credential may still be valid             |
+
+The error body is read on HTTP 400, 401, or a 2xx without `access_token`; every
+other status is `transient`. `OAuthCallbackError` adds three kinds of its own:
+`client_unavailable`, `issuer_mismatch` and `client_server_changed`.
 
 `parseTokenResponse` returns `scopesGranted` as the provider echoed it (or the
 requested set when the response omits `scope`), and the integration callback
@@ -97,3 +121,4 @@ treat the first as a dead credential.
 ## Dependencies
 
 - `@appstrate/env` — `CONNECTION_ENCRYPTION_KEY` (+ optional rotation envs) for credential encryption
+- `@appstrate/core`, `@appstrate/afps-runtime`, `@appstrate/afps-shared` — manifest types, delivery rules, SSRF-guarded fetch

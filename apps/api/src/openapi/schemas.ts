@@ -103,7 +103,7 @@ const activationWarningsSchema = {
     warnings: {
       type: "array",
       description:
-        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+        "Always present. `[]` when there is nothing to report, and for a package that is not an agent.\n\nAfter an access change of an agent (`PUT …/access`):\n\n- `integration_not_offered`: one item per declared integration that is not offered while the agent is, and not active by default;\n- `integration_not_active`: for each space the call added and switched on, one item per declared integration that is not active there (`message` names the space).\n\nOtherwise, when an agent is left switched on in the space: one item per declared integration not active there, judged on what a launch with `version` omitted runs.\n\nNo item for a placement left off, or on a share whose caller may not activate in the target.\n\nNothing is activated for you, and the agent stays active. To activate an integration, `POST /api/spaces/{id}/packages` with its `packageId`; this opens its credentials to the space.",
       items: { $ref: "#/components/schemas/ActivationWarning" },
     },
   },
@@ -175,7 +175,12 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it.",
+      "Whether this space runs the package.\n\n" +
+      "- `active`: it does.\n" +
+      "- `inactive`: it is switched off here, or was placed by somebody who could not switch it on here. Its model and input settings in this space are kept.\n" +
+      "- `none`: it is not placed here, it is not active by default, and no offer to the organization reaches this space.\n\n" +
+      'A placement in the space always decides, even for a system package. Without one, a package is active when it is active by default (`source: "system"`, and for an integration only those built into the platform\'s runtime) or when its offer reaches this space (`access`).\n\n' +
+      "Activate it with `POST /api/spaces/{id}/packages`, deactivate it with `DELETE /api/spaces/{id}/packages/{scope}/{name}`.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -279,7 +284,7 @@ export const MODEL_ERROR_SCHEMA = {
 export const APPEARANCE_PROPERTIES = {
   icon: {
     type: ["string", "null"],
-    description: `The icon, \`null\` when none is set. Written as \`lucide:<name>\` (a Lucide icon, e.g. \`lucide:bot\`), \`emoji:<one emoji>\`, or — on an organization only — an uploaded image as a base64 data URI, ${ICON_IMAGE_TYPES.map((type) => `\`data:${type};base64,…\``).join(" or ")} (at most ${ICON_IMAGE_MAX_BYTES} bytes and ${ICON_IMAGE_MAX_SIZE}×${ICON_IMAGE_MAX_SIZE} px). ${EMOJI_ICON_WRITE_RULE} An agent's is its manifest \`icon\`, read as written: it may also be another Iconify id (\`<prefix>:<name>\`) or an image URL, and a client draws nothing for a value it cannot parse.`,
+    description: `The icon, \`null\` when none is set. Written as \`lucide:<name>\` (a Lucide icon, e.g. \`lucide:bot\`), \`emoji:<one emoji>\`, or — on an organization only — an uploaded image as a base64 data URI, ${ICON_IMAGE_TYPES.map((type) => `\`data:${type};base64,…\``).join(" or ")} (at most ${ICON_IMAGE_MAX_BYTES} bytes and ${ICON_IMAGE_MAX_SIZE}×${ICON_IMAGE_MAX_SIZE} px). ${EMOJI_ICON_WRITE_RULE}\n\nAn agent's is its manifest \`icon\`, read as written: it may also be another Iconify id (\`<prefix>:<name>\`) or an image URL, and a client draws nothing for a value it cannot parse.`,
   },
   color: {
     type: ["string", "null"],
@@ -306,7 +311,13 @@ export const ORG_SETTINGS_PROPERTIES = {
   personal_space_role: {
     oneOf: SPACE_ROLE_REFERENCE_ONE_OF,
     description:
-      "The role an organization member or guest holds by default in their own personal space, as a role reference: `{ preset_role }` (`admin`, `builder`, `operator`, `runner`, `viewer`) or `{ custom_role_id }` (the id of one of this organization's custom space roles, `srl_…`). Defaults to `{ preset_role: \"admin\" }`. On write, a custom id that is not a role of this organization answers `404 not_found`; while a custom role is named here it cannot be deleted (`409 role_in_use` with `org_default: true`). A member holds the role chosen (this default, or their own override) plus `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete` short of `admin`, so the member can still remove what they already have. Below `admin` the member loses what the role withholds — e.g. without `agents:write` no create, edit or inline run (`403 inline_run_not_allowed_in_space`); a plain launch runs the published version (`404 no_published_version` without one) and an explicit draft launch requires write access in the package's home space (`403 draft_not_writable`). Existing schedules keep their previously authorized draft selectors. Owners and admins always hold `admin` in their own personal space. A guest takes this default too, always capped to `operator`: the permissions of the chosen role that `operator` also grants, plus the deletes above. A default broader than `operator` (`admin`, `builder`) gives a guest `operator`; a narrower one (`viewer`, `runner`) gives the guest that role as it is; a custom role gives the guest that role restricted to what `operator` grants. Restricting the default never gives a guest more. A member's or guest's own override (`PUT /api/orgs/{orgId}/members/{userId}/personal-space-role`) wins over this default. Computed on every request: changing it takes effect with no other write. Always present on read; optional on PATCH.",
+      'The default role of members and guests in their own personal space: `{ preset_role }` (`admin`, `builder`, `operator`, `runner`, `viewer`) or `{ custom_role_id }` (a `srl_` id of this organization). Defaults to `{ preset_role: "admin" }`. Always present on read, optional on `PATCH`. A change applies from the next request.\n\n' +
+      "- **Owners and admins** always hold `admin` in their own personal space.\n" +
+      "- **A member** holds the chosen role. Below `admin`, they also hold `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete`, to remove what they already have.\n" +
+      "- **A guest** holds what the chosen role and `operator` both grant, plus the same four permissions: `admin` or `builder` gives a guest `operator`, `viewer` or `runner` applies as it is.\n" +
+      "- **An override** for one person (`PUT /api/orgs/{orgId}/members/{userId}/personal-space-role`) wins over this default.\n\n" +
+      "**Without `agents:write`** (`operator`, `runner`, `viewer`), a member cannot create, edit or run inline (`403 inline_run_not_allowed_in_space`). A launch runs the published version (`404 no_published_version` without one), and an explicit draft needs write access in the package's home space (`403 draft_not_writable`). Existing schedules keep the draft they were allowed to select.\n\n" +
+      "**Custom roles.** An id that is not a role of this organization is `404 not_found`. A role named here cannot be deleted (`409 role_in_use` with `org_default: true`).",
   },
 };
 
@@ -618,7 +629,9 @@ export const schemas = {
           },
         },
         description:
-          "Populated on `must_choose_connection` — every connection accessible to the caller on an auth serving the agent's selected tools, own and shared, live and dead, least privilege first (the order of readiness `candidates`), each carrying the fields that tell them apart. Raised when the caller owns several such connections, or owns none and only connections shared by other members exist: a shared connection is never bound without an explicit pick. The write of an enabled schedule raises it for its actor's one own connection too (see that write's 409). Pass the chosen `id`s back as the request body's `connection_overrides` array for that integration to retry the run. On the credential proxy the candidates are the `X-Run-Id` run's bound set, unranked (else every own and shared connection), and the retry names one in `X-Connection-Id`.",
+          "Set on `must_choose_connection`: every connection the caller can reach that serves the agent's selected tools, their own and shared ones, working or not, least privilege first (the order of `candidates` in the readiness report). Each carries the fields that tell them apart.\n\n" +
+          "The caller owns several such connections, or owns none while other members share some: a shared connection is never bound without an explicit choice. Saving an enabled schedule also answers it for its actor's only connection (see the `409` of that operation).\n\n" +
+          "To retry, send the chosen `id`s in `connection_overrides` for that integration. On the credential proxy, the candidates are the connections bound to the run named by `X-Run-Id`, unranked, or every own and shared connection outside a run; the retry names one in `X-Connection-Id`.",
       },
       connection_id: {
         type: "string",
@@ -852,7 +865,7 @@ export const schemas = {
   },
   ConnectionResolutionWarning: {
     description:
-      "A declared, non-required integration the run starts without (its agent is told), or one it serves without a credential. Its `code` is the one the same state raises as a 409 item on a `required` integration, with the same fields: `not_connected` (`auth_key`, `required_scopes`, and a `connect_url` only on an agent-run or inline-run launch that sends `X-Appstrate-Connect-Offers` — never on a schedule write, a validation or a remote run), `must_choose_connection` (only other members' shared connections serve; `candidate_connections`), `auth_key_mismatch` (`required_auth_key` + `available_auth_keys`, and the `auth_key` to connect when the dep's own auth serves the selection), `integration_not_active` (switched off in the space). Two codes have no error twin: `integration_unbound` (the layer named by `source` chose `[]`) and `integration_served_without_connection` (the integration's connection is optional, `_meta[\"dev.appstrate/connection\"].requirement` `optional`, and nothing is in reach: the run calls its server without a credential, required or not — never on a remote run, whose runner calls no server without one, so there the integration answers `not_connected`; it carries `auth_key`, `required_scopes` and, under the same opt-in as `not_connected`, a `connect_url`).",
+      "A declared, non-required integration the run starts without (its agent is told), or one it serves without a credential.\n\nThese codes are also the 409 item of the same state on a `required` integration, with the same fields:\n\n- `not_connected`: `auth_key`, `required_scopes`, and a `connect_url` only on an agent-run or inline-run launch sending `X-Appstrate-Connect-Offers`;\n- `must_choose_connection`: only other members' shared connections serve (`candidate_connections`);\n- `auth_key_mismatch`: `required_auth_key`, `available_auth_keys`, and the `auth_key` to connect when the dependency's own auth serves the selection;\n- `integration_not_active`: switched off in the space;\n- `integration_transport_unsupported`: its manifest declares the SSE transport; only Streamable HTTP is supported.\n\nTwo codes are warnings only:\n\n- `integration_unbound`: the layer named by `source` chose `[]`;\n- `integration_served_without_connection`: the connection is optional (`_meta[\"dev.appstrate/connection\"].requirement` is `optional`) and none is in reach, so the run calls the server without a credential. It carries `auth_key`, `required_scopes` and, with the same header, a `connect_url`. A remote run answers `not_connected` instead.",
     allOf: [
       { $ref: "#/components/schemas/ResolutionFieldError" },
       {
@@ -984,7 +997,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...MODEL_REASONING_LEVELS, null],
         description:
-          "Portable reasoning effort normalized across providers; null or omission inherits the next lower-precedence layer, and `medium` applies when no layer sets one. `off` sends the provider an explicit disable.",
+          "Portable reasoning effort normalized across providers; null or omission inherits the next lower-precedence layer, and `medium` applies when no layer sets one. `off` sends what the model's `generation.reasoning.off` says: an explicit disable, or no reasoning parameter at all.",
       },
     },
   },
@@ -1426,7 +1439,7 @@ export const schemas = {
       integrations: {
         type: "array",
         description:
-          "The integrations a launch with `version` omitted uses, the required ones first, then by `name`: the latest published version's declarations (a draft-only or system agent: its own), each at the version it pins (its draft when no published version satisfies the pin, as run readiness reads it) and whose manifest loads. Left out, as the run leaves them out: an inert one (declared optional, selecting no tool or scope) and, on `GET /api/agents`, an optional one not active in the space — a run there starts without it; a required one not active stays, and is named in `inactive_required_integrations`. The name and the icon are the integration's own, its draft's, as its index row shows them, so a list can draw them without reading the integration. `dependencies.integrations` is the draft's declaration map.",
+          "The integrations a launch with `version` omitted uses, required ones first, then by `name`. They come from the latest published version (a draft-only or system agent: its own), each at the version it pins, or its draft when no published version satisfies the pin.\n\nAs on a run, an integration declared optional that selects no tool or scope is left out. So is, on `GET /api/agents`, an optional one not active in the space. A required one not active stays and is also named in `inactive_required_integrations`.\n\n`name` and `icon` are the integration's own draft values. `dependencies.integrations` is the agent draft's declaration map.",
         items: {
           type: "object",
           required: ["id", "name", "icon", "required", "authenticated"],
@@ -1538,7 +1551,8 @@ export const schemas = {
         type: "string",
         enum: ["draft", "published"],
         description:
-          'WHICH definition every manifest-derived field here was projected from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the agent, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. `definition: "draft"` together with `home_writable: false` is therefore the pair that means "never published, you are seeing the author\'s work in progress": a launch with no selector will answer `404 no_published_version`, so a client disables it and says why rather than offering a button that cannot work.',
+          "The definition that the fields read from the manifest come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\n" +
+          'Without `version`, a caller who may write the agent receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: "draft"` with `home_writable: false` means that the agent was never published. A launch that names no version then answers `404 no_published_version`.',
       },
       manifest: {
         type: "object",
@@ -1650,12 +1664,13 @@ export const schemas = {
                     { type: "string", enum: ["*"] },
                   ],
                   description:
-                    "Niveau 2 tool allowlist (optional). Either an array of selected tool names or the AFPS §4.4 wildcard literal '*' opting the agent into every upstream tool (requires integration's `allow_undeclared_tools: true`).",
+                    "The tools the agent selects (optional). Either an array of selected tool names or the AFPS §4.4 wildcard literal '*' opting the agent into every upstream tool (requires integration's `allow_undeclared_tools: true`).",
                 },
                 scopes: {
                   type: "array",
                   items: { type: "string" },
-                  description: "Niveau 2 explicit scope escape hatch (optional)",
+                  description:
+                    "Scopes the agent asks for by name, beside those of its tools (optional).",
                 },
                 auth_key: {
                   type: "string",
@@ -1711,7 +1726,8 @@ export const schemas = {
       ...PACKAGE_HOME_PROPERTIES,
       has_unarchived_changes: {
         type: "boolean",
-        description: "Whether the active version has changes not yet archived as a version",
+        description:
+          "Whether the draft has changes not yet published: it was saved after the latest version, or there is no version. `false` for a system agent.",
       },
       effective_timeout_seconds: {
         type: "integer",
@@ -1971,38 +1987,41 @@ export const schemas = {
       packageId: {
         type: ["string", "null"],
         description:
-          "Source agent ID. NULL when the source agent has been deleted — the run row survives via `runs.package_id ON DELETE SET NULL` (migration 0017). Read `agent_scope` / `agent_name` for display in that case; re-running is not possible.",
+          "The agent that ran. `null` once that agent is deleted: the run stays, `agent_scope` and `agent_name` still name it, and it cannot be launched again.",
       },
       userId: {
         type: ["string", "null"],
-        description: "Dashboard user ID that triggered the run (null for end-user/schedule runs)",
+        description:
+          "The member the run acts as: who launched it, or the actor of the schedule that fired it. `null` for an end-user's run.",
       },
       orgId: { type: "string" },
       status: {
         type: "string",
         enum: [...runStatusValues],
+        description:
+          "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
       },
       input: {
         type: ["object", "null"],
         additionalProperties: true,
         description:
-          "Resolved run input. Registered-agent input is null without agents:read because it can contain editor-imposed values, including historical locks. Inline input remains visible. Execution and rerun retain the complete input server-side.",
+          "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way.",
       },
       result: {
         type: ["object", "null"],
         description:
-          "What the run produced: the structured output, and nothing else. Human-facing deliverables are files (see the run's files), not fields here. `null` while the run is in flight or when no output was emitted.",
+          "The structured output of the run, and nothing else. `null` while the run is in flight and when none was emitted: an agent that answers in text does so in `final_message`, and produces files as the run's files.",
         properties: {
           output: {
             description:
-              "Structured JSON emitted via the `output` tool the runner injects from the agent's `output.schema`. Validated against the agent's declared output schema when one exists — a schema mismatch flips the run to `failed` (with the validation errors in `error`) but the payload is still stored, never dropped.",
+              "The JSON the agent passed to the `output` tool, which it has when it declares an `output.schema`. A run whose output does not match that schema ends `failed`, the errors in `error` and the output still stored. A payload over 512 KiB is not stored.",
           },
         },
       },
       artifacts: {
         type: ["object", "null"],
         description:
-          "Terminal summary of the run's end-of-run `outputs/` sweep. `status: \"partial\"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null when the run reported none.",
+          'What became of the files under `outputs/` when the run ended. `status: "partial"` means at least one file was lost; `failed` names each with a code. It does not change the run\'s `status`: a successful run can be `partial`. `null` when none was reported.',
         required: ["status", "published", "failed"],
         properties: {
           status: { type: "string", enum: ["complete", "partial"] },
@@ -2025,7 +2044,7 @@ export const schemas = {
                 code: {
                   type: "string",
                   description:
-                    "Stable failure category: `file_too_large`, `quota_exceeded`, `conflict`, or `upload_failed`.",
+                    "Why the file is not there: `file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`, `file_limit`, `listing_truncated`, `unsafe_name` or `listing_failed` (`outputs/` as a whole).",
                 },
               },
             },
@@ -2034,7 +2053,12 @@ export const schemas = {
       },
       // `runs.checkpoint` is a nullable jsonb column — null on every run that
       // never emitted a checkpoint (pending/running/most terminal runs).
-      checkpoint: { type: ["object", "null"], additionalProperties: true },
+      checkpoint: {
+        type: ["object", "null"],
+        additionalProperties: true,
+        description:
+          'What the run saved with `pin("checkpoint", …)` for later runs; `null` when it saved none.',
+      },
       error: {
         type: ["string", "null"],
         description:
@@ -2042,7 +2066,7 @@ export const schemas = {
       },
       model_error: {
         description:
-          "What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and on a run finalized before the platform recorded it. A `cancelled` run is always a member's cancellation (`POST /api/runs/{id}/cancel`).",
+          "What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and where not recorded. A `cancelled` run was cancelled by a member (`POST /api/runs/{id}/cancel`) or, inside a run tree, because of a run above it; `error` says which.",
         ...MODEL_ERROR_SCHEMA,
       },
       token_usage: {
@@ -2076,7 +2100,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: ["priced", "partial", "unpriced", null],
         description:
-          'How much of `cost` is backed by real per-token rates. `priced`: every token bucket that carried usage had a rate, so the figure is complete. `partial`: part of the consumption (cached input) had no rate and was priced at zero, so the figure is a FLOOR, not the full amount. `unpriced`: no rates were available for the model at all — a `cost` of 0 alongside this value means "not priced", NOT "free"; do not bill or display it as zero spend. `null` on runs finalized before this field existed and on runs that produced no usage rows; never read `null` as `priced`.',
+          'How much of `cost` is backed by per-token rates. `priced`: every kind of token used had a rate, so the figure is complete. `partial`: cached input had no rate and counted as free, so the figure is a floor. `unpriced`: the model had no rates, and a missing or zero `cost` means "not priced", not "free". `null`: not recorded; never read it as `priced`.',
       },
       endUserId: {
         type: ["string", "null"],
@@ -2084,7 +2108,7 @@ export const schemas = {
       },
       apiKeyId: {
         type: ["string", "null"],
-        description: "API key ID that triggered the run (null for dashboard/schedule runs)",
+        description: "API key that launched the run; `null` when no API key did.",
       },
       spaceId: {
         type: "string",
@@ -2094,7 +2118,7 @@ export const schemas = {
       metadata: {
         type: ["object", "null"],
         description:
-          "Additional module-supplied metadata (e.g. usage-metering fields written by an optional module). Free-form; core does not define billing-specific keys.",
+          "Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys.",
         additionalProperties: true,
       },
       generation: {
@@ -2160,12 +2184,12 @@ export const schemas = {
       package_ephemeral: {
         type: "boolean",
         description:
-          "Present on enriched run responses. True when the source package is an inline-run shadow (POST /api/runs/inline).",
+          "True for an inline run (`POST /api/runs/inline`), whose package is a temporary one.",
       },
       file_counts: {
         type: "object",
         description:
-          "Per-run file counts, always present on enriched list responses. Computed server-side: `input` from the distinct `appfile://` references in the run's persisted input, `output` from the count of files the run produced.",
+          "Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced.",
         required: ["input", "output"],
         properties: {
           input: {
@@ -2183,13 +2207,13 @@ export const schemas = {
       inline_manifest: {
         type: ["object", "null"],
         description:
-          "Inline runs only. Snapshot of the manifest submitted at run time. Null once the shadow has been compacted (see INLINE_RUN_LIMITS.retention_days).",
+          "Inline runs, on a single-run read only: the manifest the run was launched with. `null` once it has been purged (`INLINE_RUN_LIMITS.retention_days`, 30 by default).",
         additionalProperties: true,
       },
       inline_prompt: {
         type: ["string", "null"],
         description:
-          "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted.",
+          "Inline runs, on a single-run read only: the prompt the run was launched with. `null` once it has been purged.",
       },
       final_message: {
         type: ["string", "null"],
@@ -2204,7 +2228,7 @@ export const schemas = {
       runNumber: {
         type: ["integer", "null"],
         description:
-          "Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display.",
+          "Number of the run among those of its agent in its space, assigned when it is created.",
       },
       // CASING: `runOrigin`/`contextSnapshot` are camelCase on the wire even
       // though they are neither *Id nor timestamp fields (the general rule would
@@ -2227,7 +2251,7 @@ export const schemas = {
       modelCredentialId: {
         type: ["string", "null"],
         description:
-          "ID of the model_provider_credentials row resolved at run creation (audit + cost-attribution).",
+          "Id of the model connection the run was launched on. `null` when the model needs none of the organization's or member's connections, and once that connection is deleted (`model_connection_label` keeps its name).",
       },
       connection_overrides: {
         type: ["object", "null"],
@@ -2301,7 +2325,7 @@ export const schemas = {
       connections_used: {
         type: ["array", "null"],
         description:
-          "Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations.",
+          "The connections the run was given, one entry each: an integration bound to several has several entries. `null` when it was given none.",
         items: {
           type: "object",
           required: ["integration_package_id", "label", "account_id", "source", "level"],
@@ -2402,7 +2426,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...scheduleDisabledReasonValues, null],
         description:
-          "The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_out_of_client_reach`: the OAuth client that minted a connection the schedule names no longer reaches the space (`connection_unshared` stays the withdrawal of a share or a member's departure); the overrides keep the id, and re-enabling requires a new choice while the connection stays unreachable. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the write of a schedule run as its own writer refuses too (a write for another member accepts a choice left open, and its first fire over several own connections with no pin disables the schedule) — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through the schedule write, which judges the choice again where it judges one, and a schedule run as another member is enabled again once that member pins a connection of their own or a writer names a shared one in `connection_overrides`. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.",
+          "Why the system disabled the schedule; `null` while `enabled` is true and when a write switched it off. Re-enabling it clears the reason.\n\n- `actor_invalid`: a fire found that its actor can no longer run agents in this space.\n- `actor_left_org`: its member actor left or was removed from the organization.\n- `connection_deleted`: a connection named in `connection_overrides` was deleted. On a schedule of the connection's owner, an integration left with no connection loses its key: re-enabling resolves it through the other layers, so check `connection_overrides` first. On another actor's schedule the id stays, and re-enabling needs a new choice while the connection stays unreachable. It also marks a schedule whose owner's member pin, emptied by the deletion, alone named a set.\n- `connection_unshared`: a connection of another actor, named in `connection_overrides`, stopped being shared. The id stays, and re-enabling needs a new choice while the connection stays unreachable.\n- `connection_out_of_client_reach`: the OAuth client behind a named connection no longer reaches the space. The id stays, and re-enabling needs a new choice while the connection stays unreachable.\n- `connection_set_unnamed`: a removed pin or organization default leaves nothing naming an integration's set, or an imposed set was removed while `connection_overrides` strictly narrowed it, so the fire would bind fewer connections than written. Re-enabling follows the schedule write rules.\n- `connection_choice_invalid`: a fire was refused over the schedule's own connection choice: a set left to choose (`must_choose_connection`), or one naming a connection the actor cannot reach (`override_connection_unavailable`), outside what an admin pin or enforced default allows (`override_outranked`), above the per-integration cap (`connection_set_too_large`), serving none of the selected tools (`auth_serves_no_selected_tool`), or empty for a required integration (`required_integration_unbound`). It stays disabled even if the cause is undone: re-enable it through the schedule write. A schedule run as another member can also be re-enabled once that member pins a connection, or a writer names a shared one.\n- `package_removed`: the agent is no longer available in the space (its share or offer was withdrawn, or its home moved away). Re-enabled, every fire fails until the agent is available there again.",
       },
       cron_expression: { type: "string" },
       timezone: { type: "string" },
@@ -2572,7 +2596,8 @@ export const schemas = {
         type: "string",
         enum: ["draft", "published"],
         description:
-          'WHICH definition `content`, `manifest` and every field projected from them (`description`, `version`, `manifest_name`) were read from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author\'s work in progress".',
+          "The definition that `content`, `manifest` and the fields read from them (`description`, `version`, `manifest_name`) come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\n" +
+          'Without `version`, a caller who may write the package receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: "draft"` with `home_writable: false` means that the package was never published and is shown read-only.',
       },
       content: {
         type: ["string", "null"],
@@ -2690,7 +2715,12 @@ export const schemas = {
         type: "array",
         items: { type: "string", enum: ["edit", "delete", "test", "reconnect"] },
         description:
-          "The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, whether or not it needs reconnection (`needs_reconnection`). One side serves a model configuration (`provided_by`): a credential of the other side (an organization credential of a `members` configuration, a personal one of an `organization` configuration) serves nothing, and allows at most `edit` and `delete`, never `test` or `reconnect`.",
+          "What the caller may do with this credential.\n\n" +
+          "- **Built-in credential:** `test` with `model-provider-credentials:read`.\n" +
+          "- **Organization credential:** `edit` with `model-provider-credentials:write`, `delete` with `model-provider-credentials:delete`, `test` with `model-provider-credentials:read`.\n" +
+          "- **Personal credential:** `edit` for its owner with `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` for its owner with `model-provider-credentials:connect`, or for anybody with `model-provider-credentials:delete`; `test` for its owner with `model-provider-credentials:connect` or `model-provider-credentials:read`.\n" +
+          "- **OAuth credential:** also `reconnect` for whoever may `edit` it, whether or not `needs_reconnection` is true. It pairs the credential again in place (`POST /api/model-providers-oauth/pairing` with `credentialId`).\n\n" +
+          "A model configuration is served by one side, `provided_by`. A credential of the other side serves nothing and allows at most `edit` and `delete`.",
       },
       config_id: {
         type: ["string", "null"],
@@ -2707,7 +2737,7 @@ export const schemas = {
         type: ["integer", "null"],
         minimum: 1,
         description:
-          "Position among the connections of its side (the organization's, or one member's own) that serve now, in the order they are tried: `1` serves first. Subscriptions come before API keys, then the oldest, then the lowest id. `null` on a suspended or dead connection, which serves nothing, and on a built-in credential.",
+          "Position among the connections of its side (the organization's, or one member's own) that serve now, in the order they are tried: `1` serves first. Subscriptions come before API keys, then the oldest, then the lowest id. `null` on a connection that serves nothing (suspended, dead, or of the side its configuration is not provided by) and on a built-in credential.",
       },
       suspended_at: {
         type: ["string", "null"],
@@ -2723,7 +2753,7 @@ export const schemas = {
         type: "array",
         items: { type: "string" },
         description:
-          "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one.",
+          "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential, on a suspended one, and on one of the side its configuration is not provided by.",
       },
       created_by: { type: ["string", "null"] },
       createdAt: { type: "string", format: "date-time" },
@@ -2803,13 +2833,13 @@ export const schemas = {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of distinct agents whose settings select a model of this configuration, in a space where the agent is switched on or at the organization's level; `null` unless the caller holds `model-provider-credentials:read`.",
       },
       pinned_schedule_count: {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space, else the organization default — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space, else the agent's model at the organization's level, else the organization default — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
       },
       model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },
@@ -2946,7 +2976,11 @@ export const schemas = {
     properties: {
       ok: { type: "boolean" },
       latency: { type: "number", description: "Response time in milliseconds" },
-      error: { type: "string", description: "Error code if test failed" },
+      error: {
+        type: "string",
+        description:
+          "Error code if the test failed: `AUTH_FAILED`, `RATE_LIMITED`, `PROVIDER_ERROR`, `BLOCKED_URL`, `NEEDS_RECONNECTION`, or a transport failure (`TIMEOUT`, `DNS_ERROR`, `CONNECTION_REFUSED`, `CONNECTION_RESET`, `TLS_ERROR`, `NETWORK_ERROR`).",
+      },
       message: { type: "string", description: "Human-readable error message" },
       status: {
         type: "integer",
@@ -3002,9 +3036,11 @@ export const schemas = {
   IntegrationAgentResolution: {
     type: "object",
     description:
-      "Per-integration connection verdict for an agent: which connections the next run binds, the annotated candidate list, and admin/member pin + blocked state. The bound set is floor ∪ selection, floor first in its own order, then the selection's additions in theirs, deduplicated. Governed — an admin pin, else an enforced org default — the governing set is the floor, bound whole, and the selection is the launch override (the run's `connection_overrides`, or the firing schedule's — a scheduled fire carries no run override), else the member pin when additions are open, else nothing; no soft org default and no fallback contributes. Additions are open only under an admin pin that allows them with no enforced org default (`additional_connections_allowed`); open, the selection is drawn from the connections the actor can reach, closed, an override naming a connection outside the floor is `override_outranked`. Ungoverned there is no floor, and the first layer with a set is the selection: launch override → member pin → soft org default → fallback (the actor's ONE own serving connection binds; several answer `must_choose_connection`; a connection shared by another member is never bound without an explicit pick). More than " +
-      `${MAX_CONNECTIONS_PER_INTEGRATION} connections in all is \`connection_set_too_large\`; then a health and scope check on every bound connection. ` +
-      "Computed by the same resolver the runtime uses, and reported in its vocabulary: `source`, `error_code`, `warning`. Readiness carries no launch override, so `source` is never `run_override` / `schedule_override` here. Per-connection provenance, read off the fields: under governance the floor is `admin_pinned_connection_ids` when an admin pin exists, else `org_default_connection_ids` (enforced); every other id of `resolved_connection_ids` is an addition — here the member pin's (`member_pinned_connection_ids`); a run's launch override, when it carries one, supplies them instead. Ungoverned, the whole set comes from `source`.",
+      "What the next run of an agent does with one integration, for this caller: the connections it binds, the ones to choose from, and the pin or block an administrator set. It is computed as at launch, without any launch choice (`connection_overrides`), so `source` is never `run_override` nor `schedule_override`.\n\n" +
+      "**When an administrator decides**, by an admin pin or else an enforced organization default, every connection named there is bound. Only an admin pin that allows additions, with no enforced default, lets the caller add connections they can reach (`additional_connections_allowed`): the launch choice, else their own pin. Without that permission, a launch choice outside the set is `override_outranked`.\n\n" +
+      "**Otherwise the first of these that names connections decides:** the launch choice, the caller's pin, the organization default, then the caller's only own connection that serves the agent. Several own connections are `must_choose_connection`, and a connection another member shares is never bound without an explicit choice.\n\n" +
+      `**Checks.** More than ${MAX_CONNECTIONS_PER_INTEGRATION} connections in all is \`connection_set_too_large\`. Each bound connection is then checked for its health and its scopes.\n\n` +
+      "**Where a connection comes from.** When an administrator decides, the set is `admin_pinned_connection_ids` if there is an admin pin, else `org_default_connection_ids`; every other id of `resolved_connection_ids` is an addition, here from `member_pinned_connection_ids`. Otherwise the whole set comes from `source`.",
     required: [
       "source",
       "level",
@@ -3025,7 +3061,13 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...CONNECTION_RESOLUTION_SOURCES, null],
         description:
-          "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too).",
+          "The rule that bound the first connection, or the rule whose choice failed. When an administrator decides, it is `admin_pin` or `org_default_enforced`, whatever was added to their set. A run's `resolved_connections` gives the source of each connection.\n\n" +
+          "It names the failing rule on `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `required_integration_unbound`, `needs_reconnection`, `insufficient_scopes`, `excess_scopes` and `auth_serves_no_selected_tool`.\n\n" +
+          "It is `null` when:\n\n" +
+          "- no rule bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`);\n" +
+          "- the choice is to bind none (`[]`): `warning.source` names the rule that made it;\n" +
+          "- the run serves the integration without a credential: `warning.code` is `integration_served_without_connection` and `error_code` is `null`;\n" +
+          "- the integration's manifest could not be loaded: `error_code` is `null` too.",
       },
       level: {
         type: ["string", "null"],
@@ -3166,7 +3208,7 @@ export const schemas = {
       blocks_run: {
         type: "boolean",
         description:
-          "True iff `POST /api/agents/{scope}/{name}/run` would refuse — a connection the resolver rejects (409), the agent being switched off in this space (404 `agent_not_active_in_space`), or a local integration the run carries on an instance with no sandbox backend (409 `sandbox_backend_missing`). Equivalently: `errors` is non-empty.",
+          "True iff `errors` is non-empty: a launch would be refused for a connection (409), for an agent switched off in the space (404 `agent_not_active_in_space`) or for a missing sandbox backend (409 `sandbox_backend_missing`). `false` does not guarantee a launch: its other checks are not made here.",
       },
       errors: {
         type: "array",
@@ -3492,7 +3534,7 @@ export const schemas = {
       personal: {
         type: "boolean",
         description:
-          "Whether this space is one member's personal space. Such a space is reached by its owner alone — organization owners and admins included — takes no other members, is always `private`, and only its name can be changed. Its owner is deliberately not named on the wire.",
+          "Whether this space is one member's personal space. Only its owner reaches it: organization owners and admins do not. It takes no other members, is always `private`, and none of its fields can be changed (`409 personal_space_immutable`). The response does not name its owner.",
       },
       orphaned_at: {
         type: ["string", "null"],
@@ -3991,5 +4033,15 @@ export const schemas = {
   ...sseEventSchemas,
 } as const;
 
-/** A run list row: `Run`'s properties, only `id` guaranteed, since `?fields=` drops the others. */
-export const runListRowSchema = { ...schemas.Run, required: ["id"] } as const;
+const {
+  inline_manifest: _inlineManifest,
+  inline_prompt: _inlinePrompt,
+  final_message: _finalMessage,
+  ...runListRowProperties
+} = schemas.Run.properties;
+/** A run list row: `Run` without its detail-only fields, only `id` guaranteed (`?fields=`). */
+export const runListRowSchema = {
+  ...schemas.Run,
+  required: ["id"],
+  properties: runListRowProperties,
+} as const;

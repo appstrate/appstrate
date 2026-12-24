@@ -1,7 +1,5 @@
 # Supply-Chain Posture — Pi SDK (single-vendor dependency)
 
-Status: active. Addresses the single-vendor SDK supply-chain risk.
-
 The agent execution path depends on a single-maintainer SDK published by one
 author:
 
@@ -37,7 +35,8 @@ system integration (`scripts/system-packages/integration-sandbox-1.0.2/server/in
 builds its terminal and file tools from `@earendil-works/pi-coding-agent`, and the
 guard below does not cover it.
 
-The platform's import surface is **two barrel files**, `pi-model.ts` and `pi-payload.ts`:
+The platform's import surface is **two barrel files**, both named `pi-sdk.ts`,
+plus the two runner-pi files described under the table:
 
 | Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,11 +55,6 @@ ledger pricing). Measured cost: ~14 ms to import.
 `streamSimple` from `pi-ai/compat` to capture the request body Pi builds for a model,
 without a network call. Only the model-catalog build (`scripts/build-model-catalog.ts`)
 and the tests import it; nothing on the run path does.
-
-> `examples/custom-skill/skill.ts` intentionally imports
-> `@earendil-works/pi-coding-agent` directly — it is user-facing documentation that
-> demonstrates the real SDK extension API a skill author writes against, not
-> platform code. It is outside the guard scope on purpose.
 
 ## 2. Controls
 
@@ -84,19 +78,18 @@ dependency — every version change is an explicit, reviewable diff.
 
 ### Single swap point (barrel) + lint guard
 
-Because the SDK is imported only through the two `pi-sdk.ts` barrels,
-`pi-model.ts` and `pi-payload.ts`, swapping the implementation is a change to those files alone — no
-agent logic moves.
+The platform imports the SDK only through four files: the two `pi-sdk.ts`
+barrels, `pi-model.ts` and `pi-payload.ts`. Swapping the implementation is a
+change to those files, plus the sandbox integration's server. No agent logic
+moves.
 
-A `no-restricted-imports` rule in `oxlint.config.ts` forbids any direct
-`@earendil-works/pi-*` import (the whole vendor family — including subpaths) outside
-the barrels (the barrels, `pi-model.ts` and `pi-payload.ts` are exempted via `ignores`). The guard covers every
-declared SDK consumer tree: `packages/runner-pi/src`, `sandbox`, `apps/cli/src`,
-`apps/api/src`, and `packages/afps-runtime/src`. `afps-runtime` is SDK-agnostic and
-imports zero pi-\* symbols today, so it has no barrel — the guard simply keeps it
-that way (a future direct import there fails `bun run check`). This keeps the
-property true going forward — a new file that imports the SDK directly fails
-`bun run check`.
+A `no-restricted-imports` rule in `oxlint.config.ts` forbids every other direct
+`@earendil-works/pi-*` import, subpaths included. The four files are listed in
+its `excludeFiles`, as are the sidecar tree's tests.
+
+The guard covers `packages/runner-pi/src`, `sandbox`, `apps/cli/src`, `apps/api`
+and `packages/afps-runtime/src`. A new file there that imports the SDK directly
+fails `bun run check`. `afps-runtime` is SDK-agnostic and has no barrel.
 
 `packages/core/src` is guarded the same way through core's own
 `no-restricted-imports` block (it already bans cross-package workspace imports):
@@ -149,8 +142,8 @@ An instance that must not read it sets `MODEL_CATALOG_URL=off`.
 | ------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Pin a new upstream version                 | 1 line per declaring `package.json` + `bun install` (lockfile diff reviewed)            |
 | Substitute a drop-in fork (same API)       | 1 `package.json` `overrides` entry (see below) — **0 source edits**                     |
-| Substitute a fork with API drift           | edit the 2 barrel files to adapt re-exports; agent logic untouched                      |
-| Replace the SDK entirely with a new runner | re-implement behind the 2 barrels + the `Runner` interface in `@appstrate/afps-runtime` |
+| Substitute a fork with API drift           | adapt the two barrels, `pi-model.ts` and `pi-payload.ts`; agent logic untouched         |
+| Replace the SDK entirely with a new runner | re-implement behind those files and the `Runner` interface in `@appstrate/afps-runtime` |
 
 The realistic emergency case (compromised/yanked package, maintainer
 abandonment) is the **drop-in fork**: one `overrides` line, no code change.
@@ -197,9 +190,10 @@ bun run check          # tsc + oxlint guard + prettier + verify:openapi
 bun test               # runner-pi / cli suites
 ```
 
-The fork must keep the symbols listed in the barrel table above. If the fork's
-API drifts, adapt the two `pi-sdk.ts` barrels (re-map names, wrap shapes) —
-that is the only place the rest of the codebase touches the SDK.
+The fork must keep the symbols listed in the barrel table above. If its API
+drifts, adapt the files the guard names (re-map names, wrap shapes): the two
+`pi-sdk.ts` barrels, `pi-model.ts` and `pi-payload.ts`, and the sandbox
+integration's server.
 
 For a fully air-gapped posture (vendored tarball or registry mirror), pair option
 (c) with a committed `vendor/` artifact and verify its SHA against the original

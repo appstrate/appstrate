@@ -54,6 +54,10 @@ function postLlmProxy(init: RequestInit): Promise<Response> {
   });
 }
 
+/** The type `HttpSink` sends a body in: an event is a CloudEvent, the end of the run plain JSON. */
+const sentAs = (body: string) =>
+  "specversion" in JSON.parse(body) ? "application/cloudevents+json" : "application/json";
+
 function signedHeaders(body: string): Record<string, string> {
   const headers = sign({
     msgId: `msg_${crypto.randomUUID()}`,
@@ -61,7 +65,7 @@ function signedHeaders(body: string): Record<string, string> {
     body,
     secret: RUN_SECRET,
   });
-  return { "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS, ...headers };
+  return { "Content-Type": sentAs(body), ...RUNNER_PROTOCOL_HEADERS, ...headers };
 }
 
 function postSigned(path: string, payload: Record<string, unknown>): Promise<Response> {

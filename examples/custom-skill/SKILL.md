@@ -1,17 +1,20 @@
 ---
 name: word-count
-description: Counts the number of words in a given text. Use this tool when the user asks you to count words, analyze text length, or needs word statistics.
+description: Counts the words of a text. Use it when the user asks for a word count, or for the length of a text in words.
 ---
 
-# Word Count
+# Word count
 
-This skill provides a `word_count` tool that counts the number of words in a given text input.
+A word is a run of characters between spaces or line breaks. Punctuation attached to a word belongs to it: `Hello,` is one word, and so is `well-known`.
 
-## Usage
+## Steps
 
-Call the `word_count` tool with a `text` parameter containing the text to analyze.
+1. Take the text exactly as the user gave it, without its title or your own comments.
+2. Count the words. With a terminal, write the text to a file and run `scripts/word_count.py` with `python3`, the file on standard input. Without one, count line by line and add the results.
+3. Answer with the number, then with anything you left out of the count.
 
 ## Example
 
 Input: "Hello world, this is a test."
-Output: "The text contains 6 words."
+
+Answer: "The text contains 6 words."

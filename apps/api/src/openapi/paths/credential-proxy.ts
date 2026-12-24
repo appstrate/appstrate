@@ -23,64 +23,24 @@ import { proxyConnectionVerdictProperties } from "./integrations.ts";
  */
 
 const proxySharedDescription =
-  "High-value endpoint. Accepts an upstream HTTP request and forwards it to the " +
-  "upstream API after injecting the stored credentials server-side. Credentials never " +
-  "leave Appstrate.\n\n" +
-  "Authentication: bearer only — an API key or an OIDC-issued JWT (device-flow access " +
-  "token for the interactive CLI, dashboard access token for second-party apps). Cookie " +
-  "sessions are rejected. Session binding pins the `X-Session-Id` to the first principal " +
-  "(API key or JWT user) that used it.\n\n" +
-  "Two permissions govern it; `credential-proxy:call` implies `credential-proxy:call-own`. " +
-  "**For a run** (`X-Run-Id`): requires `credential-proxy:call` — launching runs " +
-  "(`agents:run`) does not grant it; the header names the caller's own in-flight run that " +
-  "the caller executes itself (a remote run), and the call reaches the connections that run " +
-  "bound, a connection another member shared into the space included. **Outside a run** " +
-  "(no `X-Run-Id`): with `credential-proxy:call` the call reaches the connections usable " +
-  "in the space, the caller's own and those shared into it, through the resolver's cascade " +
-  "without agent pins (org defaults included): the rows a run in the space binds for that " +
-  "caller. With `credential-proxy:call-own` alone it reaches the caller's OWN connections " +
-  "only: a connection another member shared into the space is out of reach, and so is " +
-  "every connection of an integration governed by an enforced org default; a call for a " +
-  "run is refused. `GET /api/credential-proxy/connections` lists the candidates of a call " +
-  "outside a run and, per row, what such a call would still refuse. A call outside a run in a " +
-  "space whose `credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
-  "whatever the caller's role; a call for a run is not affected.\n\n" +
-  "The target is an HTTP endpoint the auth's `authorized_uris` covers, whatever the " +
-  "integration's `source_kind` (`GET /api/me/context`). The tools of an MCP server are not " +
-  "reached here: a `remote` integration's through `GET /api/credential-proxy/tools` and " +
-  "`POST /api/credential-proxy/tools/call` (its MCP endpoint as `X-Target` is refused, " +
-  "`remote_mcp_endpoint_not_proxied`), a `local` integration's from a run only, its server " +
-  "running in the run's sandbox.\n\n" +
-  "Optional `Appstrate-User` header (API-key auth only) makes that end-user the caller: " +
-  "outside a run the call reaches the end-user's own connections, and with " +
-  "`credential-proxy:call` those a member shared into the space.\n\n" +
-  "URL and headers can contain `{{credential_field}}` placeholders substituted " +
-  "against the integration's credential schema, each value encoded for the place it " +
-  "takes: percent-encoded as one URL component (a placeholder that starts the URL is a " +
-  "base URL, inserted as is), a header value as is. Set `X-Substitute-Body: 1` to " +
-  "substitute the request body too (verbs that carry one), each value escaped for the " +
-  "body's `Content-Type`: JSON (a value inside a string literal is escaped, a bare " +
-  "`{{field}}` becomes a JSON string), form, XML, multipart (a value holding a line break " +
-  "or the boundary delimiter is refused; in a part header a placeholder must sit inside a " +
-  'quoted string, where a value holding `"` or `\\` is refused) or `text/plain` (as is). ' +
-  "A body holding a placeholder under any other `Content-Type`, under none, or under one " +
-  "that itself holds a placeholder, is a 400 `invalid_request`, as is one header name " +
-  "written twice in different case; a body with no placeholder is sent untouched. " +
-  "A value its place cannot carry (a line break in a header, a character outside RFC 6265 " +
-  "`cookie-octet` in a `Cookie` header, a path segment rendered `.` or `..`) is a " +
-  "`credential_unusable` naming the placeholder, never encoded around. So is a path " +
-  "segment a field leaves empty (`/x/{{field}}` with an unset optional field): either the " +
-  "connection lacks the value or the target should not use it.\n\n" +
-  "Boolean control headers (`X-Substitute-Body`, `X-Stream-Request`, `X-Stream-Response`) " +
-  "take `1` or `0`; any other value is a 400.\n\n" +
-  "An `Idempotency-Key` header is the upstream's here (Stripe's, for one): it is relayed with " +
-  "the caller's other headers, whatever the verb. The platform de-duplicates nothing on it, " +
-  "so it is not a parameter of this operation and no `Idempotent-Replayed` is answered.\n\n" +
-  "Every response carries RFC 9209 `Proxy-Status`: `appstrate; received-status=<n>` on an " +
-  "upstream response relayed whatever its status (a relayed 401 carries no platform " +
-  "`WWW-Authenticate` challenge — it is the upstream refusing the connection's credential), " +
-  "`appstrate; error=<type>` on a response the proxy produced itself, whose problem `code` " +
-  "names the cause.";
+  "Sends an HTTP request to an integration's API, adds the stored credentials server-side and returns the upstream's answer. The caller never sees the credentials. `X-Target` gives the URL; the method, headers and body are forwarded.\n\n" +
+  "**Authentication.** Bearer only: an API key or an OIDC-issued JWT. Cookie sessions are refused. An `X-Session-Id` stays bound to the first API key or user that used it.\n\n" +
+  "**For a run** (`X-Run-Id`). Needs `credential-proxy:call` (`agents:run` does not grant it). The run is one of your own remote runs, in progress, and the call reaches only the connections it bound.\n\n" +
+  "**Outside a run.**\n\n" +
+  "- With `credential-proxy:call`: your connections and those shared into the space, chosen as for a run there (org defaults apply, agent pins do not).\n" +
+  "- With `credential-proxy:call-own` alone: your own connections only, and none of an integration under an enforced org default.\n\n" +
+  "`credential-proxy:call` includes `call-own`. `GET /api/credential-proxy/connections` lists the candidates. A space with `credential_proxy_open: false` answers `403 credential_proxy_closed`, whatever the role.\n\n" +
+  "**Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.\n\n" +
+  "**End users.** With an API key, `Appstrate-User` makes that end user the caller.\n\n" +
+  "**Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:\n\n" +
+  "- JSON: escaped inside a string; a bare `{{field}}` becomes a JSON string.\n" +
+  "- form, XML: escaped. `text/plain`: unchanged.\n" +
+  '- multipart: a value with a line break or the boundary is refused; in a part header the placeholder must be inside a quoted string, and the value may hold no `"` or `\\`.\n\n' +
+  "**Substitution refusals.**\n\n" +
+  "- `400 invalid_request`: a placeholder in a body of another, missing or templated `Content-Type`, or one header name written twice in different case. A body without placeholders is sent unchanged.\n" +
+  "- `502 credential_unusable`: a value cannot go where it is placed (line break in a header, character not allowed in a cookie, `.` or `..` path segment), or leaves a path segment empty.\n\n" +
+  "Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.\n\n" +
+  "Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.";
 
 const proxyParameters = [
   {
@@ -102,21 +62,9 @@ const proxyParameters = [
     in: "header",
     required: true,
     description:
-      "Upstream endpoint: an absolute URL, or one whose `{{credential_field}}` placeholders " +
-      "(e.g. `{{site_url}}/wp-json/…`) the platform substitutes from the connection before " +
-      "any check; the substituted URL must be absolute. It must match the integration " +
-      "manifest auth's `authorized_uris` (rendered for the connection) unless " +
-      "`allow_all_uris: true`. `allow_all_uris` is ignored when a " +
-      "`{{credential_field}}` placeholder appears in this URL, a header, or a substituted " +
-      "body: the target and every redirect hop must then match `authorized_uris`, and the " +
-      "call is refused when that list is empty. A redirect to a URL outside " +
-      "`authorized_uris` is not followed: the upstream's 3xx is returned as is (status, " +
-      "`Location`, body) and nothing is sent to that URL, so the caller can fetch a signed " +
-      "URL itself. On a call that substitutes a `{{credential_field}}` such a redirect is " +
-      "refused instead (`403 unauthorized_target`): its `Location` could carry the " +
-      "substituted value. A URL carrying userinfo (`https://user:pass@host/…`, even an " +
-      "empty `https://@host/`) is refused (`403 unauthorized_target`): the platform injects " +
-      "the credential itself.",
+      "URL to call. It may contain `{{credential_field}}` placeholders (e.g. `{{site_url}}/wp-json/…`) and must be absolute once they are replaced.\n\n" +
+      "It must match the auth's `authorized_uris` unless the auth sets `allow_all_uris`. That setting is ignored when the call places a credential value (in the URL, a header or a substituted body): every hop must then match, and an empty list refuses the call.\n\n" +
+      "A redirect leaving `authorized_uris` is not followed and the 3xx is returned as is; on a call that places a credential value it is `403 unauthorized_target` instead. A URL with userinfo (`user:pass@host`) is also `403 unauthorized_target`.",
     schema: { type: "string" },
   },
   {
@@ -124,8 +72,7 @@ const proxyParameters = [
     in: "header",
     required: true,
     description:
-      "Caller-chosen session id; scopes the cookie jar. Fresh UUID per CLI invocation " +
-      "is typical.",
+      "Session id chosen by the caller (a UUID v4). It scopes the cookie jar; the CLI uses a new one per invocation.",
     schema: { type: "string" },
   },
   {
@@ -144,9 +91,7 @@ const proxyParameters = [
     in: "header",
     required: false,
     description:
-      "Impersonation header — the end-user is the caller: outside a run the call reaches " +
-      "their own connections, and with `credential-proxy:call` those a member shared into the " +
-      "space.",
+      "Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space.",
     schema: { type: "string", pattern: "^eu_" },
   },
   {
@@ -154,10 +99,7 @@ const proxyParameters = [
     in: "header",
     required: false,
     description:
-      "When `1`, forward the request body as a stream instead of buffering. Required for " +
-      "uploads larger than the buffered body cap; the upstream content length is still " +
-      "validated against `CREDENTIAL_PROXY_LIMITS.max_request_bytes`. Ignored on verbs " +
-      "that do not carry a body (GET, DELETE).",
+      "When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE).",
     schema: { type: "string", enum: ["0", "1"] },
   },
   {
@@ -185,20 +127,14 @@ const proxyParameters = [
     in: "header",
     required: false,
     description:
-      "Optional run id (`run_…`) of the run this call acts for — sent by a runner executing it " +
-      "(`appstrate run --report`). Requires `credential-proxy:call`. Must name an in-flight " +
-      "run of the calling actor in this space, executed by the caller (`runOrigin: remote`): an " +
-      "unknown id or one of another space is a `404`, another actor's run or a run the " +
-      "platform executes a `403`, a finished run a `400`. It binds the call to the run's " +
-      "snapshot: the call reaches ONLY the " +
-      "connections the run's kickoff bound to the integration (every layer applied, agent-level " +
-      "ones included — admin pins, enforced defaults, launch overrides, member pins): one bound " +
-      "connection is used; several require `X-Connection-Id` naming one of them " +
-      "(`409 must_choose_connection` when absent, `400 connection_not_in_run` when it names " +
-      "another); none is a `404`, and so is a bound one no longer reachable (deleted or " +
-      "unshared); a bound one that needs reconnecting is a " +
-      "`409 needs_reconnection`. Without it the call is made outside a run and reaches what " +
-      "`X-Connection-Id` describes.",
+      "Run this call is made for, sent by the runner executing it (`appstrate run --report`). Needs `credential-proxy:call`.\n\n" +
+      "It must be your own remote run, in progress, in this space. Otherwise: 404 (unknown here), 403 (another actor's run, or one the platform executes) or 400 (finished).\n\n" +
+      "The call then reaches only the connections the run bound to the integration:\n\n" +
+      "- one: it is used;\n" +
+      "- several: name one with `X-Connection-Id` (`409 must_choose_connection`; `400 connection_not_in_run` for another id);\n" +
+      "- none, or one since deleted or unshared: 404;\n" +
+      "- one that needs reconnecting: `409 needs_reconnection`.\n\n" +
+      "Without this header the call is made outside a run (see `X-Connection-Id`).",
     schema: { type: "string" },
   },
   {
@@ -206,38 +142,17 @@ const proxyParameters = [
     in: "header",
     required: false,
     description:
-      "Optional explicit connection UUID. With `X-Run-Id`, it must name a connection the run " +
-      "bound (see `X-Run-Id`). Without it, what is reachable depends on the caller's " +
-      "permissions.\n\n" +
-      "**`credential-proxy:call-own` without `credential-proxy:call`**: only the caller's own " +
-      "connections (user or end-user) usable in the request's space are candidates — no org " +
-      "default applies, a soft one included — in this order: (1) an integration governed by " +
-      "an ENFORCED org default answers `403 call_permission_required` whatever is named; (2) " +
-      "a named connection is used when it is " +
-      "one of the caller's own, of the requested integration; any other id — another member's " +
-      "connection, shared into the space or not, or an unknown id — is one and the same " +
-      "`404 credential_not_found`; (3) nothing named: exactly one own connection is used, none " +
-      "is a `404 credential_not_found`, several a `409 must_choose_connection` listing them.\n\n" +
-      "**With `credential-proxy:call`**: the candidates are the caller's own " +
-      "connections and those another member shared into the space, in this order: (1) an " +
-      "ENFORCED org default of the integration binds its set — a named id must be a member " +
-      "(`400 connection_not_in_org_default` otherwise, whatever the id names); (2) a named " +
-      "connection is used when it is one of the candidates, of the requested integration; any " +
-      "other id — a connection not shared into the space or an unknown id — is one and the " +
-      "same `404 credential_not_found`; (3) a SOFT org default binds its set; (4) nothing " +
-      "named and no default: exactly one own connection is used; several, or none while a " +
-      "shared one is a candidate, is a `409 must_choose_connection` listing the candidates — a " +
-      "shared connection is used only when named or designated by an org default; no " +
-      "candidate at all is a `404 credential_not_found`. A " +
-      "default set of one is used, several are a `409 must_choose_connection` over the set " +
-      "(an enforced default then takes one of its members, a soft one any candidate). With " +
-      "nothing named, a default's whole set is checked as a run's would be, before any " +
-      "choice is offered: a member the caller cannot reach answers " +
-      "`409 pinned_connection_unavailable` and one that needs reconnecting " +
-      "`409 needs_reconnection`, even when another member would serve; a named member that " +
-      "passes those checks is used.\n\n" +
-      "Either way a connection that would be used and needs reconnecting, a default's member " +
-      "included, is a `409 needs_reconnection`, and a non-uuid value a `400`.",
+      "Connection to use (a UUID, else 400). With `X-Run-Id` it must be one the run bound. Without it, the result depends on your permissions.\n\n" +
+      "**`credential-proxy:call-own` only** (your own connections; non-enforced org defaults do not apply):\n\n" +
+      "- enforced org default on the integration: `403 call_permission_required`, whatever is named;\n" +
+      "- a named id: used when it is yours and of this integration, else `404 credential_not_found`;\n" +
+      "- nothing named: your single connection; none is 404, several `409 must_choose_connection`.\n\n" +
+      "**`credential-proxy:call`** (yours and those shared into the space):\n\n" +
+      "- enforced org default: a named id outside its set is `400 connection_not_in_org_default`;\n" +
+      "- a named id: used when it is a candidate, else `404 credential_not_found`;\n" +
+      "- nothing named, with an org default: its single connection; several are `409 must_choose_connection` (name one; a non-enforced default also accepts any candidate);\n" +
+      "- nothing named, no default: your single connection; several, or only shared ones, are `409 must_choose_connection`; no candidate is 404.\n\n" +
+      "With nothing named, every member of a default is checked first: one out of your reach is `409 pinned_connection_unavailable`, one needing reconnection `409 needs_reconnection`. Using any connection that needs reconnection is also `409 needs_reconnection`.",
     schema: { type: "string", format: "uuid" },
   },
 ] as const;
@@ -245,13 +160,7 @@ const proxyParameters = [
 const proxyResponses = {
   "200": {
     description:
-      "Upstream response (status code, headers, body forwarded verbatim, except " +
-      "`Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side " +
-      "jar scoped by `X-Session-Id` and replayed on later calls). Buffered " +
-      "responses include `X-Truncated` when the body exceeded the platform truncation " +
-      "cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or " +
-      "a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other " +
-      "upstream status is relayed the same way (`default`).",
+      "The upstream's response: status, headers and body, except `Set-Cookie`, which stays in the server-side jar of the `X-Session-Id` and is replayed on later calls. A buffered response cut at the size limit carries `X-Truncated: true`; one streamed with `X-Stream-Response: 1` never does. Other upstream statuses are relayed the same way (`default`).",
     headers: {
       ...PROXY_STATUS_HEADER,
       "X-Truncated": {
@@ -265,26 +174,19 @@ const proxyResponses = {
   },
   "400": {
     description:
-      "Missing or malformed control header, `invalid_request` — a header the caller sent " +
-      "is no valid HTTP field value before any substitution (the detail names the header, " +
-      "never the value) —, a finished `X-Run-Id` run, " +
-      "`connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run " +
-      "did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a " +
-      "connection outside the integration's enforced org default — or " +
-      "`unresolved_placeholder` — the target, a " +
-      "header or the substituted body names a `{{field}}` the connection does not hold.",
+      "- Missing or malformed control header.\n" +
+      "- `invalid_request`: a header you sent is not a valid HTTP value (`detail` names it), or the declared `Content-Length` exceeds `CREDENTIAL_PROXY_LIMITS.max_request_bytes` (10 MiB by default).\n" +
+      "- A finished `X-Run-Id` run.\n" +
+      "- `connection_not_in_run`: `X-Connection-Id` is not one the run bound.\n" +
+      "- `connection_not_in_org_default`: outside a run, it is outside the enforced org default.\n" +
+      "- `unresolved_placeholder`: a `{{field}}` the connection does not hold.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
   "401": {
     description:
-      "The caller's credential was refused (problem body, `WWW-Authenticate` challenge, " +
-      "`Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the " +
-      "connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no " +
-      "challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the " +
-      "forced refresh served a credential to retry with but the body could not be replayed — " +
-      "the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries " +
-      "`X-Appstrate-Credential-Status`.",
+      "- The caller's credential was refused: problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`.\n" +
+      "- The upstream refused the connection's credential: relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge. If refreshing the credential did not fix it, `X-Appstrate-Credential-Status` says what happens to the connection. A streamed upload cannot be sent again by the proxy: with `X-Auth-Refreshed: true` the credential was refreshed, so repeat the call.",
     headers: {
       ...PROXY_STATUS_HEADER,
       "X-Appstrate-Credential-Status": {
@@ -305,9 +207,7 @@ const proxyResponses = {
       },
       "X-Auth-Refreshed": {
         description:
-          "Present and set to `true` on a streaming-upload 401 where the forced refresh served " +
-          "a credential to retry with but the body could not be replayed (absent when it did " +
-          "not: `X-Appstrate-Credential-Status` says why). Signals the caller to retry.",
+          "`true` on a 401 to a streamed upload when the credential was refreshed: repeat the call. Absent otherwise (see `X-Appstrate-Credential-Status`).",
         schema: { type: "string", enum: ["true"] },
       },
     },
@@ -317,71 +217,37 @@ const proxyResponses = {
   },
   "403": {
     description:
-      "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is " +
-      "not in `authorized_uris`, or, on a " +
-      "call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call " +
-      "gets that 3xx back unfollowed), or the connection does not render the declared list " +
-      "(`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a " +
-      "blocked network range (`destination_ip_prohibited`); " +
-      "`credential_exfiltration_refused` — the call carries a credential and the allowlist " +
-      "does not name its hosts: it is empty or has an entry that leaves the host to the " +
-      "caller, or every entry matching the target reaches it through a wildcard past the " +
-      "registrable domain written under it, judged with the Public Suffix List (the message " +
-      "then names the host to list) (`http_request_denied`); `call_permission_required` — no " +
-      "`X-Run-Id`, an enforced org default governs the integration in this space and the " +
-      "caller holds `credential-proxy:call-own` without `credential-proxy:call` " +
-      "(`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's " +
-      "`credential_proxy_open` is `false`, whatever the caller's role " +
-      "(`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an " +
-      "`api_call` tool the space or the organization blocked, or (on a streamed upload, " +
-      "`X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's " +
-      "remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin " +
-      "of an SSE endpoint): that server is reached through its tools, which apply the space's tool " +
-      "policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path " +
-      "the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` " +
-      "or `credential-proxy:call` without), session " +
-      "bound to a different principal, cookie session used, or `X-Run-Id` names another " +
-      "actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the " +
-      "run's agent limits this integration's `api_call` " +
-      '(`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a ' +
-      "method- or URL-override header, a `_method` query key or the target is outside that limit (a " +
-      "redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
+      "**Refusals.**\n\n" +
+      "- `unauthorized_target`: the URL has userinfo or is outside `authorized_uris` (a redirect too, on a call that places a credential value), or the connection cannot render that list.\n" +
+      "- `blocked_target`: it resolves to a blocked network range.\n" +
+      "- `credential_exfiltration_refused`: the call carries a credential and `authorized_uris` does not name its hosts closely enough (empty, open host, or a wildcard wider than one registrable domain); the message names the host to list.\n" +
+      "- `call_permission_required`: outside a run, an enforced org default applies and you only hold `credential-proxy:call-own`.\n" +
+      "- `credential_proxy_closed`: outside a run, the space closed the proxy.\n" +
+      "- `tool_blocked_in_space`: the space or organization blocked this auth's `api_call` tool (or `api_upload`, for a streamed upload).\n" +
+      "- `remote_mcp_endpoint_not_proxied`: the target is the remote MCP endpoint (for SSE, its whole origin): call its tools instead. A redirect onto it is `unauthorized_target`.\n" +
+      '- `api_access_refused`: with `X-Run-Id`, the agent limits `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, URL, method or URL override header, or `_method` key is outside that limit; the message says what is allowed.\n' +
+      "- `forbidden`: missing permission, cookie session, session id of another caller, or a run that is not yours to execute.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
   "404": {
     description:
-      "`credential_not_found` — no credentials or connection for the requested integration: " +
-      "the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or " +
-      "`X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the " +
-      "body is the same whether the id is another member's connection out of reach or no " +
-      "connection at all —, or the integration has no published version; `not_found` when " +
-      "`X-Run-Id` names no run of this space, or when the integration is not active in this " +
-      "space.",
+      "- `credential_not_found`: the `X-Run-Id` run bound no connection; or, outside a run, you can use none here, or `X-Connection-Id` names none you can use (same answer for another member's connection and for an unknown id); or the integration has no published version.\n" +
+      "- `not_found`: `X-Run-Id` names no run of this space, or the integration is not active here.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
   "409": {
     description:
-      "`must_choose_connection` — no `X-Connection-Id` and no single candidate: the " +
-      "`X-Run-Id` run bound several connections to the integration, or (no run) the caller " +
-      "owns several, an org default holds several, or a caller holding " +
-      "`credential-proxy:call` owns none while a shared one is a candidate. " +
-      "`errors[0].candidate_connections` lists what the caller may name (the run's bound " +
-      "set, else the org default's set, else the caller's own connections — with those " +
-      "shared into the space for a caller holding `credential-proxy:call`, never another " +
-      "member's otherwise), with " +
-      "`label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in " +
-      "`X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's " +
-      "bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — " +
-      "no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's " +
-      "reach (this path applies no agent pin); `errors[0].source` names the layer, " +
-      "`org_default_enforced` or `org_default`.",
+      "- `must_choose_connection`: several candidates (or only shared ones) and no `X-Connection-Id`; see that header. `errors[0].candidate_connections` lists what you may name, with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`.\n" +
+      "- `needs_reconnection`: the connection's owner must reconnect it.\n" +
+      "- `pinned_connection_unavailable`: outside a run, a member of the org default is out of your reach; `errors[0].source` is `org_default_enforced` or `org_default`.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
   "413": {
-    description: "Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB).",
+    description:
+      "The request body exceeds the instance's limit (`API_BODY_LIMIT_BYTES`, 10 MiB by default), or a streamed upload exceeds 100 MB.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
@@ -674,22 +540,9 @@ const integrationToolSchema = {
     name: {
       type: "string",
       description:
-        "The tool's name: `{ns}__api_call` (`{ns}__api_call__{auth}` when several auths of " +
-        "the integration expose one) or `{ns}__{tool}` for a typed tool. `{ns}` is the package " +
-        "id normalised (cut at 20 characters, without a trailing `_`), followed by `_` and a " +
-        "hash of the package id while it equals the namespace of another integration active in " +
-        "the space. An `api_call` name over 56 characters keeps `{ns}__api_call__`, its auth " +
-        "part cut to fit and followed by a hash of the tool name. A typed tool's `{tool}` is a " +
-        "function of its `remote_name` alone: that name when `{ns}__{remote_name}` is a valid " +
-        "tool name (56 characters at most, `[A-Za-z0-9_-]` after `__`), it is not `api_call`, " +
-        "`api_upload` or a `…__{auth}` form of either, and it does not end in `_` and 8 hex " +
-        "digits (nor is 8 hex digits alone); otherwise that name with every other character " +
-        "made `_`, `_` runs collapsed, cut to fit, stripped of leading and trailing `_` and " +
-        "always followed by `_` and 8 hex digits of its hash: such a `{tool}` holds no `__` and " +
-        "never equals another tool's plain one, and two still equal (a hash collision) are both " +
-        "left out. No two tools of a space share a name, and a name depends on the " +
-        "space's active integrations and the tool alone, never on the caller's connections, the " +
-        "order the server lists its tools in, or its other tools.",
+        "Name of the tool: `{ns}__api_call` (`{ns}__api_call__{auth}` when several auths have one), or `{ns}__{tool}` for a typed tool. `{ns}` comes from the package id (cut at 20 characters, with a hash added when two active integrations would share it). A long `api_call` name has its auth part cut and hashed.\n\n" +
+        "`{tool}` is `remote_name` when that gives a valid name of at most 56 characters that cannot be mistaken for `api_call`, `api_upload` or a hashed name. Otherwise it is a cleaned form ending in `_` and 8 hex digits. Two tools still sharing a name are both left out.\n\n" +
+        "Names are unique in a space and do not depend on your connections or on the server's other tools.",
     },
     kind: {
       type: "string",
@@ -779,25 +632,11 @@ export const credentialProxyPaths = {
       tags: ["Credential Proxy"],
       summary: "List the connections the caller can call outside a run",
       description:
-        "What a call to `/api/credential-proxy/proxy` without `X-Run-Id` would accept from " +
-        "this caller in this space, of the integrations active in the space that have a " +
-        "published version. Read with the rule the proxy applies. With " +
-        "`credential-proxy:call-own` alone: the caller's OWN connections (user or end-user) " +
-        "usable here, and never one another member shared into the space. With " +
-        "`credential-proxy:call`: those and the connections shared into the " +
-        "space, each telling which it is (`owned_by_actor`); of an integration governed by an " +
-        "enforced org default, that default's members only. Grouped by integration, oldest " +
-        "first within one. An entry the caller does not own is used when named with " +
-        "`X-Connection-Id` or designated by an org default. `call_permission_required` and " +
-        "`needs_reconnection` describe a call NAMING that entry with `X-Connection-Id`. A call " +
-        "naming none follows the order that parameter describes on " +
-        "`/api/credential-proxy/proxy`: several own entries of one integration need it, and " +
-        "with `credential-proxy:call` an org default binds its set before the caller's own " +
-        "connection, refusing the call while one of its members is out of the caller's reach " +
-        "or needs reconnecting. No credential is decrypted to build it. Requires " +
-        "`credential-proxy:call-own` or `credential-proxy:call`. A space whose " +
-        "`credential_proxy_open` is `false` answers `403 credential_proxy_closed`, whatever the " +
-        "caller's role.",
+        "Lists the connections that a call to `/api/credential-proxy/proxy` without `X-Run-Id` can use, for this caller in this space. Only integrations active here with a published version.\n\n" +
+        "- With `credential-proxy:call-own` alone: your own connections.\n" +
+        "- With `credential-proxy:call`: also those shared into the space (see `owned_by_actor`). Under an enforced org default, only that default's connections.\n\n" +
+        "Grouped by integration, oldest first. A shared connection is used only when named with `X-Connection-Id` or set by an org default. `needs_reconnection` and `call_permission_required` say what a call naming that entry would answer. A call naming none follows the rules of `X-Connection-Id`.\n\n" +
+        "Needs one of the two permissions. A space with `credential_proxy_open: false` answers `403 credential_proxy_closed`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -837,50 +676,14 @@ export const credentialProxyPaths = {
       tags: ["Credential Proxy"],
       summary: "List the tools the caller can call outside a run",
       description:
-        "Every tool a call outside a run reaches in this space, for this caller: each " +
-        "integration's `api_call` tools (called through `/api/credential-proxy/proxy`) whose " +
-        "auth has a connection the caller reaches, and, for an integration backed by a remote " +
-        "MCP server, the typed tools that server offers (called through " +
-        "`/api/credential-proxy/tools/call`): the integration catalog's selection (its " +
-        "`tools_policy` keys, or every tool the server lists when `allow_undeclared_tools` is " +
-        "`true`), less `hidden_tools` and the connect tool, described by the server's " +
-        "`tools/list`. An integration declaring no `auths` (AFPS §7.2) is listed with its typed " +
-        "tools and `connection_ids: []`, never in `not_ready`: its server is reached directly, " +
-        "nothing injected, its catalog cached per organization, integration version and server " +
-        "URL, and the listing journaled as one call with no connection. Every other server is listed with the connection the proxy selects (or the " +
-        "`connection_id` named, when it is one of that integration's; when the selection asks " +
-        "for a choice, the first of the caller's OWN connections it accepts: a connection " +
-        "another member shared serves only when named or designated by an org default), " +
-        "cached per connection, integration version and server URL for 5 minutes, and " +
-        "journaled as one call of the connection when the listing reaches the server, its " +
-        "handshake refused included. Reaching such a server sends the connection's credential: a " +
-        "401 goes through the proxy's forced refresh, and a server refusing the credential " +
-        "can flag the connection `needs_reconnection`, as a call does. A catalog " +
-        "keeps at most 500 tools, and at most 512 KiB of descriptors. The listing waits 20 s " +
-        "for the servers in all (5 s when it resolves a `name`), and no longer than the " +
-        "request: a catalog not read by then is listed as one whose server could not be " +
-        "listed, and read on for the next listing; once that wait is over, no further server " +
-        "is contacted. `connections` lists the connections the tools reach, each once, as " +
-        "`GET /api/credential-proxy/connections` lists them; each tool names its own " +
-        "(`connection_ids`). `not_ready` lists the " +
-        "integrations active in the space the caller has no usable connection of and that offer " +
-        "a tool outside a run (an `api_call` tool, or a remote server's), with the " +
-        "verdict of a call naming none; with `X-Appstrate-Connect-Offers: 1`, a refusal item a " +
-        "connect flow clears carries a `connect_url`. `unlisted` lists the remote integrations " +
-        "whose server the proxy refused to list (connection selection, permission, " +
-        "`authorized_uris`, the egress guard, an unrenderable URL) or whose server refused the connection's " +
-        "credential (`upstream_credential_rejected`) or, declaring no auths, asked for one " +
-        "(`upstream_authentication_required`), or, its connection optional and called without " +
-        "one, asked for one (`upstream_connection_required`), each with that refusal; resolving a `name` " +
-        "only the unread catalog could map (under `allow_undeclared_tools`, neither a declared " +
-        "tool's nor an upstream name exposed as itself, which one ending in `_` and 8 hex digits " +
-        "never is) adds the integration with `503 tool_catalog_unavailable`: the catalog could " +
-        "not be read (`listing_failure`, when known: the proxy's problem code or `timeout`), " +
-        "nothing was sent, and a later listing may read it. Read with the access " +
-        "rule of `/api/credential-proxy/proxy` without `X-Run-Id`, against each integration's " +
-        "latest published version. Requires `credential-proxy:call-own` or " +
-        "`credential-proxy:call`. A space whose `credential_proxy_open` is `false` answers " +
-        "`403 credential_proxy_closed`, unauthenticated integrations included.",
+        "Lists every tool you can call in this space outside a run.\n\n" +
+        "- `api_call` tools, for each auth with a connection you can use; called through `/api/credential-proxy/proxy`.\n" +
+        "- Typed tools of remote MCP integrations; called through `/api/credential-proxy/tools/call`. These are the integration's catalog (`tools_policy` keys, or all the server lists when `allow_undeclared_tools` is `true`), without hidden tools and the connect tool.\n\n" +
+        "**Connections.** A remote server is read with the connection the proxy would select, or `connection_id`. Where a choice is needed, your first own connection is used. An integration without `auths` needs none (`connection_ids: []`).\n\n" +
+        "**Side effects.** Reading a server's list sends the credential and is journaled: a refused credential can flag the connection `needs_reconnection`. Lists read with a connection are cached for 5 minutes.\n\n" +
+        "**Limits.** At most 500 tools and 512 KiB of descriptors per server. The request waits 20 s for all servers (5 s with `name`); one not read in time is in `unreachable`, and a later listing may have it.\n\n" +
+        "**Other fields.** `not_ready`: integrations with tools but no usable connection (with `X-Appstrate-Connect-Offers: 1`, what connecting can fix has a `connect_url`). `unlisted`: servers the proxy or the server refused to list, with the refusal. A `name` that only an unread list could hold appears there as `503 tool_catalog_unavailable`.\n\n" +
+        "Needs `credential-proxy:call-own` or `credential-proxy:call`. A space with `credential_proxy_open: false` answers `403 credential_proxy_closed`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1106,41 +909,12 @@ export const credentialProxyPaths = {
       tags: ["Credential Proxy"],
       summary: "Call a typed tool of a remote MCP integration",
       description:
-        "One `tools/call` on the integration's remote MCP server, outside a run, for a tool " +
-        "`GET /api/credential-proxy/tools` lists by its `remote_name`; a tool outside the " +
-        "integration catalog's selection answers " +
-        "`404` before any exchange. The exchange goes through the credential proxy with the " +
-        "access rule and the connection selection of `/api/credential-proxy/proxy` without " +
-        "`X-Run-Id`, against the integration's latest published version, and is journaled as " +
-        "one call of the connection once anything was sent (the `tools/call` itself whatever " +
-        "its outcome, a timeout included, else the last exchange that reached the server, such " +
-        "as a refused handshake). The server's result is relayed without the reserved `_meta` " +
-        "keys of the result and of each content block: a key whose prefix (the part before its " +
-        "first `/`, in any case) is `dev.appstrate`, or has `modelcontextprotocol` or `mcp` as " +
-        "its first or second label (`mcp/`, `io.modelcontextprotocol/`, `dev.mcp/`, " +
-        "`api.modelcontextprotocol.org/`); a tool error is a result with `isError: true`. " +
-        "A refusal produced by the credential proxy's own checks, a transport fault, or an " +
-        "answer of the server the platform turns into a problem carries RFC 9209 " +
-        "`Proxy-Status` (the 403, 422, 502, 503 and 504 below name it); the platform's other " +
-        "refusals and the result carry none. The arguments go to the server as given: it " +
-        "validates them. An integration declaring no `auths` (AFPS §7.2) is called without any " +
-        "connection: its server is reached directly (egress-guarded on the URL and every " +
-        "redirect hop, https required for an untrusted host, a refusal answered as the proxy's " +
-        "`403 blocked_target` and a host that does not resolve `502 upstream_unresolvable`, as " +
-        "the proxy answers them; the same exchange bound; nothing injected; activation re-checked " +
-        "before each exchange), the call is journaled with no connection, a `connection_id` is refused " +
-        "(`credential_not_found`) before any exchange, and the server's 401, or 403 " +
-        '`error="insufficient_scope"`, is a `502 upstream_authentication_required` (it declares ' +
-        "no authentication) that flags " +
-        "nothing. An integration whose connection is optional " +
-        '(`_meta["dev.appstrate/connection"].requirement` `optional`) is called the same way, every tool ' +
-        "included, when the caller has nothing in reach (`proxy_connection.status` " +
-        "`optional`); any other selection outcome answers as it does for any integration. Its " +
-        "server's 401, or 403 `insufficient_scope`, is then a `502 upstream_connection_required` " +
-        "that flags nothing. " +
-        "Requires `credential-proxy:call-own` or `credential-proxy:call`. A space whose " +
-        "`credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
-        "unauthenticated integrations included.",
+        "Calls one typed tool of an integration's remote MCP server, outside a run. `name` is the tool's `remote_name` in `GET /api/credential-proxy/tools`; a tool outside the integration's catalog is 404 and nothing is sent.\n\n" +
+        "The connection is chosen as on `/api/credential-proxy/proxy` without `X-Run-Id`, against the latest published version. The server validates the arguments. Its result is returned without reserved `_meta` keys (`dev.appstrate`, `mcp` and `modelcontextprotocol` prefixes); a tool error is a result with `isError: true`. The call is journaled once anything was sent.\n\n" +
+        "**Calls without a connection** (the same network restrictions apply):\n\n" +
+        "- An integration with no `auths`: a `connection_id` is refused, and a server asking for credentials gives `502 upstream_authentication_required`.\n" +
+        "- An optional connection with none usable: such a request gives `502 upstream_connection_required`.\n\n" +
+        "Needs `credential-proxy:call-own` or `credential-proxy:call`; `403 credential_proxy_closed` when the space closed the proxy. Refusals of the proxy, network faults and server errors carry `Proxy-Status`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1218,17 +992,12 @@ export const credentialProxyPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           description:
-            `${PROXY_FORBIDDEN}${BEARER_ONLY_FORBIDDEN}; ${PROXY_CLOSED}, whatever the caller's ` +
-            "role; `call_permission_required` — an enforced org default governs the " +
-            "integration and the caller holds `credential-proxy:call-own` without " +
-            "`credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's " +
-            "refusals of the server URL, before anything is sent: `unauthorized_target` " +
-            "(`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), " +
-            "`credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also " +
-            "answers the egress guard refusing a redirect hop, after the first hop was sent; for " +
-            "an integration declaring no auths, also plain `http` to a host the operator does " +
-            "not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — " +
-            "the space or the organization blocked that tool (declared or not), before any exchange.",
+            "**Refusals.**\n\n" +
+            `- ${PROXY_FORBIDDEN}${BEARER_ONLY_FORBIDDEN}.\n` +
+            `- ${PROXY_CLOSED}, whatever the caller's role.\n` +
+            "- `call_permission_required`: an enforced org default applies and you only hold `credential-proxy:call-own`.\n" +
+            "- `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`: the server URL is refused and nothing is sent. `blocked_target` can also refuse a redirect after the first request and, for an integration without `auths`, plain `http` to an untrusted host.\n" +
+            "- `tool_blocked_in_space`: the space or organization blocked the tool.",
           headers: PROXY_STATUS_HEADER,
           content: problemContent,
         },
@@ -1246,23 +1015,13 @@ export const credentialProxyPaths = {
         },
         "409": {
           description:
-            "The connection selection of `/api/credential-proxy/proxy` refused, judged for the " +
-            "named tool: `must_choose_connection` (`errors[0].candidate_connections`, each " +
-            "with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), " +
-            "`needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org " +
-            "default that cannot bind `required_integration_unbound` (an empty set) or " +
-            "`connection_set_too_large`; `tool_definition_not_approved` — the tool holds an " +
-            "approval of the organization or is undeclared on a closed catalog, " +
-            "and the server lists it at a definition nobody approved (review it in the " +
-            "integration's settings), no longer offers a tool under that name, or cut its tool " +
-            "list before reaching it, so its definition could not be checked; in all three " +
-            "nothing was sent, and `detail` says which; `insufficient_scopes` — the " +
-            "connection lacks scopes the tool's `tools_policy` entry requires " +
-            "(`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, " +
-            "`owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and " +
-            "`integrations:connect`, an item a connect flow clears carries a `connect_url` (a " +
-            "reconnection of the caller's own connection; never `insufficient_scopes`, whose " +
-            "`remedy` says what to do).",
+            "No connection can be used for this tool, or the tool is not approved. Nothing is sent.\n\n" +
+            "- `must_choose_connection`: retry with a `connection_id` from `errors[0].candidate_connections` (each with its `missing_scopes`).\n" +
+            "- `needs_reconnection`, `pinned_connection_unavailable`.\n" +
+            "- `required_integration_unbound` (empty enforced org default) or `connection_set_too_large`.\n" +
+            "- `insufficient_scopes`: the connection lacks scopes the tool needs (`errors[0]`: `missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, `owned_by_actor`, `remedy`).\n" +
+            "- `tool_definition_not_approved`: the tool needs approval, and the server lists an unapproved definition, no longer lists it, or cut its list before it (`detail` says which). Review it in the integration's settings.\n\n" +
+            "With `X-Appstrate-Connect-Offers: 1` and `integrations:connect`, what connecting can fix has a `connect_url` (never `insufficient_scopes`).",
           content: problemContent,
         },
         "422": {
@@ -1281,42 +1040,13 @@ export const credentialProxyPaths = {
         "429": { $ref: "#/components/responses/RateLimited" },
         "502": {
           description:
-            "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error " +
-            "`http_protocol_error`, with `received-status=<status>` when it answered), a 403 " +
-            "without `insufficient_scope` to a call carrying no credential included, or answered " +
-            "what is not a final result (malformed, a request for more input, a task), `detail` " +
-            "saying which; " +
-            "`upstream_authentication_required` — it asked for a credential (`upstream_status`: " +
-            '401, or 403 with `error="insufficient_scope"`) of an integration declaring no ' +
-            "`auths`: declare the authentication its " +
-            "provider documents on the integration (`Proxy-Status: appstrate; " +
-            "error=http_protocol_error; received-status=<401|403>`; nothing is flagged); " +
-            "`upstream_connection_required` — it asked for a credential (`upstream_status`: 401, " +
-            'or 403 with `error="insufficient_scope"`) of an integration whose connection is ' +
-            "optional, called without one since none is in reach: connect an account on the " +
-            "integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining " +
-            "the challenge's `scope` values the auth's `scope_catalog` declares, all of them " +
-            "without a catalog, with a `connect_url` under " +
-            "`X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); " +
-            "`upstream_credential_rejected` — " +
-            "it refused the connection's credential (`upstream_status`: 401 or 403, " +
-            "`Proxy-Status: appstrate; received-status=<401|403>`; " +
-            "`credential: { status, cause, detail, failures?, max_failures? }` when the proxy's " +
-            "forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on " +
-            "`/proxy`: `needs_reconnection` — the connection is now flagged and its owner must " +
-            "reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a " +
-            "JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake " +
-            "included: MCP's answer to an unsupported protocol version; `mcp_error: { code, " +
-            "message }`, its message untrusted text; `detail` says when a -32021 requires a client " +
-            "capability the platform does not have, and names the page a -32042 has the user open, " +
-            "an address the platform did not check; `Proxy-Status` error `http_protocol_error` " +
-            "and `received-status=<status>`, the HTTP status it came in); " +
-            "`upstream_response_too_large` — the tool " +
-            "ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the " +
-            "proxy's `max_response_bytes` is), answered as JSON or as an event stream " +
-            "(`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), " +
-            "`upstream_unreachable` (`destination_unavailable`) and `credential_unusable` " +
-            "(`proxy_configuration_error`).",
+            "- `bad_gateway`: the server failed the exchange or gave no final result (`detail` says which).\n" +
+            "- `upstream_authentication_required`: it asked for a credential (`upstream_status` 401, or 403 `insufficient_scope`), but the integration declares no `auths`: declare them.\n" +
+            "- `upstream_connection_required`: the same, for an optional connection with none usable: connect an account (`errors[0]`, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`).\n" +
+            "- `upstream_credential_rejected`: it refused the connection's credential. `credential.status`, when present, is `needs_reconnection` or `in_use`.\n" +
+            "- `upstream_mcp_error`: a JSON-RPC error other than invalid params on the call (`mcp_error`, untrusted text). For `-32042`, `detail` names a page to open, which Appstrate has not checked.\n" +
+            "- `upstream_response_too_large`: the tool ran, but its answer exceeds the limit (2 MiB, or a lower `max_response_bytes`).\n" +
+            "- `upstream_unresolvable`, `upstream_unreachable`, `credential_unusable`: as on `/proxy`.",
           headers: PROXY_STATUS_HEADER,
           content: { "application/problem+json": { schema: upstreamMcpProblemSchema } },
         },

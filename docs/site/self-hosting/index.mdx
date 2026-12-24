@@ -7,7 +7,7 @@ Self-hosting gives you control over your data, your network and your configurati
 
 ## Install and size the host
 
-[Install](/get-started/install) covers the one-line installer, the tiers and what each needs on the host. To manage the Compose files yourself, see [Docker Compose](/self-hosting/docker-compose). The installer's flags, verification options and lifecycle commands are in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md).
+[Install](/get-started/install) covers the one-line installer, the tiers and what each needs on the host. To manage the Compose files yourself, see [Docker Compose](/self-hosting/docker-compose). The installer's commands are in the [CLI guide](/using-appstrate/cli), and the commands that verify its signature in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#verify-the-installer).
 
 The shipped root `docker-compose.yml` caps the platform container at 8 GiB, PostgreSQL at 1 GiB, Redis at 256 MiB and MinIO at 512 MiB. A run's sandbox is a set of sibling containers, and the runner that executes its commands is bounded by the run size (2048 MiB and 2 vCPU by default). See [Isolation and Security](/self-hosting/isolation-and-security#container-hardening-and-resource-limits).
 
@@ -24,7 +24,7 @@ For a private deployment, use **closed mode**: signup is disabled, organizations
 - Open `<APP_URL>/claim`, paste the token and choose the owner email and password. The root organization is created in the same step.
 - Remove `AUTH_BOOTSTRAP_TOKEN` from `.env` once the instance is claimed.
 
-The token only works if the container receives it. The current Compose files hand it the whole `.env`; a file kept from an earlier release may not, so replace it before you open `/claim` (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
+The token only works if the container receives it. If you keep a Compose file from an earlier release, check that before you open `/claim` (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 Two rules about the named accounts:
 
@@ -42,6 +42,9 @@ The full matrix of flags, recipes, known limits and recovery procedures is in [A
   <Card title="Docker Compose" href="/self-hosting/docker-compose">
     Run the shipped Compose files without the installer.
   </Card>
+  <Card title="Object Storage" href="/self-hosting/object-storage">
+    Files on S3, R2 or MinIO instead of the disk.
+  </Card>
   <Card title="Environment Variables" href="/self-hosting/environment-variables">
     Every variable, with defaults.
   </Card>
@@ -51,8 +54,14 @@ The full matrix of flags, recipes, known limits and recovery procedures is in [A
   <Card title="Isolation and Security" href="/self-hosting/isolation-and-security">
     Networks, credentials and egress rules.
   </Card>
+  <Card title="Firecracker" href="/self-hosting/firecracker">
+    One microVM per sandbox, on a KVM host.
+  </Card>
   <Card title="Rate Limits" href="/self-hosting/rate-limits">
     Per-endpoint limits and run limits.
+  </Card>
+  <Card title="Monitoring" href="/self-hosting/monitoring">
+    Health check, logs, traces and metrics.
   </Card>
   <Card title="Upgrading" href="/self-hosting/upgrading">
     Back up, read the operator notes, upgrade.

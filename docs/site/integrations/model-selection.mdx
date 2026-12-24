@@ -1,0 +1,87 @@
+---
+title: Model Selection and Settings
+description: Which model a run uses, how to set the defaults, and how to tune temperature and reasoning level.
+---
+
+Providers, connections and models are set up as described in [LLM Models](/integrations/llm-models). This page covers which of those models a run uses, and the settings you can tune for it.
+
+## Which model does a run use
+
+The first match wins:
+
+1. The model named on the run request (`modelId`), or on the schedule (`model_id_override`).
+2. The model set on the agent in the space.
+3. The model set on the agent for the whole organization, in the **All spaces** view.
+4. The organization default.
+5. The system default (the system model flagged as default).
+
+If none of these gives a model, the run cannot start: the launch answers `400 model_not_configured` and creates no run.
+
+A run request naming a model that does not exist, is disabled or has lost its connection answers `404`. A model stored on an agent or a schedule that has become unusable in the same way is skipped: the run takes the next one in the list. Its log then gets a `model_fallback` warning, shown as **Model replaced**.
+
+A model that no connection can serve for this caller is not skipped. The run is refused, as described in [LLM Models](/integrations/llm-models#organization-connections-and-personal-connections).
+
+### Set the defaults
+
+```bash
+# Organization default (send null to clear)
+appstrate api PUT /api/models/default -d '{"modelId": "<modelId>"}'
+
+# Model of one agent in the space
+appstrate api PATCH /api/agents/@acme/triage/model -d '{"modelId": "<modelId>"}'
+```
+
+The `modelId` in these calls is the Appstrate model id, not the vendor's. `GET /api/agents/{scope}/{name}/model` returns the current setting. Changing an agent's model needs the `agents:configure` permission.
+
+A disabled model cannot become the organization default, and neither can a model whose connection needs reconnection: `PUT /api/models/default` answers `409` with `model_disabled` or `model_needs_reconnection`. You also cannot disable the current default (`409 model_disabled`): move or clear the default first.
+
+## Temperature and reasoning level
+
+Two request settings can be tuned per agent or per run, without changing the model itself:
+
+- **Temperature**, from `0` (deterministic) to `1` (more varied).
+- **Reasoning level**, one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`.
+
+Both are optional. An unset temperature is left to the provider. An unset reasoning level resolves to `medium`, or, when the model does not take `medium`, to the nearest level it supports, looking upward first.
+
+### Where to set them
+
+- **On an agent.** Open the agent, then the **Model** section of its **Configuration** tab (it needs `agents:configure`). The values apply to every run of the agent in that space.
+- **For one run or one schedule.** The **Run with options…** dialog and the schedule form carry the same controls. Empty fields inherit the agent's defaults.
+- **In the chat.** Open the model picker, then the **Configuration** button on a model's row.
+- **Through the API.** `generation` on `PATCH /api/agents/{scope}/{name}/model` and on the run request, and `generation_config_override` on schedules, each with `temperature` and `reasoning_level`. See [Agents](/features/agents#model-and-generation-settings) and [Runs](/features/runs).
+- **From an agent that launches runs** (Preview). The `start_run` tool takes a `modelId` and a `reasoning_level`, from the chat, an [MCP client](/using-appstrate/mcp-clients) or [another run](/features/child-runs).
+
+The settings of an agent belong to the level that names its model. A space that names no model while the organization does takes the organization's settings, and saving its own is refused.
+
+The model form (**Settings › Organization settings › Models**) has no temperature or reasoning level control. It only declares whether a model reasons, with the **Reasoning** capability.
+
+### What each model accepts
+
+`GET /api/models` returns a `generation` object on every model, saying which settings it supports. The controls follow it:
+
+- **Temperature** offers **Provider default**, then `0` to `1` in steps of `0.1`.
+- **Reasoning level** offers **Default**, then only the levels the model supports.
+- A setting the model does not support is disabled and reads **Unsupported**.
+- Some models cannot combine a custom temperature with reasoning. A temperature is then not kept alongside a level other than `off`.
+- When you switch model in a form, a value the new model refuses is cleared.
+
+The capabilities come from the model catalog and follow its updates. A model the catalog has no record of, such as one behind a custom endpoint, has unknown temperature support, so temperature stays available.
+
+Its reasoning levels follow the **Reasoning** capability you set on the model. A reasoning model takes `off`, `low`, `medium` and `high`; any other takes `off` only.
+
+On an OpenAI-compatible model, `off` sends no reasoning parameter, so the server keeps its own behavior and some models still reason. The control labels it **Not sent: the server decides**. On an Anthropic-compatible model, `off` disables thinking.
+
+## When a setting is refused
+
+What happens depends on where the value comes from.
+
+| Where the value comes from                           | What happens                                                    |
+| ---------------------------------------------------- | --------------------------------------------------------------- |
+| Saved on an agent, a space or a schedule             | `400 invalid_request`, with `param` naming the field.           |
+| Sent with a run request                              | `400` with a code (below). The value is never silently changed. |
+| Stored earlier, and the model running now refuses it | The run proceeds without that setting, and its log says so.     |
+
+The codes for a run request are `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported` and `temperature_with_reasoning_unsupported`.
+
+A stored value can become refused when the default model or the model catalog changes. A scheduled fire has nobody to ask, so the run is not blocked. Each dropped setting adds a `warn` entry named `generation_setting_dropped` to the run's log, with the `setting`, its `value`, the `model` and `reason: "refused_by_model"`. A value in the run request replaces the stored one, so that field is not reported.

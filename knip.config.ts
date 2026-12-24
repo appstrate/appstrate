@@ -390,8 +390,6 @@ const config: KnipConfig = {
         // `scripts/bench/chat/ui.ts` reads it off disk and injects its text
         // into the page (Playwright `addInitScript`), so nothing imports it.
         "scripts/bench/chat/ui-instrument.js",
-        // Documentation examples, compiled by their own README instructions.
-        "examples/**/*.ts",
         // Writes the OpenAPI document for the docs site. Run by
         // `docs/web/package.json` (`bun run content`), which is outside the
         // workspaces, so no manifest knip reads names it.

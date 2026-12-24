@@ -8,7 +8,7 @@
  *   - the public list shape never carries plaintext
  *   - cross-org reads/updates/deletes are scoped — org A cannot touch org B
  *   - `loadInferenceCredentials` overlays the registry config
- *     (apiShape, defaultBaseUrl, forceStream, rewriteUrlPath)
+ *     (apiShape, defaultBaseUrl)
  *   - `loadInferenceCredentials` takes the endpoint from the configuration's
  *     `base_url`, for a gateway only (`baseUrlOverridable: true`)
  *   - rotating an api_key re-encrypts and the old blob stops decrypting

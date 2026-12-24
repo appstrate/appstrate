@@ -48,6 +48,7 @@ Both answer with the same body:
 ```json
 {
   "run_size": "l",
+  "organization": { "run_size": null },
   "in_force": { "value": "l", "source": "space" },
   "default_size": "m",
   "applied": true,
@@ -61,22 +62,18 @@ Both answer with the same body:
 }
 ```
 
-`run_size` is the space's stored choice (`null` inherits the organization's
-size, else the default). The organization's own choice is read in the
-`organization` object of the answer. `in_force` is
-the size a run launched now gets and where it comes from (`source`: `space`,
-`organization` or `default`): the stored size, or the default, held under the
-ceiling. A size's `held_size` is what a run configured at it gets (itself, or
-the largest size the ceiling allows). `default_size` is the size a run gets on this instance when
-nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
-`sandboxed` tells whether a run of the agent has a sized runner at all, and
-`applied` is `false` when it has none or the instance has no sandbox backend
-(see [Backend behavior](#backend-behavior)): the size is stored but changes nothing, and the web app says so in the **Run
-size** section. `sizes` lists every size, smallest first, with the memory and CPU a run of that
-size gets on this instance (CPU held under the backend's own maximum), and
-`allowed` tells whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
-the space's setting, and a size above the ceiling is refused with a 400 that names
-`run_size`.
+| Field          | Meaning                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `run_size`     | The space's stored choice; `null` inherits the organization's size, else the default.                                              |
+| `organization` | The organization's own choice for the agent.                                                                                       |
+| `in_force`     | The size a run launched now gets, held under the ceiling, and its `source`: `space`, `organization` or `default`.                  |
+| `default_size` | The size when nothing is stored: `m`, or the ceiling when the ceiling is below `m`.                                                |
+| `sandboxed`    | Whether a run of the agent has a sized runner at all.                                                                              |
+| `applied`      | `false` when it has none or the instance has no sandbox backend: the size is stored but changes nothing, and the web app says so.  |
+| `sizes`        | Every size, smallest first, with the memory and CPU a run gets on this instance (CPU held under the backend's maximum).            |
+| `held_size`    | In `sizes`: what a run configured at that size gets, itself or the largest size the ceiling allows. `allowed`: within the ceiling. |
+
+`PUT` with `{"run_size":null}` clears the space's setting. A size above the ceiling is refused with a 400 that names `run_size`.
 
 `PATCH /api/spaces/{id}/packages/{scope}/{name}` accepts `run_size` too and
 sets the same value. The placement (`GET /api/spaces/{id}/packages`) returns
@@ -85,6 +82,10 @@ the stored value as `run_size`.
 The same agent placed in two spaces has one size per space. Manual, scheduled
 and API-triggered runs of the agent in a space all use that space's size. An
 inline run uses the default size.
+
+A [child run](../site/features/child-runs.mdx) that shares its parent's sandbox
+runs in, and records, that sandbox's size. Any other inline child takes its
+parent's run size (preview).
 
 ## Operator ceiling
 
@@ -102,10 +103,7 @@ Unknown keys or invalid values fail API boot instead of being ignored.
 - A stored size that ends up above the ceiling (the operator lowered it) keeps
   its value, and its runs get the ceiling's size.
 - A ceiling below `m` also holds agents with no configured size.
-- Upgrading from a release that set `agent_memory_ceiling_mb` or
-  `agent_cpu_ceiling` in `PLATFORM_RUN_LIMITS`: remove them (the instance refuses
-  to boot while they are present) and set `max_run_size`. On a Docker host with
-  one vCPU, set `max_run_size` to `s`.
+- On a Docker host with one vCPU, set `max_run_size` to `s`.
 
 ## Effective allocation
 

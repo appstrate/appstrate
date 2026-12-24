@@ -81,8 +81,8 @@ the alias never reaches upstream. Two layers hide the backing from users:
    (what level `off` puts on the wire) projected: like the level set, it would
    fingerprint the backing. The temperature/reasoning support bits still narrow
    the set of possible backing models, an accepted limitation of making aliases
-   configurable without revealing their exact binding. The operator
-   create/update responses keep the full shape.
+   configurable without revealing their exact binding. The create response of
+   `POST /api/models` keeps the full shape.
 2. **Inference-path handling** (`@appstrate/core/model-swap`) — one path. The
    platform **LLM gateway** PROXIES — its caller, an API caller of
    `/api/llm-proxy/*` or a run's loop on `/internal/llm-proxy/*`, already speaks
@@ -269,10 +269,10 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
   set is four. The caller of an alias speaks its backing's protocol.
 - **API-key credentials only.** A subscription run's loop calls the provider
   itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
-  at creation and at update (`oauth_provider` violation — the `POST` and `PUT`
+  at creation and at update (`oauth_provider` violation — the `POST` and `PATCH`
   handlers of `/api/models` share the same invariant check), fail-closed at run launch
   (`assertOauthRunNotAliased`), and refused by the subscription chat resolver
-  (a legacy aliased row falls to the LLM gateway, which rejects
+  (such a row falls to the LLM gateway, which rejects
   oauth-subscription models with an alias-safe message).
 - **Explicit label required.** An alias must carry a label — the auto-derived
   label would name the backing model and survive the projection.
@@ -290,7 +290,6 @@ entry `id` is the public alias.
     "id": "appstrate-deepseek",
     "providerId": "deepseek",
     "apiKey": "sk-...",
-    "baseUrlOverride": "https://api.deepseek.com",
     "models": [
       {
         "id": "appstrate-medium", // public alias the user/agent sees
@@ -312,13 +311,13 @@ half-working.
 {
   "label": "Appstrate Medium", // REQUIRED for aliases
   "modelId": "deepseek-chat", // real upstream id (hidden)
-  "credentialId": "<uuid>", // a body-model protocol credential
+  "config_id": "<uuid>", // the model configuration of an API-key provider
   "aliased": true,
 }
 ```
 
 The dashboard exposes no toggle to _create_ an alias (operator-only, by design);
-the create/update API and `SYSTEM_PROVIDER_KEYS` are the two paths. Aliased
+`POST /api/models` or `PATCH /api/models/{id}`, and `SYSTEM_PROVIDER_KEYS`, are the two paths. Aliased
 custom rows can be deleted in the UI but not edited (the projected binding can't
 round-trip — edit via the API or env).
 
@@ -371,25 +370,22 @@ otherwise appear in an Appstrate surface for free:
 | provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                |
 | vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                    |
 
-Two surfaces were added to that list by the same change that made this page
-honest, both on `/api/models` and both reachable with `models:write` (an
-admin/owner grant, or an API key minted with the scope):
+Two routes on `/api/models`, both reachable with `models:write` (an
+admin/owner grant, or an API key minted with the scope), keep the same promise:
 
-- **`PUT /api/models/{id}` now projects its response.** It returned
-  `getOrgModel()` raw, so a no-op `PUT {"enabled":true}` answered with
-  `providerId`, `provider_name`, `base_url`, `apiShape`, `contextWindow` and
-  `cost`. Its only guard was `isSystemModel`, which rejects env-declared models
-  and says nothing about a DB-row alias. The asymmetry with `POST` is kept
-  deliberately: a create response echoes a binding the operator just sent, an
-  update response discloses one the caller never held.
-- **`POST /api/models/{id}/test` now refuses an alias** with a 400, before any
-  fetch. It issued a live `GET {realBaseUrl}/models` on the platform credential
-  and returned `{ ok, latency, status }` — the backing's own round-trip time and
-  upstream HTTP status, i.e. two oracles and an unmetered spend of a platform
-  credential. The dashboard hides the button for aliased rows to match.
-
-Neither was a fingerprinting attack; both simply handed the binding over. They
-are the kind of leak worth fixing precisely because they are cheap to fix.
+- **`PATCH /api/models/{id}` projects its response.** Without the projection, a
+  no-op `PATCH {"enabled":true}` would answer with `providerId`,
+  `provider_name`, `base_url`, `apiShape`, `contextWindow` and `cost`: the
+  system-model refusal rejects env-declared models and says nothing about a
+  DB-row alias. The asymmetry with `POST` is deliberate: a create response
+  echoes a binding the operator has just sent, an update response would disclose
+  one the caller never held.
+- **`POST /api/models/{id}/test` refuses an alias** with a 400, before any
+  fetch. A test issues a live `GET {realBaseUrl}/models` on the platform
+  credential and returns `{ ok, latency, status }`: for an alias that is the
+  backing's own round-trip time and upstream HTTP status, plus an unmetered
+  spend of a platform credential. The dashboard hides the button for aliased
+  rows to match.
 
 ### What is NOT masked
 
@@ -397,7 +393,7 @@ Ordered by how cheap the attack is. The first item needs no prompt at all.
 
 1. **The `apiShape` route-family oracle — structural, pre-prompt, ~4 requests.**
    The gateway mounts one route per protocol family from `LLM_PROXY_ROUTES`
-   (`packages/runner-pi/src/llm-proxy-routes.ts:63`) — `openai-completions`,
+   (`packages/runner-pi/src/llm-proxy-routes.ts`) — `openai-completions`,
    `openai-responses`, `anthropic-messages`, `mistral-conversations`.
    `resolvePresetForOrg` (`apps/api/src/services/llm-proxy/core.ts`) rejects a preset whose real
    `apiShape` is not the route's, so posting the same alias id to each route in
@@ -410,17 +406,17 @@ Ordered by how cheap the attack is. The first item needs no prompt at all.
    that oracle, one test apart, while believing it closed.
    `projectAliasedModel` nulling `apiShape` on the DTO does not touch it. **The
    permission required is `llm-proxy:call`, which is an ordinary
-   `MEMBER_PERMISSIONS` grant** (`apps/api/src/lib/permissions.ts:191`) — not an
-   admin capability. Any member of the org can run this.
+   organization-role grant** (members and guests,
+   `apps/api/src/lib/permissions.ts`) — not an admin capability.
 
 2. **Response body fields outside `model`.** `rewriteModelRealToAlias`
-   (`packages/core/src/model-swap.ts:83`) rewrites keys literally named `model`,
+   (`packages/core/src/model-swap.ts`) rewrites keys literally named `model`,
    at three fixed locations (top level, `message`, `response`). Every other key
    in a 2xx body is forwarded verbatim, including ones that name the vendor
    outright by their own key name: OpenAI's `system_fingerprint` and
    `service_tier`, the `id` prefix (`chatcmpl-` vs Anthropic's `msg_`), and
    DeepSeek's top-level `prompt_cache_hit_tokens` — which the metering code
-   already reads (`apps/api/src/services/llm-proxy/openai.ts:67`), so it is
+   already reads (`apps/api/src/services/llm-proxy/openai.ts`), so it is
    known to arrive. These are the cheap ones, and they are gifts: they identify
    the vendor with no statistics and no chosen prompts.
 

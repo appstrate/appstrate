@@ -30,7 +30,8 @@ export const authPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Auth"],
       summary: "Create account",
-      description: "Create a new account with email, password, and name. Sets session cookie.",
+      description:
+        "Creates an account and sets the session cookie. When the instance verifies e-mail addresses (SMTP configured), no session is opened yet: `token` is null and the account signs in once its address is verified.",
       security: [],
       requestBody: {
         required: true,
@@ -101,7 +102,7 @@ export const authPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Auth"],
       summary: "Log in",
-      description: "Login with email and password. Sets session cookie.",
+      description: "Signs in with e-mail and password, and sets the session cookie.",
       security: [],
       requestBody: {
         required: true,
@@ -167,7 +168,14 @@ export const authPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Auth"],
       summary: "Log out",
-      description: "Clears session cookie.",
+      description:
+        "Ends the session of the cookie and clears it. A request without a session cookie is answered 200 too.",
+      security: [],
+      requestBody: {
+        required: false,
+        description: "Nothing is read of it: the official client sends `{}`.",
+        content: { "application/json": { schema: { type: "object" } } },
+      },
       responses: {
         "200": {
           description: "Logged out",
@@ -182,7 +190,6 @@ export const authPaths = {
             },
           },
         },
-        "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           description:
             "The request carries the session cookie from an origin that is neither `APP_URL` nor in `TRUSTED_ORIGINS` (`code: INVALID_ORIGIN`).",
@@ -199,7 +206,7 @@ export const authPaths = {
       tags: ["Auth"],
       summary: "Claim ownership of an unattended install",
       description:
-        "Redeem the one-shot AUTH_BOOTSTRAP_TOKEN written by `appstrate install --yes` to seize ownership of a closed-by-default instance. Single-use — once any organization exists, the token is dead. Creates the user, the bootstrap organization, the default space, and the hello-world agent in one round-trip; sets the session cookie so the SPA is logged in immediately.",
+        "Redeem the one-time `AUTH_BOOTSTRAP_TOKEN`, which the installer writes for an invitation-only instance, and become its first owner. Creates the user, the organization, its default space and the hello-world agent, and sets the session cookie. The token is dead once any organization exists.",
       security: [],
       requestBody: {
         required: true,
@@ -258,8 +265,15 @@ export const authPaths = {
             },
           },
         },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "401": { description: "Invalid bootstrap token", content: problemContent },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description:
+            "Invalid body, or account creation refused by the auth provider (`bootstrap_signup_rejected`).",
+        },
+        "401": {
+          description: "Wrong token (`bootstrap_token_invalid`).",
+          content: problemContent,
+        },
         "403": {
           description:
             "Email rejected: it is not the address named in AUTH_BOOTSTRAP_OWNER_EMAIL (`bootstrap_owner_email_mismatch`), or account creation refused it, with the refusal's own code — `signup_domain_not_allowed` when AUTH_ALLOWED_SIGNUP_DOMAINS excludes it (the bootstrap-token bypass is scoped to AUTH_DISABLE_SIGNUP; the allowlist still applies, except to the address named in AUTH_BOOTSTRAP_OWNER_EMAIL), a module's sign-up refusal code, or `bootstrap_signup_rejected` when the refusal carries none.",
@@ -267,16 +281,16 @@ export const authPaths = {
         },
         "409": {
           description:
-            "Either an account with that email already exists, OR another bootstrap redemption is in progress on this instance (cluster-wide advisory lock + in-process CAS).",
+            "An account with that email already exists (`bootstrap_user_exists`), or another redemption is in progress on this instance (`bootstrap_redeem_in_progress`).",
           content: problemContent,
         },
         "410": {
           description:
-            "No bootstrap token is currently redeemable (none configured, or already redeemed)",
+            "No token can be redeemed (`bootstrap_token_unavailable`): none is configured, or the instance is already claimed.",
           content: problemContent,
         },
         "422": {
-          description: "Signup rejected (weak password, duplicate email)",
+          description: "The password policy refused the password (`bootstrap_signup_rejected`).",
           content: problemContent,
         },
         "429": {
@@ -284,7 +298,11 @@ export const authPaths = {
           description:
             "Rate-limited (5 redeem attempts per minute per source IP) — defense against brute-force on misconfigured short tokens.",
         },
-        "500": { $ref: "#/components/responses/InternalServerError" },
+        "500": {
+          $ref: "#/components/responses/InternalServerError",
+          description:
+            "Account or organization creation failed (`bootstrap_signup_failed`, `bootstrap_user_lookup_failed`, `bootstrap_org_failed`).",
+        },
       },
     },
   },

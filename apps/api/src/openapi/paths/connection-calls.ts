@@ -58,8 +58,7 @@ const connectionCallSchema = {
       type: ["string", "null"],
       format: "uuid",
       description:
-        "The connection the call used; null when the integration binds none (unauthenticated, " +
-        "AFPS §7.2), and then `owner_type` and `owner_id` are null too.",
+        "The connection the call used. Null for an integration used without a connection; `owner_type` and `owner_id` are then null too.",
     },
     integration_package_id: { type: "string", description: "The integration (`@scope/name`)." },
     owner_type: {
@@ -326,8 +325,7 @@ const toolCallFilterParameter = {
   required: false,
   schema: { type: "string", minLength: 1 },
   description:
-    "Only the calls made for this action of a run (the rows' `tool_call_id`). The id is the " +
-    "model's and names an action within its run only: give `runId` too.",
+    "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too.",
 } as const;
 
 const periodParameters = [
@@ -451,9 +449,7 @@ const usageSchema = {
     callers: {
       type: "array",
       description:
-        "Who made the calls in each space, the most calls first. Each agent is one caller; so are " +
-        "all inline runs together, all runs of deleted agents, all conversations, and all API and " +
-        "MCP clients. The agents the caller may not be told about are one, unnamed.",
+        "Who made the calls in each space, most calls first. Each agent is one caller. All inline runs count as one, as do all runs of deleted agents, all conversations, and all API and MCP clients. Agents you are not allowed to see are grouped as one unnamed caller.",
       items: {
         type: "object",
         required: [
@@ -557,11 +553,8 @@ const unusedAccessSchema = {
     agents_with_unused_tools: {
       type: "array",
       description:
-        "The ones that did call it, with the tools they select by name and never called. Only an " +
-        "agent whose recorded calls in the space all carry their tool is judged: not one with a " +
-        "call recorded as plain HTTP (`api_call`, `api_upload`, the requests of a local server the " +
-        "platform injects a credential into). An agent that " +
-        "takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`.",
+        "Among the agents that did call the integration, those that select a tool by name and never called it.\n\n" +
+        "An agent is judged only if every call recorded for it in the space names a tool: not one with a call recorded as plain HTTP (`api_call`, `api_upload`, or a local server's requests carrying a credential the platform adds). An agent that takes all tools (`*`) or names none is not listed, and `api_call` and `api_upload` are never reported.",
       items: {
         type: "object",
         required: ["spaceId", "agent_package_id", "name", "version_created_at", "tools"],
@@ -666,21 +659,13 @@ const unusedAccessResponses = figuresResponses(
 );
 
 const CONFIGURE_ONLY =
-  "Requires `integrations:configure`, a session-only permission: no API key reads it. ";
+  "Requires `integrations:configure`, which only a dashboard session holds: no API key can read it.";
 
 const USAGE_DESCRIPTION =
-  "What the calls made to the integration over a period add up to: totals, the calls and failures of " +
-  "an earlier comparable period, one entry per day, the callers and the tools. Counts the rows " +
-  "`GET /api/integrations/calls?integration_package_id=…` lists under the same filters: plain HTTP " +
-  "calls and `tools/call` exchanges. Rate-limited to 60/min. ";
+  "Sums up the calls made to the integration over a period: totals, the calls and failures of an earlier comparable period, one entry per day, the callers and the tools.\n\nIt counts the calls that `GET /api/integrations/calls?integration_package_id=…` lists under the same filters (plain HTTP calls and `tools/call` exchanges). Rate-limited to 60/min.";
 
 const UNUSED_ACCESS_DESCRIPTION =
-  "Over everything the journal keeps: the agents active in the space whose definition (the one a " +
-  "launch without a version runs) declares the integration and that never called it, and the tools " +
-  "the others select and never called. A personal space is judged on the agents homed there and the " +
-  "platform's: one it only gets from its owner's teams is judged in the team's space, where the " +
-  "access is given. Also requires `agents:read`: which tools an agent selects is its content. " +
-  "Rate-limited to 60/min. ";
+  "Finds access to the integration that no recorded call has used, over the whole call journal: active agents that declare the integration and never called it, and tools that the other agents select and never called. An agent is judged on the version a run without a version would use.\n\nIn a personal space, only the agents it owns and the platform's are judged; an agent that comes from the owner's teams is judged in the team's space.\n\nAlso requires `agents:read`. Rate-limited to 60/min.";
 
 const orgPackageParameters = [
   { $ref: "#/components/parameters/OrgIdPath" },
@@ -701,9 +686,7 @@ const usageParameters = [
 ];
 
 const PAGINATION =
-  "Newest first by `id`, the order rows were recorded in (a run's sidecar reports its calls in batches, so " +
-  "it can differ slightly from `called_at`), keyset-paginated on `id`: the `Link` header names the next page. An unknown " +
-  "query parameter is a 400, never an ignored filter. Rate-limited to 60/min.";
+  "Newest first, by the `id` given when the call was recorded; a run's calls are recorded in batches, so this order can differ slightly from `called_at`. Paginate with the `Link` header. An unknown query parameter is a 400. Rate-limited to 60/min.";
 
 /** A call of one connection: the owner door lists no call without a connection. */
 const ownConnectionCallSchema = {
@@ -749,16 +732,7 @@ export const connectionCallsPaths = {
       tags: ["Profile"],
       summary: "The credential proxy's calls made with one of the caller's connections",
       description:
-        "Every call the credential proxy (`/api/credential-proxy/proxy`, `/api/credential-proxy/tools` " +
-        "and `/tools/call`, and the MCP exchanges of `POST /api/integrations/{packageId}/discover`) " +
-        "made with a connection the caller owns, whoever made it and from whichever space: a " +
-        "colleague using a connection shared into a space, a run, an API key. One row per call " +
-        "or MCP operation dispatched to the upstream, and so may have sent the credential, " +
-        "successful or not; `connection_id` is never null here. Authorized by ownership, capped by a delegated " +
-        "credential's `integrations:read` ceiling. A delegated or end-user credential reads " +
-        "inside its bound organization (and space, when it pins one) only. Ownership is read on " +
-        "the connection itself: once it is deleted this route answers 404, and its calls remain " +
-        "listed by `GET /api/integrations/calls` in the spaces they were made in. " +
+        "Lists every call made with a connection you own, whoever made it and from whichever space: a run, an API key, or a colleague using a connection you shared.\n\nIt covers the credential proxy (`/api/credential-proxy/proxy`, `/tools`, `/tools/call`) and the MCP exchanges of `POST /api/integrations/{packageId}/discover`, successful or not.\n\n**Access.** Needs no permission in the space: owning the connection is enough, within a delegated credential's `integrations:read` scope. A delegated or end-user credential sees only its organization (and space). Once the connection is deleted this returns 404; `GET /api/integrations/calls` still lists its calls.\n\n" +
         PAGINATION,
       parameters: [
         {
@@ -794,16 +768,7 @@ export const connectionCallsPaths = {
       tags: ["Integrations"],
       summary: "The credential proxy's calls made in the current space",
       description:
-        "Every call the credential proxy (`/api/credential-proxy/proxy`, `/api/credential-proxy/tools` and " +
-        "`/tools/call`, and the MCP exchanges of `POST /api/integrations/{packageId}/discover`), and " +
-        "every direct MCP operation toward an unauthenticated integration's server, made in the current " +
-        "space, whatever the connection and whoever owns it: who used which connection, against " +
-        "which host, with what outcome. One row per call or MCP operation dispatched to an " +
-        "upstream (and so may have reached it), with or without a credential " +
-        "(`connection_id` null when the integration binds no connection), successful or not. Requires `integrations:configure`, the permission that " +
-        "governs which credential the space resolves to; it is session-only, so no API key " +
-        "reads this journal. Calls made in another space are never listed, including those made " +
-        "with a connection shared into both. " +
+        "Lists every call made to an integration in the current space, whoever owns the connection: who used which connection, against which host, with what outcome.\n\nIt covers the credential proxy (`/api/credential-proxy/proxy`, `/tools`, `/tools/call`), the MCP exchanges of `POST /api/integrations/{packageId}/discover`, and calls to integrations used without a connection (`connection_id` null), successful or not. Calls made in other spaces are not listed.\n\nRequires `integrations:configure`, which only a dashboard session holds: no API key can read it.\n\n" +
         PAGINATION,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -830,12 +795,9 @@ export const connectionCallsPaths = {
       tags: ["Integrations"],
       summary: "The credential proxy's calls made across the organization's spaces",
       description:
-        "Read-only: the calls of `GET /api/integrations/calls` in every space of the organization " +
-        "where the caller holds `integrations:configure`, in one page, each row naming its " +
-        "`spaceId`. Names follow the caller's role in the row's space. A caller who holds it in no " +
-        "space gets an empty page. " +
+        "Lists the calls of `GET /api/integrations/calls` across every space of the organization where you hold `integrations:configure`, each row with its `spaceId`. A caller who holds it nowhere gets an empty page. Who ran which agent is shown according to your role in the row's space.\n\n" +
         PAGINATION +
-        " " +
+        "\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -859,9 +821,9 @@ export const connectionCallsPaths = {
       operationId: "getIntegrationUsage",
       tags: ["Integrations"],
       summary: "What an integration's calls in the current space add up to",
-      description: USAGE_DESCRIPTION + CONFIGURE_ONLY,
+      description: USAGE_DESCRIPTION + "\n\n" + CONFIGURE_ONLY,
       parameters: [...spacePackageParameters, ...usageParameters],
-      responses: usageResponses,
+      responses: { ...usageResponses, "409": { $ref: "#/components/responses/NotAnIntegration" } },
     },
   },
   "/api/orgs/{orgId}/integrations/{scope}/{name}/usage": {
@@ -872,8 +834,7 @@ export const connectionCallsPaths = {
       summary: "What an integration's calls add up to across the organization's spaces",
       description:
         USAGE_DESCRIPTION +
-        "Sums the spaces where the caller holds `integrations:configure`; `404` when none of them " +
-        "has the integration. " +
+        "\n\nSums the spaces where you hold `integrations:configure`; 404 when none of them has the integration.\n\n" +
         ORG_READ_REACH,
       parameters: [...orgPackageParameters, ...usageParameters],
       responses: usageResponses,
@@ -884,9 +845,12 @@ export const connectionCallsPaths = {
       operationId: "getIntegrationUnusedAccess",
       tags: ["Integrations"],
       summary: "The access to an integration no recorded call has used",
-      description: UNUSED_ACCESS_DESCRIPTION + CONFIGURE_ONLY,
+      description: UNUSED_ACCESS_DESCRIPTION + "\n\n" + CONFIGURE_ONLY,
       parameters: spacePackageParameters,
-      responses: unusedAccessResponses,
+      responses: {
+        ...unusedAccessResponses,
+        "409": { $ref: "#/components/responses/NotAnIntegration" },
+      },
     },
   },
   "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access": {
@@ -897,9 +861,7 @@ export const connectionCallsPaths = {
       summary: "The unused access to an integration across the organization's spaces",
       description:
         UNUSED_ACCESS_DESCRIPTION +
-        "Reads the spaces where the caller holds `integrations:configure` and `agents:read`, " +
-        "judging an agent in each space it is active in; `404` when none of them has the " +
-        "integration. " +
+        "\n\nReads the spaces where you hold `integrations:configure` and `agents:read`, judging an agent in each space it is active in; 404 when none of them has the integration.\n\n" +
         ORG_READ_REACH,
       parameters: orgPackageParameters,
       responses: unusedAccessResponses,

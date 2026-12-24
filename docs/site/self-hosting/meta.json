@@ -7,6 +7,7 @@
     "index",
     "progressive-infrastructure",
     "docker-compose",
+    "object-storage",
     "environment-variables",
     "rate-limits",
     "isolation-and-security",

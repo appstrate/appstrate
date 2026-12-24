@@ -33,7 +33,7 @@ describe("classifyDockerNetworkError", () => {
     const err = new DockerAddressPoolExhaustedError(POOL_BODY);
     expect(err.message).toContain("docker network prune");
     expect(err.message).toContain("default-address-pools");
-    expect(err.message).toContain("docker-network-pool-tuning");
+    expect(err.message).toContain("troubleshooting#docker-network-pool-exhausted");
   });
 });
 

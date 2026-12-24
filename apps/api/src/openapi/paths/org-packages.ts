@@ -10,9 +10,11 @@ import { namedSpaceSchema } from "./integrations.ts";
  */
 
 const INHERITANCE =
-  "Model and run size: a space's own value, else the organization's, else the organization-wide default. " +
-  "The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; " +
-  "locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. `refuse_broader_connections`: each level's refusal holds, and nobody is exempt.";
+  "**Which value applies in a space:**\n\n" +
+  "- Model and run size: the space's own value, else the organization's, else the default. The generation settings come from the level that names the model.\n" +
+  "- Input values: for each field, the space's value, else the organization's. Locks belong to the space alone.\n" +
+  "- `block_user_connections`: the block of each level holds unless the caller may lift it, with `integrations:configure` in the space for the space's, and with `org-integrations:configure` on a user credential not limited to spaces for the organization's.\n" +
+  "- `refuse_broader_connections`: the refusal of each level holds, for everybody.";
 
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },
@@ -99,8 +101,11 @@ const ORG_PACKAGE_SETTINGS = {
       ],
       additionalProperties: false,
       description:
-        "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections` and `refuse_broader_connections`, the space sets it by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. " +
-        "A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+        "For each setting, the spaces that set their own value, ordered by name.\n\n" +
+        "- Model, run size and each input field: the space's value comes before the organization's.\n" +
+        "- `block_user_connections`, `refuse_broader_connections`: the space sets it whatever the organization does.\n\n" +
+        "The entry for the model covers the generation settings: `value: null` means the space keeps its own generation settings and names no model. `values` lists only the input fields some space sets.\n\n" +
+        "A space is named only to a caller who may read packages of this type in it, so never another member's personal space.",
       properties: {
         model: overridingSpaces,
         run_size: overridingSpaces,
@@ -113,7 +118,7 @@ const ORG_PACKAGE_SETTINGS = {
 } as const;
 
 const notConfigurable =
-  "404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.";
+  "**`404`** answers for a skill, which has no settings, and for a package the caller cannot read in any space where it is placed: `agents:read` for an agent (`agents:run` alone is not enough), `integrations:read` for an integration. The right to configure gives no right to read.";
 
 export const orgPackagesPaths = {
   "/api/org-packages/{scope}/{name}/settings": {
@@ -122,7 +127,11 @@ export const orgPackagesPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Packages"],
       summary: "Get the organization's settings of an agent or integration",
-      description: `The settings stored for this package at the organization's level; a field none is stored for reads null (\`values\` {}, \`block_user_connections\` and \`refuse_broader_connections\` false). ${INHERITANCE} ${notConfigurable}`,
+      description:
+        "Returns the settings the organization stores for an agent or an integration. Every space inherits them where it sets none of its own. A setting never stored reads `null`; `values` then reads `{}`, and the two connection switches `false`.\n\n" +
+        INHERITANCE +
+        "\n\n" +
+        notConfigurable,
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -141,12 +150,15 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Update the organization's settings of an agent or integration",
       description:
-        "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `run_size` and `values`; " +
-        "an integration takes `block_user_connections` and `refuse_broader_connections`; a field of the other type is a 400 naming it. " +
-        "`modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. " +
-        "The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. " +
-        "No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). " +
-        `${INHERITANCE} ${notConfigurable}`,
+        "Changes the settings every space inherits for an agent or an integration. The spaces' own settings do not change, and still come first: `getOrgPackageSettings` says which value applies.\n\n" +
+        "An agent takes `modelId`, `generation`, `run_size` and `values`. An integration takes `block_user_connections` and `refuse_broader_connections`. A field of the other type is a `400` naming it.\n\n" +
+        "- An absent field is unchanged. `null` clears a field that accepts it.\n" +
+        "- `values` merges field by field and no deeper: a field sent replaces the whole value stored for it, an object included; `null` removes it. `values` itself is never `null`. The result must satisfy the agent's input schema.\n" +
+        "- `modelId` names a model of the organization or a system preset (`404` otherwise). Without `generation`, the stored generation settings are kept, adjusted to what the model accepts.\n" +
+        "- A `run_size` above the largest this instance allows is a `400`.\n\n" +
+        "**Who may do this.** `org-agents:configure` for an agent, `org-integrations:configure` for an integration, with a user credential that is not limited to spaces. An API key never holds them. A token bound to a space, the MCP endpoint of a space and a chat limited to spaces are refused (`403`).\n\n" +
+        "A change is audited as `package.settings_updated`, which names the input fields that changed and never their values.\n\n" +
+        notConfigurable,
       parameters: [...packageParams],
       requestBody: {
         required: true,
@@ -187,11 +199,18 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Return spaces to the organization's value of an agent or integration setting",
       description:
-        "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `run_size` clears its own, `block_user_connections` lifts its own block, `refuse_broader_connections` lifts its own refusal, `value` removes the input field `field` from its stored values (its locks kept). " +
-        "Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. " +
-        "An agent takes `model`, `run_size` and `value`, an integration `block_user_connections` and `refuse_broader_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. " +
-        "The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for a connection switch) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. " +
-        "An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. " +
+        "Makes spaces follow the organization's value again for one setting, by removing the value each of them set. Either every space of `space_ids` changes, or none does.\n\n" +
+        "`setting` says what each space gives up:\n\n" +
+        "- `model` (agent): its model and generation settings.\n" +
+        "- `run_size` (agent): its run size.\n" +
+        "- `value` (agent): its stored value of the input field named by `field`. `field` is required here and refused with any other setting. The space keeps its locks.\n" +
+        "- `block_user_connections`, `refuse_broader_connections` (integration): its own switch.\n\n" +
+        "A setting of the other type is a `400` naming it. A space with no value of its own is left as it is. Each space changed is audited: `package.settings_updated`, or `integration.block_user_connections.updated` and `integration.refuse_broader_connections.updated` for a switch.\n\n" +
+        "**Refusals.** Nothing is written when one of the spaces is refused. `can_reset`, in the `overrides` of the settings, says beforehand which ones can be reset:\n\n" +
+        "- `404`: the caller holds no `agents:read` (`integrations:read` for an integration) in that space, or the space does not exist.\n" +
+        "- `403`: the caller lacks `agents:configure` there, or `integrations:configure` for a connection switch.\n" +
+        "- `400 input_field_locked`: the space locks `field`. Unlock it there first.\n\n" +
+        "An API key, a token bound to a space and the MCP endpoint of a space reset that space alone. A chat limited to spaces reaches none here and gets a `404`.\n\n" +
         notConfigurable,
       parameters: [...packageParams],
       requestBody: {

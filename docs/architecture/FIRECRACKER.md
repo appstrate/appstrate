@@ -68,80 +68,93 @@ with the writable root tmpfs capped at 50% of guest RAM
 credential bundles (`POST /v1/sandboxes`), so the transport choice is a
 security decision. Decision matrix:
 
-- **Co-located (daemon and platform on the same host) — Unix domain
-  socket, RECOMMENDED.**
-  `FIRECRACKER_RUNNER_URL=unix:///run/appstrate-runner/runner.sock`
-  (three slashes — absolute socket path). The wire never touches the
-  network: no TLS needed, no transport guard involved. The daemon binds the
-  socket instead of a TCP port when `FIRECRACKER_RUNNER_SOCKET` is set
-  (`appstrate runner install --socket …`; the systemd unit uses
-  `RuntimeDirectory=appstrate-runner` for the canonical
-  `/run/appstrate-runner/runner.sock` path). A containerized platform
-  reaches it through a bind-mount of the socket directory: the
-  `examples/self-hosting` compose templates mount
+- **Co-located (daemon and platform on the same host) — Unix domain socket,
+  RECOMMENDED.**
+  `FIRECRACKER_RUNNER_URL=unix:///run/appstrate-runner/runner.sock` (three
+  slashes — absolute socket path). The wire never touches the network: no TLS
+  needed, no transport guard involved. The daemon binds the socket instead of a
+  TCP port when `FIRECRACKER_RUNNER_SOCKET` is set (`appstrate runner install --socket
+…`; the systemd unit uses `RuntimeDirectory=appstrate-runner` for the
+  canonical `/run/appstrate-runner/runner.sock` path).
+
+  A containerized platform reaches it through a bind-mount of the socket
+  directory: the `examples/self-hosting` compose templates mount
   `${APPSTRATE_RUNNER_SOCKET_DIR:-./data/appstrate-runner}` at
   `/run/appstrate-runner` — the firecracker installer sets
-  `APPSTRATE_RUNNER_SOCKET_DIR=/run/appstrate-runner` in the platform
-  `.env`; without it the mount falls back to a harmless empty local dir
-  (so non-Firecracker installs never touch host `/run`, which Docker
-  Desktop's default file sharing does not cover). Socket permissions
-  default to `0660 root:root` — sufficient for the stock platform image,
-  whose container process runs as root; a rootless / userns-remapped
-  platform container needs `FIRECRACKER_RUNNER_SOCKET_MODE=0666` on the
-  daemon (the socket dir is created `0771`, so any uid can traverse it;
-  the bearer token is still enforced on every request, so the wider mode
-  grants transport reachability, not auth). Pointing the containerized
-  platform at the host LAN IP over plaintext `http://` is not a
-  supported co-located setup: the transport guard refuses it unless TLS
-  terminates in front of the daemon or `FIRECRACKER_RUNNER_TLS_REQUIRED=0`
-  is set.
-- **Split host (separate KVM box) — `https://` behind a TLS reverse
-  proxy in front of the daemon, REQUIRED.** The platform enforces this
-  fail-closed on the runtime's first `initialize()`: a plaintext `http://` `FIRECRACKER_RUNNER_URL`
-  pointing at a non-loopback host is REFUSED. RFC1918/private addresses
-  are never auto-trusted — "it's my LAN" is not a trust boundary
-  (zero-trust posture, NIST 800-207 aligned). The last-resort escape
-  hatch `FIRECRACKER_RUNNER_TLS_REQUIRED=0` (platform-side) downgrades
-  the refusal to a warning; reserve it for a link that is already
-  encrypted and authenticated at a lower layer (VPN / WireGuard), never
-  as a plain-LAN convenience. The installer treats an explicit plaintext
-  `http://` runner URL (flag, or interactive prompt + confirm) as that
-  opt-in: it warns loudly and writes the escape hatch itself — otherwise
-  it would generate a `.env` whose runtime stays degraded, every run
-  failing.
+  `APPSTRATE_RUNNER_SOCKET_DIR=/run/appstrate-runner` in the platform `.env`;
+  without it the mount falls back to a harmless empty local dir (so
+  non-Firecracker installs never touch host `/run`, which Docker Desktop's
+  default file sharing does not cover).
+
+  Socket permissions default to `0660 root:root` — sufficient for the stock
+  platform image, whose container process runs as root; a rootless /
+  userns-remapped platform container needs `FIRECRACKER_RUNNER_SOCKET_MODE=0666`
+  on the daemon (the socket dir is created `0771`, so any uid can traverse it;
+  the bearer token is still enforced on every request, so the wider mode grants
+  transport reachability, not auth). Pointing the containerized platform at the
+  host LAN IP over plaintext `http://` is not a supported co-located setup: the
+  transport guard refuses it unless TLS terminates in front of the daemon or
+  `FIRECRACKER_RUNNER_TLS_REQUIRED=0` is set.
+
+- **Split host (separate KVM box) — `https://` behind a TLS reverse proxy in
+  front of the daemon, REQUIRED.** The platform enforces this fail-closed on the
+  backend's first `initialize()`: a plaintext `http://` `FIRECRACKER_RUNNER_URL`
+  pointing at a non-loopback host is REFUSED. RFC1918/private addresses are
+  never auto-trusted — "it's my LAN" is not a trust boundary (zero-trust
+  posture, NIST 800-207 aligned).
+
+  The last-resort escape hatch `FIRECRACKER_RUNNER_TLS_REQUIRED=0`
+  (platform-side) downgrades the refusal to a warning; reserve it for a link
+  that is already encrypted and authenticated at a lower layer (VPN /
+  WireGuard), never as a plain-LAN convenience. The installer treats an explicit
+  plaintext `http://` runner URL (flag, or interactive prompt + confirm) as that
+  opt-in: it warns loudly and writes the escape hatch itself — otherwise it
+  would generate a `.env` whose sandbox backend never becomes ready, every run
+  that needs a sandbox failing.
+
 - **Loopback `http://`** (`127.0.0.1` / `localhost`) is allowed: the wire
   never leaves the host.
 
-Auth is a single shared
-token compared in constant time; run **one platform per daemon** (the orphan
-sweep is daemon-wide). The protocol is JSON over HTTP (`runner/protocol.ts`,
-versioned — the client refuses a daemon speaking another major version, so the
-daemon is upgraded with the platform whenever the protocol moves).
+Auth is a single shared token compared in constant time. The protocol is
+JSON over HTTP (`runner/protocol.ts`, numbered by `RUNNER_PROTOCOL_VERSION`):
+the platform refuses a daemon that speaks another number, so upgrade the two
+together whenever it moves.
+
+Several platform instances may share one daemon. A platform reaps only the
+microVMs that have already exited, and its sandbox reconciler stops only the
+sandboxes of runs its own database records as finished. A restarted daemon,
+on the other hand, kills every sandbox on the host.
 
 **Control relay.** The platform drives a sandbox's sidecar through the
 daemon, never to the guest directly. The daemon exposes
 `ALL /v1/sandboxes/:id/control/*` (`runner/relay.ts`): it relays the request to
 the control port of THAT sandbox's guest (`<guest ip>:8080`) and to nothing
 else — the upstream origin comes from the daemon's own state, never from the
-request, and an unknown or not-running id is a 404. It refuses `CONNECT`,
-`TRACE` and any method outside the plain set (405), an `Upgrade` (400), and a
-path that is not a plain path (dot or empty segments, backslashes,
-percent-encoded `/`, `.`, `\` or NUL: 400); it never follows a redirect, drops
-the hop-by-hop headers, `Host` and the caller's `Authorization`, streams bodies
-both ways, and aborts the upstream request when the client goes away. Two
-tokens ride a relayed request and prove different things: the **daemon
-bearer** proves the caller is the platform (the daemon checks it, then strips
-it before the guest hop), and the **sidecar token** (`x-appstrate-sidecar-auth`)
-proves the caller holds that run's sidecar credential — it passes end to end
-and the daemon neither checks, stores nor logs it. On the platform side a
-sandbox's control URL is a loopback forwarder the backend starts in
-`initialize()` (`control-forwarder.ts`,
+request, and an unknown or not-running id is a 404.
+
+It refuses `CONNECT`, `TRACE` and any method outside the plain set (405), an
+`Upgrade` (400), and a path that is not a plain path (dot or empty segments,
+backslashes, percent-encoded `/`, `.`, `\` or NUL: 400); it never follows a
+redirect, drops the hop-by-hop headers, `Host` and the caller's `Authorization`,
+streams bodies both ways, and aborts the upstream request when the client goes
+away.
+
+Two tokens ride a relayed request and prove different things: the **daemon
+bearer** proves the caller is the platform (the daemon checks it, then strips it
+before the guest hop), and the **sidecar token** (`x-appstrate-sidecar-auth`)
+proves the caller holds that run's sidecar credential — it passes end to end and
+the daemon neither checks, stores nor logs it.
+
+On the platform side a sandbox's control URL is a loopback forwarder the backend
+starts in `initialize()` (`control-forwarder.ts`,
 `http://127.0.0.1:<port>/<instance key>/sandboxes/<id>`, the key random per
 forwarder): it listens on loopback only, serves only sandboxes this backend
 started and has not stopped, refuses the relay's path forms before forwarding,
 drops a caller's `Authorization` and adds the daemon bearer on the daemon hop
 only, and relays to the daemon over TCP or its Unix socket, so the URL's
-consumers present only the sidecar token. After a platform restart the
+consumers present only the sidecar token.
+
+After a platform restart the
 platform's orphan pass stops each unfinished run's sandbox by id
 (`stopSandbox` needs no record of it); one nobody stops ends at its lifetime
 ceiling. A control URL from an earlier process meets a closed port or a 404
@@ -314,13 +327,16 @@ security review first — the backend has not yet had one. Hardening status:
    `appstrate-fc` slice. A VMM escape lands on a uid that owns nothing
    but its own jail — in production the daemon runs as root under the
    systemd unit (no sudoers grant involved; the `sudo -n` host-net
-   fallback is unprivileged-dev-only). Still deferred: a per-VM network
+   fallback is unprivileged-dev-only).
+
+   Still deferred: a per-VM network
    namespace (the TAP stays on the host — an escaped VMM lands in the host
    netns, now fenced by the uid-scoped nft `output` guard, see _Residual
    hardening_) and a seccomp profile for the guest processes;
    `--new-pid-ns` is deferred because the jailer's parent process exits
    without propagating the VMM exit status, which would break the VMM exit
    watch (see `jail.ts`).
+
 2. **In-guest credentials — MMDS-brokered by default.** The sandbox's raw
    secrets do not ride the config drive: with
    `FIRECRACKER_CREDENTIAL_BROKER=mmds` (the default) the known-secret keys
@@ -330,11 +346,14 @@ security review first — the backend has not yet had one. Hardening status:
    session-token). The guest supervisor (root) fetches them at boot BEFORE
    the guest firewall goes up, injects them in-process, then the firewall
    drops `169.254.169.254` for every uid — no workload can read the store.
-   The config drive keeps only non-secret configuration. Honest residuals:
-   (a) after injection the secrets still live in the sidecar's process
+   The config drive keeps only non-secret configuration.
+
+   One residual: after injection the secrets still live in the sidecar's process
    memory/env inside the guest — a guest-kernel LPE can read _that_ run's
    credentials via `/proc` (the per-sandbox VM still protects the host and
-   every other sandbox). A known secret NEVER falls back onto the drive: a
+   every other sandbox).
+
+   A known secret NEVER falls back onto the drive: a
    payload above Firecracker's 50 KiB store default gets the VMM's
    `--mmds-size-limit`/`--http-api-max-payload-size` raised at spawn, and
    beyond `FIRECRACKER_MMDS_MAX_BYTES` (default 16 MiB) the start FAILS
@@ -412,20 +431,26 @@ in both the `input` and `forward` chains ahead of every drop; the loopback
 alias is then neither bound nor accepted. Without one (the dev smoke harness)
 the endpoint is the **loopback alias** `x.y.255.1:PORT` (reserved last /24 of
 the pool), accepted in the `input` chain. Everything else guest→host is
-dropped (guests must never reach Redis, the Docker socket, etc.). No IPv6
-crosses a TAP: each TAP comes up with IPv6 disabled (no link-local address),
-and the `ip6 appstrate_fc` table drops every IPv6 packet on an `afc*` device
-in `input`, `forward` and `output`. A host whose kernel has no IPv6 stack
+dropped (guests must never reach Redis, the Docker socket, etc.).
+
+No IPv6 crosses a TAP: each TAP comes up with IPv6 disabled (no link-local
+address), and the `ip6 appstrate_fc` table drops every IPv6 packet on an `afc*`
+device in `input`, `forward` and `output`.
+
+A host whose kernel has no IPv6 stack
 (`ipv6.disable=1`, or an IPv6 module that is refused or not built) has no
 IPv6 to filter: `initialize()` asks once (`hostHasIpv6Stack`: no stack only
 when `/proc/sys/net/ipv6` is absent AND an `AF_INET6` socket cannot be bound),
 logs it, and then creates TAPs without the IPv6 setting and installs no
 `ip6` table, every IPv4 rule unchanged. `net.ipv6.conf.*.disable_ipv6=1`
-leaves the stack in place, so it is filtered like any other. Guest→guest is dropped; guest egress to cloud
+leaves the stack in place, so it is filtered like any other.
+
+Guest→guest is dropped; guest egress to cloud
 metadata (169.254.0.0/16), RFC1918 and the other non-public ranges is dropped
 in the host `forward` chain (`FIRECRACKER_EGRESS_DENY_CIDRS`) — by default
-"egress" means the internet, never the host's private neighbourhood. An
-operator who lists a private host in `EGRESS_ALLOW_INTERNAL_HOSTS` must also
+"egress" means the internet, never the host's private neighbourhood.
+
+An operator who lists a private host in `EGRESS_ALLOW_INTERNAL_HOSTS` must also
 leave its range out of `FIRECRACKER_EGRESS_DENY_CIDRS` (both set in a runner
 drop-in, _Env vars_); that list is the runner host's `forward` chain for every
 guest, so narrowing it removes the L3 backstop for that range on every run,
@@ -439,53 +464,66 @@ any workload starts): the `input` chain admits, on eth0, only the replies to
 the guest's own connections and TCP from the host end of the /30 to the control
 port (`8080`, the daemon's relay). The `output` chain drops MMDS for every uid
 and the sidecar's control port (`8080`) for the runner pool, then accepts loopback, root, the sidecar uid (full egress) and the
-runner uid pool's redirected DNS; everything else is dropped. Runners share the
-guest's one network namespace, where Docker gives each its own, so loopback is
-narrowed for the pool, and loopback TCP is decided per connection, in its
-conntrack mark: a runner's new connection records its uid there, and the
-listener's SYN-ACK — the one packet the kernel attributes to the listener's
-owner — admits the connection only when that owner is outside the pool or is
-the very runner that opened it. Past its opening SYN, a loopback TCP packet
-passes only on an admitted connection (a RST passes regardless: it opens
-nothing). A packet with no socket, such as a SYN cookie's SYN-ACK, names no
+runner uid pool's redirected DNS; everything else is dropped.
+
+Runners share the guest's one network namespace, where Docker gives each its
+own, so loopback is narrowed for the pool, and loopback TCP is decided per
+connection, in its conntrack mark: a runner's new connection records its uid
+there, and the listener's SYN-ACK — the one packet the kernel attributes to the
+listener's owner — admits the connection only when that owner is outside the
+pool or is the very runner that opened it. Past its opening SYN, a loopback TCP
+packet passes only on an admitted connection (a RST passes regardless: it opens
+nothing).
+
+A packet with no socket, such as a SYN cookie's SYN-ACK, names no
 owner and admits nothing; PID 1 also turns SYN cookies off (fail-closed), so a
-flooded listener drops a SYN instead. A runner reaches the sidecar's listeners
+flooded listener drops a SYN instead.
+
+A runner reaches the sidecar's listeners
 and its own, never a sibling's; the pool sends no UDP over loopback but DNS
 and no other protocol. Which sidecar-owned listener a runner dials is beyond
 the ruleset (every per-runner listener is the sidecar's uid): each refuses a
 peer whose socket is not its runner's. An abstract unix socket is beyond
-nftables too: a sibling shares it. On eth0 the guest kernel's own RST for the
+nftables too: a sibling shares it.
+
+On eth0 the guest kernel's own RST for the
 control port (nothing listening yet, a connection the sidecar no longer
 holds) is let out toward the host end of the /30, so a refused relay
-connection fails at once. The runner pool
-(1100-1163) has no direct egress: its only exits are the sidecar's per-runner
-listeners, so the
-per-connection runner allowlist (#1458, `SIDECAR.md` → "Runner egress
-allowlist") binds every guest runner, with the host `forward` chain on top. A
-proxy-unaware runner reaches them through the sidecar's transparent plane on
+connection fails at once.
+
+The runner pool (1100-1163) has no direct egress: its only exits are the
+sidecar's per-runner listeners, so the per-connection runner allowlist
+(`SIDECAR.md` → "Runner egress allowlist") binds every guest runner, with the
+host `forward` chain on top.
+
+A proxy-unaware runner reaches them through the sidecar's transparent plane on
 `127.0.0.1` (`SIDECAR.md` → "Transparent egress"). The runners share
 `/etc/resolv.conf` with the sidecar, which needs real resolvers, so their
 lookups are steered per uid in the kernel instead: an `output_nat` chain
-redirects the pool's UDP/53 to the sidecar's responder on `127.0.0.1:53`,
-which answers with `127.0.0.1` and never forwards a query, so DNS is no
-exfiltration channel; runner TCP/53 is dropped. The responder is part of the
-plane, started on the run's first plain-CONNECT runner spawn: with only
-MITM-delivery runners nothing holds `127.0.0.1:53` and their lookups fail
-closed. The redirected flow keeps
-the output interface it was first routed to (eth0), hence its own accept
-rule in the filter chain. Under `SANDBOX_EGRESS=closed` a runner needs no rule
+redirects the pool's UDP/53 to the sidecar's responder on `127.0.0.1:53`, which
+answers with `127.0.0.1` and never forwards a query, so DNS is no exfiltration
+channel; runner TCP/53 is dropped. The responder is part of the plane, started
+on the run's first plain-CONNECT runner spawn: with only MITM-delivery runners
+nothing holds `127.0.0.1:53` and their lookups fail closed. The redirected flow
+keeps the output interface it was first routed to (eth0), hence its own accept
+rule in the filter chain.
+
+Under `SANDBOX_EGRESS=closed` a runner needs no rule
 of its own: these rules already leave it the loopback only, and its egress
-listener there refuses every destination (`SIDECAR.md`). The supervisor starts the sidecar with ambient
+listener there refuses every destination (`SIDECAR.md`).
+
+The supervisor starts the sidecar with ambient
 `CAP_NET_BIND_SERVICE` and `CAP_KILL` (`setpriv --ambient-caps`): only the
 sidecar can hold :53/:80/:443 — the unprivileged port floor is untouched —
 and it can signal a runner process on its pool uid, so a runner that ignores
 stdin EOF is SIGTERMed, then SIGKILLed, on teardown. The signal reaches the
 runner's own pid, not descendants it forked; one that outlives the teardown
 keeps a uid that stays attributed to the same integration until the sandbox
-ends, so it gains nothing the runner did not hold. The runners never hold
-either, in any set (the exec of the setuid wrapper clears the ambient set, its
-setuid to the pool uid the permitted and effective sets, and the wrapper clears
-the inheritable set before its exec).
+ends, so it gains nothing the runner did not hold.
+
+The runners never hold either, in any set (the exec of the setuid wrapper clears
+the ambient set, its setuid to the pool uid the permitted and effective sets,
+and the wrapper clears the inheritable set before its exec).
 
 PID 1 sets `fs.protected_symlinks=1`, `fs.protected_hardlinks=1`,
 `fs.protected_regular=2` and `fs.protected_fifos=2` (fail-closed) before any
@@ -502,15 +540,21 @@ first rule lets only the daemon's own uid open a connection to a guest's
 control port — the guest admits that port from the TAP's host address, which
 every host process shares; a daemon run as a shared user shares that right
 with the user's other processes, which still need the sandbox's sidecar token
-past `/health`. The replies of those connections come back in on `afc*` and are
+past `/health`.
+
+The replies of those connections come back in on `afc*` and are
 the one established flow the `input` chain accepts from a guest (source port
-`8080`) before its drop. Then, in both the `ip` and the `ip6` table, every
+`8080`) before its drop.
+
+Then, in both the `ip` and the `ip6` table, every
 packet a socket of the jailed-VMM uid range (`FIRECRACKER_JAIL_UID_BASE` …
 base + cap) originates is dropped, whatever its destination — an escaped VMM
 lives in the host netns where the TAP-scoped rules never see its traffic, and
 the default firecracker seccomp still allows `socket`/`connect`, so without
 this guard it could reach 127.0.0.1 (Redis/Postgres/platform), 169.254.169.254
-(cloud IMDS → host credentials) or the internet. A VMM opens no IP socket of
+(cloud IMDS → host credentials) or the internet.
+
+A VMM opens no IP socket of
 its own: its API socket is unix, it has no vsock, logger or metrics
 configured, MMDS is served inside the VMM, and the frames it writes to its TAP
 enter the host as input on that device, not through the `output` hook.
@@ -554,17 +598,20 @@ and its start fails.
    drive** (no workload can ever read the launch spec) → `setpriv` spawns
    the sidecar (uid 1000, with exactly the `workspace` group and
    `CAP_NET_BIND_SERVICE` + `CAP_KILL`; not hardened with `no_new_privs` — it
-   execs the setuid runner wrapper). Integration runners
-   exec as `appstrate-runner-exec [--workspace] [--own <file>]… <uid> <command…>`
-   (setuid root, group-1000-only): the sidecar allocates each runner its own uid
-   from the pool 1100-1163 and hands it to the wrapper, which refuses any uid
-   outside the pool or without a pool user. Each `--own <file>` is a
-   `delivery.files` credential the sidecar wrote owner-only for that runner:
-   before dropping, the wrapper gives it to the runner's uid and private group
-   with owner bits only, and refuses anything but a single-link regular file
-   the sidecar owns, reached through no symlink at any component of its path
-   (`openat2` with `RESOLVE_NO_SYMLINKS`), so the runner reads its
-   credential and no sibling runner does. Each pool user `runner<i>` has a
+   execs the setuid runner wrapper).
+
+   Integration runners exec as `appstrate-runner-exec [--workspace] [--own
+<file>]… <uid> <command…>` (setuid root, group-1000-only): the sidecar
+   allocates each runner its own uid from the pool 1100-1163 and hands it to the
+   wrapper, which refuses any uid outside the pool or without a pool user. Each
+   `--own <file>` is a `delivery.files` credential the sidecar wrote owner-only
+   for that runner: before dropping, the wrapper gives it to the runner's uid
+   and private group with owner bits only, and refuses anything but a
+   single-link regular file the sidecar owns, reached through no symlink at any
+   component of its path (`openat2` with `RESOLVE_NO_SYMLINKS`), so the runner
+   reads its credential and no sibling runner does.
+
+   Each pool user `runner<i>` has a
    private primary group (gid == uid) and a 0700 home `/home/runner<i>`; the
    wrapper sets `HOME` to it, applies `umask 007` and closes every inherited
    fd above stdio (`close_range`), so no descriptor the sidecar leaked still
@@ -572,7 +619,9 @@ and its start fails.
    `/workspace` is `2770 root:workspace`, closed to every other uid), granted on
    `--workspace`, which the process adapter passes only when the integration
    opted into the workspace and the run has one; otherwise
-   the runner has none. The image build runs `guest/runner-exec-selftest.sh`
+   the runner has none.
+
+   The image build runs `guest/runner-exec-selftest.sh`
    against the compiled wrapper, as root rather than through the setuid bit:
    it covers the refusals (a malformed uid argument, a uid outside the pool,
    without a pool user or without its private group) and the credentials a
@@ -581,9 +630,12 @@ and its start fails.
    `APPSTRATE_RUNNER_UIDS`. The image build also strips every setuid and
    setgid bit and every file capability the base images carry, failing on
    error, and its last step asserts that the wrapper is the one setuid or
-   setgid file and that no file carries a capability. One uid per runner lets the sidecar attribute
+   setgid file and that no file carries a capability.
+
+   One uid per runner lets the sidecar attribute
    every loopback connection to one runner and keeps each runner's HOME,
    files and `/proc/<pid>/environ` out of its siblings' reach.
+
    A `pi` runner (the sandbox integration's runtime) also needs the Python
    venv its image gives a container through `ENV`, which an exported
    filesystem does not carry, and which the image's one uid owns: the rootfs
@@ -592,11 +644,14 @@ and its start fails.
    installs into itself. The supervisor names that directory to the sidecar
    as `APPSTRATE_RUNNER_VENVS`, and the process adapter puts a `pi` runner's
    own venv first on its `PATH` and in `VIRTUAL_ENV`. The image build tests
-   one as a pool uid. The same runner imports the Pi SDK, which a container
+   one as a pool uid.
+
+   The same runner imports the Pi SDK, which a container
    finds beside its `/bundle` and which the guest links at `/run/node_modules`,
    above the TMPDIR the sidecar extracts bundles into. Neither image has a
    `node_modules` at `/`: npm would take `/` for the project of a bare
    `/workspace`.
+
 4. The sidecar ends — its own lifetime deadline, a crash, or a stop — and the
    supervisor powers off (`reboot=k` → VMM exit). A stop arrives as the host's
    `SendCtrlAltDel`, which the guest routes to the supervisor as `SIGINT`
@@ -608,33 +663,44 @@ and its start fails.
 then SIGKILLs the VMM after `STOP_GRACE_SECONDS` (8 s); it is idempotent and an
 unknown id is a no-op (204). The sidecar's call journal loses what it still
 holds if the grace runs out (the limit is stated in `SIDECAR.md`, Call
-journal). A stop of an id whose start is in flight marks it stopped and waits
+journal).
+
+A stop of an id whose start is in flight marks it stopped and waits
 for that start to settle — the start aborts at its next check, the just-spawned
 VMM is killed on the post-spawn recheck, and the start's own teardown removes
 what it built — so once the stop returns nothing of the id runs or remains on
 disk, whatever the interleaving. The daemon's shutdown does the same for every
 start in flight (marking each, waiting up to 30 s), refuses new starts, then
 tears down what remains; a VMM spawned after its record's teardown is killed
-by the boot's post-spawn check. On the platform side, a stop that reaches the
+by the boot's post-spawn check.
+
+On the platform side, a stop that reaches the
 daemon before its start (a no-op there) still wins: the start that then
 succeeds is stopped and hands out no control URL. A stop or teardown, the
 lifetime kill, a runaway console's kill and a VMM that exits on its own all
 abort the sandbox's stream signal, which cuts every control stream the relay
-holds open to it. A platform restart never leaks running microVMs beyond their bounds: the
+holds open to it.
+
+A platform restart never leaks running microVMs beyond their bounds: the
 platform's shutdown stops the sandbox of each run it hosts, and its next boot's
 orphan pass reaps the sandboxes whose microVM already exited
 (`POST /v1/sandboxes/reap`, which frees their `FIRECRACKER_MAX_CONCURRENT_VMS`
-slots). The platform's sandbox reconciler lists the daemon's sandboxes
+slots).
+
+The platform's sandbox reconciler lists the daemon's sandboxes
 (`GET /v1/sandboxes`: every id the engine holds, whoever started it, a start
 still in flight included) at boot and every minute, and stops by id each one
 whose run its database records as terminal for more than five minutes; an id it
 does not know is left alone, and a listing that fails is retried at the next
-pass, never read as an empty one. Daemon-side
-backstops that hold even under a platform↔daemon partition: the start spec
-carries `maxLifetimeSeconds`, enforced as a hard last-resort lifetime ceiling
-(teardown reason `max-lifetime`), and a periodic exit-reaper destroys a VMM that
-exited but that no platform stopped or reaped after ~5 min (teardown
-reason `reaper`). Daemon-crash orphans: at daemon boot every sandbox left on the host is
+pass, never read as an empty one.
+
+Daemon-side backstops that hold even under a platform↔daemon partition: the
+start spec carries `maxLifetimeSeconds`, enforced as a hard last-resort lifetime
+ceiling (teardown reason `max-lifetime`), and a periodic exit-reaper destroys a
+VMM that exited but that no platform stopped or reaped after ~5 min (teardown
+reason `reaper`).
+
+Daemon-crash orphans: at daemon boot every sandbox left on the host is
 killed — run-dir `state.json` pids, `afc*` TAPs deleted, dirs removed — whichever
 platform started it: a restarted daemon has no record of them and could relay to
 none.
@@ -664,8 +730,10 @@ Two artifacts, shared by all sandboxes, validated at `initialize()`:
 A released daemon does **not** build artifacts on the host. At boot, BEFORE
 `initialize()`, `runner/artifacts.ts` resolves the kernel + rootfs:
 
-1. **Skip** when the files already exist and — if `FIRECRACKER_ARTIFACTS_VERSION`
-   is pinned — the on-disk version marker matches. Otherwise:
+1. **Skip** when the files already exist and are trusted: their on-disk marker
+   records this daemon's `GUEST_PROTOCOL_VERSION` and a verified signature. A
+   pinned `FIRECRACKER_ARTIFACTS_VERSION` must also match the marker.
+   Otherwise:
 2. **Download** `firecracker-artifacts-manifest.json` + its detached
    `firecracker-artifacts-manifest.json.sig` from this repo's GitHub Releases
    (`latest`, or `download/v<version>` when pinned) and **verify the manifest
@@ -683,18 +751,21 @@ A released daemon does **not** build artifacts on the host. At boot, BEFORE
 4. **Install atomically** (tmp write + rename) into the engine's paths and
    write a version marker.
 
-Failure policy: a network failure with artifacts already present → **warning**,
-boot continues on the existing files; missing artifacts + failed download →
-**fatal** (actionable message). ALWAYS fatal, even with working artifacts on
+Failure policy: a network failure with trusted artifacts present is a
+**warning**, and boot continues on them. A failed download with missing or
+untrusted artifacts is **fatal** (actionable message). ALWAYS fatal, even with working artifacts on
 disk: a **guest-protocol mismatch** (manifest `guest_protocol` ≠ daemon
 `GUEST_PROTOCOL_VERSION`, exported from `runner/artifacts.ts`), a **checksum
 mismatch**, a **missing `.sig` asset** (a release that ships an unsigned
 manifest is refused — no fallback), an **invalid manifest signature**
 (tampered manifest or wrong key), or an **unprovisioned signing key** (the
 pinned constant is still the build placeholder — a dev/source build; set
-`FIRECRACKER_ARTIFACTS_PUBKEY` or use `FIRECRACKER_ARTIFACTS_LOCAL=1`). The
-daemon never boots artifacts it cannot drive, nor a corrupt/tampered/
-unauthenticated asset. The `guest_protocol` couples the daemon engine (config
+`FIRECRACKER_ARTIFACTS_PUBKEY` or use `FIRECRACKER_ARTIFACTS_LOCAL=1`).
+
+The daemon never boots artifacts it cannot drive, nor a corrupt/tampered/
+unauthenticated asset.
+
+The `guest_protocol` couples the daemon engine (config
 drive, MMDS payload, sidecar env keys, rootfs layout, the guest kernel options the
 guest firewall needs) to the artifacts; its bump rules
 are documented beside the constant.
@@ -707,11 +778,12 @@ platform's `initialize()` compares it with its own `APP_VERSION` under the
 image trio's rule (`releaseVersion`, `@appstrate/core/image-ref`): when both
 are release versions and they differ, the handshake fails with the fix —
 `FIRECRACKER_ARTIFACTS_VERSION=<APP_VERSION>` on the runner host — and the
-sandbox backend stays not ready until a retried handshake succeeds. A platform
-with no release identity (`dev`) or a daemon on local artifacts
+sandbox backend stays not ready until a retried handshake succeeds.
+
+A platform with no release identity (`dev`) or a daemon on local artifacts
 (`FIRECRACKER_ARTIFACTS_LOCAL`, `artifactsVersion: null`) takes no part.
-Unpinned stays a supported mode, but an unpinned host never refreshes
-artifacts it already trusts, so a platform upgrade moves it through the pin.
+Unpinned stays a supported mode, but an unpinned host never refreshes artifacts
+it already trusts, so a platform upgrade moves it through the pin.
 
 **Manifest signing & key provisioning**: the private key is the
 `FIRECRACKER_MANIFEST_SIGNING_KEY` GitHub Actions secret (base64 raw 32-byte
@@ -725,7 +797,9 @@ public key (base64 raw 32 bytes) and bakes it over the
 binary is compiled and before the `appstrate` Docker image (which ships
 `apps/api` source) is built. All three steps fail closed when the secret is
 absent or the placeholder has drifted — a mixed signed/unsigned release is
-worse than a failed one. Resolution order daemon-side: injected deps override
+worse than a failed one.
+
+Resolution order daemon-side: injected deps override
 (tests) → `FIRECRACKER_ARTIFACTS_PUBKEY` env (bring-your-own-artifacts hosts
 signing their own manifest; `appstrate runner install` passes it through to
 the daemon env file when set in the CLI's environment, and preserves it
@@ -768,28 +842,32 @@ afterwards, or every following release builds it again.
   the upstream `jailer` binary (`FIRECRACKER_JAILER_BIN`, installed from
   the SAME release tarball as `firecracker` — the two must come from one
   release; `appstrate runner install` keeps them in lockstep at
-  `<data-dir>/bin/`). Per VM: chroot at
-  `<FIRECRACKER_DATA_DIR>/../jail/<vmm-name>/<jailId>/root` (the jailId
-  is a short digest of the sandbox id + the subnet index, keeping the
-  host-side API socket path under the AF_UNIX ~108-byte cap), privilege
-  drop to uid/gid `FIRECRACKER_JAIL_UID_BASE + <subnet index>` (default
-  base 200000, above the 16-bit uid space — ranges intersecting nobody
-  65534/65535 or the systemd DynamicUser pool 61184–65519 are rejected at
-  boot; the range must be unallocated on the host and no /etc/passwd
-  entries are created or needed),
-  and cgroup-v2 `memory.max`/`pids.max`/`cpu.max` bounds under the
-  `appstrate-fc` parent slice — the `cpu.max` quota is proportional to the
-  VM's vCPU count (vcpus × the 100 ms period), and the boot cgroup-v2 probe
-  requires the cpu controller too (`FIRECRACKER_JAIL_CGROUPS=off` drops the
-  bounds — not the jail — on hosts without cgroup-v2 delegation).
-  Same-filesystem
-  constraint: the kernel/rootfs are **hardlinked** into each chroot
-  (never copied), so the jail dir must share a filesystem with
+  `<data-dir>/bin/`).
+
+  Each VM gets:
+
+  - a chroot at `<FIRECRACKER_DATA_DIR>/../jail/<vmm-name>/<jailId>/root`. The
+    jailId is a short digest of the sandbox id plus the subnet index, which
+    keeps the host-side API socket path under the AF_UNIX ~108-byte cap;
+  - a privilege drop to uid/gid `FIRECRACKER_JAIL_UID_BASE + <subnet index>`
+    (default base 200000, above the 16-bit uid space). Ranges intersecting
+    nobody 65534/65535 or the systemd DynamicUser pool 61184–65519 are
+    rejected at boot. The range must be unallocated on the host; no
+    /etc/passwd entry is created or needed;
+  - cgroup-v2 `memory.max`/`pids.max`/`cpu.max` bounds under the
+    `appstrate-fc` parent slice. The `cpu.max` quota is vCPUs × the 100 ms
+    period, so the boot cgroup-v2 probe requires the cpu controller too.
+    `FIRECRACKER_JAIL_CGROUPS=off` drops the bounds (not the jail) on hosts
+    without cgroup-v2 delegation.
+
+  Same-filesystem constraint: the kernel/rootfs are **hardlinked** into each
+  chroot (never copied), so the jail dir must share a filesystem with
   `FIRECRACKER_KERNEL_PATH`/`FIRECRACKER_ROOTFS_PATH` — pointing
-  `FIRECRACKER_DATA_DIR` at a tmpfs requires the artifacts on that tmpfs
-  too (the per-sandbox config drive alone falls back to copy+delete across
-  filesystems). The artifacts are forced root:root 0644 at boot (they are
-  public release content, read by unprivileged per-VM uids).
+  `FIRECRACKER_DATA_DIR` at a tmpfs requires the artifacts on that tmpfs too
+  (the per-sandbox config drive alone falls back to copy+delete across
+  filesystems). The artifacts are forced root:root 0644 at boot (they are public
+  release content, read by unprivileged per-VM uids).
+
 - **Host hygiene** (from Firecracker's production host setup guide): on
   multi-tenant hosts disable SMT (`nosmt`) and KSM, disable swap entirely
   (guest memory must never hit persistent storage), and keep the host
@@ -819,13 +897,7 @@ afterwards, or every following release builds it again.
   sidecar and runner stdout) appends unbounded; a per-VM watchdog kills the VM
   — the sandbox ends — once `console.log` exceeds `FIRECRACKER_MAX_CONSOLE_BYTES`.
 - **Platform restart / partition behavior.** A platform restart never leaks
-  running microVMs beyond their bounds: its shutdown stops the sandbox of each
-  run it hosts, and its next boot's orphan pass reaps the exited ones
-  (`POST /v1/sandboxes/reap`, which frees their admission slots). If the
-  platform never comes back, the daemon self-limits: the start spec's
-  `maxLifetimeSeconds` is a hard lifetime ceiling, and the periodic
-  exit-reaper destroys an exited-but-unstopped VMM after ~5 min (see _Launch
-  sequence_).
+  running microVMs beyond their bounds (see _Launch sequence_).
 - **Capacity planning.** Per-sandbox guest RAM =
   `run size MiB + 512 MiB` (256 MiB sidecar plus 256 MiB kernel/init/overlay
   headroom; 1024 MiB when the run has no size), **plus workspace bytes**: the
@@ -871,7 +943,7 @@ uptimeMs }` (`runId` is the sandbox id). `reason` is derived from the call
   forward-path reachability check. A silent DNAT drop becomes a one-line boot
   diagnostic. The verdict is reported
   verbatim on `GET /v1/health` as `platformReachable` / `guestPathVerified`
-  (the platform surfaces it in the module health check). `FIRECRACKER_NET_VERIFY`
+  (the platform logs both when its backend initializes). `FIRECRACKER_NET_VERIFY`
   decides severity: `warn` (default) logs a proven drop and boots anyway;
   `strict` refuses to start. An _unverifiable_ path (the probe couldn't reach
   a verdict) is always non-fatal — only a proven drop trips `strict`.
@@ -975,37 +1047,42 @@ directly. The suite = artifact build (cached) + firecracker unit tests +
 `apps/api/src/modules/firecracker/scripts/dev/smoke.ts`, which starts one
 sandbox through the real daemon app and engine, calls a probe integration
 tool over MCP through the control relay, checks the relay's refusals, stops
-the sandbox twice and sees a second sandbox removed at its lifetime. Two of its
-probe runners hold what `SANDBOX_EGRESS=closed` and `open` grant: the closed one
-is refused by policy and the host counts none of its packets leaving the guest,
-while the open one's same requests get out.
+the sandbox twice and sees a second sandbox removed at its lifetime.
+
+Two of its probe runners hold what `SANDBOX_EGRESS=closed` and `open` grant: the
+closed one is refused by policy and the host counts none of its packets leaving
+the guest, while the open one's same requests get out.
 
 ## Module layout
 
 Files under `apps/api/src/modules/firecracker/`:
 
-| Path                                         | Contents                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| `index.ts`                                   | Module manifest + one `firecracker` `sandboxBackends()` entry     |
-| `remote-env.ts`                              | Platform-side client env (`FIRECRACKER_RUNNER_*`, lazy)           |
-| `remote-sandbox-backend.ts`                  | `RemoteFirecrackerSandboxBackend` — the `SandboxBackend` client   |
-| `control-forwarder.ts`                       | Platform loopback forwarder: control URL → daemon relay           |
-| `orchestrator.ts`                            | `FirecrackerOrchestrator` — the daemon's in-process engine        |
-| `jail.ts`                                    | Jailer launch: chroot, per-VM uid, cgroup bounds                  |
-| `credential-split.ts`                        | Splits the sidecar env between the config drive and MMDS          |
-| `host-net.ts` / `subnet.ts` / `vm-config.ts` | Host TAP/nftables, /30 allocator, VM + guest config               |
-| `guest/`                                     | In-guest supervisor, init, runner-exec wrapper, wire types        |
-| `runner/protocol.ts`                         | Frozen wire schemas + route map (shared both sides)               |
-| `runner/relay.ts`                            | Control-path HTTP relay (forwarder + daemon route)                |
-| `runner/env.ts`                              | Daemon-side `FIRECRACKER_RUNNER_*` schema                         |
-| `runner/host-env.ts`                         | Engine-side `FIRECRACKER_*` schema (daemon-only)                  |
-| `runner/artifacts.ts`                        | Boot-time guest-artifact resolver (download + verify + install)   |
-| `runner/net-probe.ts`                        | Boot-time guest→platform path probe (health `guestPathVerified`)  |
-| `runner/logger.ts`                           | Env-free pino logger for the daemon closure (no `@appstrate/env`) |
-| `runner/server.ts`                           | Hono app factory (DI engine — unit-testable)                      |
-| `runner/daemon.ts`                           | Entrypoint (`bun run firecracker:runner`)                         |
-| `scripts/`                                   | Kernel/rootfs build (`Dockerfile.rootfs`, `build-*.sh`)           |
-| `scripts/dev/`                               | Lima dev VM + smoke suite                                         |
+| Path                                            | Contents                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| `index.ts`                                      | Module manifest + one `firecracker` `sandboxBackends()` entry     |
+| `remote-env.ts`                                 | Platform-side client env (`FIRECRACKER_RUNNER_*`, lazy)           |
+| `remote-sandbox-backend.ts`                     | `RemoteFirecrackerSandboxBackend` — the `SandboxBackend` client   |
+| `control-forwarder.ts`                          | Platform loopback forwarder: control URL → daemon relay           |
+| `orchestrator.ts`                               | `FirecrackerOrchestrator` — the daemon's in-process engine        |
+| `jail.ts`                                       | Jailer launch: chroot, per-VM uid, cgroup bounds                  |
+| `credential-split.ts`                           | Splits the sidecar env between the config drive and MMDS          |
+| `host-net.ts` / `subnet.ts` / `vm-config.ts`    | Host TAP/nftables, /30 allocator, VM + guest config               |
+| `guest/`                                        | In-guest supervisor, init, runner-exec wrapper, wire types        |
+| `runner/protocol.ts`                            | Wire schemas, route map, protocol number (shared both sides)      |
+| `runner/relay.ts`                               | Control-path HTTP relay (forwarder + daemon route)                |
+| `runner/env.ts`                                 | Daemon-side `FIRECRACKER_RUNNER_*` schema                         |
+| `runner/host-env.ts`                            | Engine-side `FIRECRACKER_*` schema (daemon-only)                  |
+| `runner/artifacts.ts`                           | Boot-time guest-artifact resolver (download + verify + install)   |
+| `runner/net-probe.ts`                           | Boot-time guest→platform path probe (health `guestPathVerified`)  |
+| `runner/host-hygiene.ts`                        | Boot-time SMT / KSM / swap warnings                               |
+| `runner/platform-url.ts`                        | Parses `FIRECRACKER_RUNNER_PLATFORM_URL`                          |
+| `runner/socket-file.ts`                         | Unix-socket file handling                                         |
+| `runner/readahead.ts`                           | Warms the guest artifacts in the host page cache                  |
+| `runner/logger.ts`                              | Env-free pino logger for the daemon closure (no `@appstrate/env`) |
+| `runner/server.ts`                              | Hono app factory (DI engine — unit-testable)                      |
+| `runner/daemon.ts`                              | Entrypoint (`bun run firecracker:runner`)                         |
+| `scripts/`                                      | Kernel/rootfs build (`Dockerfile.rootfs`, `*-kernel.sh`, rootfs)  |
+| `apps/api/src/modules/firecracker/scripts/dev/` | Lima dev VM + smoke suite                                         |
 
 ## Known limitations
 

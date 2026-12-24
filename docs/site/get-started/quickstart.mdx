@@ -54,7 +54,7 @@ The `hello-world` agent is created with its first version (1.0.0) already publis
 1. Open **Agents** and select **Hello World**.
 2. Click **Run**.
 
-The run streams live: logs, tool calls, and the result when it finishes. Open **Runs** to see the history with status, duration and cost.
+The run streams live: the agent's messages and tool calls, then the result. Open **Runs** to see the history with status, duration and cost.
 
 </Tab>
 
@@ -69,7 +69,7 @@ Switch to **Chat** with the tabs at the top of the sidebar, pick a model, and as
 ```bash
 appstrate login --instance http://localhost:3000   # approve the code in your browser
 appstrate api GET /api/agents                      # each agent has an id like @acme/hello-world
-appstrate run @acme/hello-world                    # launch the latest version and follow the logs
+appstrate run @acme/hello-world                    # launch the latest version and print its transcript
 ```
 
 `appstrate login` pins your organization and its default space on the profile, so later commands need no extra flags. Replace `@acme` with your organization's slug. See [CLI](/using-appstrate/cli).

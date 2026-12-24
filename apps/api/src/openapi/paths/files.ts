@@ -269,16 +269,12 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "List files",
       description:
-        "List the files visible to the caller in the current space. Requires the " +
-        "`files:read` permission (the family gate — mirrors `runs:read`); on top of it, " +
-        "each row is filtered by its own container ACL, so a member sees the files of the " +
-        "runs it may read (the whole space with `runs:read-all`, otherwise the runs it " +
-        "launched) plus its own chat and container-less files, and end-users see only " +
-        "their own. Filter by `purpose`, " +
-        "`runId`, `packageId`, `chat_session_id`, or a chat session's complete context; " +
-        "search names with `q`, and paginate with `startingAfter` + `limit`, or follow the `Link` header's " +
-        '`rel="next"`. An unknown query parameter or an ' +
-        "invalid `purpose` is rejected with 400.",
+        "Lists the files of the space named by `X-Space-Id`, newest first. It needs `files:read`, and a row shows only the files the caller may read there:\n\n" +
+        "- the files of the runs they launched, or of every run of the space with `runs:read-all` (the outputs of deleted runs included);\n" +
+        "- their own chat files, and their own files attached to nothing.\n\n" +
+        "An end user sees only their own files.\n\n" +
+        "**Filters.** `purpose`, `runId`, `packageId`, `chat_session_id`, and `context_chat_session_id` for everything a conversation holds; `q` searches the names. An unknown parameter is a `400`.\n\n" +
+        '**Pages.** Follow the `Link` header\'s `rel="next"`, or send `startingAfter` with `limit`.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -295,7 +291,11 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "List files across the organization's spaces",
       description:
-        "Read-only gallery of every space of the organization where the caller holds `files:read`, newest first, paginated with `startingAfter` + `limit` (or the `Link` header's `rel=\"next\"`) across the spaces. Each row follows the rules of its own space: the files of every run there where the caller holds `runs:read-all` (and the deliverables those runs left behind), otherwise the files of the runs they launched — plus their own chat and container-less files; `capabilities.keep` / `capabilities.delete` follow `files:delete` in the row's space. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. Takes the filters of `GET /api/files`; a `runId` or `context_chat_session_id` resolves only inside the listed spaces. " +
+        "Lists the files of every space of the organization where the caller holds `files:read`, newest first. In each space, a row shows only the files the caller may read there:\n\n" +
+        "- the files of the runs they launched, or of every run of the space with `runs:read-all` (the outputs of deleted runs included);\n" +
+        "- their own chat files, and their own files attached to nothing.\n\n" +
+        "Each file carries its `spaceId`; `GET /api/spaces` gives the names. `capabilities.keep` and `capabilities.delete` are true with `files:delete` in that space, and on the caller's own files.\n\n" +
+        "The filters and the pages are those of `GET /api/files`. `runId` and `context_chat_session_id` find nothing outside the listed spaces.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...fileListQueryParameters],
       responses: fileListResponses,
@@ -308,7 +308,9 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Get a file's metadata in any space of the organization",
       description:
-        "One file's metadata, in whichever space of the organization holds it — `GET /api/files/{id}` without `X-Space-Id`, with the same body (a freshly minted `preview_url` included), judged in the file's own space: it needs `files:read` there, and on top of it access is inherited from the file's container (the files of every run there where the caller holds `runs:read-all`, otherwise the files of the runs they launched, plus their own chat and container-less files). The file carries its `spaceId`; its content, deletion and keep go to `/api/files/{id}/…` in that space. 404, the same as for an unknown id, for a file in a space the caller does not reach or does not read files in. " +
+        "Returns a file's metadata from its id alone, whichever space of the organization holds it. The body is the one of `GET /api/files/{id}`, with a fresh `preview_url`.\n\n" +
+        "The caller needs `files:read` in the file's space, and may read the file there: it belongs to a run they launched (or to any run, with `runs:read-all`), to one of their chats, or to nothing and is theirs. `runs:read-all` also opens the outputs of deleted runs. Any other file answers the same `404` as an unknown id.\n\n" +
+        "The file carries its `spaceId`. Its content, its deletion and `keep` are under `/api/files/{id}`, in that space.\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -323,11 +325,9 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Get file metadata",
       description:
-        "Fetch a file's metadata, including what the caller may do with it (`capabilities`) and — for a " +
-        "previewable file — a freshly minted `preview_url`. " +
-        FILE_BY_ID_READ +
-        " On top of it access is inherited from the file's container. A credential whose " +
-        "scopes omit `files:read` is refused (403).",
+        "Returns a file's metadata, with what the caller may do with it (`capabilities`) and, when it can be previewed, a fresh `preview_url`.\n\n" +
+        "A credential without `files:read` is refused with `403`.\n\n" +
+        FILE_BY_ID_READ,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -340,13 +340,11 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Delete a file",
       description:
-        "Delete a file (storage object + row) and release its quota. " +
-        FILE_BY_ID_REACH +
-        " Allowed with the `files:delete` permission in the file's space, or for the file's " +
-        "own creator on a credential that admits `files:delete` — an API key or token whose " +
-        "scopes omit it does not inherit its creator's files. A file consumed by a run of its " +
-        "own space cannot be deleted until those runs are removed; a run of another space " +
-        "keeps no claim on it.",
+        "Deletes a file and gives its size back to the storage quota.\n\n" +
+        "**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\n" +
+        "The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\n" +
+        "A file used as the input of a run of its own space is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n" +
+        FILE_BY_ID_REACH,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -385,12 +383,9 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Keep a file (clear its expiry)",
       description:
-        "Pin a file so it is never swept by the retention GC: clears its `expires_at` " +
-        "(sets it to null / permanent). Allowed for a caller with the `files:delete` " +
-        "permission in the file's space, or the file's own creator on a credential that admits " +
-        "`files:delete` — an API key or token whose scopes omit it does not inherit its " +
-        "creator's files. Idempotent — keeping an " +
-        "already-permanent file is a no-op that returns 200 with the unchanged file. " +
+        "Keeps a file for good: its `expiresAt` becomes `null`. A file already kept answers `200` unchanged.\n\n" +
+        "**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\n" +
+        "The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\n" +
         FILE_BY_ID_REACH,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -417,12 +412,9 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Download file content",
       description:
-        "Download the file bytes with `Content-Disposition: attachment`. " +
-        FILE_BY_ID_READ +
-        " A credential whose scopes omit `files:read` is refused (403). When object storage supports it (S3 with a public " +
-        "endpoint), responds `307` with a short-lived presigned `Location`; otherwise " +
-        "proxy-streams the bytes (`200`). Also gated by the file's `capabilities.download` " +
-        "— a user upload is served only to its creator (403 otherwise).",
+        "Downloads a file, as an attachment. When the object storage has a public endpoint, the answer is a `307` to a signed URL that expires shortly; otherwise the bytes come in the `200`.\n\n" +
+        "The file's `capabilities.download` must be `true`: a file somebody uploaded is served to them alone (`403` otherwise). A credential without `files:read` is refused with `403`.\n\n" +
+        FILE_BY_ID_READ,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

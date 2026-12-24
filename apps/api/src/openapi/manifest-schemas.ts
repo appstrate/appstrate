@@ -52,18 +52,29 @@ function manifestComponent(
   return { description, ...(withoutDialectRefs(body) as Record<string, unknown>) };
 }
 
+/** `defaultInlineDisplayName` (`services/inline-run-preflight.ts`) names an inline agent itself. */
+const inlineAgentSchema = {
+  ...agentSchema,
+  required: (agentSchema.required as string[]).filter((field) => field !== "display_name"),
+};
+
 export const manifestSchemas = {
   AgentManifest: manifestComponent(
     agentSchema,
     'Agent manifest (AFPS agent, `type: "agent"`). Appstrate\'s extensions live under `_meta` keys of ' +
       'the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). ' +
       SEMVER_RULES +
-      " `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an " +
+      "\n\n`dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an " +
       "integration go in `integrations_configuration`, whose every key must also be a key of " +
-      "`dependencies.integrations`. The `SKILL.md` of a skill under `dependencies.skills` is in " +
+      "`dependencies.integrations`.\n\nThe `SKILL.md` of a skill under `dependencies.skills` is in " +
       "the agent's system prompt from the start of the run; with `on_demand: true` in " +
       "`skills_configuration`, whose every key must also be a key of `dependencies.skills`, the " +
       "agent is given its name and description, and reads it when it needs it.",
+  ),
+  InlineAgentManifest: manifestComponent(
+    inlineAgentSchema,
+    "The manifest of an inline run: an `AgentManifest` that may leave out `display_name`, the run " +
+      "then being named after `name`.",
   ),
   SkillManifest: manifestComponent(
     skillSchema,
