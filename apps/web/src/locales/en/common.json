@@ -372,7 +372,7 @@
   "apiError.not_cancellable": "This run can no longer be cancelled.",
   "apiError.rerun_agent_mismatch": "This run belongs to another agent: it cannot be rerun here.",
   "apiError.rerun_inline_input_unavailable": "A file of the original run was not kept: {{message}}",
-  "apiError.previous_run_agent_mismatch": "This run belongs to another agent: it cannot be continued here.",
+  "apiError.previous_run_agent_mismatch": "This run is not one of this agent: a saved agent continues its own runs, an inline run other inline runs.",
   "apiError.missing_argument": "This request lacks required information.",
   "apiError.no_run_to_continue": "No run of this agent in this conversation: launch it first.",
   "apiError.previous_run_not_finished": "This run has not finished: wait for its end to continue it.",

@@ -63,15 +63,21 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 
 ## Continuing a run
 
-`previous_response_id` launches a saved agent on the exchange of one of its finished runs. It is
-another relation than the tree's: a turn may continue a run of any tree, or of none.
+`previous_response_id` launches a run on the exchange of a finished one: a saved agent on one of its
+own runs, an inline run on another inline run. It is another relation than the tree's: a turn may
+continue a run of any tree, or of none.
 
 - The edge is `runs.previous_run_id`; `runs.conversation_id` is the id of the run that opened the
   conversation, set on every run that continues one and kept when the previous run is deleted: a
   run with a `conversation_id` and no `previous_run_id` has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
-  the launch route and the MCP `start_run` through `launchAgentRun`
-  (`services/request-run-launch.ts`), and a child launch.
+  the two launch routes, which the MCP `start_run` and the chat go through
+  (`services/request-run-launch.ts`), the validation of an inline launch, and a child launch.
+- **The launch always states what runs; the field adds the conversation.** A saved agent is resolved
+  as for any launch, and must be the previous run's at the same version. An inline launch gives its
+  `manifest` and `prompt` as ever and gets a package of its own: nothing is taken from the run it
+  continues, whose definition it may change. The chat's `continue_run` is where a composition is given
+  again for the model (`CHAT.md`).
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
@@ -85,7 +91,9 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
-- An inline launch and a remote run refuse it: they have no saved agent, or no platform loop.
+- A remote run refuses it: its loop is not the platform's. A conversation of inline runs
+  can be continued until the first of them is purged of its manifest, prompt and transcript
+  (`INLINE_RUN_LIMITS.retention_days`, `services/inline-compaction.ts`).
 
 ### What the loop starts from
 
@@ -126,7 +134,8 @@ formats.
 `renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
 files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
 text the run never fills in: input values are always listed under `## User Input`), unless the draft's
-changed since.
+changed since. An inline run's prompt is what this turn asks (`continues.promptIsRequest`): it always
+ends the message, even when it is word for word an earlier one.
 
 - **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
   knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest

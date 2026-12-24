@@ -15,6 +15,7 @@ import {
   type TerminalRunStatus,
 } from "@appstrate/core/run-status";
 import { formatDuration } from "@appstrate/core/format";
+import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import type { NestedRunHost, RunFacts } from "./nested-run-host.ts";
@@ -225,7 +226,8 @@ function nonEmpty(value: unknown): string | undefined {
  * The run a launch names, from its arguments: the agent's `@scope/name` (`invoke_operation`'s
  * `path_params`, `start_run`'s `scope` / `name`), an inline run's manifest name, or the agent
  * `continue_run` names, maybe without its scope: `packageId`, the run's own once known, is then
- * its whole name. `undefined` when they name none.
+ * its whole name, but for an inline run, whose package is made for it alone. `undefined` when they
+ * name none.
  */
 export function runCallLabel(args: unknown, packageId?: string): string | undefined {
   const record = asRecordOrNull(args);
@@ -235,7 +237,8 @@ export function runCallLabel(args: unknown, packageId?: string): string | undefi
   const name = nonEmpty(path?.name) ?? nonEmpty(record.name);
   if (scope && name) return `${scope}/${name}`;
   const agent = nonEmpty(record.agent);
-  if (agent) return packageId ?? agent;
+  if (agent)
+    return packageId?.startsWith(`@${INLINE_SHADOW_SCOPE}/`) ? agent : (packageId ?? agent);
   const manifest = asRecordOrNull(record.manifest);
   return nonEmpty(manifest?.display_name) ?? nonEmpty(manifest?.name);
 }

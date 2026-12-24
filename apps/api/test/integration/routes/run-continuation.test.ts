@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `previous_response_id` on `POST /api/agents/{scope}/{name}/run`: which run a launch may continue,
- * the refusal each other one gets, and what the new run records of its conversation.
+ * `previous_response_id` on `POST /api/agents/{scope}/{name}/run` and `POST /api/runs/inline`: which
+ * run a launch may continue, the refusal each other one gets, and what the new run records of its
+ * conversation.
  *
  * Every refusal is asserted with what it must not leave behind: no run, no file, an upload still
  * to consume.
@@ -39,6 +40,7 @@ import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-s
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   inProcessRunTransport,
@@ -633,27 +635,129 @@ describe("previous_response_id", () => {
     });
   });
 
-  it("is refused by the launches that have no saved agent", async () => {
-    const opening = await seedTurn(ctx, agentId);
-    const post = (path: string, body: Record<string, unknown>) =>
+  describe("an inline run", () => {
+    const post = (path: string, body: Record<string, unknown>, headers = authHeaders(ctx)) =>
       app.request(path, {
         method: "POST",
-        headers: {
-          ...authHeaders(ctx),
-          ...RUNNER_PROTOCOL_HEADERS,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ ...body, previous_response_id: opening.id }),
+        headers: { ...headers, ...RUNNER_PROTOCOL_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       });
-    const inline = { manifest: inlineAgentManifest(), prompt: "Résume." };
-    for (const [path, body] of [
-      ["/api/runs/inline", inline],
-      ["/api/runs/inline/validate", inline],
-      ["/api/runs/remote", { source: { kind: "inline", ...inline }, spaceId: ctx.defaultSpaceId }],
-    ] as const) {
-      const res = await post(path, body);
-      await expectRejectedField(res, "previous_response_id");
-    }
+    const inline = (prompt: string, previous?: string) => ({
+      manifest: inlineAgentManifest(),
+      prompt,
+      ...(previous !== undefined && { previous_response_id: previous }),
+    });
+    const packageOf = async (id: string) =>
+      (await db.select({ packageId: runs.packageId }).from(runs).where(eq(runs.id, id)))[0]!
+        .packageId!;
+
+    it("continues another, whose exchange it knows, and does what its own prompt says", async () => {
+      const bodies: string[] = [];
+      scriptModel(async (body) => {
+        bodies.push(body);
+        return `Answer ${bodies.length}.`;
+      });
+      const first = await launched(await post("/api/runs/inline", inline("List the invoices.")));
+      await waitForRunPipelineSettled();
+      const second = await launched(
+        await post("/api/runs/inline", inline("Now their total.", first.id)),
+      );
+      await waitForRunPipelineSettled();
+      expect(second).toMatchObject({
+        previous_response_id: first.id,
+        previous_run: { id: first.id },
+        conversation_id: first.id,
+      });
+      // Each has a definition of its own, purged with it.
+      expect(await packageOf(second.id)).not.toBe(await packageOf(first.id));
+
+      const [opening, next] = bodies;
+      expect(opening).toContain("List the invoices.");
+      const said = ["List the invoices.", "Answer 1.", "Now their total."].map((text) =>
+        next!.indexOf(text),
+      );
+      expect(said).not.toContain(-1);
+      expect(said).toEqual(said.toSorted((a, b) => a - b));
+      expect(next).toContain("what to do now is at the end of this message.");
+
+      // The same prompt again is a request again.
+      const third = await launched(
+        await post("/api/runs/inline", inline("Now their total.", second.id)),
+      );
+      await waitForRunPipelineSettled();
+      expect(third.conversation_id).toBe(first.id);
+      expect(bodies.at(-1)!.split("Now their total.")).toHaveLength(3);
+    });
+
+    it("is refused, by the launch and its validation alike, what it cannot continue", async () => {
+      const own = await launched(await post("/api/runs/inline", inline("Résume.")));
+      await waitForRunPipelineSettled();
+      const shadow = await packageOf(own.id);
+      const saved = await seedTurn(ctx, agentId);
+      const orphan = await seedTurn(ctx, agentId, { packageId: null });
+      const running = await seedTurn(ctx, shadow, { status: "running" });
+      const purged = await seedTurn(ctx, shadow, { taskStored: false });
+      const colleague = await memberContext(ctx, "member", "operator");
+      const theirs = await seedTurn(ctx, shadow, { userId: colleague.user.id });
+      // Composes inline runs, and reads no run but its creator's.
+      const narrow = await keyHeaders("agents:write", "agents:run", "runs:read");
+      const before = await db.$count(runs);
+      const shadows = () => db.$count(packages, eq(packages.ephemeral, true));
+      const shadowsBefore = await shadows();
+      for (const [previous, status, code, headers] of [
+        ["run_missing", 404, "not_found"],
+        [saved.id, 409, "previous_run_agent_mismatch"],
+        [orphan.id, 409, "previous_run_agent_mismatch"],
+        [running.id, 409, "previous_run_not_finished"],
+        [purged.id, 409, "previous_run_context_unavailable"],
+        [theirs.id, 404, "not_found", narrow],
+      ] as const) {
+        for (const path of ["/api/runs/inline", "/api/runs/inline/validate"]) {
+          const res = await post(path, inline("Encore.", previous), headers);
+          expect(res.status, `${path} ${previous}`).toBe(status);
+          expect(await res.json()).toMatchObject({ code });
+        }
+      }
+      for (const path of ["/api/runs/inline", "/api/runs/inline/validate"]) {
+        await expectRejectedField(await post(path, inline("Encore.", "")), "previous_response_id");
+      }
+      const valid = await post("/api/runs/inline/validate", inline("Encore.", own.id));
+      expect(valid.status, await valid.clone().text()).toBe(200);
+      expect(await db.$count(runs)).toBe(before);
+      expect(await shadows()).toBe(shadowsBefore);
+      await db.update(runs).set({ status: "success" }).where(eq(runs.id, running.id));
+    });
+
+    it("cannot be continued once its details were purged", async () => {
+      const own = await launched(await post("/api/runs/inline", inline("Résume.")));
+      await waitForRunPipelineSettled();
+      await db
+        .update(packages)
+        .set({ createdAt: new Date(Date.now() - 3 * 86_400_000) })
+        .where(eq(packages.id, await packageOf(own.id)));
+      expect(await compactInlineRuns(2)).toMatchObject({ compactedPackages: 1 });
+      const res = await post("/api/runs/inline", inline("Encore.", own.id));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "previous_run_context_unavailable" });
+    });
+  });
+
+  it("is refused by a remote run, whose loop this platform does not hold", async () => {
+    const opening = await seedTurn(ctx, agentId);
+    const res = await app.request("/api/runs/remote", {
+      method: "POST",
+      headers: {
+        ...authHeaders(ctx),
+        ...RUNNER_PROTOCOL_HEADERS,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        source: { kind: "inline", manifest: inlineAgentManifest(), prompt: "Résume." },
+        spaceId: ctx.defaultSpaceId,
+        previous_response_id: opening.id,
+      }),
+    });
+    await expectRejectedField(res, "previous_response_id");
     expect(await db.select().from(runs)).toHaveLength(1);
   });
 });

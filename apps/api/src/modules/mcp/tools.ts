@@ -51,7 +51,7 @@ import {
   enrichTerminalStartRunStep,
   launchStartRun,
   waitForStartRunCompletion,
-  CONTINUE_RUN_RULE,
+  continueRunRule,
   INLINE_MANIFEST_RULE,
   START_RUN_MAX_MS,
   START_RUN_CHAT_RESUME,
@@ -2114,7 +2114,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
         },
         previous_response_id: {
           type: "string",
-          description: `${inline ? "kind:agent ONLY. " : ""}${CONTINUE_RUN_RULE}`,
+          description: continueRunRule(inline),
         },
         ...(inline ? INLINE_ONLY_START_RUN_PROPERTIES : {}),
         wait: {

@@ -183,9 +183,7 @@ ${tools(
       "To keep a copy, launch an inline run that declares `@appstrate/sandbox`, fetches the source with that integration and writes it to outputs/. For an exact copy, give the run a revision-specific source or require the same strong ETag using If-Match. If the source lacks a version guarantee, changed, or no longer allows access, ask before saving another version. Use a run for Office formats and other files requiring conversion.\n",
     ),
 )}${runs(
-    `- When the user's message answers an agent, or follows up on what it did, call \`continue_run\`. \`start_run\` is for an agent not used yet in this conversation, or for a new task.${inline(
-      " An inline run cannot be continued: to follow up on one, launch another whose `prompt` holds what it needs from the first.",
-    )}
+    `- When the user's message answers an agent, or follows up on what it did, call \`continue_run\`. \`start_run\` is for an agent not used yet in this conversation, or for a new task.
 - If the request needs external information or context and names no source, use an available integration rather than answering from memory.
 ${tools(
   "- Run an agent instead when the task needs a runtime — a shell, a filesystem, code execution, a file to produce, long multi-step processing, a fan-out — or the integration tools cannot do it:",

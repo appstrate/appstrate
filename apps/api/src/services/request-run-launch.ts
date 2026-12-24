@@ -32,6 +32,7 @@ import {
   previousContextUnavailable,
   resolveRunContinuation,
   type RunContinuation,
+  type SavedAgentLaunch,
 } from "./run-continuation.ts";
 import {
   inlineDefinition,
@@ -92,22 +93,17 @@ interface AgentRunLaunch {
   launchedBy?: RunLauncher;
 }
 
-/** The conversation the launch joins: that of the run it names, or of the turn it replays. */
-async function requestedContinuation(
+/** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
+export async function requestedContinuation(
   c: Context<AppEnv>,
-  { agent, body }: AgentRunLaunch,
-  overrideVersionLabel: string | undefined,
-  replayed: Awaited<ReturnType<typeof resolveReplayedRun>>,
+  previousRunId: string | undefined,
+  saved?: SavedAgentLaunch,
 ): Promise<RunContinuation | undefined> {
-  const previousRunId = body.previous_response_id ?? replayed?.continued?.runId;
-  // Replayed without the context it answered, a turn would mean something else.
-  if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   if (previousRunId === undefined) return undefined;
   const permissions = callerPermissions(c);
   const actor = getActor(c);
   return resolveRunContinuation(getSpaceScope(c), {
-    agent,
-    overrideVersionLabel,
+    saved,
     previousRunId,
     mayContinue: (run) => continuesRun(permissions, actor, run),
   });
@@ -139,7 +135,13 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.
   const replayed = await resolveReplayedRun(c, { ...body, input }, agent.id);
-  const continuation = await requestedContinuation(c, launch, overrideVersionLabel, replayed);
+  const previousRunId = body.previous_response_id ?? replayed?.continued?.runId;
+  // Replayed without the context it answered, a turn would mean something else.
+  if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
+  const continuation = await requestedContinuation(c, previousRunId, {
+    agent,
+    overrideVersionLabel,
+  });
   // A dependency opted into its working copy is the same act as
   // `version=draft` on the agent, one package down: the authority that
   // decides is the OVERRIDDEN package's, so ask it per entry — after the
@@ -171,6 +173,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 /** Launch the inline run of `body` for the request's caller, as {@link launchAgentRun} an agent's. */
 export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   const { modelIdOverride, generationConfigOverride } = await launchOptions(c, body);
+  const continuation = await requestedContinuation(c, body.previous_response_id);
   const definition = await inlineDefinition(
     {
       body,
@@ -182,7 +185,7 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
     },
     { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
   );
-  return launchForRequest(c, definition, { input: body.input });
+  return launchForRequest(c, definition, { input: body.input, continuation });
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */

@@ -45,7 +45,7 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
-import { CONTINUE_RUN_RULE } from "@appstrate/core/start-run-client";
+import { continueRunRule } from "@appstrate/core/start-run-client";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
@@ -577,6 +577,7 @@ async function runTurn(
     /** The packages whose `SKILL.md` the system prompt shows. */
     systemSkills?: string[];
     readsSkills?: boolean;
+    inlineRunModel?: PiChatInput["platformMcp"]["inlineRunModel"];
     /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
     sink?: (base: PiChatInput["sink"]) => PiChatInput["sink"];
     /** The name its messages record (default `live-model`), and whether the preset is an alias. */
@@ -660,6 +661,7 @@ async function runTurn(
         organization: turn.organization ?? LIVE_ORGANIZATION,
         ...(platformFetch ? { fetch: platformFetch } : {}),
         ...(turn.surfaceKey ? { surfaceKey: turn.surfaceKey } : {}),
+        ...(turn.inlineRunModel ? { inlineRunModel: turn.inlineRunModel } : {}),
       },
       abortSignal: abortSignal ?? new AbortController().signal,
       recordUsage: (record) => usage.push(record),
@@ -726,7 +728,7 @@ const START_RUN: StubSurface["tools"][number] = {
     properties: {
       kind: { type: "string" },
       space_id: { type: "string" },
-      previous_response_id: { type: "string", description: CONTINUE_RUN_RULE },
+      previous_response_id: { type: "string", description: continueRunRule(true) },
     },
     required: ["kind"],
   },
@@ -773,11 +775,13 @@ function runPlatform({
   runs = [],
   agentInput = agentInputOf({ message: { type: "string" } }),
   detailRefusal,
+  launchRefusal,
   outcomes = {},
 }: {
   runs?: AgentRun[];
   agentInput?: unknown;
   detailRefusal?: { status: number; code: string };
+  launchRefusal?: { status: number; code: string; errors: readonly Record<string, unknown>[] };
   outcomes?: Record<string, RunOutcome>;
 }) {
   const held = [...runs];
@@ -802,6 +806,7 @@ function runPlatform({
         : /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
     if (packageId) {
       launches.push({ url: pathname + search, space, body: await req.json().catch(() => null) });
+      if (launchRefusal) return Response.json(launchRefusal, { status: launchRefusal.status });
       const id = `run_new_${launches.length}`;
       const { status = "success", warnings = [] } = outcomeOf(packageId);
       held.push(agentRun(id, { packageId, spaceId: space!, status }));
@@ -819,7 +824,8 @@ function runPlatform({
     lastRuns: async (agent) => {
       const last = new Map<string, AgentRun>();
       for (const one of held) {
-        if (one.packageId === agent || one.packageId.endsWith(`/${agent}`)) {
+        const name = one.inline ? one.inline.manifest.display_name : one.packageId.split("/")[1];
+        if (one.packageId === agent || name === agent) {
           last.set(one.packageId, one);
         }
       }
@@ -3470,10 +3476,14 @@ describe("the run tools of a turn", () => {
       runs,
       agentInput,
       detailRefusal,
+      launchRefusal,
       outcomes,
       ...turn
     }: NonNullable<Parameters<typeof runPlatform>[0]> &
-      Pick<NonNullable<Parameters<typeof runTurn>[3]>, "text" | "files" | "wokenBy"> = {},
+      Pick<
+        NonNullable<Parameters<typeof runTurn>[3]>,
+        "text" | "files" | "wokenBy" | "inlineRunModel"
+      > = {},
   ) {
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), START_RUN, named("read")] };
@@ -3491,7 +3501,13 @@ describe("the run tools of a turn", () => {
         }
       );
     };
-    const platform = runPlatform({ runs, agentInput, detailRefusal, outcomes });
+    const platform = runPlatform({
+      runs,
+      agentInput,
+      detailRefusal,
+      launchRefusal,
+      outcomes,
+    });
     const { entries, outcome } = await runTurn(() => "run-tools", undefined, platform.fetch, {
       ...turn,
       organization: platform.organization,
@@ -3551,7 +3567,7 @@ describe("the run tools of a turn", () => {
     // Every other client follows up with `start_run`; the chat does with `continue_run`.
     const previous = declared()[1]!.parameters.properties.previous_response_id!.description;
     expect(previous).toContain("when `continue_run` cannot");
-    expect(previous).not.toContain(CONTINUE_RUN_RULE);
+    expect(previous).not.toContain(continueRunRule(true));
 
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), named("read")] };
@@ -3762,6 +3778,138 @@ describe("the run tools of a turn", () => {
     },
     30_000,
   );
+
+  describe("an inline run", () => {
+    const composed = {
+      display_name: "Relevé",
+      dependencies: { integrations: { "@acme/gmail": "^1.0.0" } },
+      input: { schema: { type: "object" } },
+      output: { schema: { type: "object" } },
+    };
+    const inlineRun = (over: Partial<NonNullable<AgentRun["inline"]>> = {}) =>
+      run("run_1", {
+        packageId: "@inline/r-1",
+        versionRef: "draft",
+        inline: {
+          manifest: composed,
+          modelId: "model_a",
+          generation: { reasoning_level: "high" },
+          connectionOverrides: { "@acme/gmail": ["conn_1"] },
+          ...over,
+        },
+      });
+    const offered = {
+      field: "integrations.@acme/gmail",
+      code: "not_connected",
+      connect_url: "https://app.test/connect?token=t",
+    };
+    const toReleve = (more: Record<string, unknown> = {}): Call => [
+      "continue_run",
+      { agent: "Relevé", answer_to: "user", ...more },
+    ];
+
+    it("goes on as it was composed, with the user's text as its prompt and their files", async () => {
+      const { launches, details, touched, responses } = await turnOf([toReleve()], {
+        runs: [inlineRun()],
+        text: "Et en juillet ?\n",
+        files: [fileOf("pdf")],
+      });
+      expect(launches).toEqual([
+        {
+          url: "/api/runs/inline",
+          space: "spc_other",
+          body: expect.objectContaining({
+            prompt: "Et en juillet ?\n",
+            context_files: [(fileOf("pdf") as { uri: string }).uri],
+            previous_response_id: "run_1",
+            modelId: "model_a",
+            generation: { reasoning_level: "high" },
+            connection_overrides: { "@acme/gmail": ["conn_1"] },
+          }),
+        },
+      ]);
+      const { manifest } = launches[0]!.body as { manifest: Record<string, unknown> };
+      expect(manifest).toMatchObject({
+        display_name: "Relevé",
+        dependencies: composed.dependencies,
+      });
+      // The files of this message come beside it; an answer the user reads as it is is a text.
+      expect(manifest).not.toHaveProperty("input");
+      expect(manifest).not.toHaveProperty("output");
+      // It has no input of its own to read.
+      expect(details).toEqual([]);
+      expect(touched).toEqual(["spc_other"]);
+      expect(responses[0]!.shownToUser).toBe(true);
+    }, 30_000);
+
+    it("keeps its `output` when its answer comes back, and takes `message` as its prompt", async () => {
+      const { launches } = await turnOf([toReleve({ answer_to: "you", message: "Only July." })], {
+        runs: [inlineRun({ modelId: null, generation: null, connectionOverrides: null })],
+      });
+      const body = launches[0]!.body as Record<string, unknown>;
+      expect(body).toMatchObject({ prompt: "Only July.", manifest: { output: composed.output } });
+      for (const absent of ["modelId", "generation", "connection_overrides", "context_files"]) {
+        expect(body).not.toHaveProperty(absent);
+      }
+    }, 30_000);
+
+    it("runs on the model the user chose for inline runs, over the one it ran on", async () => {
+      const { launches } = await turnOf([toReleve()], {
+        runs: [inlineRun()],
+        inlineRunModel: { modelId: "model_chosen" },
+      });
+      const body = launches[0]!.body as Record<string, unknown>;
+      expect(body).toMatchObject({ modelId: "model_chosen" });
+      expect(body).not.toHaveProperty("generation");
+    }, 30_000);
+
+    it.each([
+      ["still going", "previous_run_not_finished", { status: "running" }],
+      [
+        "whose details were purged",
+        "previous_run_context_unavailable",
+        { inline: { ...inlineRun().inline!, manifest: {} } },
+      ],
+    ] as const)(
+      "is not continued %s (%s)",
+      async (_, code, over) => {
+        const { launches, touched, results } = await turnOf([toReleve({ agent: "@inline/r-1" })], {
+          runs: [{ ...inlineRun(), ...over }],
+        });
+        expect(results[0]).toMatchObject({ code, error: expect.any(String) });
+        expect([launches, touched]).toEqual([[], []]);
+      },
+      30_000,
+    );
+
+    it.each([
+      ["a model that is gone", 404, "not_found", [], true],
+      ["a connection picked that is gone", 409, "missing_integration_connection", [], true],
+      ["a connection the user can make", 409, "missing_integration_connection", [offered], false],
+      ["a run that went on being purged", 409, "previous_run_context_unavailable", [], false],
+      ["a right the user lost", 403, "forbidden", [], false],
+    ] as const)(
+      "says how to go on from it when the platform refuses %s",
+      async (_, status, code, errors, recomposable) => {
+        const { launches, responses, results } = await turnOf([toReleve()], {
+          runs: [inlineRun()],
+          launchRefusal: { status, code, errors },
+        });
+        expect(launches).toHaveLength(1);
+        expect(results[0]).toMatchObject({ status, body: { code } });
+        const again = {
+          kind: "inline",
+          previous_response_id: "run_1",
+          space_id: "spc_other",
+          answer_to: "user",
+        };
+        expect(results[0]!.start_run).toEqual(recomposable ? again : undefined);
+        const said = JSON.stringify(responses[0]!.content);
+        expect(said.includes("composed otherwise")).toBe(recomposable);
+      },
+      30_000,
+    );
+  });
 
   it("sends the user's text when `message` is blank", async () => {
     const { launches } = await turnOf(

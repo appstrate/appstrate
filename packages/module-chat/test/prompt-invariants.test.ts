@@ -102,9 +102,6 @@ describe("full persona invariants", () => {
     const rule =
       "When the user's message answers an agent, or follows up on what it did, call `continue_run`. `start_run` is for an agent not used yet in this conversation, or for a new task.";
     for (const persona of [FULL, REDUCED]) expect(persona.split(rule)).toHaveLength(2);
-    const inline = "An inline run cannot be continued: to follow up on one, launch another";
-    expect(FULL).toContain(`${rule} ${inline}`);
-    expect(REDUCED).not.toContain(inline);
   });
 
   it("has a result presented when it comes back, never one the user has read", () => {

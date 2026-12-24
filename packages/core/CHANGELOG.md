@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `projectStartRunPayload` (`@appstrate/core/start-run-client`) gives `result: { message }` from the run's `final_message` when the run has no `result`.
 - `@appstrate/core/start-run-client` exports `CHILD_RUN_CALL`: the least a run gives its `start_run` to launch a child, as JSON text.
 - `@appstrate/core/start-run-client` exports `START_RUN_CHAT_RESUME`: what a `done:false` result of `start_run` asks of the chat's model.
-- `start_run` for `kind: "agent"` takes `previous_response_id`, the finished run of the same agent to continue (`previousResponseId` on `StartRunRequest`); `@appstrate/core/start-run-client` exports `CONTINUE_RUN_RULE`, when a model passes it.
+- `start_run` takes `previous_response_id`, the finished run to continue (`previousResponseId` on `StartRunRequest`): one of the same agent, or an inline run for `kind: "inline"`, whose body carries it too (`InlineRunBody`, `@appstrate/core/platform-types`). `@appstrate/core/start-run-client` exports `continueRunRule`, when a model passes it.
 - `TEXT_SHAPED_MEDIA_TYPES` (`@appstrate/core/mime`) gains `application/x-sql`.
 - `@appstrate/core/run-status` exports `CANCELLED_BY_USER`: the `error` of a run a member cancelled, which tells it from a child run its parent run cancelled.
 - `TRANSCRIPT_STEP_TYPES` (`@appstrate/core/transcript`) gains `child_run_ended`: runs the run launched with `start_run` ended, and its model was told.
