@@ -318,7 +318,7 @@ The agent's input schema judges the message, as in any request. With results alo
 - **The agent's own work runs to its end.** When the agent calls some of its tools in the same message as yours, they finish before the run ends, and the agent reads their results in the next run. While a [child run](/features/child-runs) it launched is still running, a call to one of your tools is refused to the agent, which waits for the child first. When it launches the child in the same message as the call, the run can end without waiting for that child, which is then cancelled.
 - **An agent with an output schema** gives its output in the run that finishes the work, not in one that hands you a call.
 - **A response that failed or was stopped hands nothing over.** It holds no `function_call`, and takes no result: continue it with a message.
-- Anyone who may read the run sees the arguments of these calls, whole.
+- **They show in the web app**, under the name of external tools. Anyone who may read the run sees the arguments of these calls and the results you send, whole.
 
 The model writes the arguments of a call. Before you execute it, check in your code what your user may do, as you would for a request from a browser. The result you send is text the model reads: it can misread it, or ignore it. Do not rely on the agent to enforce a rule or keep a secret; check on your side, and leave out of a result what the user must not see.
 

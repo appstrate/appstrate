@@ -35,10 +35,4 @@ describe("ToolCallDetail", () => {
     expect(draw({ state: "interrupted" })).toContain("transcript.tool.interrupted");
     expect(draw({})).not.toContain("tool.detail.error");
   });
-
-  it("says a call was handed to the application, which is no failure", () => {
-    const html = draw({ state: "handed_over" });
-    expect(html).toContain("transcript.tool.handedOver");
-    expect(html).not.toContain("tool.detail.error");
-  });
 });

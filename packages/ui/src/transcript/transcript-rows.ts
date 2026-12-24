@@ -21,8 +21,9 @@
  * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
  *   that failed wrote none, and is drawn;
  * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
- * - the results an application sent of the calls the run before handed over to it are lines of their
- *   own ({@link ClientResultItem}): what this run was given, never a call it made.
+ * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
+ *   its own, never a step of an activity; so is the result of one that opened the run
+ *   ({@link ClientResultItem}): what this run was given, never a call it made.
  *
  * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */
@@ -71,6 +72,8 @@ export interface MessageItem {
   role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
+  /** Of the system instructions: the platform's own launch message, which ends their parts. */
+  launchEntryId?: string;
 }
 
 export interface ReasoningItem {
@@ -85,7 +88,7 @@ export interface ReasoningItem {
 
 /**
  * `interrupted`: no response came and none will (its transcript stopped growing). `handed_over`:
- * the calling application's to execute, its result opening the next run.
+ * the external tool's caller executes it, its result opening the next run.
  */
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
@@ -103,7 +106,7 @@ export interface ToolCallItem {
   presentation?: ToolPresentation;
   /** The server stamped it a lookup when it was made. */
   lookup: boolean;
-  /** The tool is the calling application's. */
+  /** The tool is external: the run's caller executes it. */
   client?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
@@ -113,7 +116,7 @@ export interface ToolCallItem {
   state: ToolCallState;
 }
 
-/** What the application answered to a call the run before handed over to it. */
+/** The result of an external tool the run before called. */
 export interface ClientResultItem {
   kind: "client_result";
   id: string;
@@ -180,10 +183,15 @@ interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
   /**
-   * Its run ended `success`, the one end that hands the unanswered calls to the application's tools
-   * over. A conversation makes no such call.
+   * Its run ended `success`, the one end that hands the unanswered calls of external tools over. A
+   * conversation makes no such call.
    */
   succeeded?: boolean;
+  /**
+   * Its run was launched on results of external tools and nothing else: its first message is the
+   * platform's alone, and is read with the instructions.
+   */
+  resultsAlone?: boolean;
 }
 
 function callState(
@@ -305,16 +313,35 @@ export function transcriptItems(
     }
     switch (entry.role) {
       case "system":
-      case "user":
-        items.push({
+      case "user": {
+        const item: MessageItem = {
           kind: "message",
           id: entry.id,
           entryId: entry.id,
           role: entry.role,
           parts: entry.parts,
           live: false,
-        });
+        };
+        // The results that open a run are stored as it is created, before its instructions: the
+        // instructions are read first.
+        let results = items.length;
+        while (items[results - 1]?.kind === "client_result") results -= 1;
+        const before = items[results - 1];
+        if (item.role === "system") items.splice(results, 0, item);
+        else if (
+          progress.resultsAlone &&
+          before?.kind === "message" &&
+          before.role === "system" &&
+          !before.launchEntryId
+        ) {
+          items[results - 1] = {
+            ...before,
+            parts: [...before.parts, ...item.parts],
+            launchEntryId: entry.id,
+          };
+        } else items.push(item);
         break;
+      }
       case "assistant": {
         let text: { item: MessageItem; parts: UserPart[] } | null = null;
         entry.parts.forEach((part, index) => {
@@ -480,7 +507,11 @@ export function transcriptBlocks(
         runsByEntry.set(item.entryId, block);
         blocks.push(block);
       }
-    } else if (item.kind === "reasoning" || item.kind === "tool" || item.kind === "preparing") {
+    } else if (
+      item.kind === "reasoning" ||
+      (item.kind === "tool" && !item.client) ||
+      item.kind === "preparing"
+    ) {
       if (last?.kind === "activity") last.items.push(item);
       else blocks.push({ kind: "activity", id: `activity:${item.id}`, items: [item] });
     } else if (foldable(item) && last?.kind === "steps") {
@@ -516,9 +547,13 @@ export function blockInHand(blocks: readonly TranscriptBlock[]): {
   return held ?? { block: blocks[blocks.length - 1], call: undefined };
 }
 
-/** The item stands for entry `entryId`: its own, or a call's response. */
+/** The item stands for entry `entryId`: its own, a call's response, the message it was joined by. */
 export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
-  return item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId);
+  return (
+    item.entryId === entryId ||
+    (item.kind === "tool" && item.responseEntryId === entryId) ||
+    (item.kind === "message" && item.launchEntryId === entryId)
+  );
 }
 
 /** The index of the block holding entry `entryId`, or -1. */
@@ -563,7 +598,6 @@ export interface ActivityFacts {
   lookups: number;
   actions: number;
   failed: number;
-  handedOver: number;
   /** Each run of consecutive reasoning items is one step. */
   reasoningRuns: number;
   /** Without a call made: its reasoning's first line, and whether there is more to open. */
@@ -599,7 +633,6 @@ export function activityFacts(items: readonly ActivityItem[]): ActivityFacts {
     lookups,
     actions: calls.length - lookups,
     failed: calls.filter((call) => call.state === "error" || call.state === "interrupted").length,
-    handedOver: calls.filter((call) => call.state === "handed_over").length,
     reasoningRuns,
     title,
     // A reasoning followed by calls being written stays in reach under their line.
@@ -643,6 +676,11 @@ export function toolCallOutcome(item: Pick<ToolCallItem, "response" | "state">):
     output: response.is_error && error ? undefined : toolOutputOf(response.response),
     ...(error ? { error } : {}),
   };
+}
+
+/** What an external tool answered. */
+export function externalToolResult(item: ClientResultItem): unknown {
+  return toolOutputOf(item.response.response);
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -838,7 +876,7 @@ function itemSearchText(item: TranscriptItem, t: TranscriptTranslate): string {
         .join(" ");
     }
     case "client_result":
-      return `${item.name} ${jsonOf(toolOutputOf(item.response.response))}`;
+      return `${item.name} ${jsonOf(externalToolResult(item))}`;
     case "preparing":
       return preparingText(item, t);
     case "step": {
@@ -903,7 +941,8 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
     case "tool": {
       const shown = toolCallText(item, t);
       const { output, error } = toolCallOutcome(item);
-      const head = `[tool:${item.state}] ${shown.label}${shown.idText ? ` ${shown.idText}` : ""}`;
+      const tool = item.client ? "external_tool" : "tool";
+      const head = `[${tool}:${item.state}] ${shown.label}${shown.idText ? ` ${shown.idText}` : ""}`;
       const args = item.arguments === undefined ? "" : `\n  ${jsonOf(item.arguments)}`;
       const result = error
         ? `\n  → ${error}`
@@ -913,7 +952,7 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
       return head + args + result;
     }
     case "client_result":
-      return `[application] ${item.name}\n  → ${jsonOf(toolOutputOf(item.response.response))}`;
+      return `[external_tool:result] ${item.name}\n  → ${jsonOf(externalToolResult(item))}`;
     case "preparing":
       return `[tool] ${preparingText(item, t)}`;
     case "step": {

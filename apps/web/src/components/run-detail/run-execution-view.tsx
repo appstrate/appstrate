@@ -57,6 +57,7 @@ import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
+import { useExternalToolFacts } from "./use-external-tool-facts";
 
 const ENTRY_COMPANIONS = [ACTION_PARAM];
 
@@ -94,11 +95,14 @@ function RunTranscriptScope({
 export function RunExecutionView({
   run,
   transcript,
+  resultsAlone = false,
   headerActions,
   initialFilter,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
+  /** `launchedOnResultsAlone`. */
+  resultsAlone?: boolean;
   headerActions?: ReactNode;
   initialFilter?: TranscriptFilter | undefined;
 }) {
@@ -119,11 +123,13 @@ export function RunExecutionView({
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
+  const externalTool = useExternalToolFacts(run);
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
-    () => transcriptItems(transcript.entries, transcript.live, { running, succeeded }),
-    [transcript.entries, transcript.live, running, succeeded],
+    () =>
+      transcriptItems(transcript.entries, transcript.live, { running, succeeded, resultsAlone }),
+    [transcript.entries, transcript.live, running, succeeded, resultsAlone],
   );
   const shown = useMemo(
     () =>
@@ -224,6 +230,7 @@ export function RunExecutionView({
         followTail={followTail}
         onFollowTailChange={setFollowTail}
         itemActions={itemActions}
+        externalTool={externalTool}
         aria-label={t("log.listLabel")}
         className="flex-1 py-2"
       />

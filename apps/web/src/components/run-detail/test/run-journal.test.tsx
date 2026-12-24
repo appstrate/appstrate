@@ -5,6 +5,7 @@
 import { describe, it, expect } from "bun:test";
 import type { ComponentProps, ReactElement } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import {
   TranscriptStreamRefused,
@@ -15,7 +16,7 @@ import { render } from "../../../test/render.tsx";
 import { CALL } from "../../../test/integration-call-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { findElement } from "../../../test/testid-walker.tsx";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { continuing, makeRun } from "../../../test/run-fixture.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { DetailSheet } from "../../detail-sheet.tsx";
 import { RunActionDetail, RunExecutionView } from "../run-execution-view.tsx";
@@ -117,19 +118,6 @@ describe("RunExecutionView", () => {
     expect(loading).toContain('aria-busy="true"');
   });
 
-  it("says a call was handed to the application once the run succeeded, and only then", () => {
-    const parts = [
-      { type: "tool_call", id: "c1", name: "ask_question", arguments: {}, client: true },
-    ];
-    const asked = { id: "6", turn_id: "trn_1", kind: "message", role: "assistant", parts };
-    const transcript = reading({ entries: [asked as PublicTranscriptEntry], lastId: "6" });
-    const HANDED = "1 appel transmis à l’application";
-    expect(journal(transcript, { status: "success" })).toContain(HANDED);
-    expect(journal(transcript, { status: "running" })).not.toContain(HANDED);
-    expect(journal(transcript)).not.toContain(HANDED);
-    expect(journal(transcript)).toContain("1 erreur");
-  });
-
   it("keeps saying a part while a retry reads again, its retry off until it has read", () => {
     const failed = { status: "error" as const, error: new TypeError("network") };
     const shown = journal(reading({ ...failed, retrying: true }));
@@ -152,6 +140,115 @@ describe("RunExecutionView", () => {
     );
     expect(html).toContain("Le suivi en direct de ce journal a été refusé");
     expect(html).not.toContain("transcript stream refused");
+  });
+});
+
+describe("a run with external tools", () => {
+  const message = (id: string, role: string, parts: unknown[]) =>
+    ({ id, turn_id: "trn_1", kind: "message", role, parts }) as PublicTranscriptEntry;
+  const text = (content: string) => [{ type: "text", content }];
+  const received = message("1", "tool", [
+    {
+      type: "tool_call_response",
+      id: "c0",
+      name: "find_slots",
+      response: { content: [{ type: "text", text: "Mardi 10 h" }] },
+      is_error: false,
+    },
+  ]);
+  const called = message("4", "assistant", [
+    { type: "tool_call", id: "c1", name: "ask_question", arguments: { q: "Où ?" }, client: true },
+  ]);
+  const transcript = reading({
+    entries: [
+      received,
+      message("2", "system", text("Règles")),
+      message("3", "user", text("## Launch")),
+      called,
+    ],
+    lastId: "4",
+  });
+  const PATH = "/api/orgs/{orgId}/runs";
+  const run = (over: Partial<EnrichedRun> = {}) =>
+    makeRun({
+      id: "run_1",
+      runNumber: 42,
+      spaceId: "spc_a",
+      runOrigin: "platform",
+      client_tools: [],
+      api_key_name: "Kiosque",
+      ...continuing(),
+      ...over,
+    });
+  /** The Journal once the runs that continue `shown` are read; `null`, before. */
+  function shownWith(
+    next: EnrichedRun[] | null,
+    shown = run(),
+    total = next?.length,
+    resultsAlone = false,
+  ) {
+    const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
+    const draw = () =>
+      renderInSpace(
+        <RunExecutionView run={shown} transcript={transcript} resultsAlone={resultsAlone} />,
+        { queryClient, spanning: false, rest: "runs" },
+      );
+    const html = draw();
+    if (!next) return html;
+    const list = queryClient
+      .getQueryCache()
+      .getAll()
+      .find(({ queryKey }) => queryKey[1] === PATH)!;
+    queryClient.setQueryData(list.queryKey, { object: "list", data: next, total, hasMore: false });
+    return draw();
+  }
+  const textOf = (html: string) => html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  const AWAITED = "Résultat attendu";
+
+  it("links the run that called the tool of a result, and names who provides it", () => {
+    const html = shownWith([]);
+    expect(textOf(html)).toContain("Appelé au run #41 · fourni par Kiosque");
+    expect(html).toContain('/runs/run_0"');
+  });
+
+  it("names the provider alone once that run is deleted, the API without a key", () => {
+    const orphan = textOf(shownWith([], run({ previous_response_id: null, api_key_name: null })));
+    expect(orphan).toContain("Fourni par API");
+    expect(orphan).not.toContain("run #41");
+  });
+
+  it("links the run that received the result of a call", () => {
+    const html = shownWith([run({ id: "run_2", runNumber: 43 })]);
+    expect(textOf(html)).toContain("Résultat reçu au run #43");
+    expect(html).toContain('/runs/run_2"');
+    expect(html).not.toContain(AWAITED);
+  });
+
+  it("awaits a result no run brought, one that went on without it included", () => {
+    for (const next of [[], [run({ id: "run_2", runNumber: 43, client_tools: null })]]) {
+      const html = textOf(shownWith(next));
+      expect(html).toContain(AWAITED);
+      expect(html).toContain("Attendu de Kiosque");
+    }
+  });
+
+  it("claims nothing before the next runs are read, nor when some are left out", () => {
+    const others = [run({ id: "run_2", runNumber: 43, client_tools: null })];
+    for (const html of [shownWith(null), shownWith(others, run(), 5)]) {
+      expect(html).toContain("Appelé<");
+      expect(html).not.toContain(AWAITED);
+    }
+  });
+
+  it("says a call its run did not hand over was interrupted", () => {
+    const html = shownWith([], run({ status: "failed" }));
+    expect(html).not.toContain(AWAITED);
+    expect(html).toContain("Appel interrompu");
+  });
+
+  it("folds the platform's launch message with the instructions when it was told nothing else", () => {
+    expect(shownWith([])).toContain("## Launch");
+    expect(shownWith([], run(), 0, true)).not.toContain("## Launch");
   });
 });
 

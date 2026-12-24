@@ -44,7 +44,16 @@ const queryOf = (queryClient: QueryClient, path: string) =>
     .getQueryCache()
     .getAll()
     .find((query) => query.queryKey[1] === path)!;
-const listOf = (queryClient: QueryClient) => queryOf(queryClient, "/api/orgs/{orgId}/runs");
+/** The runs launched through MCP, by id; the page asks the same route for the ones that continue it. */
+const listOf = (queryClient: QueryClient) =>
+  queryClient
+    .getQueryCache()
+    .getAll()
+    .find(
+      ({ queryKey }) =>
+        queryKey[1] === "/api/orgs/{orgId}/runs" &&
+        !JSON.stringify(queryKey[2]).includes('"previous_response_id":'),
+    )!;
 const isEnabled = (query: { options: object }) =>
   (query.options as { enabled?: unknown }).enabled !== false;
 

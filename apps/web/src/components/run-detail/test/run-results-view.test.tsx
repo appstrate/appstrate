@@ -89,7 +89,7 @@ describe("the message the run ended on", () => {
   });
 });
 
-describe("a run that ended on a call handed to the application", () => {
+describe("a run that ended on the call of an external tool", () => {
   it("says so instead of having produced nothing", () => {
     const html = results([], { handedOver: true });
     expect(html).toContain(agentsFr["run.resultsHandedOver"]);

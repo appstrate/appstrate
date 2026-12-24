@@ -78,8 +78,8 @@ export interface RunCall {
 /**
  * The run `item` launched, or `null` for a call that launched none. The response, once there, is
  * what the call says of its run; before it, the platform's record of the launch names the run. An
- * end the transcript told later (`ToolCallItem.runEnded`) outlives a launch's stored `pending`. A
- * tool of the calling application launches none, whatever its name.
+ * end the transcript told later (`ToolCallItem.runEnded`) outlives a launch's stored `pending`. An
+ * external tool launches none, whatever its name.
  */
 export function runCallOf(item: ToolCallItem): RunCall | null {
   if (item.client) return null;

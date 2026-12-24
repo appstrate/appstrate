@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { ExternalToolFacts } from "../src/transcript/external-tool-block.tsx";
 import {
   blockIndexOfEntry,
   transcriptBlocks,
@@ -328,14 +329,20 @@ describe("scrollPlan", () => {
   });
 });
 
-describe("a run that calls the application's tools", () => {
+describe("a run with external tools", () => {
   const asked: PublicTranscriptEntry = {
     id: "1",
     turn_id: "run_1",
     kind: "message",
     role: "assistant",
     parts: [
-      { type: "tool_call", id: "c1", name: "ask_question", arguments: { q: "x" }, client: true },
+      {
+        type: "tool_call",
+        id: "c1",
+        name: "ask_question",
+        arguments: { q: "Which?" },
+        client: true,
+      },
     ],
   };
   const answered: PublicTranscriptEntry = {
@@ -354,57 +361,78 @@ describe("a run that calls the application's tools", () => {
     ],
   };
   const draw = (
-    entry: PublicTranscriptEntry,
-    open: Record<string, boolean>,
-    { running = false, focusEntryId }: { running?: boolean; focusEntryId?: string } = {},
+    entry: PublicTranscriptEntry | PublicTranscriptEntry[],
+    { running = false, facts }: { running?: boolean; facts?: ExternalToolFacts } = {},
   ) =>
     renderToStaticMarkup(
       <TranscriptTextContext value={{ t, locale: "en" }}>
         <TranscriptView
-          blocks={transcriptBlocks(transcriptItems([entry], [], { running, succeeded: !running }), {
-            fold: true,
-          })}
-          open={open}
+          blocks={transcriptBlocks(
+            transcriptItems([entry].flat(), [], { running, succeeded: !running }),
+            { fold: true },
+          )}
+          open={{}}
           onOpenChange={() => {}}
           running={running}
-          focusEntryId={focusEntryId}
+          externalTool={facts && (() => facts)}
           aria-label="Journal"
         />
       </TranscriptTextContext>,
     );
 
-  it("says the call was handed over, folded and on its line, without a cross", () => {
-    const folded = draw(asked, {});
-    expect(folded).toContain("tool.actions.done:1");
-    expect(folded).toContain("tool.handedOver:1");
-    const open = draw(asked, { "activity:tool:c1": true });
-    expect(open).toContain("ask_question");
-    expect(open).toContain("transcript.tool.handedOver");
-    for (const html of [folded, open]) {
-      expect(html).not.toContain("text-destructive");
-      expect(html).not.toContain("shimmer-text");
-    }
+  it("shows the call and its arguments in a frame, with nothing to open", () => {
+    const html = draw(asked);
+    expect(html).toContain("ask_question");
+    expect(html).toContain("Which?");
+    expect(html).toContain("transcript.externalTool.called");
+    expect(html).not.toContain("tool.actions.done");
+    expect(html).not.toContain("text-destructive");
+    expect(html).not.toContain("aria-expanded");
   });
 
-  it("says nothing of it while the run goes: the call runs", () => {
-    const html = draw(asked, { "activity:tool:c1": true }, { running: true });
-    expect(html).toContain("shimmer-text");
-    expect(html).not.toContain("handedOver");
+  it("shows a number as it is, and the head of arguments served cut", () => {
+    const withArguments = (args: unknown) =>
+      draw({
+        ...asked,
+        parts: [{ type: "tool_call", id: "c1", name: "book", arguments: args, client: true }],
+      } as PublicTranscriptEntry);
+    expect(withArguments({ minutes: 30 })).toContain('whitespace-pre-wrap">30</p>');
+    const cut = withArguments({
+      __truncated: true,
+      reason: "size",
+      bytes: 9_000,
+      limit: 2_048,
+      preview: "THE HEAD…(truncated, 9000 bytes)",
+    });
+    expect(cut).toContain("THE HEAD…(truncated, 9000 bytes)");
+    expect(cut).not.toContain("__truncated");
   });
 
-  it("draws the application's answer under the tool's name, its content once open", () => {
-    const folded = draw(answered, {});
-    expect(folded).toContain("ask_question");
-    expect(folded).toContain("transcript.tool.clientResult");
-    expect(folded).not.toContain("tool.actions.done");
-    expect(folded).not.toContain("Blue");
-    for (const html of [
-      draw(answered, { "client_result:c1": true }),
-      draw(answered, {}, { focusEntryId: "1" }),
-    ]) {
-      expect(html).toContain("Blue");
-      expect(html).toContain("tool.detail.output");
-      expect(html).not.toContain("duration_ms");
-    }
+  it("says the call runs while the run goes, and why one was refused", () => {
+    const running = draw(asked, { running: true });
+    expect(running).toContain("common:status.running");
+    expect(running).not.toContain("externalTool.called");
+    const refusal: PublicTranscriptEntry = {
+      ...answered,
+      id: "2",
+      parts: [{ type: "tool_call_response", id: "c1", response: "Bad argument", is_error: true }],
+    };
+    const refused = draw([asked, refusal]);
+    expect(refused).toContain("transcript.tool.failed");
+    expect(refused).toContain("Bad argument");
+  });
+
+  it("shows the result under the tool's name, its content in view", () => {
+    const html = draw(answered);
+    expect(html).toContain("ask_question");
+    expect(html).toContain("Blue");
+    expect(html).toContain("transcript.externalTool.received");
+    expect(html).not.toContain("tool.actions.done");
+  });
+
+  it("adds what the host knows of it", () => {
+    const html = draw(asked, { facts: { awaited: true, note: "Awaited from Kiosk" } });
+    expect(html).toContain("transcript.externalTool.awaited");
+    expect(html).toContain("Awaited from Kiosk");
   });
 });

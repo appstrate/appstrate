@@ -7348,7 +7348,7 @@ export interface paths {
          *
          *     **Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.
          *
-         *     **Cuts.** What the assistant wrote is served whole. A tool call's `arguments` and `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.
+         *     **Cuts.** What the assistant wrote is served whole. A tool call's `arguments` and `response` are cut at 2 KiB: a longer string, and the longest texts of a longer response, end in `…(truncated, N bytes)`; any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.
          *
          *     **Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.
          *     - Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.

@@ -183,7 +183,7 @@ describe("a run the reply launched, as read", () => {
   });
 });
 
-describe("a run whose tools are the calling application's, open in the thread", () => {
+describe("a run with external tools, open in the thread", () => {
   const reply = [assistantEntry("e_a", [launch("c_1", "digest")]), launched("c_1", "run_1")];
   const transcript = [
     toolEntry("n_1", [toolResponsePart("n_0", "Blue", { name: "pick_color" })]),
@@ -193,22 +193,22 @@ describe("a run whose tools are the calling application's, open in the thread", 
   ];
   const row = (status: string) => ({ id: "run_1", status, agent_name: "Digest" });
 
-  it("runs the call live, then says it was handed over; the application's answer is no tool", async () => {
+  it("shows what it received and called, in no activity", async () => {
     setActivityAutoOpenEnabled(true);
     const live = mount(reply, api({ run_1: row("running") }, transcript, []));
     await untilSaid(live, "pick_color");
     await untilSaid(live, "Digest");
-    expect(live()).toContain("transcript.tool.clientResult");
+    expect(live()).toContain("transcript.externalTool.received");
     expect(live()).toContain("transcript.run.tools:1");
-    expect(live()).not.toContain("tool.handedOver");
+    expect(live()).not.toContain("transcript.externalTool.called");
     unmount();
     setActivityAutoOpenEnabled(false);
 
     const { at } = mountAt(reply, api({ run_1: row("success") }, transcript, []));
     await untilSaid(() => at.textContent ?? "", "Digest");
     toggle(at);
-    await untilSaid(() => at.textContent ?? "", "tool.handedOver:1");
-    expect(at.textContent).toContain("transcript.tool.clientResult");
+    await untilSaid(() => at.textContent ?? "", "transcript.externalTool.called");
+    expect(at.textContent).toContain("transcript.externalTool.received");
     expect(at.textContent).not.toContain("tool.reads.failed");
   });
 });

@@ -7,7 +7,6 @@
  */
 
 import {
-  AppWindowIcon,
   BookOpenIcon,
   EyeIcon,
   FileTextIcon,
@@ -192,8 +191,8 @@ function targetPath(request: unknown): string | undefined {
  * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
  * identified by its command, pattern or path, and a command the model described reads as that
  * sentence: what the model says it does, so the command is always given with it. A run launching
- * another reads as the assistant launching one: by the run it names. A tool of the calling
- * application reads as its own name, whatever tool of the platform shares it.
+ * another reads as the assistant launching one: by the run it names. An external tool
+ * reads as its own name, whatever tool of the platform shares it.
  */
 export function showCall(
   call: {
@@ -202,12 +201,12 @@ export function showCall(
     presentation?: ToolPresentation | undefined;
     /** The package of the run it launched, once known. */
     packageId?: string | undefined;
-    /** The tool is the calling application's. */
+    /** The tool is external: the run's caller executes it. */
     client?: boolean | undefined;
   },
   t: TranscriptTranslate,
 ): ShownCall {
-  if (call.client) return { Icon: AppWindowIcon, label: call.toolName };
+  if (call.client) return { Icon: PlugIcon, label: call.toolName };
   const own = ownTarget(call.toolName, call.args, call.packageId);
   const ownLabel = t(`tool.name.${call.toolName}`, { defaultValue: call.toolName });
   const p = call.presentation;

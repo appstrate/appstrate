@@ -1454,11 +1454,14 @@ fil », `revealThreadItem`): a call's group opens and its line is ringed. What n
 in view under the line whatever the fold: a connect card, a launched run's offers, a created
 package's link, a read skill's chip.
 
-A call to a tool of the application that launched the run reads as handed to it (« Transmis à
-l’application », muted, no cross) once the run succeeded, on its line and on its folded group's (« 1
-appel transmis à l’application »). The application's answer opens the next run on a line of its own
-(`ClientResultLine`), under the tool's name and outside any group: it is what the run was given,
-counted among its messages, never its tools. Both are led by the same glyph, a window's.
+An external tool, one the caller of the run executes, never joins an activity: its call, and the
+result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),
+titled « Outil externe · name », its values in view with nothing to open. A badge says where it
+stands: « Appelé », « Résultat attendu » (the only one that asks for something, in the warning tone),
+« Résultat reçu ». What the transcript cannot tell, the run of the other half and who provides the
+tool, is the host's to give (`externalTool`); a nested run says neither. « Résultat » is what a tool
+returned, « réponse » what the agent says. A result is what the run was given: it follows the system
+instructions, and is counted among the messages, never the tools.
 
 ### Runs in the thread
 

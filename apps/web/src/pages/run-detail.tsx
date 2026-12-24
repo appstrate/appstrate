@@ -31,6 +31,7 @@ import { searchOf } from "../lib/url-search";
 import { scopeHeader } from "../lib/scoping-headers";
 import { replayLaunch } from "../lib/run-launch";
 import { turnReplayRefusal } from "../lib/run-turns";
+import { launchedOnResultsAlone } from "../lib/run-external-tools";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import { agentsKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
@@ -148,19 +149,24 @@ function RunDetailBody() {
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
-  const { structuredOutput, turnRows, journalCounts, handedOver, launches } = useMemo(() => {
+  const resultsAlone = !!run && launchedOnResultsAlone(run, canReadAgent);
+  const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
       running: isRunning,
       succeeded: status === "success",
+      resultsAlone,
     });
     return {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(items),
       handedOver: items.some((item) => item.kind === "tool" && item.state === "handed_over"),
+      externalResults: items.filter((item) => item.kind === "client_result"),
       launches: runLaunches(transcript.entries),
     };
-  }, [transcript.entries, isRunning, status]);
+  }, [transcript.entries, isRunning, status, resultsAlone]);
+  const { structuredOutput, turnRows, journalCounts, handedOver, externalResults, launches } =
+    facts;
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
@@ -228,7 +234,7 @@ function RunDetailBody() {
   if (error || !run || !inTree) {
     return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
-  // Only the application that launched the run can send its tools, or its results, again.
+  // Only the caller that executes the run's external tools can send them, or their results, again.
   const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
   // The server replays an input for who may read it, or launched the run.
   const inputUnreadable = !canReadAgent && run.userId !== viewerId;
@@ -376,6 +382,7 @@ function RunDetailBody() {
             journalCounts={journalCounts}
             below={inTree.below}
             mcpLaunches={launched && launched.mcpRuns}
+            externalResults={externalResults}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
             journalLoading={transcriptLoading}
@@ -392,6 +399,7 @@ function RunDetailBody() {
             key={journalFilter ?? "all"}
             run={enrichedRun}
             transcript={transcript}
+            resultsAlone={resultsAlone}
             initialFilter={journalFilter}
             headerActions={
               run.status === "success" && hasDurableResults ? (

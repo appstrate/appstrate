@@ -10,6 +10,7 @@
 import * as React from "react";
 import { cn } from "../cn.ts";
 import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
+import { ExternalToolBlock, type ExternalToolFacts } from "./external-tool-block.tsx";
 import { LogBlock, MessageBlock } from "./message-block.tsx";
 import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
 import { ReasoningBlock, ReasoningText } from "./reasoning-block.tsx";
@@ -18,12 +19,7 @@ import { RunsTogether } from "./runs-together.tsx";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
-import {
-  ClientResultLine,
-  PreparingCallsLine,
-  ToolCallLine,
-  type ToolCallLineProps,
-} from "./tool-call-line.tsx";
+import { PreparingCallsLine, ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
   blockInHand,
@@ -31,6 +27,7 @@ import {
   itemHoldsEntry,
   openBlocks,
   type ActivityBlock,
+  type ClientResultItem,
   type MessageItem,
   type TranscriptBlock,
   type TranscriptItem,
@@ -68,6 +65,8 @@ export interface BlockRendering {
   running: boolean;
   focusEntryId?: string | null | undefined;
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
+  /** What the host knows of an external tool's call or result; without it, its block says neither. */
+  externalTool?: ((item: ToolCallItem | ClientResultItem) => ExternalToolFacts) | undefined;
   agentGlyph?: AgentGlyph | undefined;
   slots?: TranscriptSlots | undefined;
 }
@@ -81,16 +80,15 @@ export function blockRenderer(
   state: BlockRendering,
   autoOpen: boolean,
 ): (block: TranscriptBlock) => React.ReactNode {
-  const { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots } = state;
+  const { open, onOpenChange, running, focusEntryId, itemActions, externalTool } = state;
+  const { agentGlyph, slots } = state;
   const opened = openBlocks(blocks, { open, running, autoOpen, focusEntryId });
   const inHand = running ? blockInHand(blocks) : undefined;
 
   const itemOpen = (item: TranscriptItem) =>
     open[item.id] ??
     (!!focusEntryId &&
-      (item.kind === "tool" ||
-        item.kind === "client_result" ||
-        (item.kind === "message" && item.role === "system")) &&
+      (item.kind === "tool" || (item.kind === "message" && item.role === "system")) &&
       itemHoldsEntry(item, focusEntryId));
 
   const line = (item: TranscriptItem, body: React.ReactNode) => (
@@ -119,6 +117,9 @@ export function blockRenderer(
     };
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
+
+  const externalToolLine = (item: ToolCallItem | ClientResultItem) =>
+    line(item, <ExternalToolBlock item={item} {...externalTool?.(item)} />);
 
   const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
     switch (item.kind) {
@@ -150,7 +151,10 @@ export function blockRenderer(
             onOpenChange={(next) => onOpenChange(item.id, next)}
           />,
         );
+      case "client_result":
+        return externalToolLine(item);
       case "tool": {
+        if (item.client) return externalToolLine(item);
         const call = runCallOf(item);
         if (!call) return line(item, toolLine(item));
         const props: NestedRunBlockProps = {
@@ -164,15 +168,6 @@ export function blockRenderer(
         };
         return line(item, slots?.run ? slots.run(props, waitedOn) : <NestedRunBlock {...props} />);
       }
-      case "client_result":
-        return line(
-          item,
-          <ClientResultLine
-            item={item}
-            open={itemOpen(item)}
-            onOpenChange={(next) => onOpenChange(item.id, next)}
-          />,
-        );
       case "preparing":
         return line(item, <PreparingCallsLine item={item} />);
       case "step":

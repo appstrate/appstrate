@@ -35,7 +35,7 @@ interface RunResultsProps {
   output: Record<string, unknown> | null;
   hasRunMemory: boolean;
   isRunning: boolean;
-  /** The run ended on a call handed to the application. */
+  /** The run ended on the call of an external tool. */
   handedOver: boolean;
   /** The journal (the structured output rides in it) is still being read. */
   outputLoading: boolean;

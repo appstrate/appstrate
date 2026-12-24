@@ -38,11 +38,7 @@ function JsonSection({ title, value }: { title: string; value: unknown }) {
 }
 
 /** A call's detail: under its line, and in the app's detail panels. */
-export function ToolCallDetail({
-  item,
-}: {
-  item: Pick<ToolCallItem, "callId" | "state" | "response"> & { arguments?: unknown };
-}) {
+export function ToolCallDetail({ item }: { item: ToolCallItem }) {
   const { t } = useTranscriptText();
   const outcome = toolCallOutcome(item);
   const error =
@@ -52,11 +48,6 @@ export function ToolCallDetail({
     <div className="flex flex-col gap-4">
       <JsonSection title={t("tool.detail.input")} value={item.arguments} />
       <JsonSection title={t("tool.detail.output")} value={outcome.output} />
-      {item.state === "handed_over" ? (
-        <DetailSection title={t("tool.detail.output")}>
-          <p className="text-xs">{t("transcript.tool.handedOver")}</p>
-        </DetailSection>
-      ) : null}
       {error ? (
         <DetailSection title={t("tool.detail.error")}>
           <p className="text-destructive text-xs break-words whitespace-pre-wrap">{error}</p>

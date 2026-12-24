@@ -210,7 +210,7 @@ describe("an agent's calls", () => {
     expect(shimmering(await open({ status: "failed" }, () => page([CALL])))).toHaveLength(0);
   });
 
-  it("say the one handed to the calling application, whose own answer is none of them", async () => {
+  it("name the one of an external tool, whose result is none of them", async () => {
     const [part] = CALL.parts;
     const answer = { type: "tool_call_response", id: "c_0", name: "pick_color", response: "Bleu" };
     const asks = { ...CALL, parts: [{ ...part, client: true }] };
@@ -219,7 +219,7 @@ describe("an agent's calls", () => {
       page([opening, asks] as PublicTranscriptEntry[]),
     );
     expect(tab.text()).toContain(`${CALLS}1`);
-    expect(tab.text()).toContain("Transmis à l’application");
+    expect(tab.text()).toContain("Outil externe");
     expect(tab.text()).not.toContain("pick_color");
   });
 

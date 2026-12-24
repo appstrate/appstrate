@@ -185,15 +185,15 @@ describe("« Relancer » on a run someone else launched", () => {
   });
 });
 
-describe("« Relancer » on a run an application launched", () => {
-  it("is refused before the press when it sent its tools or its results, and says why", async () => {
+describe("« Relancer » on a run with external tools", () => {
+  it("is refused before the press, given the tools or results alone, and says why", async () => {
     const tools = [{ name: "ask_question", parameters: { type: "object" } }];
     for (const client_tools of [tools, []]) {
       for (const permissions of [undefined, ["runs:read", "agents:run"]]) {
         const mounted = await page(run({ client_tools }), permissions);
         expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
         expect(mounted.text()).toContain(
-          "Ce run dépend des outils de l'application qui l'a lancé : seule cette application peut le relancer. Lancez un nouveau run.",
+          "Ce run dépend d'outils externes : seul le service qui les fournit peut le relancer. Lancez un nouveau run.",
         );
       }
     }
@@ -201,7 +201,7 @@ describe("« Relancer » on a run an application launched", () => {
 });
 
 describe("the activity counted on a run's page", () => {
-  it("takes a call handed to the application for no error, and its answer for no call", async () => {
+  it("takes the call of an external tool for no error, and its result for no call", async () => {
     const entries = [
       {
         role: "tool",
@@ -223,8 +223,8 @@ describe("the activity counted on a run's page", () => {
   });
 });
 
-describe("the results of a run that made a call to the application's tool", () => {
-  it("say it was handed over only when the run succeeded", async () => {
+describe("the results of a run that called an external tool", () => {
+  it("say it ended on the call only when the run succeeded", async () => {
     const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
     const entry = { id: "0", turn_id: "run_2", kind: "message", role: "assistant", parts: [call] };
     const results = async (status: EnrichedRun["status"]) => {
@@ -232,7 +232,7 @@ describe("the results of a run that made a call to the application's tool", () =
       const shown = run({ status, file_counts: { input: 0, output: 0 } });
       return (await page(shown, undefined, undefined, transcript, "#results")).text();
     };
-    expect(await results("success")).toContain("un appel transmis à l’application");
+    expect(await results("success")).toContain("l’appel d’un outil externe");
     expect(await results("failed")).toContain("Ce run n’a produit aucun résultat");
   });
 });
