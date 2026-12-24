@@ -94,6 +94,8 @@ interface Advertise {
   authorizationServers?: (own: string) => string[];
   /** The metadata names the provider's own authorization endpoint, which is on another origin. */
   copiesProviderEndpoints?: boolean;
+  /** The metadata's `authorization_endpoint` (default: the server's own; `null` omits it). */
+  authorizationEndpoint?: string | null;
 }
 
 /** The remote MCP server and its authorization server's metadata, fronting `provider`. */
@@ -156,7 +158,9 @@ function startMetadataServer(advertise: Advertise): MetadataServer {
           issuer: base,
           authorization_endpoint: advertise.copiesProviderEndpoints
             ? handle.provider!.authorizationEndpoint
-            : `${base}/authorize`,
+            : advertise.authorizationEndpoint === undefined
+              ? `${base}/authorize`
+              : (advertise.authorizationEndpoint ?? undefined),
           token_endpoint: handle.provider!.tokenEndpoint,
           grant_types_supported: ["authorization_code", "refresh_token"],
           ...(advertise.pkce === null
@@ -808,6 +812,27 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       delete advertise.metadataStatus;
       expect((await begin()).searchParams.get("client_id")).toBe("admin-app");
     });
+
+    it.each([
+      ["is no http(s) URL", "a registered client", "app:authorize", preRegistered],
+      ["is no http(s) URL", "a client it provisions itself", "app:authorize", {}],
+      ["is missing", "a registered client", null, preRegistered],
+    ] as const)(
+      "is not ready while the metadata's authorization endpoint %s, with %s",
+      async (_fault, _client, authorizationEndpoint, opts) => {
+        await install({ cimd: true, registration: false, authorizationEndpoint }, opts);
+        if (opts === preRegistered) await registerAdminClient();
+        const store = spyOn(oauthStateStore, "set");
+        try {
+          const res = await postConnect();
+          expect(res.status).toBe(409);
+          expect(await res.json()).toMatchObject({ code: "connection_not_ready" });
+          expect(store).not.toHaveBeenCalled();
+        } finally {
+          store.mockRestore();
+        }
+      },
+    );
 
     it("refuses a token endpoint the server's metadata contradicts (AFPS §7.3)", async () => {
       await install(

@@ -19770,9 +19770,9 @@ export interface operations {
                 };
             };
             /**
-             * @description The space has no usable OAuth client for this auth: `oauth_client_not_registered`, or `oauth_client_default_missing` (several clients, no default). The answer is an HTML page that asks to contact an administrator; the exact remedy is in the server log.
+             * @description The auth cannot be connected yet: an endpoint is missing, or the authorization endpoint is not an http(s) URL, or the space has no usable OAuth client for it, `oauth_client_not_registered` or `oauth_client_default_missing` (several clients, no default). The answer is an HTML page that asks to contact an administrator; the exact remedy is in the server log.
              *
-             *     - Pre-registered client: the link stays usable. Open it again once an administrator has registered a client.
+             *     - Pre-registered client: the link stays usable. Open it again once an administrator has registered a client or corrected the integration.
              *     - Client registered automatically (dynamic registration): the link is spent. Request a new one.
              *     - `oauth_client_server_changed`: the page says so. The same link works once an administrator has saved the credentials again.
              */
@@ -19997,7 +19997,9 @@ export interface operations {
             /** @description No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail. */
             404: components["responses"]["NotFound"];
             /**
-             * @description - `identity_mismatch`: the submitted credentials identify another account or instance than the stored connection, which is kept.
+             * @description For the OAuth flow, `connection_not_ready`, with a generic detail: no OAuth client can be used (`oauth_client_server_changed` keeps its code), an endpoint is missing, or the authorization endpoint is not an http(s) URL.
+             *
+             *     - `identity_mismatch`: the submitted credentials identify another account or instance than the stored connection, which is kept.
              *
              *     For oauth2 with `connect.login`, nothing is sent when no OAuth client can be used:
              *
@@ -20933,6 +20935,8 @@ export interface operations {
              *     - `client_reach_too_narrow`: a reconnect through a client that does not reach every space the connection is used in (`space_ids` lists them). Also returned, with empty `space_ids`, for a client without `all_team_spaces` while an organization pin or default names the connection.
              *
              *     Without a `client_ref`, a reconnect that the default cannot serve keeps the connection's current client when that one can.
+             *
+             *     `connection_not_ready`: an endpoint is missing, or the authorization endpoint is not an http(s) URL. The integration, or its server's metadata, has to be corrected.
              */
             409: {
                 headers: {
