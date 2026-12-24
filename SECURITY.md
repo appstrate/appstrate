@@ -422,14 +422,14 @@ Docker resource constraints prevent resource exhaustion attacks:
 
 | Container                           | Memory       | CPU          | Processes |
 | ----------------------------------- | ------------ | ------------ | --------- |
-| Sidecar                             | 256 MB       | 0.5 vCPU     | 256       |
+| Sidecar                             | 256 MB       | 1 vCPU       | 256       |
 | Sized runner (`@appstrate/sandbox`) | the run size | the run size | 256       |
 | Other runners                       | 256 MB       | —            | 128       |
 
 ```typescript
 // apps/api/src/services/orchestrator/constants.ts
 export const SIDECAR_MEMORY_BYTES = 256 * 1024 * 1024;
-export const SIDECAR_NANO_CPUS = 500_000_000;
+export const SIDECAR_NANO_CPUS = 1_000_000_000;
 ```
 
 ### Ephemeral containers
@@ -812,7 +812,7 @@ A refused `api_call` names the declared `authorized_uris` entries, never a rende
 | ----------------------- | --------- | --------------------------------------------------------- |
 | 4.1 Non-root user       | Compliant | `USER runner` / `USER nobody`                             |
 | 5.10 Memory limits      | Compliant | Run size or 256 MB per runner, 256 MB sidecar             |
-| 5.11 CPU limits         | Compliant | Run size for the sized runner, 0.5 vCPU sidecar           |
+| 5.11 CPU limits         | Compliant | Run size for the sized runner, 1 vCPU sidecar             |
 | 5.13 Container labeling | Compliant | `appstrate.run`, `appstrate.adapter`, `appstrate.managed` |
 | 5.15 Host network mode  | Compliant | Custom bridge networks, no `--network host`               |
 
