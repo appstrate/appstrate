@@ -323,6 +323,28 @@ describe("run trees", () => {
       }
     });
 
+    it("returns what only the built child can tell, as the run routes do", async () => {
+      const skill = "@runtree/handbook";
+      await seedPackage({ id: skill, type: "skill", orgId: ctx.orgId, createdBy: ctx.user.id });
+      await seedPublishedVersion(skill, "1.0.0", {
+        content: `---\nname: handbook\ndescription: The handbook.\n---\n${"x".repeat(2_000_000)}`,
+      });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, skill);
+      const manifest = {
+        ...inlineAgentManifest(),
+        dependencies: { integrations: {}, skills: { [skill]: "^1.0.0" } },
+      };
+      const reader = `@${ctx.org.slug}/reader`;
+      await seedAgent({ id: reader, orgId: ctx.orgId, createdBy: ctx.user.id });
+      await seedPublishedVersion(reader, "1.0.0", { manifest: { ...manifest, name: reader } });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, reader);
+      const parent = await hostedParent({}, { skills: new Set([`${skill}@1.0.0`]) });
+      for (const request of [{ kind: "agent" as const, packageId: reader }, inline(manifest)]) {
+        const { warnings } = await launch(parent.id, request);
+        expect(warnings.map(({ code }) => code)).toEqual(["skills_fill_context"]);
+      }
+    });
+
     it("joins the root's tree from a child launching in turn (depth > 1)", async () => {
       const root = await seedLivingRun();
       const middle = await hostedParent({ originRunId: root.id, rootRunId: root.id });
@@ -375,7 +397,7 @@ describe("run trees", () => {
       const own = { runSize: "s" as const, generationConfig: { reasoning_level: "low" as const } };
       const parent = await hostedParent(own);
       const { runId } = await launch(parent.id, inline());
-      expect(await rowOf(runId)).toMatchObject(own);
+      expect(await rowOf(runId)).toMatchObject({ ...own, dependencyOverrides: null });
     });
 
     it("a child, named or inline, runs on the model and level its launch names", async () => {

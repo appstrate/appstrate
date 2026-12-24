@@ -9,7 +9,7 @@
  * each consumed file is audited (`file.consumed`) in the run's space.
  *
  * Launched through `POST /api/runs/inline` (`context_files`), which shares the
- * agent route's input resolution (`parseRequestInput`), and through the MCP
+ * agent route's input resolution (`resolveRunInput`), and through the MCP
  * `invoke_operation runInline` that dispatches to it.
  */
 

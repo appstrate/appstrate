@@ -10,12 +10,12 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
+import { auditEvents, chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import {
   inlineAgentManifest,
   seedDefaultOrgModel,
@@ -294,6 +294,29 @@ describe("run launch origin", () => {
     );
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
+  });
+
+  it("records the runner an inline launch names, and the launch in the audit log", async () => {
+    const res = await app.request(
+      inlineRequest({
+        ...authHeaders(ctx),
+        "X-Appstrate-Runner-Name": "ci / nightly",
+        "X-Appstrate-Runner-Kind": "github-action",
+      }),
+    );
+    expect(res.status).toBe(201);
+    const run = (await res.json()) as { id: string; packageId: string };
+    expect(run).toMatchObject({ runner_name: "ci / nightly", runner_kind: "github-action" });
+    const audited = await db
+      .select({ actorId: auditEvents.actorId, after: auditEvents.after })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "run.triggered"), eq(auditEvents.resourceId, run.id)));
+    expect(audited).toEqual([
+      {
+        actorId: ctx.user.id,
+        after: { packageId: run.packageId, versionLabel: null, origin: "inline" },
+      },
+    ]);
   });
 
   it("answers a launch with no tool call counted yet and no run below it", async () => {

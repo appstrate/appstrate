@@ -30,7 +30,7 @@
 import type { Actor } from "../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
-import type { AgentManifest } from "../types/index.ts";
+import type { AgentManifest, LoadedPackage } from "../types/index.ts";
 import {
   ApiError,
   internalError,
@@ -45,24 +45,21 @@ import { validateInput } from "./schema.ts";
 import { resolveEffectiveInput } from "./input-resolution.ts";
 import { validateInlineManifest } from "./inline-manifest-validation.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
-import {
-  resolveRunIntegrationVersions,
-  type IntegrationManifestCache,
-} from "./integration-service.ts";
-import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-shadow-package.ts";
-import { getInlineRunLimits, timeoutLaunchWarnings } from "./run-limits.ts";
+import type { IntegrationManifestCache } from "./integration-service.ts";
+import { seedPinnedIntegrationManifests } from "./run-integration-versions.ts";
+import { buildShadowLoadedPackage } from "./inline-shadow-package.ts";
+import { getInlineRunLimits } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
-import { skillScriptWarnings } from "./skill-launch-warnings.ts";
+import { hostedLaunchWarnings } from "./skill-launch-warnings.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { toLaunchOverrides, type LaunchOverrides } from "./integration-connection-resolver.ts";
 import { connectionOverrideRefusals } from "../lib/launch-schemas.ts";
 
 export interface InlineRunPreflightResult {
-  manifest: AgentManifest;
-  prompt: string;
+  /** The definition under its shadow package's id, whose row the launch inserts. */
+  agent: LoadedPackage;
   effectiveInput: Record<string, unknown> | null;
-  modelIdOverride: string | null;
   /**
    * Caller's per-integration connection picks (the launch override), read off
    * the body ONCE below and carried here. Nothing else on the inline path feeds
@@ -75,10 +72,8 @@ export interface InlineRunPreflightResult {
   launchOverrides: LaunchOverrides | null;
   /**
    * The manifest memo this preflight seeded with the PINNED integration
-   * versions. Handed to the kickoff (`triggerInlineRun` → `prepareAndExecuteRun`)
-   * so the inline path shares ONE memo across preflight and pipeline, exactly
-   * as the registered-agent route does; a fresh Map there resolved every pin a
-   * second time.
+   * versions, handed to the kickoff (`launchRun` → `prepareAndExecuteRun`): a
+   * fresh Map there would resolve every pin a second time.
    */
   manifestCache: IntegrationManifestCache;
   /** Readiness warnings — the launch / validate response's `warnings`. */
@@ -166,40 +161,24 @@ export async function runInlinePreflight(params: {
   // ----- 1b. Integration tool/scope selections against each catalog -----
   // The SAME gate publish and import run (`routes/packages.ts`,
   // `bundle-import.ts`). Structural validation accepts any string in
-  // `integrations_configuration[id].{tools,scopes}`, so on this surface —
-  // the one where the manifest arrives in the request body — an unknown tool,
-  // a scope outside the integration's `scope_catalog`, or an unauthorized
-  // wildcard reached the run untouched. That is not only a legibility problem:
-  // the readiness gate derives an item's `required_scopes` from these very
-  // selections (`requiredScopesForAgent`), so a caller could name arbitrary
+  // `integrations_configuration[id].{tools,scopes}`, and the readiness gate
+  // derives an item's `required_scopes` from these very selections
+  // (`requiredScopesForAgent`): without this gate a caller could name arbitrary
   // scopes and have the platform relay them as the consent to request.
   //
   // `requireCallableTools` stays OFF: it is the freeze-point rule (publish /
   // import), and an inline agent freezes nothing. The subset checks below are
   // the whole point here.
   //
-  // The memo below is what makes those checks judge the PINNED integration
-  // versions this run will spawn — `resolveRunIntegrationVersions` is the same
-  // resolver the kickoff calls, and the same seeding `resolveRunPreflight` does
-  // for the registered-agent path (`run-pipeline.ts`). Unseeded, both this
-  // stage and readiness fall through to `packages.draft_manifest`, i.e. they
-  // judge the integration AUTHOR'S LIVE DRAFT: an inline run pinning `^1.0.0`
-  // and selecting a tool that version exposes was refused with `unknown_tool`
-  // because the author had since dropped it from their working copy.
-  //
-  // Resolved ONCE, before stage 1b, shared with the readiness pass below AND
-  // returned so the kickoff reuses it: one resolution per inline run.
-  //
-  // The result is deliberately ignored, for the reason spelled out in
-  // `resolveRunPreflight`: an unsatisfiable pin is a `dependency_unresolved`
-  // (422) the kickoff raises on its own, and the ids left unseeded keep the
-  // pre-existing draft fallback rather than blanking either verdict.
+  // They judge the PINNED integration versions, never the integration author's
+  // working copy: one memo for this stage, readiness and the kickoff, seeded as
+  // `resolveRunPreflight` seeds a saved agent's.
   const manifestCache: IntegrationManifestCache = new Map();
   if (manifest) {
-    await resolveRunIntegrationVersions({
-      agentManifest: manifest as unknown as Record<string, unknown>,
+    await seedPinnedIntegrationManifests({
+      agent: { manifest },
       orgId,
-      ...(params.dependencyOverrides ? { dependencyOverrides: params.dependencyOverrides } : {}),
+      dependencyOverrides: params.dependencyOverrides ?? null,
       manifestCache,
     });
     const selectionErrors = await validateAgentIntegrationSelections({
@@ -231,7 +210,6 @@ export async function runInlinePreflight(params: {
     }
   }
 
-  const modelIdOverride = body.modelId ?? null;
   const launchOverrides = toLaunchOverrides(body.connection_overrides, "run_override");
 
   // ----- 2. input against manifest schema (AJV) -----
@@ -280,8 +258,8 @@ export async function runInlinePreflight(params: {
   // when structural validation failed — the manifest-shape errors already
   // explain why. Fail-fast has thrown long before reaching here.
   let warnings: ResolutionFieldError[] = [];
-  if (manifest) {
-    const probeAgent = buildShadowLoadedPackage(generateShadowPackageId(), manifest, prompt);
+  const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
+  if (agent) {
     const readinessLaunch = toLaunchOverrides(readinessOverrides, "run_override");
 
     // Readiness is the single source of truth for prompt emptiness — stage 1's
@@ -290,7 +268,7 @@ export async function runInlinePreflight(params: {
     // readiness entry into the shared accumulator.
     if (mode === "fail-fast") {
       warnings = await validateAgentReadiness({
-        agent: probeAgent,
+        agent,
         // An inline run executes its posted definition, recorded as the draft.
         versionRef: VERSION_SELECTOR_DRAFT,
         orgId,
@@ -304,7 +282,7 @@ export async function runInlinePreflight(params: {
       });
     } else {
       const readiness = await collectAgentReadiness({
-        agent: probeAgent,
+        agent,
         orgId,
         spaceId,
         actor,
@@ -317,9 +295,8 @@ export async function runInlinePreflight(params: {
     if (!params.remoteRunner) {
       warnings = [
         ...warnings,
-        ...timeoutLaunchWarnings(manifest),
-        ...(await skillScriptWarnings({
-          agentManifest: manifest as Record<string, unknown>,
+        ...(await hostedLaunchWarnings({
+          agent,
           orgId,
           dependencyOverrides: params.dependencyOverrides ?? null,
           manifestCache,
@@ -337,7 +314,7 @@ export async function runInlinePreflight(params: {
   // stage 1 before reaching this point. If we ever land here it means a
   // structural failure produced zero error messages — a real bug. Log it
   // so the regression is diagnosable rather than masked behind a 500.
-  if (!manifest) {
+  if (!agent) {
     logger.error("preflight invariant broken: reached return without a parsed manifest", {
       orgId,
       spaceId,
@@ -348,10 +325,8 @@ export async function runInlinePreflight(params: {
   }
 
   return {
-    manifest,
-    prompt,
+    agent,
     effectiveInput,
-    modelIdOverride,
     launchOverrides,
     manifestCache,
     warnings,

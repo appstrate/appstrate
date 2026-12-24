@@ -8,7 +8,6 @@
 import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
-import { prefixedId } from "@appstrate/db/ids";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
@@ -16,7 +15,6 @@ import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
 import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import {
   ApiError,
@@ -25,7 +23,6 @@ import {
   invalidRequest,
   notFound,
   parseBody,
-  type ResolutionFieldError,
 } from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
@@ -33,33 +30,20 @@ import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
-import {
-  assertConnectionOverridesAllowed,
-  connectionOverridesSchema,
-} from "../lib/launch-schemas.ts";
+import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
 import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
-import {
-  resolveAgentRunVersion,
-  VERSION_SELECTOR_DRAFT,
-  versionRefOf,
-} from "./agent-version-resolver.ts";
-import { getPackageSettingsInForce } from "./package-settings.ts";
-import { resolveRunInput, type ParsedInput, type RunInputCaller } from "./input-parser.ts";
+import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
+import type { RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
-import { deleteRunWorkspace } from "./run-workspace-storage.ts";
-import { filesConsumedEvents } from "./run-input-files.ts";
-import { toLaunchOverrides } from "./integration-connection-resolver.ts";
-import type { IntegrationManifestCache } from "./integration-service.ts";
-import { prepareAndExecuteRun, resolveRunPreflight } from "./run-pipeline.ts";
 import { resolveRunContinuation } from "./run-continuation.ts";
-import { runInlinePreflight } from "./inline-run-preflight.ts";
 import {
-  assertContextFilesFieldAvailable,
-  injectContextFiles,
-  normalizeContextFileUris,
-  triggerInlineRun,
-} from "./inline-run.ts";
+  inlineDefinition,
+  launchRun,
+  presentOrUndefined,
+  savedAgentDefinition,
+  type RunLaunchDoor,
+} from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
 import { listOrgModels, loadModel } from "./org-models.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
@@ -100,11 +84,7 @@ interface LaunchContext {
 }
 
 /** A child launched, and what its launch warned of, as the run routes answer it. */
-interface LaunchedChild {
-  runId: string;
-  packageId: string;
-  warnings: ResolutionFieldError[];
-}
+type LaunchedChild = Awaited<ReturnType<typeof launchRun>>;
 
 /** The parent of a launch: its row as the child needs it, and the scope its loop holds. */
 async function loadParent(caller: RunTreeCaller) {
@@ -292,14 +272,26 @@ function treeLaunch(
   };
 }
 
-/** `launch`, whose input files are already in `runId`'s storage: they go when it fails. */
-async function withInputFiles<T>(runId: string, launch: () => Promise<T>): Promise<T> {
-  try {
-    return await launch();
-  } catch (err) {
-    await deleteRunWorkspace(runId);
-    throw err;
-  }
+/** A child launches as its parent's actor, on its parent's payer and key. */
+function childDoor(
+  { caller, parent, signal }: LaunchContext,
+  held: ReadonlySet<string>,
+  runTree: RunTreeLaunch,
+): RunLaunchDoor {
+  const by = {
+    orgId: caller.orgId,
+    spaceId: parent.spaceId,
+    actorType: parent.actor.type,
+    actorId: parent.actor.id,
+  };
+  return {
+    caller: childInputCaller(caller, parent, held),
+    payerUserId: parent.hosted.payerUserId,
+    apiKeyId: parent.apiKeyId ?? undefined,
+    runTree,
+    audit: (events) => recordAudit(events.map((event) => ({ ...by, ...event }))),
+    signal,
+  };
 }
 
 /** The ids a manifest's `dependencies.<kind>` table names. */
@@ -357,7 +349,7 @@ async function launchNamedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
 ): Promise<LaunchedChild> {
-  const { caller, parent, connectionOverrides, signal } = launch;
+  const { caller, parent, connectionOverrides } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
@@ -406,73 +398,29 @@ async function launchNamedChild(
               run.originRunId === caller.runId || continuesRun(held, actor, run),
           },
         );
-  const settings = await getPackageSettingsInForce({ orgId, spaceId }, agent.id);
-  assertConnectionOverridesAllowed(
-    effective.manifest as unknown as Record<string, unknown>,
-    connectionOverrides,
-  );
-  const launchOverrides = toLaunchOverrides(connectionOverrides, "run_override");
-  const manifestCache: IntegrationManifestCache = new Map();
-  const warnings = await resolveRunPreflight({
+  const definition = await savedAgentDefinition({
     agent: effective,
-    versionRef: versionRefOf(overrideVersionLabel),
-    spaceId,
+    overrideVersionLabel,
+    options: {
+      modelIdOverride: request.modelId,
+      generationConfigOverride: request.generation,
+      connectionOverrides,
+    },
     orgId,
+    spaceId,
     actor,
-    launchOverrides,
-    manifestCache,
   });
-
-  const runId = prefixedId("run");
-  const parsed = await withInputFiles(runId, async () => {
-    const inputSchema = effective.manifest.input?.schema;
-    const input = await resolveRunInput(
-      childInputCaller(caller, parent, held),
-      { input: request.input },
-      runId,
-      inputSchema ? asJSONSchemaObject(inputSchema) : undefined,
-      { editorDefaults: settings.values, lockedFields: settings.locked, continuation },
-    );
-    // The parent stopped meanwhile: it launches no run nobody would wait for.
-    signal.throwIfAborted();
-    await prepareAndExecuteRun({
-      runId,
-      agent: effective,
-      orgId,
-      actor,
-      payerUserId: parent.hosted.payerUserId,
-      apiKeyId: parent.apiKeyId ?? undefined,
-      input: input.input ?? null,
-      files: input.uploadedFiles,
-      pendingFiles: input.pendingFiles,
-      consumedFileIds: input.consumedFiles?.map((file) => file.id),
-      givenBackFileIds: input.givenBackFiles?.map((file) => file.id),
-      leftOutFiles: input.leftOutFiles,
-      modelIds: [...(request.modelId ? [request.modelId] : []), ...settings.modelIds],
-      generationConfig: settings.generationConfig,
-      generationConfigOverride: request.generation ?? null,
-      runSize: settings.runSize,
-      overrideVersionLabel,
-      spaceId,
-      runTree: treeLaunch(launch, request, null),
-      continuation,
-      launchOverrides,
-      manifestCache,
-    });
-    return input;
+  return launchRun(childDoor(launch, held, treeLaunch(launch, request, null)), definition, {
+    input: request.input,
+    continuation,
   });
-  await auditLaunch(caller, parent, runId, parsed, {
-    packageId: agent.id,
-    versionLabel: overrideVersionLabel ?? null,
-  });
-  return { runId, packageId: agent.id, warnings };
 }
 
 async function launchInlineChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
 ): Promise<LaunchedChild> {
-  const { caller, parent, connectionOverrides, signal } = launch;
+  const { caller, parent, connectionOverrides } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
@@ -502,7 +450,9 @@ async function launchInlineChild(
     const named = dependencyIds(request.manifest, kind);
     return dependencyIds(completed, kind).filter((id) => !named.includes(id));
   });
-  const dependencyOverrides = Object.fromEntries(drafts.filter(([id]) => inherited.includes(id)));
+  const dependencyOverrides = presentOrUndefined(
+    Object.fromEntries(drafts.filter(([id]) => inherited.includes(id))),
+  );
   const body: InlineRunBody = {
     manifest: {
       // A child that states no `timeout` has all the time its parent has left to give.
@@ -514,86 +464,37 @@ async function launchInlineChild(
     },
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
+    context_files: request.contextFiles,
     connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),
     modelId: request.modelId ?? parent.modelId,
   };
-  const preflight = await runInlinePreflight({
-    orgId,
-    spaceId,
-    actor,
-    body,
-    dependencyOverrides,
-    // What the parent holds, the child may depend on: the rest is refused before readiness.
-    authorizeDependencies: async (manifest) => {
-      const refusal = undeclaredByParent(
-        parentScope,
-        dependencyIds(manifest, "integrations"),
-        dependencyIds(manifest, "skills"),
-      );
-      if (refusal) throw refusal;
-    },
-  });
-
-  assertContextFilesFieldAvailable(preflight.manifest, request.input);
-  const { manifest, inputPatch } = injectContextFiles(
-    preflight.manifest,
-    normalizeContextFileUris(request.contextFiles),
-  );
-
-  const runId = prefixedId("run");
-  const { packageId, parsed } = await withInputFiles(runId, async () => {
-    const input = await resolveRunInput(
-      childInputCaller(caller, parent, held),
-      { input: request.input },
-      runId,
-      manifest.input?.schema ? asJSONSchemaObject(manifest.input.schema) : undefined,
-      { injectedInput: inputPatch },
-    );
-    signal.throwIfAborted();
-    const launched = await triggerInlineRun({
+  const definition = await inlineDefinition(
+    {
+      body,
+      dependencyOverrides,
       orgId,
       spaceId,
       actor,
-      payerUserId: parent.hosted.payerUserId,
-      apiKeyId: parent.apiKeyId ?? undefined,
-      generationConfig: parent.generationConfig,
-      runSize: parent.runSize,
-      runId,
-      preflight: { ...preflight, manifest },
-      dependencyOverrides,
-      parsed: { ...input, generationConfigOverride: request.generation },
-      runTree: treeLaunch(launch, request, parentScope),
-    });
-    return { packageId: launched.packageId, parsed: input };
-  });
-  await auditLaunch(caller, parent, runId, parsed, { packageId, versionLabel: null });
-  return { runId, packageId, warnings: preflight.warnings };
-}
-
-/** `run.triggered` and `file.consumed`, as the run routes record them, for the parent's actor. */
-async function auditLaunch(
-  caller: RunTreeCaller,
-  parent: Awaited<ReturnType<typeof loadParent>>,
-  runId: string,
-  parsed: ParsedInput,
-  after: { packageId: string; versionLabel: string | null },
-): Promise<void> {
-  const by = {
-    orgId: caller.orgId,
-    spaceId: parent.spaceId,
-    actorType: parent.actor.type,
-    actorId: parent.actor.id,
-  };
-  await recordAudit([
-    {
-      ...by,
-      action: "run.triggered",
-      resourceType: "run",
-      resourceId: runId,
-      after: { ...after, origin: "platform", parentRunId: caller.runId },
+      // What the parent holds, the child may depend on: the rest is refused before readiness.
+      authorizeDependencies: async (manifest) => {
+        const refusal = undeclaredByParent(
+          parentScope,
+          dependencyIds(manifest, "integrations"),
+          dependencyIds(manifest, "skills"),
+        );
+        if (refusal) throw refusal;
+      },
     },
-    ...filesConsumedEvents(runId, parsed).map((event) => ({ ...by, ...event })),
-  ]);
+    {
+      modelIds: [body.modelId].filter((id) => id != null),
+      generationConfig: parent.generationConfig,
+      generationConfigOverride: request.generation,
+      runSize: parent.runSize,
+    },
+  );
+  return launchRun(childDoor(launch, held, treeLaunch(launch, request, parentScope)), definition, {
+    input: request.input,
+  });
 }
 
 /**

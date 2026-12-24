@@ -10,19 +10,15 @@
  * mis-execute a single run and the caller sees it; a schedule FREEZES the body
  * onto `package_schedules` and replays it on every tick, so a value the write
  * accepted but the fire path cannot honour is a wrong run forever, with a `201`
- * as the only receipt. The three cases below are exactly the three the schema
- * did not gate:
+ * as the only receipt. The cases that matter most here:
  *
  *  - a `connection_overrides` entry the resolver cannot honour — an empty id
  *    inside the set, or an empty set (explicit none) on an integration the
  *    agent marks `required`, which would fail every fire;
  *  - an unknown field — stripped without a trace where the other launch bodies
  *    are `.strict()`;
- *  - a `dependency_overrides` value the resolver rejects (`"latest"`) — the
- *    schedule path resolves input through `resolveEffectiveInput` +
- *    `validateInput` and never calls `parseRequestInput`, so
- *    `isValidDependencyOverride` had no owner here and the value died at every
- *    fire instead of at the write.
+ *  - a `dependency_overrides` value the resolver rejects (`"latest"`), which
+ *    would fail every fire.
  *
  * Every negative case is paired with the control that the same body MINUS the
  * defect is accepted, so a `400` here can only mean the field was refused —
@@ -298,13 +294,13 @@ describe("POST /api/agents/:scope/:name/schedules — body validation", () => {
 
   it('rejects a "latest" dependency_overrides value with 400', async () => {
     // `isValidDependencyOverride` refuses the protected tags (`latest`,
-    // `published`): they can never exist as real dist-tags, so the value could
-    // only ever fail — previously at every fire, now at the write.
+    // `published`): they can never exist as real dist-tags, so the value would
+    // fail every fire.
     const res = await post({
       cron_expression: "0 9 * * 1-5",
       dependency_overrides: { "@acme/skill": "latest" },
     });
-    await expectRejectedField(res, "dependency_overrides");
+    await expectRejectedField(res, "dependency_overrides.@acme/skill");
   });
 
   it("rejects a dependency_overrides KEY the manifest does not declare, before the authority gate", async () => {
@@ -417,7 +413,7 @@ describe("PATCH /api/schedules/:id — body validation", () => {
 
   it('rejects a "latest" dependency_overrides value with 400', async () => {
     const res = await put({ dependency_overrides: { "@acme/skill": "latest" } });
-    await expectRejectedField(res, "dependency_overrides");
+    await expectRejectedField(res, "dependency_overrides.@acme/skill");
   });
 
   it("accepts null overrides — the documented way to clear them (control)", async () => {

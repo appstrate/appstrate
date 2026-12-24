@@ -2,8 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * The launch warnings about the agent's skills (`RUN_LAUNCH_WARNING_CODES`), judged on the versions
- * the run bundles.
+ * The launch warnings of a runnable agent (`RUN_LAUNCH_WARNING_CODES`): those about its skills are
+ * judged on the versions the run bundles.
  */
 
 import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
@@ -11,6 +11,7 @@ import { decodeSkillMarkdown } from "@appstrate/afps-shared/companion-files";
 import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
 import { providesWorkspace, type RunLaunchWarningCode } from "@appstrate/core/integration";
 import type { ResolutionFieldError } from "../lib/errors.ts";
+import type { LoadedPackage } from "../types/index.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { createCache } from "@appstrate/core/cache";
 import { DEFAULT_CONTEXT_WINDOW, estimateTokens } from "@appstrate/core/token-budget";
@@ -18,6 +19,7 @@ import { logger } from "../lib/logger.ts";
 import { fetchIntegrationManifest, type IntegrationManifestCache } from "./integration-service.ts";
 import { resolveModelCascade } from "./org-models.ts";
 import { RunPackageCatalog } from "./run-launcher/run-package-catalog.ts";
+import { timeoutLaunchWarnings } from "./run-limits.ts";
 
 const SKILL_SCRIPTS_NEED_SANDBOX: RunLaunchWarningCode = "skill_scripts_need_sandbox";
 const SKILLS_FILL_CONTEXT: RunLaunchWarningCode = "skills_fill_context";
@@ -74,11 +76,26 @@ function skillFactsReader(params: {
   };
 }
 
-export async function skillScriptWarnings(params: {
+/** What the platform warns of a run it hosts; a remote runner has its own workspace and time. */
+export async function hostedLaunchWarnings(params: {
+  agent: LoadedPackage;
+  orgId: string;
+  dependencyOverrides: Record<string, string> | null;
+  manifestCache: IntegrationManifestCache;
+}): Promise<ResolutionFieldError[]> {
+  const { agent, ...rest } = params;
+  const agentManifest = agent.manifest as Record<string, unknown>;
+  return [
+    ...timeoutLaunchWarnings(agent.manifest),
+    ...(await skillScriptWarnings({ agentManifest, ...rest })),
+  ];
+}
+
+async function skillScriptWarnings(params: {
   agentManifest: Record<string, unknown>;
   orgId: string;
   dependencyOverrides: Record<string, string> | null;
-  manifestCache?: IntegrationManifestCache;
+  manifestCache: IntegrationManifestCache;
 }): Promise<ResolutionFieldError[]> {
   const skills = parseManifestSkills(params.agentManifest);
   if (skills.length === 0) return [];
