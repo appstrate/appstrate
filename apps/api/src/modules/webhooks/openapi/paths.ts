@@ -1,24 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { SPACE_ID_RE } from "@appstrate/db/ids";
-import { webhookEventSchema } from "../service.ts";
-
-const eventItems = { type: "string", enum: webhookEventSchema.options } as const;
-
-/** Shared webhook creation properties (DRY across oneOf variants). */
-const sharedCreateProps = {
-  url: { type: "string", format: "uri" },
-  events: {
-    type: "array",
-    minItems: 1,
-    description:
-      "`credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx.",
-    items: eventItems,
-  },
-  packageId: { type: ["string", "null"] },
-  payloadMode: { type: "string", enum: ["full", "summary"], default: "full" },
-  enabled: { type: "boolean", default: true },
-} as const;
+import { eventItems } from "./schemas.ts";
 
 export const webhooksPaths = {
   "/api/webhooks": {
@@ -47,31 +29,16 @@ export const webhooksPaths = {
           "application/json": {
             schema: {
               oneOf: [
-                {
-                  type: "object",
-                  required: ["level", "url", "events"],
-                  properties: {
-                    level: { type: "string", enum: ["org"] },
-                    ...sharedCreateProps,
-                  },
-                  additionalProperties: false,
-                },
-                {
-                  type: "object",
-                  required: ["level", "spaceId", "url", "events"],
-                  properties: {
-                    level: { type: "string", enum: ["space"] },
-                    spaceId: {
-                      type: "string",
-                      pattern: SPACE_ID_RE.source,
-                      description: "Space ID (spc_ prefix)",
-                    },
-                    ...sharedCreateProps,
-                  },
-                  additionalProperties: false,
-                },
+                { $ref: "#/components/schemas/OrgWebhookInput" },
+                { $ref: "#/components/schemas/SpaceWebhookInput" },
               ],
-              discriminator: { propertyName: "level" },
+              discriminator: {
+                propertyName: "level",
+                mapping: {
+                  org: "#/components/schemas/OrgWebhookInput",
+                  space: "#/components/schemas/SpaceWebhookInput",
+                },
+              },
             },
             examples: {
               orgLevel: {
@@ -172,7 +139,7 @@ export const webhooksPaths = {
       tags: ["Webhooks"],
       summary: "List webhooks",
       description:
-        "List webhooks the caller may read. Every page is filtered by level: `webhooks:read` reveals space-level rows, `org-webhooks:read` org-level ones, so holding one half yields a shorter page rather than a 403. The default filter returns the org-level rows; `spaceId` adds the rows pinned to that space (and takes its permission from that space); `all=true` spans every space in the org and therefore requires `org-webhooks:read`. A credential confined to spaces sees no org-level row, by id either (404), and is refused `all=true` (403).",
+        "List webhooks the caller may read. Every page is filtered by level: `webhooks:read` reveals space-level rows, `org-webhooks:read` org-level ones, so holding one half yields a shorter page rather than a 403. The default filter returns the org-level rows; `spaceId` adds the rows pinned to that space (and takes its permission from that space); `all=true` spans every space in the org and therefore requires `org-webhooks:read`. A credential bound to one space (an API key) gets that space's webhooks, whatever `spaceId` and `all` say. A credential confined to spaces sees no org-level row, by id either (404); one that is not bound to a single space is refused `all=true` (403).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -297,6 +264,7 @@ export const webhooksPaths = {
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       requestBody: {
+        required: true,
         content: {
           "application/json": {
             schema: {
@@ -443,7 +411,7 @@ export const webhooksPaths = {
       tags: ["Webhooks"],
       summary: "Rotate webhook secret",
       description:
-        "Stage a new signing secret and open a dual-signature delivery window. During the window, every delivery is signed with BOTH the previous and new secrets in a space-separated `webhook-signature` header (Standard Webhooks multi-signature spec) so consumers can migrate without dropping events. After `rotationWindowEndsAt`, the next delivery promotes the new secret inline and the previous one is retired.",
+        "Stage a new signing secret and open a dual-signature delivery window. During the window, every delivery is signed with BOTH the previous and new secrets in a space-separated `webhook-signature` header (Standard Webhooks multi-signature spec) so consumers can migrate without dropping events. After `rotationWindowEndsAt`, the previous secret is retired. Rotating again during the window replaces the new secret with another one; the original keeps signing.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

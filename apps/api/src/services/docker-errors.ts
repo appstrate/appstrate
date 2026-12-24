@@ -33,7 +33,7 @@ export class DockerAddressPoolExhaustedError extends Error {
         "Quick fix:   docker network prune",
         "Permanent:   configure `default-address-pools` in /etc/docker/daemon.json",
         "             (macOS/Windows: Docker Desktop → Settings → Docker Engine)",
-        "             see examples/self-hosting/README.md#docker-network-pool-tuning",
+        "             https://docs.appstrate.com/self-hosting/troubleshooting#docker-network-pool-exhausted",
       ].join("\n"),
     );
     this.name = "DockerAddressPoolExhaustedError";

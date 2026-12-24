@@ -1,0 +1,123 @@
+---
+title: MCP tools
+description: What each tool of the Appstrate MCP server does, from finding an API operation to calling your connected integrations.
+---
+
+This page describes what a client can do once it is connected to an Appstrate MCP endpoint. To connect one, and to see which permission each tool needs, start with [MCP clients](/using-appstrate/mcp-clients).
+
+## Find and call an API operation
+
+The server does not declare one tool per API operation. The client finds the operation, reads its definition, then calls it:
+
+1. `search` finds operations, integration tools, agents and skills by keyword. It can search across every space you reach, or one space with `space_id`. Each result's `granted_in` names the spaces where it is usable.
+2. `describe` reads the definition of up to 10 items of one kind in one call (`ids`): an operation's input schema, a tool's input schema and usage, an agent's launch contract, a skill's files. With `include_responses: true` it also returns an operation's response bodies (Preview).
+3. `invoke_operation` calls the operation, validated and authorized like the equivalent REST call.
+
+A call the server refuses before running it (a missing or unknown argument, an unknown operation, a permission you lack) is a tool result with `isError: true` and a `code`. An operation that answers an HTTP error comes back as `{ status, body }`, also with `isError: true`.
+
+## See what you can use
+
+`get_me` says who you are: your user, your organization and your role there. On an organization-wide connection it lists the `spaces` you reach, with your role in each and `can`, the acts that role allows. When the connection designates no space, it returns nothing more until you pass a `space_id`.
+
+For a space, it also returns:
+
+- `connections`: the integrations with a connection you may use there, yours or shared into the space. `needs_reconnection` flags an integration with no healthy connection.
+- `connectable_integrations`: active integrations you have not connected and could. The list is whole or empty: above 15, it is empty with `truncated: true` and `total` gives the count.
+- `unauthenticated_integrations`: active integrations used without a connection. One with `published: false` is reachable only by a run of a draft.
+- `agents`, `skills` and `recent_runs`.
+
+A read-only connection also gets `read_only_reason` (Preview).
+
+## Launch an agent
+
+`start_run` launches an agent, or a one-off inline agent, and waits for the result. The `wait` argument sets how long, in seconds: 50 by default, 1800 at most, `0` to return right after the launch. A run still going comes back with `done: false`; read it later with `getRun`. `previous_response_id` [continues](/features/continuing-runs) a finished run of the same agent (Preview).
+
+<Callout type="info" title="Preview">
+  The name `start_run` is not yet in the latest release, where this tool is `run_and_wait`.
+</Callout>
+
+### Runs as tasks
+
+<Callout type="info" title="Preview">
+  Following a run as an MCP task is not yet in the latest release.
+</Callout>
+
+A client that supports MCP tasks (MCP 2026-07-28) does not hold the `start_run` call open:
+
+1. The call returns as soon as the run is launched.
+2. The client follows the run and can show its latest `log` line.
+3. The result arrives when the run ends, however long it takes.
+
+`wait: 0` still returns right after the launch, with no task. Other clients wait within `wait`.
+
+The task is the run itself. You find it in the dashboard, and it keeps going if the client disconnects. Cancelling the task cancels the run, if your role allows it. A run that fails gives a finished task whose result says why.
+
+The result names the integrations the run started without, or used without an account, and why. Warnings about the run itself (skill scripts that need a sandbox, skills that fill much of the model's context, a shortened timeout) are given only when the task is created, and your client may not show them.
+
+Following or cancelling a task needs `mcp:invoke`. Claude Code supports tasks, under [its own conditions](https://code.claude.com/docs/en/mcp#mcp-tasks-that-run-on-the-server): to stop a run from there, stop its task.
+
+## Call your integrations
+
+`call_integration_tool` calls a tool of an integration from your client, without launching a run. The platform adds the connection's credential. Two kinds of tools exist:
+
+- `{ns}__api_call` sends requests to the service's HTTP API, up to 50 in one call. An integration that declares no `api_call` has none.
+- A tool of a remote MCP server, under the server's own tool name when that name is valid. Otherwise the name is made valid and followed by a hash.
+
+Tool descriptions and results come from the integration's server or API. Treat them as data, not instructions.
+
+### Find a tool
+
+`search` lists the tools you can call in its `integration_tools` section (kind `integration_tool`). Each tool names the connections it reaches (`connection_ids`). On a remote server's tool, `missing_scopes` says what each connection lacks. The connections are listed once beside the tools, each with at most 20 `scopes_granted` (`scopes_granted_count` gives the total). Across spaces, an identical entry is listed once, with the spaces in `granted_in`.
+
+Whether `search` contacts a remote server depends on `kinds`:
+
+- **`kinds` lists `integration_tool`.** The server is listed through a connection, which sends its credential. The call is journaled as a call of that connection. A `401` can rotate its stored OAuth tokens, and a server that refuses it can flag the connection for reconnection. A server whose integration declares no `auths` is listed without a connection.
+- **Any other `kinds`.** Only cached catalogs are read and nothing is sent. A catalog not yet cached lists its tools by declared name (`catalog_unreadable: true`). `uncached` names the integrations missing a catalog (with keywords, those that match them), and a `note` counts the others.
+
+### Why a tool is missing
+
+`search` reports what it could not offer:
+
+- `not_ready`: integrations active in the space where you have no usable connection, or one that needs reconnection. When a connect flow can fix it and you hold `integrations:connect`, the entry has a single-use `connect_url` to hand to the user.
+- `unlisted`: remote servers the platform refused to list for you, with the reason.
+- `unreachable`: the server did not answer the listing. `listing_failure` gives the cause when known.
+- `pending_approval`: the server lists tools that the organization has not approved yet, so none of them is offered.
+- `unpublished`: the integration has no published version, so none of its tools is called outside a run.
+- `note`: results or a server's tool list were cut.
+
+### Make the call
+
+`call_integration_tool` takes the `tool` name, its `arguments` and an optional `connection_id`. Without `connection_id`, the platform picks the connection as for a run launch. It refuses with:
+
+- `must_choose_connection` and the candidates, when several connections qualify;
+- `insufficient_scopes`, the `missing_scopes` and a `remedy`, when the connection lacks what the tool requires.
+
+For a remote server's tool, the platform checks required arguments (`missing_argument`) and, when the tool's schema closes its properties, unknown ones (`unknown_argument`). The server checks the rest: it can answer `upstream_invalid_params`, `upstream_mcp_error` or its own `isError` result.
+
+`tool_catalog_unavailable` means the server's catalog could not be read and the tool name cannot be resolved without it. It may succeed once a listing reads the catalog.
+
+### A 401 from the service
+
+A `{ns}__api_call` result entry with status `401` is the third-party API's own answer. If the platform tried to refresh the credential and could not, the entry also has a `credential` member, `{ status, cause, detail, failures?, max_failures? }`:
+
+- `in_use`: the credential stays in use. The refusal may come from the request (permissions) or a passing fault. `failures` and `max_failures` appear when it counts toward flagging the connection.
+- `needs_reconnection`: the owner must reconnect the connection.
+
+Without `credential`, the platform did not judge the credential. Over REST, the same verdict is the `X-Appstrate-Credential-Status` header of the relayed `401`.
+
+## Result size limits
+
+- An `{ns}__api_call` body is cut at `max_response_bytes`: 32 KiB by default, 256 KiB at most.
+- The bodies of one result share 256 KiB.
+- A remote server's tool result past 256 KiB is cut. The tool has still run.
+
+A result the platform cut says what was left out, and `_meta["dev.appstrate/result-note"]` carries the same sentence. The dashboard's chat has [larger limits](/using-appstrate/chat#large-tool-results).
+
+## Showing tool calls
+
+A client that draws tool calls reads what to show from the server: tool `icons` and `_meta["dev.appstrate/presentation"]` on a result. A call that asked for progress also gets that metadata in a notification before it runs (Preview). See [Showing a call](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md#showing-a-call).
+
+## Reference
+
+- [MCP clients](/using-appstrate/mcp-clients): connect a client, permissions, spaces.
+- [Connecting MCP clients guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md): the full permission matrix, the security model and the inline-run options.

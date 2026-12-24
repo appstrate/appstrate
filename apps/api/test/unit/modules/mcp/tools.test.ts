@@ -584,9 +584,9 @@ describe("describe", () => {
     it.each([
       ["createAgent", "AgentManifest"],
       ["updateAgent", "AgentManifest"],
-      ["runInline", "AgentManifest"],
-      ["validateInlineRun", "AgentManifest"],
-      ["createRemoteRun", "AgentManifest"],
+      ["runInline", "InlineAgentManifest"],
+      ["validateInlineRun", "InlineAgentManifest"],
+      ["createRemoteRun", "InlineAgentManifest"],
       ["createSkill", "SkillManifest"],
       ["updateSkill", "SkillManifest"],
       ["createIntegrationPackage", "IntegrationManifest"],

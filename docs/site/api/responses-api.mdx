@@ -134,7 +134,7 @@ next_response = client.responses.create(
 )
 ```
 
-Passing `response.model` keeps the conversation on the version it began with. Without a version, the call asks for the latest published one, and is refused with `previous_run_version_mismatch` once you publish another. A response that failed, or that was stopped, can be continued too, and one response can be continued several times, each on its own path. The rules, the refusals and what the agent knows of the earlier turns are in [Continuing a run](/features/runs#continuing-a-run).
+Passing `response.model` keeps the conversation on the version it began with. Without a version, the call asks for the latest published one, and is refused with `previous_run_version_mismatch` once you publish another. A response that failed, or that was stopped, can be continued too, and one response can be continued several times, each on its own path. The rules, the refusals and what the agent knows of the earlier turns are in [Continuing a run](/features/continuing-runs).
 
 **With the history in `input`**, your application keeps the conversation and sends it whole each time:
 
@@ -292,7 +292,7 @@ A parameter the platform does not apply is refused by name with `400 unsupported
 | `conversation`                                                                                                                                                                                      | Refused: use `previous_response_id`                                                                                         |
 | `access_programs`, `background_options`, `context_management`, `image`, `include`, `max_tool_calls`, `metadata`, `moderation`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Refused                                                                                                                     |
 
-A read by id takes no parameter: `stream`, `include` and `starting_after` are refused.
+A read by id returns the response whole. `include` and `starting_after` are refused, as is `stream` unless it is `false`.
 
 ## Errors
 
@@ -322,7 +322,7 @@ The official clients raise it as an `APIError`, with `status`, `code` and `param
 | 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                             |
 | 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                         |
 | 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                     |
-| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/runs#what-can-be-continued)                                                                   |
+| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/continuing-runs#what-can-be-continued)                                                        |
 | 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                            |
 | 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                 |
 | 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                         |

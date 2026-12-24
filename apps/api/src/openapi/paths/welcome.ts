@@ -9,7 +9,8 @@ export const welcomePaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Welcome"],
       summary: "Post-invite profile setup",
-      description: "Set display name after invitation signup.",
+      description:
+        "Sets the caller's display name, the last step of signing up from an invitation. The name is trimmed; a blank or absent `displayName` changes nothing. It takes no `X-Org-Id`. Only the user's own credential may call it: an API key or a third-party application's token is a `403`.",
       requestBody: {
         required: true,
         content: {

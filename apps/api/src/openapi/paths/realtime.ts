@@ -5,53 +5,52 @@ import { REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { problemContent } from "../responses.ts";
 import { sseStreamSchema, transcriptStreamSchema, type SseEventName } from "../sse-events.ts";
 
+const HEARTBEAT =
+  "An `event: ping` frame with empty data is sent on connect, then every 30 seconds.";
+
+const SPACE_STREAM_AUTH =
+  "**Authentication.** The session cookie, or an API key in the `token` query parameter (`?token=apst_...`), since `EventSource` cannot send headers.\n\n";
+
+/** What the frames of the three space streams are (schemas: `x-sse-events`, Realtime tag). */
+const SPACE_STREAM_EVENT_LIST =
+  "**Events.** The `data` of each is described in `x-sse-events` of the `200` response.\n\n" +
+  "- `run_update`: a run's status changed.\n" +
+  "- `run_metric`: a run's cost and token usage so far.\n" +
+  "- `connection_update`: one of the caller's own connections was created, changed or deleted.\n" +
+  "- `chat_session_update`: one of the caller's own conversations changed (with the chat module).\n\n" +
+  HEARTBEAT +
+  "\n\n";
+
+/** A run stream asks for the run read; the other two channels follow the space stream's rules. */
+const RUN_STREAM_ACCESS =
+  "**Access.** `runs:read` or `runs:read-all` in the space, or the stream is refused with `403`. " +
+  "`connection_update` and `chat_session_update` follow the channel rules of `GET /api/realtime/runs`.\n\n";
+
 /**
- * Shared documentation snippet for the SSE `id:` field. Each frame
- * carries an `id` of the form `${subId}:${monotonic}` where `subId` is
- * a fresh UUID-suffixed identifier per connection. Ids are GLOBALLY
- * unique across reconnects (the prefix changes), so client-side
- * deduplication on `id` is safe. Server-side replay on reconnect is
- * NOT implemented — `Last-Event-ID` is logged for observability and
- * the client lands on the live tail of events. The id format is stable
- * but opaque; clients should treat it as a deduplication key, not parse it.
+ * The SSE `id:` of a space stream: `${subId}:${monotonic}`, where `subId` is new on each
+ * connection. `Last-Event-ID` is logged and nothing is replayed.
  */
 const SSE_ID_FIELD_DESCRIPTION =
-  "Each SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. " +
-  "Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). " +
-  "Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — " +
-  "reconnect lands on the live tail; missed events are not replayed.";
+  "**Reconnecting.** Every frame has an `id:` that is never used twice, across connections too, so a client can drop duplicates by it. " +
+  "`Last-Event-ID` is ignored: what was missed while disconnected is not sent again.";
 
-/**
- * Shared documentation snippet for the optional `channels` subscription
- * filter. Server-side filtering: a stream that does not declare a channel
- * never has those frames serialized for it. Omitting the parameter keeps the
- * historical "everything" behaviour so existing clients are unaffected.
- */
+/** The `channels` filter, applied before a frame is serialized. */
 const SSE_CHANNELS_DESCRIPTION =
-  "\n\nChannel selection: pass `channels=` with a comma-separated subset " +
-  "(e.g. `channels=run_update,connection_update`) to receive only those frames. " +
-  "The filter is applied server-side before serialization. Omit it to receive every channel the caller may receive.";
+  "\n\n**Choosing channels.** `channels` takes a comma-separated list of event names " +
+  "(`channels=run_update,connection_update`). Without it, the caller gets every channel they may receive.";
 
-/**
- * Shared documentation snippet for the run-read scoping of the three run
- * channels. Same rule as the REST run routes (RBAC spec §3.4), applied frame
- * by frame instead of row by row.
- */
+/** The read rule of the REST run routes (RBAC spec §3.4), applied frame by frame. */
 const SSE_RUN_VISIBILITY_DESCRIPTION =
-  "\n\nRun visibility: `run_update` and `run_metric` carry only the runs the caller " +
-  "may read — every run in the space with `runs:read-all`, otherwise the runs the caller launched. " +
-  "The single-run stream refuses a run the caller may not read with 404, the same answer as " +
-  "`GET /api/runs/{id}`.";
+  "\n\n**Which runs.** `run_update` and `run_metric` carry only the runs the caller may read: " +
+  "every run of the space with `runs:read-all`, otherwise the runs they launched.";
 
 /** Each channel asks what the HTTP route reading its rows asks (RBAC spec §7.1). */
 const SSE_CHANNEL_ACCESS_DESCRIPTION =
-  "\n\nChannel access: `run_update` and `run_metric` need `runs:read` or `runs:read-all` " +
-  "in the space (for an API key, among its scopes). `chat_session_update` needs `chat:read` in the space, " +
-  "as every chat route does; an API key never holds it. `connection_update` carries only the " +
-  "caller's own rows — those of the stream's space, and the org-scoped ones of its org (`spaceId: null`) — " +
-  "a session always receives it, an API key needs `integrations:read`. A channel the " +
-  "caller may not receive is dropped from the subscription; the stream is refused with 403 only when " +
-  "none of the requested channels (every channel, when `channels` is omitted) remains.";
+  "\n\n**Channel access:**\n\n" +
+  "- `run_update` and `run_metric` need `runs:read` or `runs:read-all` in the space.\n" +
+  "- `chat_session_update` needs `chat:read` in the space. An API key never holds it.\n" +
+  "- `connection_update` carries the caller's connections of this space and those of the organization (`spaceId: null`). A session always receives it; an API key needs `integrations:read`.\n\n" +
+  "A channel the caller may not receive is left out. The stream is refused with `403` only when none of the requested channels is left.";
 
 /** Every event a space stream can send, each to a caller who may receive its channel. */
 const SPACE_STREAM_EVENTS = [
@@ -89,7 +88,9 @@ export const realtimePaths = {
       tags: ["Realtime"],
       summary: "SSE: every change in one space",
       description:
-        'Server-Sent Events stream of every channel of one space (`spaceId`): run status and metrics, connection changes and chat session signals. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`. Supports cookie auth and API key auth via ?token=apst_... query parameter. Each channel reaches only a caller who may receive it; see Channel access below.\n\nEvent format: `event: run_update\\ndata: {"id":"run_...","status":"running","packageId":"@scope/name",...}\\n\\n`\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller\'s own rows), `chat_session_update` (a change signal on one of the caller\'s own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n' +
+        "Server-Sent Events stream of what changes in one space (`spaceId`): runs, connections and conversations. For the runs of every space of an organization, see `GET /api/orgs/{orgId}/realtime`.\n\n" +
+        SPACE_STREAM_AUTH +
+        SPACE_STREAM_EVENT_LIST +
         SSE_ID_FIELD_DESCRIPTION +
         SSE_CHANNELS_DESCRIPTION +
         SSE_CHANNEL_ACCESS_DESCRIPTION +
@@ -118,7 +119,11 @@ export const realtimePaths = {
       tags: ["Realtime"],
       summary: "SSE: single run events",
       description:
-        "Server-Sent Events stream for one run's status and metrics (its progress is its transcript: `GET /api/realtime/transcript`). Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n" +
+        "Server-Sent Events stream of one run's status and metrics. What the run does is its transcript: `GET /api/realtime/transcript`.\n\n" +
+        "The first frame is a `run_update` with the run's current state. An id that names no run yet is accepted, and the frames come once it exists. A run the caller may not read is a `404`, as on `GET /api/runs/{id}`.\n\n" +
+        SPACE_STREAM_AUTH +
+        RUN_STREAM_ACCESS +
+        SPACE_STREAM_EVENT_LIST +
         SSE_ID_FIELD_DESCRIPTION +
         SSE_CHANNELS_DESCRIPTION +
         SSE_RUN_VISIBILITY_DESCRIPTION,
@@ -147,7 +152,10 @@ export const realtimePaths = {
       tags: ["Realtime"],
       summary: "SSE: agent run changes",
       description:
-        "Server-Sent Events stream for run changes for a specific agent. Supports cookie auth and API key auth via ?token=apst_... query parameter. The caller must hold `runs:read` or `runs:read-all` in the space (for an API key, among its scopes); without either the stream is refused with 403.\n\nEvent types: `run_update` (status change), `run_metric` (running cumulative cost + token usage), `connection_update` (INSERT/UPDATE/DELETE on integration_connections, actor-scoped to the caller's own rows), `chat_session_update` (a change signal on one of the caller's own chat sessions, emitted when the chat module is enabled). The `data` of each: `x-sse-events` of the `200` response. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n" +
+        "Server-Sent Events stream of the changes of one agent's runs in one space.\n\n" +
+        SPACE_STREAM_AUTH +
+        RUN_STREAM_ACCESS +
+        SPACE_STREAM_EVENT_LIST +
         SSE_ID_FIELD_DESCRIPTION +
         SSE_CHANNELS_DESCRIPTION +
         SSE_RUN_VISIBILITY_DESCRIPTION,
@@ -185,7 +193,9 @@ export const realtimePaths = {
         "Server-Sent Events stream of the `run_update` and `chat_session_update` frames of every space of one organization the caller reads, for the dashboard's lists spanning spaces. Each frame is the same event, with the same `data`, as on `GET /api/realtime/runs` (`x-sse-events` of the `200` response).\n\n" +
         "Frame access, judged frame by frame against the grant of the frame's OWN space, never a union of grants: a `run_update` reaches the caller when it holds `runs:read` or `runs:read-all` in the run's space, and, without `runs:read-all` there, only for a run the caller launched (a run launched by an end-user reaches `runs:read-all` alone). The grants are those `GET /api/orgs/{orgId}/runs` reads, so the stream never carries a run that list would not show the caller. Another member's personal space is never read; under a role preview the persona's grants apply and the previewer's own personal space is not read either. A `chat_session_update` reaches the session's owner alone, when they hold `chat:read` in a space of the organization.\n\n" +
         "Authorization changes end the stream: a change that can move the caller's grants in the organization (their organization role or membership, a space membership or role, a space created, deleted or whose visibility, default role or owner changed, a custom role's permissions, the personal-space default role) closes it. So does the sign-out or revocation of the session it was opened with. Reconnect: the grants are read again; frames missed meanwhile are not replayed, re-read the lists.\n\n" +
-        "Authentication: the dashboard session cookie only. An API key (`?token=` or a bearer), any `Authorization` header or a request the MCP endpoint dispatches internally is refused with 401, as is a missing session. A signed-in user who is not a member of `orgId` is refused with 403, as on every `/api/orgs/{orgId}/*` route. A role preview travels as `view_as` (same grammar and refusals as on the space streams); the `X-View-As` header is refused with `400 invalid_view_as`. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n" +
+        "Authentication: the dashboard session cookie only. An API key (`?token=` or a bearer), any `Authorization` header or a request the MCP endpoint dispatches internally is refused with 401, as is a missing session. A signed-in user who is not a member of `orgId` is refused with 403, as on every `/api/orgs/{orgId}/*` route. A role preview travels as `view_as` (same grammar and refusals as on the space streams); the `X-View-As` header is refused with `400 invalid_view_as`.\n\n" +
+        HEARTBEAT +
+        "\n\n" +
         SSE_ID_FIELD_DESCRIPTION,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -227,8 +237,10 @@ export const realtimePaths = {
         "Once the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\n" +
         "Only a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\n" +
         "Position: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\n" +
-        "Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404. A caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. " +
-        "For a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
+        "Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.\n\n" +
+        "Withheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.\n\n" +
+        "A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.\n\n" +
+        "Access, for a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
       parameters: [
         {
           name: "runId",
@@ -289,7 +301,9 @@ export const realtimePaths = {
         "Server-Sent Events stream of change HINTS for the signed-in dashboard user, across every organization they belong to (memberships are followed live: an organization joined or left while the stream is open starts or stops contributing frames, no reconnect needed). Takes no `orgId`, `spaceId` or `channels`: the stream carries exactly two event types. The stream ends when the session it was opened with signs out or is revoked; reconnect and resynchronize.\n\n" +
         "- `resource_change` (data schema: `x-sse-events.resource_change`) — a committed statement wrote resources of `type` in one of the caller's organizations: `operation` `INSERT`, `UPDATE` or `DELETE` (the vocabulary of `connection_update` and `run_update`), with the ids it touched (`null` past 100). A hint, never the resource's state: re-read through the API, whose permissions decide what the caller sees. A frame about a resource addressed to one user reaches that user alone: a `notification` its recipient, a `connection` its owner (an end-user's connection reaches nobody); a token refresh that leaves a connection as it was emits nothing.\n" +
         "- `request_done` (data schema: `x-sse-events.request_done`) — one of the caller's own mutating requests (a `POST`, `PUT`, `PATCH` or `DELETE` under this session, answered below 400) has answered; `requestId` is its `Request-Id`. Every `resource_change` frame its writes caused was delivered before it. Sent exactly for the responses carrying `Appstrate-Echo: request_done`, to every change feed of that user.\n\n" +
-        "Authentication: the dashboard session cookie only. An API key (`?token=` or a bearer) or any `Authorization` header is refused with 401, as is a missing session. A role preview (`view_as` or `X-View-As`) is refused with 400 `view_as_unsupported`: the feed resolves no organization to preview a role in. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n" +
+        "Authentication: the dashboard session cookie only. An API key (`?token=` or a bearer) or any `Authorization` header is refused with 401, as is a missing session. A role preview (`view_as` or `X-View-As`) is refused with 400 `view_as_unsupported`: the feed resolves no organization to preview a role in.\n\n" +
+        HEARTBEAT +
+        "\n\n" +
         SSE_ID_FIELD_DESCRIPTION,
       responses: {
         "200": sseStream(["resource_change", "request_done"]),

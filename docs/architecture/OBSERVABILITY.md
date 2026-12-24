@@ -78,9 +78,7 @@ delegator (`apps/api/src/middleware/telemetry.ts`) that resolves the provider's
 `httpMiddleware` slot per request (pure pass-through when none is installed),
 and the core-driven flush — `shutdownTelemetry()` at the invariant flush point
 in `apps/api/src/lib/shutdown.ts` (the module declares no `shutdown()` hook).
-This keeps OTel vocabulary, SDK code, and dependencies entirely out of core
-while the instrumentation points, span/metric semantics, and shutdown ordering
-stay where they always were.
+This keeps OTel vocabulary, SDK code, and dependencies entirely out of core.
 
 - **Bootstrap**: `packages/module-observability/src/otel.ts` — run at module
   `init()` during boot, before the server starts (so the lazily-imported SDK is
@@ -110,18 +108,23 @@ stay where they always were.
   So with trust off the run spans stay in **this** process's trace rather than an
   unverified caller-supplied one.
 - **Shutdown**: spans + metrics are force-flushed during graceful shutdown —
-  core-driven via the façade's `shutdownTelemetry()` at the same flush site as
-  before (`apps/api/src/lib/shutdown.ts`).
+  core-driven via the façade's `shutdownTelemetry()`
+  (`apps/api/src/lib/shutdown.ts`).
 
 ## What's instrumented
 
 ### Spans
 
-| Span                     | Where                                                                           | Notes                                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<METHOD> <route>`       | module `httpMiddleware` (HTTP `SERVER`), delegated by `middleware/telemetry.ts` | Named with the matched route template (`http.route`), resolved AFTER the chain runs. Parented from inbound `traceparent` only when `OTEL_TRUST_INCOMING_TRACE` is on (§C3). |
-| `appstrate.run.execute`  | `run-launcher/execute-background.ts`                                            | Run pipeline; parented from the launching trace.                                                                                                                            |
-| `appstrate.run.finalize` | `run-event-ingestion.ts` (`finalizeRun`)                                        | CAS-guarded terminal convergence.                                                                                                                                           |
+| Span                        | Where                                             | Notes                                                                                                      |
+| --------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `<METHOD> <route>`          | module `httpMiddleware` (HTTP `SERVER`)           | Named with the route template (`http.route`). Parented from inbound `traceparent` only when trusted (§C3). |
+| `appstrate.run.gates`       | `services/run-pipeline.ts`                        | Launch: preflight gates (rate, concurrency, timeout cap, `beforeUsage`).                                   |
+| `appstrate.run.freeze`      | `services/run-pipeline.ts`                        | Launch: freeze of the integration manifest versions.                                                       |
+| `appstrate.run.connections` | `services/run-pipeline.ts`                        | Launch: connection resolution. Only for a run with an actor.                                               |
+| `appstrate.run.context`     | `services/run-pipeline.ts`                        | Launch: run context (prompt, model, integrations).                                                         |
+| `appstrate.run.create`      | `services/run-pipeline.ts`                        | Launch: insert of the run.                                                                                 |
+| `appstrate.run.execute`     | `services/run-launcher/execute-background.ts`     | Run execution; parented from the launching trace.                                                          |
+| `appstrate.run.finalize`    | `services/run-event-ingestion.ts` (`finalizeRun`) | Terminal convergence, guarded by a compare-and-swap.                                                       |
 
 SERVER spans carry the OTel HTTP semconv request attributes:
 `http.request.method`, `url.path`, `url.scheme` (required), `server.address`
@@ -169,6 +172,20 @@ sub-second-aware boundaries via the OTel `advice.explicitBucketBoundaries` hint
 | `appstrate.run.container_spawn`   | histogram (s)    | `error.type` (failure)                                           | `openSandboxSession`: sandbox start        |
 | `appstrate.scheduler.queue_depth` | observable gauge | —                                                                | BullMQ / local queue `count()`             |
 | `appstrate.llm.latency`           | histogram (s)    | `api_shape`, `http.response.status_code`, `error.type` (failure) | platform LLM proxy (`routes/llm-proxy.ts`) |
+| `appstrate.process.anomaly`       | counter          | `kind` (`uncaughtException`, `unhandledRejection`)               | process-level handlers (`index.ts`)        |
+
+Storage and file instruments:
+
+| Metric                                                  | Type             | Tags      | Counts or measures                                        |
+| ------------------------------------------------------- | ---------------- | --------- | --------------------------------------------------------- |
+| `appstrate.storage_deletion.result`                     | counter          | `result`  | storage-deletion job attempts (`completed`, `failed`)     |
+| `appstrate.storage_deletion.backlog`                    | observable gauge | —         | jobs whose object is not yet purged                       |
+| `appstrate.storage_deletion.oldest_pending_age_seconds` | observable gauge | —         | age of the oldest pending job                             |
+| `appstrate.storage_deletion.dead_letters`               | observable gauge | —         | pending jobs past the dead-letter attempt threshold       |
+| `appstrate.files.created`                               | counter          | `purpose` | durable files committed                                   |
+| `appstrate.files.deleted`                               | counter          | —         | file rows removed                                         |
+| `appstrate.files.storage_limit_rejections`              | counter          | —         | writes refused for passing the organization storage limit |
+| `appstrate.files.partial_publications`                  | counter          | —         | runs finalized with a partial artifacts summary           |
 
 The `error_code` label on `appstrate.run.terminal` is clamped to a bounded
 allowlist so a runner-controlled string can never explode metric cardinality:
@@ -220,7 +237,7 @@ both derive from the one histogram.
 
 - **§C2 — Streaming span duration is time-to-first-byte.** The server-span
   middleware ends the SERVER span when the handler RETURNS its `Response`. For
-  long-lived SSE streams (`/api/llm-proxy`, run-events) that is the moment the
+  long-lived SSE streams (`/api/llm-proxy`, `/api/realtime/*`) that is the moment the
   headers flush, not when the stream closes — so the span measures
   time-to-first-byte, not stream lifetime. Rather than hook every stream's
   finalization (invasive, and Hono's `streamSSE` owns the lifecycle), these
@@ -235,7 +252,7 @@ both derive from the one histogram.
   a SERVER span is still emitted, just not parented from the unverified header.
   Enable the flag only when the platform sits behind a trusted gateway that
   controls `traceparent` for external callers. (The request-id middleware's
-  pre-existing echo of a _validated_ inbound header to the response is
+  echo of a _validated_ inbound header to the response is
   observability cosmetics, not propagation, and is unchanged.)
 
   The gate covers the **run-execution trace tree too**, not just the SERVER

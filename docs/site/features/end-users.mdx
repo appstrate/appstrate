@@ -69,7 +69,7 @@ curl -X DELETE https://your-instance/api/end-users/eu_xxx -H "Authorization: Bea
 
 List filters: `externalId` and `email` (exact match), `q` (part of the name, email or external id). Paginate with `startingAfter` (the last `eu_` id of the page) or follow the `Link` header. Any other query parameter is a `400`.
 
-Deleting an end-user removes its connections, its stored uploads and its notifications. Files it produced that another run still depends on are kept and detached. **Runs are kept**, with `endUserId` set to `null`, so history survives.
+Deleting an end-user removes its connections, schedules, uploads, notifications and files. A file that another run still depends on is kept and detached from the end-user. **Runs are kept**, with `endUserId` set to `null`, so history survives.
 
 Permissions are `end-users:read`, `end-users:write` and `end-users:delete`. By default `operator` can read and write, `builder` and `admin` can also delete. All three can be put on an API key.
 
@@ -100,4 +100,4 @@ An end-user connects its own accounts (Gmail, Slack, a PAT) to integrations. You
 
 ## Signing in end-users
 
-For end-users that must log in themselves, for example to use an embedded experience, the `oidc` module turns a space into an OpenID provider. Its sessions are tagged with the realm `end_user:<spaceId>` and cannot reach platform routes. This is configured in the space settings of the web app, outside this page.
+For end-users that must log in themselves, for example to use an embedded experience, the `oidc` module turns a space into an OpenID provider. Its sessions are tagged with the realm `end_user:<spaceId>` and cannot reach platform routes. See [Embedded sign-in](/features/embedded-sign-in).

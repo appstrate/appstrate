@@ -54,7 +54,12 @@ const SPACES_END_USERS = {
 };
 const WEBHOOKS = {
   reason: "4n headless-platform DTO (webhook CRUD)",
-  within: ["#/components/schemas/WebhookObject/", "#/paths/~1api~1webhooks"],
+  within: [
+    "#/components/schemas/WebhookObject/",
+    "#/components/schemas/OrgWebhookInput/",
+    "#/components/schemas/SpaceWebhookInput/",
+    "#/paths/~1api~1webhooks",
+  ],
 };
 const AUTH_EMAIL_SIGN_IN_UP = {
   reason: "4c Better Auth sign-up/sign-in mirror (where the verification link lands)",

@@ -3,32 +3,91 @@ title: Chat
 description: The dashboard's conversational assistant. It uses the platform on your behalf, with your own permissions.
 ---
 
-The **Chat** page of the dashboard is a conversational assistant built into Appstrate. You ask in plain words, and it uses the platform for you: it finds and launches your agents, reads their runs and files, connects accounts, and can even create agents. It acts with **your own permissions**, never more. It is the quickest way for someone who does not want to learn the interface to get work done.
+The **Chat** page of the dashboard is an assistant built into Appstrate. You ask in plain words, and it uses the platform for you. It finds and launches your agents, reads their runs and files, connects accounts, and can create agents. It acts with **your own permissions**, never more.
 
-The chat is a module (`@appstrate/module-chat`) that is part of the default `MODULES`, so it is there on a standard install. If an administrator removed it from `MODULES`, the Chat entry does not exist.
+The chat is a module (`@appstrate/module-chat`) that is part of the default `MODULES`, so a standard install has it. If an administrator removed it from `MODULES`, the Chat entry does not exist.
 
 ## What you need
 
-- **A model.** The chat runs on one of your organization's models. An administrator adds them under **Settings › Organization settings › Models**. If you have several, choose one in the composer. Until you choose, the chat follows the organization's default model, so a change of that default reaches everyone who never picked one.
-- **Access to the spaces used by the conversation.** Conversations belong to their author within an organization. Reading one requires chat read access in its origin space, if set, and in every space it has touched. Every built-in space role can read conversations, and the `admin`, `builder`, `operator` and `runner` roles can also write. The `viewer` role is read-only.
+- **A model.** The chat runs on one of your organization's models. An administrator adds them under **Settings › Organization settings › Models**. With several, pick one in the composer (the message box). Until you pick, the chat follows the organization's default model.
+- **A role that allows it.** Every built-in space role can read its conversations. The `admin`, `builder`, `operator` and `runner` roles can also write. The `viewer` role is read-only and has no **New conversation** button.
 
-## Using it
+## Conversations and spaces
 
-Open **Chat** with the tabs at the top of the sidebar and type. Your conversations are listed on the left. Like the Studio, the chat is a page of the space the organization switcher selects, and its address names it: `/o/<org>/s/<space>/chat`, then `/<conversation id>`. Under a space, the list shows the conversations that acted in that space or nowhere yet, and a new conversation starts there (its origin space). Under **All spaces** (`all`), the list shows every conversation and a new one has no origin space. A conversation opened under a space it does not belong to shows the not-found page. One that stops belonging to the space while you have it open (a turn acted in other spaces only) moves to **All spaces** instead. A conversation can work across the spaces where you can act. Organization requests such as listing models run immediately. When an action needs a space, the conversation uses the team already named, or its origin for ordinary reads. An inline run, a new agent or a direct integration call uses your personal space first when no team was specified. Before its first tool call, the assistant knows the spaces where you can act and what your role allows in each. For the conversation's origin space, your personal space and the spaces the conversation already acted in, it also knows the integrations you can use or connect there and the agents you can run, as they stood when your message was sent. It reads any other space when a request needs it. **Context of every space**, on by default in the composer's settings, has it know every space's integrations and agents from the start; the conversation still depends only on the spaces it uses. A request with an open destination displays the available spaces. Selecting one continues the conversation in a new turn. If access is refused, the conversation waits for your decision. A conversation is unrestricted until you limit it to its origin space, which keeps every turn there. You can leave while the assistant is answering and read its saved response when you return. Deleting a conversation asks for confirmation, then deletes its messages and files, except a file that a run still uses. The address of a deleted conversation, or of one that belongs to another account or organization, shows "Conversation not found". A role that can only read conversations does not get the **New conversation** button. The chat interface follows the dashboard's language (English or French).
+Open **Chat** with the tabs at the top of the sidebar. Your conversations are listed on the left. The interface follows the dashboard's language, English or French.
 
-Things the assistant can do for you:
+A conversation belongs to you, within one organization. Like the Studio, the chat is a page of the space picked in the organization switcher: `/o/<org>/s/<space>/chat`, then `/<conversation id>`.
 
-- **Run your agents.** Ask for an agent by name, or describe the task. The conversation shows the run on a line with its status, then the files it produced. Open the line to follow the run, or to reach its page. The line also gives the number of sub-agents below the run and, once it is over, its duration and its number of tool calls (Preview). Runs launched by one message stand under one header (Preview). While agents run, a band above the message box says how many and since when, even once the assistant has finished its answer; **Details** lists them, and the conversation's row in the list shows their number (Preview). You can keep writing meanwhile. When you ask an agent to correct or complete what it just did, the assistant [continues its run](/features/runs#continuing-a-run) instead of starting from nothing: the agent then knows what it did and what it read, and the **Agents** tab of the conversation names the run it continues (Preview).
-- **Read and explain.** Look up runs, files and anything else the API shows your role.
-- **Connect accounts.** When an agent needs an integration you have not connected, the chat shows a connect card that starts the sign-in flow. If your browser blocks the window, use the link to open it in a new tab.
-- **Work with files.** Attach files to a message. A file you attach (button or drop) is stored in your personal space (**My space**), private to you, whatever space the conversation works in, and it is deleted with the conversation, even when a run of a team space used it. The assistant reads it, and can give it to a run in any space where you can launch one: the run's outputs are then visible to that space's readers. A conversation limited to one space stays limited. A side panel next to the conversation has three tabs for what the conversation touched (Preview). **Agents** lists the agents the conversation launched, with their sub-agents under them and what they cost together; open one to see its result, its files and its tool calls. **Files** lists the files attached to the conversation and those its agents produced. Past ten rows, both have a search and filters. **Conversation** shows how full the context is, the model, the integrations used, the [estimated cost](/features/run-cost) of the conversation, split between the assistant, the agents it launched and their sub-agents, then the assistant's own calls and what your access allows. When an answer writes the exact name of one of the conversation's 100 most recent files as code (`report.md`), or links to a file, a click opens that file in the panel, the most recent one if several share the name (Preview). A path, or any other code, stays plain text.
-- **Schedule runs and create agents**, where your role allows it (see below).
+- **Under a space**, the list shows the conversations that acted in that space or nowhere yet. A new conversation starts there: this is its origin space.
+- **Under All spaces** (`all`), the list shows every conversation, and a new one has no origin space.
 
-The assistant shows its reasoning as a collapsible row while it thinks, and names the model that answered. If a turn fails, the message says why (a provider refused the key, a rate limit, the organization out of credits, a connection that needs to be renewed) and offers **Retry**. When the server returned one, the failure shows a request ID that an administrator can look up in the logs.
+To read a conversation, you need chat read access in its origin space and in every space it has used. An address that does not fit shows the not-found page or "Conversation not found": another space, another account, a deleted conversation. If a conversation you have open stops belonging to the current space, the page moves to **All spaces**.
 
-For example, ask “What is the renewal date in the contract in my connected drive?” For a temporary read, Chat retrieves the file with your access to the source and sends its content to your configured model provider. Text and raster images are supported when the model accepts them. Images are sent unless the model is declared without vision; a model whose capabilities are unknown receives them. A PDF is read natively through the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs, unless the model is declared without vision (providers read each page of a PDF as text and an image). Appstrate’s Mistral Conversations adapter has no PDF encoder, so PDFs are not sent to it. When a file is not sent, the attachment chip says so and the assistant still gets a reference it can open through an inline run. If a provider refuses a request that carries a file, the chat retries without the file, at most twice, and the assistant, told the file was withheld, answers without it for the rest of that turn. A failure that arrives after the assistant started answering is reported as is, without a retry. An error unrelated to the file is reported after those retries. The text of a text file is sent again on each later turn, as part of the conversation, until a summary replaces it; a PDF is sent only on the turn it is attached or read, and an image for the three most recent messages you sent. With a connector, this mode reads one file up to 700 KiB, with a smaller limit for text. Ordinary JSON API calls use their usual response format and limits. Your conversation keeps the text of a text file as the assistant read it, a receipt for an image or a PDF, and the assistant’s answer, including anything it quotes.
+**One conversation, several spaces.** A conversation can work in every space where you can act. When an action needs a space, the assistant follows this order:
 
-If you ask “Keep this version of the contract”, an inline run retrieves that revision with the integration and publishes a file. You need permission to launch the run. The file appears on its run page and in the conversation, and its visibility follows the run’s access rules. If the exact revision cannot be retrieved, the assistant asks before keeping a different version. A run can also process Office documents and larger files.
+1. The space you name.
+2. For a one-off agent, a new package or a direct integration call: your personal space.
+3. For anything else: the origin space.
+
+Without an origin space, a new connection goes to your personal space. For other actions, the assistant asks you which space, by name, and waits for your answer.
+
+**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later turn then stays in that space. You can lift the limit from the same menu.
+
+**What the assistant knows from the start.** It knows the spaces where you can act and what your role allows in each. It also knows the integrations and agents of the origin space, your personal space and the spaces already used. **Context of every space**, on by default, adds those of every other space. The conversation still depends only on the spaces it uses.
+
+**Deleting.** Deleting a conversation asks for confirmation, then deletes its messages and the files you attached. Files its agents produced stay with their runs. An attached file is kept only while a run of your personal space still uses it.
+
+## What the assistant can do
+
+- **Run your agents.** Ask for an agent by name, or describe the task. See [Follow a run](#follow-a-run).
+- **Answer questions.** It looks up runs, files and anything else your role can see.
+- **Connect accounts.** When an integration is not connected, the chat shows a connect card. Once you have signed in, the conversation resumes by itself. If your browser blocks the window, use the link to open it in a new tab.
+- **Create agents and schedules**, where your role allows it. See [Assistant access](#assistant-access).
+
+You can leave while the assistant is answering and read the saved answer when you return. While it writes, you can queue your next message: it is sent when the reply ends. If you stop the reply, the queued message waits until you send it.
+
+The assistant shows its reasoning in a collapsible row, and names the model that answered. One turn (your message and everything done to answer it) lasts 10 minutes at most and makes at most 30 model calls. Runs keep going past that limit.
+
+When a turn fails, the message says why and offers **Retry**: a refused key, a rate limit, no credit left, a connection to renew. If the server returned a request ID, an administrator can look it up in the logs.
+
+### Follow a run
+
+The conversation shows each run on one line with its status, then the files it produced. Open the line to follow the run, or go to its page.
+
+- The line also shows the number of sub-agents below the run and, once it is over, its duration and number of tool calls (Preview).
+- Runs launched by one message stand under one header (Preview).
+- While agents run, a band above the message box says how many and since when, even after the answer is finished. **Details** lists them. The conversation list shows the same number (Preview).
+- Ask to correct or complete what an agent just did, and the assistant [continues its run](/features/continuing-runs) instead of starting over. The agent then knows what it did and read (Preview).
+
+## Files
+
+**Attaching.** Attach files with the button or by dropping them. They are stored in your personal space (**My space**), private to you, whatever space the conversation works in. The assistant reads them and can give one to a run in any space where you can launch it. The run's outputs are then visible to that space's readers. Attaching a file does not lift the limit of a limited conversation.
+
+**What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
+
+- One message sends at most 4 images and 4 PDFs, and one turn at most 700 KiB of PDFs.
+- Images are sent again for your three most recent messages. A PDF is sent only on the turn it is attached or read.
+- The text of a text file is part of the conversation until a summary replaces it.
+
+When a file is not sent, its chip says so. The assistant still gets a reference it can open with a run. If a model provider refuses a request that carries a file, the chat retries without the file, at most twice.
+
+**Reading a file from a connected service.** Ask, for example, "What is the renewal date in the contract in my connected drive?". The assistant fetches the file with your access to that service and sends its content to your model provider. It reads one file of up to 700 KiB this way, and saves no copy. The conversation keeps the text it read (for an image or a PDF, a receipt) and the answer, with anything it quotes.
+
+**Keeping a copy.** Ask "Keep this version of the contract": a one-off run fetches it and publishes a file. You need permission to launch the run. The file appears on the run page and in the conversation, and follows the run's access rules. If that exact version cannot be fetched, the assistant asks before keeping another. A run also handles Office documents and larger files.
+
+## The side panel
+
+The panel next to the conversation has three tabs for what the conversation touched (Preview).
+
+| Tab              | What it shows                                                                                                                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Agents**       | The agents the conversation launched, their sub-agents and their cost. Open one for its result, files and tool calls                                                                                            |
+| **Files**        | The files you attached and those the agents produced                                                                                                                                                            |
+| **Conversation** | How full the model's context is, the models and integrations used, the [estimated cost](/features/run-cost) (assistant, agents, sub-agents), the assistant's own calls and **Your access** in this conversation |
+
+The **Agents** and **Files** tabs add a search and filters past ten rows.
+
+When an answer links to a file, or writes its exact name as code (`report.md`), a click opens it in the panel (Preview). This works for the 100 most recent files of the conversation. Among files of the same name, the most recent opens.
 
 ## Talking with an agent
 
@@ -36,100 +95,69 @@ If you ask “Keep this version of the contract”, an inline run retrieves that
   An agent answering you in its own name in the chat is not yet in the latest release.
 </Callout>
 
-Ask for an agent, then answer it as you would a person. The assistant reads each message and chooses who it is for: you select neither a mode nor an agent. When you reply to an agent, it receives your message word for word, or only the part meant for it when you also ask for something else. It [continues its last run](/features/runs#continuing-a-run) in this conversation, so it knows what you told each other and what it read.
+Ask for an agent, then answer it as you would a person. You select no mode and no agent: the assistant decides who each message is for. The agent's answer appears as it wrote it, and the agent keeps the thread of what you told each other.
 
-When the answer is for you, it is shown as the agent wrote it, from the first one on, in a coloured frame just under the line of its run: the files it published, then its text. The assistant does not repeat it, and a reply made only of such frames names no model. The line of the run stays above the frame, as for any other run: the agent's name, its status, its duration and a link to the run. Open it to see what the agent did, including the agents it started. Each message to an agent is still a run, with its own status and cost.
-
-**When the assistant takes over.** It reads the result and answers you itself when something needs an explanation:
-
-- The run failed, was cancelled or ran out of time.
-- The agent returned structured data, which the assistant presents.
-- The answer is too long for the assistant to read whole.
-- The agent worked without one of its integrations. The assistant says so, offers the missing connection and can run the agent again. This applies to every message for as long as the connection is missing, even if you left it out on purpose.
-- A file you attached was not handed to the agent. The assistant tells you which one.
-- The agent is still working when the assistant can no longer wait. It tells you that the work goes on, and [comes back with the result](#runs-that-outlast-an-answer).
-
-It also reads the answer itself when it has more to do with it, for example when you ask it to try an agent it has just built, or to use the answer in its own.
-
-**Files.** When you reply to an agent, the files attached to your message go with it if the agent has exactly one file field and that field accepts them (their type, size and number). Otherwise the assistant reads the file and tells the agent what matters, or tells you that the agent cannot take it. The first time you call an agent, the assistant fills in its inputs, files included.
-
-**Several agents.** Move from one agent to another by writing what you need. An agent you come back to goes on from where you stopped, on the version it was running. When a message needs two agents, each answers in its own frame. You can question the assistant at any point: it knows what the agents told you, so "compare the two answers" works. If you write to an agent that is still working on your last message, the assistant tells you so instead of starting the same work twice.
-
-**An agent composed for one request.** When none of your agents fits, the assistant composes one for the task, and its answer is shown in the same frame. That agent is used once and cannot be continued: ask a follow-up, and the assistant composes another one that knows what it needs from the first.
-
-Any saved agent can be talked to. To have yours answer directly, see [An agent people talk to](/features/agents#an-agent-people-talk-to).
-
-## Runs that outlast an answer
-
-<Callout type="info" title="Preview">
-  A conversation woken by the runs it launched is not yet in the latest release.
-</Callout>
-
-The assistant waits for a short run before it answers. For long or parallel work it launches the runs without waiting, tells you what is under way and ends its answer. When such a run ends, whatever its status (completed, failed, timed out or cancelled), the assistant starts a new turn on its own: it reads the result and carries on, or gives you the outcome. You do not have to send a message or keep the page open. Ask where a run stands while it works, and the assistant answers from its [progress](/features/runs#progress), with that of the runs it launched. The run's own line in the conversation shows its status and its files. A run whose outcome the assistant already read during an answer, or that it cancelled itself, starts no turn.
-
-- A run that ends while the assistant is answering waits for the end of that answer. Runs that end close together are told in one turn.
-- The turn acts as you, with the rights you hold at that moment, with the choices of your last message (model and its settings, model of inline runs, context of every space, language). If you sent that message under a role preview, the turn keeps the preview. It is metered like a turn you start, and you can stop it the same way.
-- When a server restart interrupts such a turn before it is over, the assistant starts it again a little later.
-- A message you send just as such a turn starts waits in the queue, with its files, and leaves when that turn ends.
-
-In some cases the assistant starts no turn, and the conversation posts a notice with the run's agent, status and files instead:
-
-- Ten such turns followed one another without a message from you. The next message you send lifts this limit.
-- The turn is refused for a reason that waiting does not change: exhausted quota or billing, a model no longer usable, access to the space or the organization lost, a role preview no longer valid.
-- The turn could not start for about half an hour, because the server was busy or failing. Until then it is tried again every minute. A server that is busy keeps its last free place for people's messages.
-- You stopped the answer during which the run ended. Runs still going continue, and wake the conversation when they end.
-
-For work on a shared set of files (a repository, a large folder), the assistant launches one lead run, which launches its own runs in the same workspace. See [Child runs](/features/tools#child-runs).
+See [Agents in the chat](/using-appstrate/chat-agents) for when the assistant takes over, files, several agents, and work that goes on after the answer.
 
 ## Large tool results
 
-A tool result too large for the model's context is not dropped: the turn keeps it, and the model reads a notice in its place, naming an `appstrate://tool-output/…` link. The assistant opens that link with its `read_resource` tool, by range or by searching a literal pattern, and reads only the pieces it needs. In the conversation, the tool call still shows its outcome (its status, or its error), followed by the assistant's **Resource read** calls. When the platform cut an `api_call` answer before it reached the chat, its sentence on what was left out follows the notice. A remote MCP server's result never puts a sentence there: when the platform cut one, its closing note is part of the kept text. A binary file inside a result is not shown: the assistant is told its media type and size.
+A tool result too large for the model's context is not lost. The turn keeps it, and the model gets a notice with an `appstrate://tool-output/…` link. The assistant reads only the parts it needs, by range or by searching a text. The conversation shows the call's outcome, then the assistant's **Resource read** calls.
 
-A kept result lives only during the turn that produced it. The conversation stores the notice, never the result, so on a later turn the link answers that the result is no longer available, and the assistant calls the tool again.
+- A kept result lives only during the turn that produced it. On a later turn, the assistant calls the tool again.
+- When the platform already cut an `api_call` answer, the notice says what was left out. A cut remote MCP server result says so at the end of the kept text.
+- A binary file inside a result is not shown: the assistant gets its media type and size.
 
-The chat's bounds, separate from those of [MCP clients](/using-appstrate/mcp-clients) and of runs:
+The chat has its own limits, separate from those of [MCP clients](/using-appstrate/mcp-clients) and of runs:
 
-- One integration tool call returns at most 2 MiB to the chat. In an `api_call` batch, each body is cut at its share of that.
-- One conversation's calls that can return a large answer run a few at a time (four); another one waits before sending anything. Other conversations are not delayed by it.
-- A turn keeps at most 16 MiB of results. Past that, its oldest kept results are dropped, and reading one answers that it is no longer available.
-- All the chat's turns together keep at most 16 MiB per turn the chat runs at once, and never more than 256 MiB on a platform server. Past that, a new result is cut, with a note, and the turn goes on.
+| Limit                                               | Value                                                                                    |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| One integration tool call                           | At most 2 MiB to the chat. In an `api_call` batch, each body gets its share              |
+| Calls of one conversation that can return that much | Four at a time. The others wait before sending anything                                  |
+| Results kept by one turn                            | 16 MiB. Past that, the oldest are dropped                                                |
+| Results kept by all turns of one API process        | 16 MiB per concurrent turn, 256 MiB at most. Past that, a new result is cut, with a note |
 
 ## Control what it can do
 
 ### Assistant access
 
-The access chip in the composer lists, for the spaces the conversation can act in, what the assistant can do for you: use the Appstrate API on your behalf, run agents, create agents, see runs, browse files, connect accounts, activate an integration, schedule runs. Each line is marked allowed or denied by your role. The assistant never exceeds your role.
+Open the panel's **Conversation** tab, then **Your access**. It lists what the assistant can do for you in the spaces the conversation can act in: use the Appstrate API, run agents, create packages, see runs, browse files, connect accounts, activate integrations, schedule runs. Each line is allowed or denied by your role.
 
-When your role lets you create packages, the assistant can create and edit agents, skills and integrations, and compose a one-off agent on the fly for a single task. Each execution of such an agent costs a run. When your role lets you write skills, the assistant works on your skill drafts where you have one, and on the published version otherwise.
+When your role lets you create packages, the assistant can create and edit agents, skills and integrations. It can also compose a one-off agent for a single task, and each use of it costs a run. When your role lets you write skills, it works on your draft of a skill if you have one, else on the published version.
 
 ### Model of inline runs
 
-By default, a one-off agent the assistant composes runs on the organization's default model, not on the conversation's. The assistant chooses how far it goes: the usual reasoning level (`medium`) for most tasks, `high` when you ask for an audit or a thorough review, which costs several times more. Name a level or a model in your message to choose it yourself. **Inline runs on the chat's model**, in the composer's **Assistant settings** menu, makes those runs use the conversation's model and its settings (temperature, reasoning level) instead of what the assistant would choose, and a chip in the composer shows it is on. It is off by default because the assistant can split a task into several runs, and the conversation's model is often the most expensive one. It does not change a saved agent's run, which keeps its own model. The model is checked like any model chosen for a run you launch, and billed to you the same way; a model that is no longer usable falls back to the default model with a **Model replaced** notice on the run. The setting is remembered per account in your browser.
+A one-off agent (an inline run) uses the organization's default model, not the conversation's. It reasons at the usual level (`medium`), or `high` when you ask for an audit or a thorough review, which costs several times more. Name a level or a model in your message to choose.
 
-### Skills
+To make these runs use the conversation's model and its settings, turn on **Inline runs on the chat's model**, under **Model** in **Tools and settings**. The composer then shows **Runs on this model**. The setting is off by default, because one task can take several runs and the conversation's model is often the most expensive. Your browser remembers it per account.
 
-[Skills](/features/skills) give the assistant instructions for a domain. Each conversation has two skill settings, in the composer's skills panel:
+A saved agent keeps its own model. If the conversation's model cannot be used, the run falls back to the default model, with a **Model replaced** notice.
 
-- **Pinned skills**: a checked skill is pinned to the conversation, and each turn tries to load it in full. Each row shows whether the last message actually loaded it:
-  - no caption: loaded, or not yet evaluated;
-  - "Not loaded" with the reason: skill budget exceeded, unavailable or unreadable.
+## Skills
 
-  A skill that is not loaded stays pinned and is not counted as loaded. A gauge estimates the share of the 64,000-character budget taken by the pinned skills and the skills named in the message you are typing, and warns when the listed file sizes might exceed it. Changes apply from the next message, as a line at the foot of the panel says, even while a reply is being written. Uncheck any pinned skill to remove it from the conversation: it leaves the context from the next message on, and earlier turns are unchanged.
+[Skills](/features/skills) give the assistant instructions for a domain. Each conversation has two settings, under **Skills** in **Tools and settings**.
 
-- **Automatic discovery** (on by default): the assistant sees the other skills of the spaces the conversation can act in, one line each, and loads the one that fits. The skills you pinned are not listed again. When it is off, the assistant has no access to any other skill: it cannot list, load, declare or write one, whatever your role. The skills you pinned or named in a message still apply.
+**Pinned skills.** A checked skill is loaded in full on each turn. Pinned skills, and those you name in a message, share a budget of 64,000 characters.
 
-A skill the assistant reads this way is not pinned: it serves that message and its text stays in the conversation's history, shown in the thread as a "Read for this message" chip with a "Pin" action. Only you pin a skill. Pinned skills share a budget of 64,000 characters, injected in order; any skill can be pinned. When a turn reads the contents, it reports which pins fit and which exceed the remaining budget.
+- A gauge estimates the share of the budget used, and warns when it may be exceeded.
+- A skill that is not loaded says why: budget exceeded, unavailable or unreadable. It stays pinned.
+- A change applies from your next message. Unchecking a skill leaves earlier turns unchanged.
+
+**Automatic discovery** (on by default). The assistant sees one line for each other skill of your spaces, and loads the one that fits. Off, it cannot list, load, declare or write any other skill. Pinned and named skills still apply.
+
+A skill the assistant loads by itself serves that message and shows as a **read for this message** chip with a **Pin** action. Only you pin a skill.
+
+## Commands
+
+Type `/` in the composer to list the skills the conversation can read and the agents you can launch. The list covers the spaces the conversation acts in, and shows skills even when automatic discovery is off.
+
+- **A skill** is added to your message as a chip. It is loaded in full for that turn, and stays loaded while the message is in the history. It is not pinned.
+- **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent.
+
+If the list of launch instructions cannot be fetched, the launch fails with a gateway error (502) and nothing is sent. Later turns replay recent launch instructions within 64,000 characters. Older ones become a short note: launch the agent again.
 
 ## For administrators
 
-- Every chat turn runs inside the API process, on the Pi engine. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps concurrent turns per API process, and a full instance answers new turns with `429`. Size it from measured capacity before opening chat to many users. The variables are in [Environment Variables](/self-hosting/environment-variables).
-- Inference goes through the platform's LLM proxy: the model's key is injected server-side and the usage is metered like any run. With the billing module, a chat can stop on an exhausted quota.
-- The assistant drives the platform through the same [MCP tools](/using-appstrate/mcp-clients#the-tools) an external client gets, which enforce your permissions on every call.
-- Developers can reach the same surface over the API: `POST /api/orgs/{orgId}/chat` and `/api/orgs/{orgId}/chat/sessions`. See the [API reference](/api).
-
-### Commands
-
-Type `/` in the composer to open the list of commands: the skills the conversation can read and the agents you can launch, in the spaces the conversation acts in (the origin space alone when it is limited to it). The list is the one the Appstrate MCP server serves to any client, with your own permissions, and it shows skills even when automatic discovery is off.
-
-- **A skill** is added to your message as a chip. Sending the message loads the skill in full for that turn, discovery on or off, and pins nothing. The skill stays loaded on later turns while the message is in the conversation's history, after the pinned skills and within the same 64,000-character budget. A named skill that cannot be loaded is reported to the assistant. To keep a skill on every turn, pin it in the skills panel.
-- **An agent** asks the assistant to run it. Type what you want after the command; the assistant builds the run's input from it, asks for what is missing, then launches the agent. Each launch is a metered run. The conversation shows what you typed, and the assistant is given the launch instructions the server returns, which are kept with the message. Later turns replay the most recent launch instructions within a 64,000-character budget; older ones are replaced by a short note, and you can launch the agent again. If the platform's MCP server cannot answer, the launch fails with a gateway error (502) and nothing is sent.
+- Every chat turn runs inside the API process. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps concurrent turns per process, and a full process answers new turns with `429`. Size it from measured capacity before opening the chat to many users. See [Environment Variables](/self-hosting/environment-variables).
+- Model calls go through the platform's LLM proxy: the model key is added on the server, and usage is metered like a run. With the billing module, a chat can stop on an exhausted quota.
+- The assistant drives the platform through the same [MCP tools](/using-appstrate/mcp-tools) as an external client. Every call is checked against your permissions.
+- Developers reach the same surface with `POST /api/orgs/{orgId}/chat` and `/api/orgs/{orgId}/chat/sessions`. See the [API reference](/api).

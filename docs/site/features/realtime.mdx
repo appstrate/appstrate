@@ -130,7 +130,7 @@ event: ping
 data:
 ```
 
-- `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/tools#child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
+- `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
 - `run_metric`: `costPricingStatus` can be `null`, which must not be read as `priced`. See [Run cost](/features/run-cost).
 - `connection_update`: `operation` (`INSERT`, `UPDATE`, `DELETE`), `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`.
 - `chat_session_update`: `sessionId`, `orgId`, `userId`. It is a change signal: refetch the session list.

@@ -1,0 +1,136 @@
+---
+title: Child runs
+description: How an agent launches other runs from its own loop, waits for them, and what they may hold.
+---
+
+<Callout type="info" title="Preview">
+  Child runs, launched with `start_run` and cancelled with `cancel_run`, are not yet in the latest
+  release.
+</Callout>
+
+A **child run** is a run that another run launched. It lets an agent split its work: hand one part to another agent, or run several parts at the same time, then use the results. An agent gets the ability by selecting the `start_run` and `cancel_run` [platform tools](/features/tools#platform-tools).
+
+A child run acts as the same member or end-user as its parent, in the same space, and is paid by the same payer. It is a run like any other, with its own status, transcript, files and cost.
+
+The two tools exist only on runs whose loop the platform hosts, never on a [remote run](/features/runs#remote-runs). A space administrator can block them like any other tool.
+
+## Launch a child
+
+The agent's `start_run` takes the arguments of the [MCP server](/using-appstrate/mcp-clients)'s `start_run`:
+
+| Argument                     | What it launches or sets                                                                                                                                                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind: "agent"`              | A saved agent of the space, named by `scope` and `name`, with an optional `version`, and its `input`.                                                                                                |
+| `kind: "inline"`             | An [inline agent](/features/runs#inline-runs), described by `manifest`, `prompt` and `input`.                                                                                                        |
+| `previous_response_id`       | With `kind: "agent"`, [continues](/features/continuing-runs) a finished run of that agent, including one the calling run launched.                                                                   |
+| `connection_overrides`       | Which connections to use, as on the run endpoints.                                                                                                                                                   |
+| `modelId`, `reasoning_level` | The model and reasoning level. Without them a saved agent keeps its own and an inline child has its parent's. An unknown model is refused, with the usable ones named if the parent may list models. |
+| `context_files`              | Inline children only: files mounted read-only, beside those named in `input`.                                                                                                                        |
+| `workspace`                  | `"shared"` (default) or `"separate"`. See [Sandbox and files](#sandbox-and-files).                                                                                                                   |
+| `wait`                       | A boolean, `true` by default. The MCP server's argument of the same name is a number of seconds.                                                                                                     |
+
+A file passed to a child must be one its member or end-user may read in this space, or one the calling run received or published.
+
+## Get the result
+
+By default the call returns when the child ends, however long that takes. The result holds:
+
+- the child's `output`, or its last message when it did not call `output`;
+- its error, if it failed;
+- the files it published;
+- the launch's `warnings`: the integrations it started without, or used without an account, and the skills whose scripts it cannot run. The list is `[]` when there is nothing to report.
+
+A result too large to show is cut, and the call says how to read the rest with `read_resource`. The same tool reads the text files published by the runs launched below, up to 16 MiB each.
+
+A child receives nothing after its launch. An agent that needs one child's result to launch another waits for the first one before it launches the second.
+
+A waiting call stops when the calling run stops.
+
+### Without waiting
+
+With `wait: false` the call returns the child's `id` at once. The answer tells the agent to end its turn to wait, and gives an address where `read_resource` says how far the child is.
+
+The parent is told when such a child ends, with the same result. The same applies to a child that was still running when a waiting call stopped. A parent still working reads the notice at its next turn. A parent that had ended its turn is woken by a new turn, with all its tools. Ends that arrive together share one turn.
+
+Each notice says how many runs of the tree are still running below the parent. A child the parent cancelled itself is not announced: the `cancel_run` call already returned its end. The run's transcript shows each notice as a step.
+
+### Progress and alerts
+
+While a child runs, `read_resource` at its result's address answers with its progress and that of the runs below it: status, elapsed and remaining time, last `log` lines, last activity and the tool being called. You can read the same, without the remaining time, with [`GET /api/runs/{id}/progress`](/features/runs#progress).
+
+A parent that ended its turn to wait is alerted once about a child in one of two cases:
+
+- the child has less than a tenth of its own `timeout` left;
+- the child recorded nothing for five minutes, while it waits for no run slot and no child of its own.
+
+The alert says where the child stands. The parent chooses: go on waiting, cancel it, or go on without it. The child is not stopped, and its end is still announced. A parent still working is never interrupted.
+
+## The parent waits for its children
+
+A run does not end while a run it launched, or one launched below it, is still running. It stays `running` and ends once none is left. There is no wait tool: ending its turn is how the agent waits. Its answer is the last message of its last turn.
+
+- An agent with an output schema has `output` refused while a run below it is running.
+- The wait counts against the parent's own timeout.
+- A waiting run gives its place in the run queue to other runs, and takes the next free one ahead of the queue.
+
+## What a child may hold
+
+A saved agent runs with its own configuration.
+
+An inline child whose manifest names no dependency gets what its parent holds: its integrations, their tools and its skills, except `start_run` and `cancel_run`. So `{ "display_name": "…" }` is a complete manifest. Such a child answers in text unless its manifest declares an `output` schema.
+
+A manifest that names dependencies gets those only, each integration with its parent's tools unless `integrations_configuration` lists fewer. The child can launch runs only when `integrations_configuration["@appstrate/platform"].tools` lists `start_run`.
+
+An inline child never holds more than its parent:
+
+- only integrations the parent declares, at the versions the parent resolved;
+- only tools and skills the parent holds;
+- the parent's connections and run size;
+- the parent's model and generation settings, unless the call sets others;
+- the parent's limit on `api_call` methods and URIs, or some of the same entries.
+
+A child that asks for more is refused: `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_skill_not_held`, `run_tree_version_mismatch` or `run_tree_connection_not_held`.
+
+## Sandbox and files
+
+By default (`workspace: "shared"`) a child that needs a sandbox works in the one of the run that launched it: same files, same terminal, same size. Runs working there at the same time are not isolated from each other, and nothing locks a file.
+
+A child hands its work back by naming paths in its result. What the platform places for it (its skills, input files and large tool results) is under `.runs/<run id>/`. With `workspace: "separate"` the child gets a sandbox of its own.
+
+To share, the sandbox must already run every local integration of the child, at the same version, with the same connections and settings. Otherwise the launch is refused:
+
+| Refusal                        | When                                          |
+| ------------------------------ | --------------------------------------------- |
+| `run_tree_sandbox_mismatch`    | An integration differs. The message names it. |
+| `run_tree_no_sandbox_to_share` | The calling run has no sandbox.               |
+
+In both cases, launch the child with `workspace: "separate"`. A child that needs no sandbox is never refused for this.
+
+## Rights
+
+The member or end-user must hold `agents:run` in the space. An inline child needs nothing more, unlike the inline run endpoint: it can do nothing its parent could not.
+
+A run launched with an API key launches children with the rights the key has at that moment, scopes included, and they are recorded under that key. Once the key is revoked or expired, the launch is refused. Quotas, readiness checks and the audit log apply as for any launch.
+
+## Limits and deadlines
+
+A run and everything launched below it form a **tree**.
+
+- A tree holds at most 10 runs in progress below its root. One more is refused with `409 run_tree_cap_reached`.
+- A tree launches at most as many runs per minute as the instance allows for inline runs (60 by default). Past that, `429 run_tree_rate_limited` says when to retry.
+- A child ends at its own timeout, or 10 seconds before its parent's deadline if that comes first. This leaves the parent time to conclude.
+- An inline child whose manifest states no `timeout` gets all of that time, not the usual 300 seconds.
+- Time spent in the run queue counts. A child still queued at its deadline ends as `timeout` without starting.
+- A parent with too little time left is refused: `run_tree_deadline_passed`.
+
+Give the parent a `timeout` long enough to cover its children.
+
+## Cancel and end
+
+`cancel_run` takes a `run_id` and cancels a run of the caller's tree below the caller. Any other run is refused with `run_tree_not_descendant`.
+
+When a run ends, whatever its status, its children still in progress are cancelled, and theirs with them. A child that ends leaves a shared sandbox running: the sandbox stops with the run that started it.
+
+## In the run records
+
+Each child records its parent as `origin_run_id` and the root of its tree as `root_run_id` (see [Who launched it](/features/runs#who-launched-it)). Its page links to its parent's. A parent's `sub_runs` adds up what the runs below it cost and did (see [Results](/features/runs#results)).

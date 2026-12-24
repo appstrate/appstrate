@@ -98,7 +98,15 @@ In the client list, each client has buttons for these actions:
 - **Disable** and **Enable** switch the client off without deleting it. A disabled client's hosted pages answer `404`.
 - **Delete** removes the client. Applications that use it stop working.
 
-Over the API these are `rotateOAuthClientSecret` (`POST /api/oauth/clients/{clientId}/rotate`), `updateOAuthClient` (`PATCH /api/oauth/clients/{clientId}`, with `disabled`) and `deleteOAuthClient`. Creating and updating need `oauth-clients:write`, deleting needs `oauth-clients:delete`, listing needs `oauth-clients:read`. These routes and the settings screens of the organization (**Settings › Organization settings › Team SSO**) and of the space (**Space › End users › SSO** in the Studio sidebar) are the only way to manage a client: the client endpoints of Better Auth (`/api/auth/oauth2/create-client`, `update-client`, `delete-client`, `client/rotate-secret`, `get-client`, `get-clients`) answer `401` to every session, and a signed-in user cannot create or read a client through them.
+Over the API these are:
+
+| Operation                 | Route                                                              | Permission             |
+| ------------------------- | ------------------------------------------------------------------ | ---------------------- |
+| `rotateOAuthClientSecret` | `POST /api/oauth/clients/{clientId}/rotate`                        | `oauth-clients:write`  |
+| `updateOAuthClient`       | `PATCH /api/oauth/clients/{clientId}` (`disabled` switches it off) | `oauth-clients:write`  |
+| `deleteOAuthClient`       | `DELETE /api/oauth/clients/{clientId}`                             | `oauth-clients:delete` |
+
+Listing needs `oauth-clients:read`. These routes and the two settings screens (**Settings › Organization settings › Team SSO**, and **Space › End users › SSO** in the Studio sidebar) are the only way to manage a client. The client endpoints of the underlying auth library, under `/api/auth/oauth2/` (`create-client`, `update-client`, `delete-client`, `client/rotate-secret`, `get-client`, `get-clients`), answer `401` to every session.
 
 ### Organization level: Team SSO
 
@@ -113,7 +121,9 @@ While Team SSO is off, creating or editing an organization client and rotating i
 
 ### Instance level
 
-An instance client is for a trusted app that lets a platform user choose an organization after signing in, like the dashboard itself and the `appstrate` CLI (both are created by the platform). No form and no admin endpoint creates one, on purpose. The operator declares extra ones in the `OIDC_INSTANCE_CLIENTS` environment variable (see [Environment Variables](/self-hosting/environment-variables)), and the platform creates them at boot. Tools such as MCP clients that register themselves through dynamic client registration also receive an instance-level client, and their tokens are bound to a single resource. If a declared client later differs from the stored one in `name`, `redirectUris`, `postLogoutRedirectUris`, `scopes`, `skipConsent` or the secret, the boot fails instead of changing it silently. The format and the procedure for changing one are in the [module README](https://github.com/appstrate/appstrate/blob/main/apps/api/src/modules/oidc/README.md).
+An instance client is for a trusted app that lets a platform user choose an organization after signing in, like the dashboard itself and the `appstrate` CLI (both are created by the platform). No form and no admin endpoint creates one, on purpose. Tools such as MCP clients that register themselves through dynamic client registration also receive an instance-level client, and their tokens are bound to a single resource.
+
+The operator declares extra ones in the `OIDC_INSTANCE_CLIENTS` environment variable (see [Environment Variables](/self-hosting/environment-variables)), and the platform creates them at boot. If a declared client later differs from the stored one in `name`, `redirectUris`, `postLogoutRedirectUris`, `scopes`, `skipConsent` or the secret, the boot fails instead of changing it silently. The format and the procedure for changing one are in the [module README](https://github.com/appstrate/appstrate/blob/main/apps/api/src/modules/oidc/README.md).
 
 ## Embed the flow in your product
 
@@ -269,6 +279,14 @@ The provider is `google` or `github`, and `GET`, `PUT` and `DELETE` work as for 
 
 ### How the secrets are stored
 
-The SMTP password and the Google and GitHub client secrets are encrypted at rest with AES-256-GCM, using the platform's `CONNECTION_ENCRYPTION_KEY` and its rotation keyring. They are write-only: no endpoint and no screen returns them. If a stored secret is encrypted under a key the instance no longer holds (a key removed from the keyring, for example), the space's hosted pages answer `503` with an error page, a Google or GitHub sign-in through them is refused, and **Send test email** answers `503 encryption_key_unavailable`. The instance's own SMTP server and Google or GitHub apps are never used in its place. Restoring the key fixes it. A stored secret that is corrupted is treated as not configured, and the space's pages behave as if it were absent until you save it again. For the key rotation procedure, see [Environment Variables](/self-hosting/environment-variables), and [Production checklist](/self-hosting/production-checklist) for the secrets you must keep.
+The SMTP password and the Google and GitHub client secrets are encrypted at rest with AES-256-GCM, using the platform's `CONNECTION_ENCRYPTION_KEY` and its rotation keyring. They are write-only: no endpoint and no screen returns them.
 
-Saving or deleting a configuration refreshes the cache of the API instance that handled the call at once. Other instances are told through the platform's pub/sub, which uses Redis when `REDIS_URL` is set. Without Redis, an instance other than the one that handled the call keeps its cached answer for up to a minute.
+If a stored secret is encrypted under a key the instance no longer holds (a key removed from the keyring, for example):
+
+- the space's hosted pages answer `503` with an error page;
+- a Google or GitHub sign-in through them is refused;
+- **Send test email** answers `503 encryption_key_unavailable`.
+
+The instance's own SMTP server and Google or GitHub apps are never used in its place. Restoring the key fixes it. A corrupted secret is treated as not configured until you save it again. For the key rotation procedure, see [Environment Variables](/self-hosting/environment-variables), and for the secrets you must keep, the [Production checklist](/self-hosting/production-checklist).
+
+A saved or deleted configuration applies to every API instance: at once in normal operation, and within a minute at worst.

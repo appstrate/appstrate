@@ -7,7 +7,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
-import { connectionPinnedContent } from "../responses.ts";
+import { connectionPinnedContent, problemContent } from "../responses.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
@@ -27,7 +27,6 @@ import {
   connectionSharePutConflicts,
   connectionShareSpaceIdParam,
   connectionUpdateConflicts,
-  connectionUpdateDescription,
   connectionUpdateRefusals400,
   connectionUpdateRequestBody,
   droppedPinEffect,
@@ -377,9 +376,7 @@ export const mePaths = {
       tags: ["Invitations"],
       summary: "Accept a pending invitation addressed to the caller",
       description:
-        "The join of `POST /invite/{token}/accept` for an invitation `GET /api/me/invitations` " +
-        "lists, under the listing's rule: a dashboard session whose account holds the invited " +
-        "address, verified. **Does NOT require `X-Org-Id`**.",
+        "Accepts one of the invitations that `GET /api/me/invitations` lists, with the same effect as `POST /invite/{token}/accept`. Needs a dashboard session whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
       parameters: [invitationIdParam],
       responses: {
         "200": {
@@ -489,14 +486,16 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "List the caller's connections across every org/space",
       description:
-        "Unified user-scope view of the caller's integration connections under a " +
-        "single shape, grouped by source package. For the user's own credential " +
-        "(cookie session, CLI or instance token) it crosses orgs/spaces by " +
-        "design — does NOT require `X-Org-Id`. For a delegated or end-user credential " +
-        "the list is scoped to its bound organization, and to its space when it pins one — where a " +
-        "connection's shares, origin space and reuse count show that space only. A credential " +
-        "confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) " +
-        "lists an organization connection only for an integration one of those spaces runs.",
+        "Lists the caller's own integration connections, grouped by integration and sorted by its name.\n\n" +
+        "With the user's own credential (cookie session, CLI or instance token), not limited to spaces, it covers every organization and space, and needs no `X-Org-Id`. A role preview (`X-View-As`) takes `X-Org-Id` to name its organization.\n\n" +
+        "A delegated or end-user credential, and a credential limited to spaces (space API key, space-bound token, space-pinned MCP endpoint), sees its own organization only. Limited to spaces, it shows shares, origin space and reuse count for those spaces alone, and an organization-wide connection only if one of them runs that integration.",
+      parameters: [
+        {
+          $ref: "#/components/parameters/XOrgId",
+          description: "Only with `X-View-As`: the organization the role is previewed in.",
+        },
+        { $ref: "#/components/parameters/XViewAs" },
+      ],
       responses: {
         "200": {
           description: "Connection groups",
@@ -539,7 +538,20 @@ export const mePaths = {
             },
           },
         },
+        "400": {
+          $ref: "#/components/responses/ViewAsRefused",
+          description: "A refused role preview (`invalid_view_as`, `view_as_unsupported`).",
+        },
         "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description:
+            "The credential's scopes leave out `integrations:read` (`forbidden`), or the role preview is refused (`view_as_forbidden`).",
+          content: problemContent,
+        },
+        "404": {
+          $ref: "#/components/responses/ViewAsRefused",
+          description: "The role preview names something unknown (`view_as_not_found`).",
+        },
       },
     },
   },
@@ -551,7 +563,10 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Replace the access of an owned connection",
       parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
+        {
+          $ref: "#/components/parameters/XOrgId",
+          description: "Only with `X-View-As`: the organization the role is previewed in.",
+        },
         { $ref: "#/components/parameters/XViewAs" },
         {
           name: "connectionId",
@@ -564,7 +579,7 @@ export const mePaths = {
         ...connectionAccessOperation.responses,
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
-          description: "Invalid access request, or a refused persona switch.",
+          description: `${connectionAccessOperation.responses["400"].description} A refused role preview is \`invalid_view_as\` or \`view_as_unsupported\`.`,
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
       },
@@ -578,7 +593,10 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Read who an owned connection reaches",
       parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
+        {
+          $ref: "#/components/parameters/XOrgId",
+          description: "Only with `X-View-As`: the organization the role is previewed in.",
+        },
         { $ref: "#/components/parameters/XViewAs" },
         {
           name: "connectionId",
@@ -604,10 +622,8 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Share one of the caller's connections into a space",
       description:
-        "The owner's door to the share `PUT /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` " +
-        "makes, wherever the connection lives. With a delegated or end-user credential, only connections " +
-        "inside its bound organization (and space, when it pins one) are reachable. " +
-        connectionShareEndpoints.put.description,
+        "Same as `PUT /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}`, without having to name the integration. A delegated or end-user credential reaches only connections of its organization (and space, when limited to one).\n\n" +
+        `${connectionShareEndpoints.put.description}`,
       parameters: [
         {
           name: "connectionId",
@@ -630,7 +646,7 @@ export const mePaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level).",
+            "The credential's scope ceiling lacks `integrations:connect`, or the credential is bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level).",
         },
         "404": {
           $ref: "#/components/responses/NotFound",
@@ -646,10 +662,8 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Withdraw one of the caller's connections from a space",
       description:
-        "The owner's door to the withdrawal `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` " +
-        "makes, wherever the connection lives. With a delegated or end-user credential, only connections " +
-        "inside its bound organization (and space, when it pins one) are reachable. " +
-        connectionShareEndpoints.delete.description,
+        "Same as `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}`, without having to name the integration, and for the owner alone: it takes no request space. A delegated or end-user credential reaches only connections of its organization (and space, when limited to one).\n\n" +
+        `${connectionShareEndpoints.delete.description}`,
       parameters: [
         {
           name: "connectionId",
@@ -689,10 +703,7 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "List the caller's member-scope integration pins for an agent",
       description:
-        "Returns the caller's own integration → connection-set pins for the " +
-        "given agent. Used by the agent-page picker to render the collapsed default " +
-        "row. Member-only; end-user callers receive an empty list. Requires " +
-        "`X-Space-Id`.",
+        "Lists the connections the caller pinned for their own runs of one agent, per integration. Without `agent_package_id`, for an unknown agent and for an end user, the list is empty. Requires `X-Space-Id`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -701,9 +712,7 @@ export const mePaths = {
           in: "query",
           required: false,
           schema: { type: "string" },
-          description:
-            "Agent package id whose pins to list. Omitted, the list is empty — " +
-            "the picker renders before it has an agent to ask about.",
+          description: "Agent package id. Omitted, the list is empty.",
         },
       ],
       responses: {
@@ -749,23 +758,11 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Pin connections for the caller's runs of an agent",
       description:
-        "Persists the caller's preference for an integration on this agent. " +
-        "It wins over a soft org default and the fallback, and loses to the launch override " +
-        "(the run's or the schedule's `connection_overrides`); an admin pin or an enforced org " +
-        "default governs instead. " +
-        "Under an admin pin that allows additions the pin supplies the member's additions to the " +
-        "imposed set, which it never removes (`[]` there means no addition); the set is stored as " +
-        "named, imposed ids included — the dashboard writes the additions only. It is written only " +
-        "where it binds: under an admin pin closed to additions, an enforced org default, or an " +
-        "open admin pin the space's enforced default closes, it would bind nothing, so the write " +
-        "is refused (409) and nothing is stored. " +
-        "The body carries the WHOLE set and this write replaces it — `[]` pins none: the run " +
-        "starts without the integration, or is refused when the agent requires it; `DELETE` " +
-        "clears the pin. " +
-        "Idempotent — repeated calls rewrite the same set. Path-addressed like the admin " +
-        "pins; encode each id with `encodePackageIdPath`. " +
-        "This is how to pick among several connections (`must_choose_connection`): pin a candidate whose " +
-        "`missing_scopes` is empty, rather than upgrading one other agents use.",
+        "Sets which connections the caller's own runs of this agent use for one integration (a member pin). The body is the whole set and replaces the previous one; `[]` means none, so a run starts without the integration, or is refused when the agent requires it. `DELETE` clears the pin.\n\n" +
+        "**Precedence.** It overrides a non-enforced organization or space default and the automatic choice. A `connection_overrides` of the run or schedule overrides it. An admin pin or an enforced default takes its place.\n\n" +
+        "Under an admin pin that allows additions, the set is added to the imposed one and removes nothing from it." +
+        " A pin that could add nothing (a closed admin pin, or an enforced default) is refused (409) and nothing is stored.\n\n" +
+        "Use it to choose among several connections (`must_choose_connection`): pick one whose `missing_scopes` is empty, rather than upgrading one that other agents use. Encode each id with `encodePackageIdPath`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -798,7 +795,7 @@ export const mePaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: `Refused: ${connectionSetRefusals}.`,
+          description: `No \`X-Space-Id\`, a body other than \`connection_ids\` holding UUIDs, ${connectionSetRefusals}.`,
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
@@ -827,10 +824,9 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Clear the caller's pin on a (agent, integration)",
       description:
-        "Removes the caller's member pin. Ungoverned, the resolver falls back to the soft org " +
-        "default, then the caller's own connection; under an admin pin that allows additions the " +
-        "run binds the imposed set with no addition. Always allowed, whatever governs. " +
-        namingLayerRemovalEffect,
+        "Removes the caller's member pin for this agent and integration. Always allowed.\n\n" +
+        "Without an admin pin or enforced default, runs then use the non-enforced default, else the caller's own connection. Under an admin pin that allows additions, they use the imposed set alone.\n\n" +
+        `${namingLayerRemovalEffect}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -842,6 +838,7 @@ export const mePaths = {
           description: "Pin cleared, or there was none",
           content: { "application/json": { schema: namingLayerRemovalSchema } },
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           $ref: "#/components/responses/Forbidden",
@@ -859,24 +856,14 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "The caller's pins and schedules a connection delete would rewrite",
       description:
-        "Lists the caller's own member pins and schedules whose connection set names this connection — " +
-        "the references `DELETE /api/me/connections/{connectionId}` rewrites — so a client can " +
-        "say, before confirming, what each loses. Each set keeps `connection_count - 1` connections; a " +
-        "pin left with none is removed (the agent falls back to the default resolution), and a schedule " +
-        "override left with none drops that integration AND disables the schedule (`disables: true`) — " +
-        "an unattended run never silently falls back to another account; its owner re-picks and " +
-        "re-enables it. " +
-        `${droppedPinEffect} Each pin counts them (\`schedules_disabled_count\`). ` +
-        "One schedule entry per (schedule, integration). Other actors' enabled schedules " +
-        "naming the connection are disabled by the delete with their overrides kept " +
-        "(`disabled_reason: connection_deleted`); they are counted in `other_schedules_disabled_count`, " +
-        "never listed. Other members' pins, admin pins and org defaults are not listed: the delete " +
-        "leaves them untouched. The lists are " +
-        "empty for an id that is not a UUID, unknown, or of a connection the caller does not own. A " +
-        "delegated or end-user credential sees its bound organization (and space) only: a connection " +
-        "outside it answers empty lists, and only the owner's pins and schedules inside it are listed, " +
-        "though the delete also rewrites those outside it. A pinned connection is still " +
-        "listed, though its delete answers 409 `connection_pinned`. An end user has no pins.",
+        "Lists what `DELETE /api/me/connections/{connectionId}` would change among the caller's own member pins and schedules, to show before confirming.\n\n" +
+        "**Effect of the delete.**\n\n" +
+        "- The connection leaves each set that names it (`connection_count - 1` remain).\n" +
+        "- A pin left empty is removed.\n" +
+        "- A schedule override left empty drops that integration and disables the schedule (`disables: true`), so it never runs with another account unasked.\n\n" +
+        `${droppedPinEffect} Each pin counts these (\`schedules_disabled_count\`).\n\n` +
+        "Other people's enabled schedules naming the connection are disabled too: only counted, in `other_schedules_disabled_count`. Admin pins, org defaults and others' pins are not changed.\n\n" +
+        "The lists are empty for an id that is unknown, malformed or not the caller's. A delegated, end-user or space-limited credential sees only its own organization (and spaces), although the delete also applies outside them. A pinned connection is listed, though deleting it answers 409 `connection_pinned`.",
       parameters: [
         { name: "connectionId", in: "path", required: true, schema: { type: "string" } },
       ],
@@ -975,11 +962,9 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Rename one of the caller's own connections",
       description:
-        "The owner's door to the rename `PATCH /api/integrations/{packageId}/connections/{connectionId}` " +
-        "makes, wherever the connection lives: an org-scoped connection belongs to no space, so no " +
-        "`X-Space-Id` addresses it. Owner only. With a delegated or end-user credential, only connections " +
-        "inside its bound organization (and space, when it pins one) are reachable. " +
-        connectionUpdateDescription,
+        "Renames one of the caller's own connections. Same as `PATCH /api/integrations/{packageId}/connections/{connectionId}`, without `X-Space-Id`, so it also reaches organization-wide connections, and for the owner alone. A delegated or end-user credential reaches only connections of its organization (and space, when limited to one). A credential bound to a space renames only connections scoped to it.\n\n" +
+        "A label is unique among the owner's connections of this integration with the same scope (exact comparison).\n\n" +
+        "Scopes are not changed here. For an agent that needs more, create a new connection with them rather than reconnecting a shared one, which widens every agent using it. Sharing is done with `PUT` and `DELETE` on `.../shares/{spaceId}`.",
       parameters: [
         {
           name: "connectionId",
@@ -991,7 +976,7 @@ export const mePaths = {
       requestBody: connectionUpdateRequestBody,
       responses: {
         "200": {
-          description: "Renamed — returns the bare connection resource, as the space door does",
+          description: "Renamed: the connection",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationConnectionSchema } },
         },
@@ -1019,30 +1004,14 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "Delete one of the caller's own connections (destructive)",
       description:
-        "Removes the `integration_connections` row globally. " +
-        "Intent is destructive: 'I never want to use this credential anywhere again'. " +
-        "Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) " +
-        "names the connection: those sets carry no foreign key, so the dead id would fail every consuming " +
-        "run. An admin removes it from the pin(s) or default first. A member pin does not block the " +
-        "delete. The caller's own " +
-        "member pins and schedule overrides drop the connection in the same transaction — a pin it " +
-        "empties is removed (the cascade falls back), and a schedule override it empties drops that " +
-        "integration and disables the schedule (its job is removed) rather than let it fall back " +
-        "unattended; `GET /api/me/connections/{connectionId}/delete-impact` lists them beforehand. " +
-        `${droppedPinEffect} ` +
-        "Another member's pins keep the id, and their next run fails " +
-        "(`pinned_connection_unavailable`) until they pick again — a set never shrinks behind its " +
-        "owner. Another actor's enabled schedules naming the connection are disabled in the same " +
-        "transaction (`disabled_reason: connection_deleted`, jobs removed), their overrides kept: " +
-        "while the connection stays unreachable, re-enabling one requires a new choice. " +
-        "Delete-impact counts them " +
-        "(`other_schedules_disabled_count`). " +
-        "Surfaced only from the /connections management page — agent-surface unlinks now " +
-        "drop the member pin instead (see `DELETE /api/me/integration-pins/{agentPackageId}/integrations/{integrationPackageId}`). " +
-        "With a delegated or end-user credential, only connections inside its bound " +
-        "organization (and space, when it pins one) can be deleted (204 with no effect otherwise); " +
-        "a credential bound to a space deletes only a connection scoped to it (403 for one serving the " +
-        "whole organization).",
+        "Permanently deletes one of the caller's connections, everywhere. To stop one agent using it, delete the member pin instead (`DELETE /api/me/integration-pins/{agentPackageId}/integrations/{integrationPackageId}`).\n\n" +
+        "Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or not), of a space or of the organization, names it: remove it there first.\n\n" +
+        "**Effects.** `GET .../delete-impact` lists them beforehand.\n\n" +
+        "- The caller's member pins and schedule overrides drop it. An emptied pin is removed. An emptied schedule override disables the schedule.\n" +
+        `- ${droppedPinEffect}\n` +
+        "- Another member's pin keeps the id: their runs fail with `pinned_connection_unavailable` until they choose again.\n" +
+        "- Another person's enabled schedules naming it are disabled (`disabled_reason: connection_deleted`); re-enabling one needs a new choice.\n\n" +
+        "A delegated or end-user credential deletes only connections of its organization (and space); otherwise the answer is 204 and nothing happens. A credential limited to a space gets 403 for an organization-wide connection.",
       parameters: [
         {
           name: "connectionId",
@@ -1075,11 +1044,8 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "What is due on the target when this connection is deleted",
       description:
-        "For a connection whose credentials the platform minted, the steps to run on the " +
-        "target when deleting it (e.g. removing the installed key) — deleting the connection " +
-        "cannot reach the target. Creation-time steps come only from `submitIntegrationConnect`. " +
-        "`deferred` is omitted: every step here is deletion-time. Empty for an auth that mints " +
-        "nothing, and for an unknown, malformed or not-owned id.",
+        "Returns the steps to run on the target system when this connection is deleted, such as removing an installed key: deleting the connection cannot reach that system.\n\n" +
+        "Only auths whose credentials the platform generated have steps. The list is empty otherwise, and for an id that is unknown, malformed, not the caller's or out of the credential's reach. Steps to run at creation come from `submitIntegrationConnect` only.",
       parameters: [
         {
           name: "connectionId",
@@ -1110,6 +1076,10 @@ export const mePaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description: "The credential's scopes leave out `integrations:disconnect` (`forbidden`).",
+          content: problemContent,
+        },
       },
     },
   },
@@ -1119,14 +1089,8 @@ export const mePaths = {
       tags: ["Profile"],
       summary: "The caller's working context for an AI agent",
       description:
-        "Returns the caller's identity, their role in the pinned org, and the integrations " +
-        "they could attach when building an agent in the current space (their own, or " +
-        "shared into it). One payload powering the MCP `get_me` tool and " +
-        "direct API/MCP callers — so an agent can prefer already-connected integrations and " +
-        "respect the caller's role (operations beyond it 403 at invoke time). The space is " +
-        "the one the credential (API key, token) is bound to — an `X-Space-Id` naming another " +
-        "is refused — else the one `X-Space-Id` names. With neither, the answer holds `user` " +
-        "and `org` alone: every other field belongs to one space.",
+        "Returns who the caller is, their role in the organization, and what they can use when building an agent in the current space. The MCP `get_me` tool returns the same. Operations above the caller's role answer 403.\n\n" +
+        "The space is the one the credential is bound to (another `X-Space-Id` is refused), else the one `X-Space-Id` names. With neither, only `user` and `org` are returned.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1233,7 +1197,7 @@ export const mePaths = {
                         },
                         default_tools: {
                           description:
-                            "AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection.",
+                            "`default_tools`: the tools an agent gets when it selects none.",
                           oneOf: [
                             { type: "array", items: { type: "string" } },
                             { type: "string", enum: ["*"] },
@@ -1242,10 +1206,7 @@ export const mePaths = {
                         tools: {
                           type: "object",
                           description:
-                            "A remote integration only: its tools as the organization's approvals and the space's " +
-                            "blocks judge the last stored listing of its server. Read from what " +
-                            "is stored: its server is not contacted, so one that stopped " +
-                            "answering since still shows its last counts.",
+                            "Remote integrations only: how many of its tools this space offers, after the organization's approvals and the space's blocks. Counted from the last stored tool list; the server is not contacted.",
                           required: ["available", "pending_approval", "listed_at"],
                           properties: {
                             available: {
@@ -1269,19 +1230,7 @@ export const mePaths = {
                         },
                       },
                     },
-                    "The integrations active in the current space that are used without a " +
-                      "connection, sorted by id, the runtime-bound ones left out: those that " +
-                      "declare no authentication (AFPS §7.2), which bind none, so `connections` " +
-                      "and `connectable_integrations` never name them, and those whose connection " +
-                      'is optional (`_meta["dev.appstrate/connection"].requirement` `optional`) while ' +
-                      "`connections` names none of theirs: their server is called without a " +
-                      "credential, and outside a run a tool it reserves to an account answers " +
-                      "`upstream_connection_required`; such an integration is also in " +
-                      "`connectable_integrations` when a connect flow can start. An integration " +
-                      "with an optional connection is listed while nothing of the caller's is " +
-                      "connected; a run whose layer chose no connection (`[]`) or registered via " +
-                      "`POST /api/runs/remote` does not call it without a credential. Empty unless the " +
-                      "caller holds `integrations:read`.",
+                    'Integrations active in this space that are used without a connection, sorted by id (the runtime-bound ones left out):\n\n- those that declare no authentication (AFPS §7.2);\n- those whose connection is optional (`_meta["dev.appstrate/connection"].requirement` `optional`) while the caller has none.\n\nTheir server is called without a credential; a tool that needs an account then answers `upstream_connection_required` outside a run. An integration with an optional connection is also in `connectable_integrations` when a connect flow can start.\n\nA run that chose no connection (`[]`), or one registered with `POST /api/runs/remote`, does not call it without a credential. Empty unless the caller holds `integrations:read`.',
                   ),
                   recent_runs: {
                     type: "array",
@@ -1344,7 +1293,7 @@ export const mePaths = {
                           type: ["string", "null"],
                           enum: ["home", "shared", "system", "organization", null],
                           description:
-                            "Why the integration is placed in this space (`PackagePlacement.via`, one definition for the library, the integration sheet and this list); `null` when it is not placed here: the caller holds a connection usable here, but the integration itself does not reach this space.",
+                            "Why the integration is placed in this space (as `PackagePlacement.via`). `null` when it is not placed here: the caller has a connection usable here, but the integration does not reach this space.",
                         },
                         connections: {
                           type: "array",
@@ -1389,7 +1338,7 @@ export const mePaths = {
                         },
                         default_tools: {
                           description:
-                            "AFPS §4.4 — tool(s) an agent inherits when it declares this integration without an `integrations_configuration.<id>.tools` selection. Absent or `[]` means an agent that declares this integration without its own selection ends up with nothing callable, which publish/import reject and the run aborts on — such an agent must select a tool explicitly. To use any other tool, inspect the full `tool_catalog` via GET /api/integrations/{packageId}.",
+                            "Tools an agent gets from this integration when it selects none itself (`integrations_configuration.<id>.tools`). When absent or `[]`, such an agent has nothing to call: publishing and importing it are refused and a run aborts, so it must select a tool. All tools are in `tool_catalog` on GET /api/integrations/{packageId}.",
                           oneOf: [
                             { type: "array", items: { type: "string" } },
                             { type: "string", enum: ["*"] },

@@ -1,586 +1,433 @@
 # `@appstrate/module-billing`
 
-The billing module: Stripe billing, credit quotas, usage metering and billing
-managers. Apache-2.0, like the rest of the repository.
-
-## In this monorepo
-
-- **Opt-in.** Append `@appstrate/module-billing` to `MODULES`. Absent from that list
-  the module is never imported and contributes nothing — no routes, no
-  `billing:*` permission strings, no Stripe code loaded. It ships inert in the
-  platform image, exactly like the other opt-in modules.
-- **Its tables live in the platform database.** The module reads `DATABASE_URL`,
-  opens a `postgres` pool of its own on it and migrates its seven `ee_*` tables
-  there at `init()`, under a migration journal of its own —
-  `drizzle.ee_migrations`, never the platform's `drizzle.__drizzle_migrations`.
-  It needs PostgreSQL, so it refuses to start on the tier-0 PGlite adapter.
-  Its variables are the four `STRIPE_*` and the four `BILLING_RECONCILIATION_*`,
-  validated by this module's own Zod schema (`src/env.ts`) and documented in
-  `docs/ENV.md`.
-- **Stored names carry an `ee` prefix.** The `ee_*` tables, the
-  `drizzle.ee_migrations` journal and the `ee-stripe-subscription:`
-  advisory-lock key live in deployed databases, so they keep their spelling. No
-  other name in the module carries it, and a new name never does.
-- **Tests** run under the repository's harness — see "Testing" at the bottom.
-- **No lockstep.** `@appstrate/core` is a `workspace:*` dependency, so there is
-  no npm publish, no version gate and no peer range to keep in step.
-
-## Architecture
-
-The module implements the `AppstrateModule` contract from `@appstrate/core/module`. The platform loads it via dynamic import at boot through the module system (`apps/api/src/lib/modules/`). The module must be declared in `MODULES` env var — all declared modules are required (if declared but not installed, the platform crashes at boot with a clear error).
-
-```
-appstrate (platform)                     billing (this module)
-────────────────────                     ─────────────────────
-boot.ts → loadModules()  ──import──→     src/index.ts (default export: AppstrateModule)
-  module-loader.ts                         ├── init(ctx) — DB, migrations, billing sweeper
-  ↓ success                                ├── hooks: { beforeUsage } — unified admission gate (run|chat)
-  features → { billing: true }             ├── events: { onOrgCreate, onOrgDelete, onOrgMemberRemove } — free tier, drain, cleanup
-  callHook("beforeUsage", ...)             ├── createRouter() — billing routes
-  emitEvent("onOrgCreate", ...)            ├── openApiPaths / openApiTags — spec contribution
-  ↓ failure (module absent)                ├── permissionsContribution() — `billing:read|manage` (level: "org")
-                                           ├── principalPermissions — billing managers hold the same two
-  core defaults, hooks are no-ops          ├── emailOverrides — branded transactional emails
-                                           └── shutdown() — drain sweeper, close DB pool
-```
-
-Billing is NOT done in a hook. The module consumes the platform's append-only
-`llm_usage` ledger with a **serial-`id` cursor** (`ee_billing_cursor`): a
-periodic sweeper reads `services.usage.list({ afterId })`, bills the settled
-frontier, and advances the watermark. `beforeUsage` is only the read-only
-admission (quota) gate — it turns the platform's neutral execution facts into a
-credit **quote** and gates on the amount — and it fails **CLOSED**: when the
-billing tables cannot be read the hook returns `status: 500`, which blocks the
-run/chat rather than admitting unmetered usage. That is a conscious availability
-coupling (billing unreadable ⇒ new usage paused).
-
-**What the cursor does and does not guarantee.** Double-billing is impossible by
-construction: a row is claimed exactly once (`ee_billed_llm_usage` PK +
-`ON CONFLICT DO NOTHING RETURNING`), the claim, the debit and the watermark
-advance commit in ONE transaction, and the watermark is monotonic (`GREATEST`).
-Claims are never purged, so even a deliberate operator rewind of the watermark
-re-reads rows that debit nothing. A failed pass advances nothing and retries next
-tick.
-
-Misses are a different question, and the answer is "not by default — by
-construction plus two explicit repairs":
-
-- a row that commits **below an already-advanced watermark**. A serial `id` is
-  assigned at INSERT but published at COMMIT, so the transaction holding id 100
-  can commit after the one holding id 101: a pass sees 101, bills it, advances
-  past 100, and `WHERE id > watermark` can never return row 100 again — unbilled
-  and unlogged. Every pass therefore re-reads a bounded window BELOW the
-  watermark (`BILLING_RECONCILIATION_REPLAY_WINDOW`, default 200) rather than
-  starting at it. The window is a READ offset only: the committed watermark
-  stays `GREATEST`-monotonic, and a re-read row that was already claimed debits
-  nothing. `replayBilled > 0` in the tick heartbeat warns — it is the proof the
-  race is live in that deployment;
-- a row whose org has **no billing account** cannot be debited. The pass records
-  it, reports the org at `error` level and moves on (isolated, never fatal); the
-  debt lives in `ee_usage_records` until `bun run repair:account` applies it.
-  This is reachable in production because org deletion drops the account while
-  the platform refuses to delete an org with an active run;
-- a row belonging to an org being **deleted** would vanish with the platform
-  cascade before the next tick, so `onOrgDelete` runs a bounded final drain
-  first (`billing/org-drain.ts`), out of band, without touching the global
-  watermark;
-- an **unsettled `system` row** stalls the cursor for every tenant until it
-  settles. That is a delay, not a loss, and it warns on the first occurrence.
-  Since the replay window, the blocking row can sit at the head **or below the
-  watermark** — a late-committing row that replay recovered but that is not
-  final yet. The below-watermark stall is deliberate and load-bearing: it pins
-  the watermark so the row cannot age out of the replay window before it
-  settles, which is why the window sizes the visibility race rather than the
-  lifetime of a run. A fleet-wide delay is accepted to make the loss impossible.
-  The heartbeat's `stalledBelowWatermark` says which kind you are looking at,
-  because the diagnoses differ (frontier stall ⇒ a normal in-flight run;
-  below-watermark stall ⇒ replay is holding for a recovered row).
-
-### Module-owned tables
-
-These seven tables live in the **platform** database (`DATABASE_URL`). `migrateBillingDb` applies `drizzle/migrations` there at boot and records what it applied in `drizzle.ee_migrations`, a journal of this module's own: two journals in one database, and the core schema in `packages/db` still declares no `ee_*` table. A dev box running `docker-compose.dev.yml` needs no extra step — the database is already there. There is no FK between an `ee_*` table and a platform one, and the platform `llm_usage` ledger is read through the `ctx.services.usage` cursor (`list` / `settledFrontier`), never a SQL join across the module boundary:
-
-- `ee_billing_accounts` — plan, credits (used/quota), Stripe subscription status, customer/subscription IDs
-- `ee_usage_records` — per-context cost records keyed `(context_type, context_id)` — a run, a chat session, or the org's durable `(unattributed, orgId)` bucket. Carries both cumulative `cost_usd` (`numeric(24,12)`, the delta-billing basis) and the debited `cost_credits` (integer); the sweep bills `dollarsToCredits(cost_usd) − cost_credits` so sub-credit remainders carry forward instead of flooring to 0 each pass. `numeric`, not `double precision`: the `unattributed` bucket is one row per org that grows forever, and the sweep reconstructs the pre-pass cumulative as `cost_usd − delta` — both the accumulation and that reconstruction must be exact. Customer accounting data: never purged
-- `ee_billed_llm_usage` — idempotency claim: one marker per billed `llm_usage` row (PK `llm_usage_id`, `ON CONFLICT DO NOTHING`). Never purged — a `(integer, timestamptz)` row is small enough that keeping the full history is cheaper than any retention machinery, and keeping it is what makes an operator cursor re-seed harmless
-- `ee_billing_cursor` — single-row watermark: the highest `llm_usage.id` the sweep has processed. Monotonic for every code path (`GREATEST`); re-seeding it by hand stays available as an operator recovery, and cannot double-bill because the claims are still there
-- `ee_stripe_events` — webhook idempotency (claim + confirm pattern)
-- `ee_free_tier_claims` — anti-abuse for free tier (non-renewable per email)
-- `ee_billing_managers` — `(org_id, user_id, added_by, created_at)`, PK `(org_id, user_id)`: the org users granted `billing:*` without an admin role. `user_id` / `added_by` are `text` (the platform's `user.id` is text, not uuid); no FK, like every `ee_*` table
-
-### Exports
-
-**Default export**: `AppstrateModule` — the module contract implementation (used by the platform's module loader).
-
-**Named exports** (direct access for tests + custom integrations):
-
-| Export               | Description                                                                                                                                                                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `QuotaExceededError` | Error class used internally by the `beforeUsage` hook (code: `QUOTA_EXCEEDED`, reason: `budget` / `status` / `no_account`). The hook maps `reason` to the wire code: `status` → `subscription_blocked`, `budget` / `no_account` → `quota_exceeded` (all 402) |
-| `emailOverrides`     | Branded email templates overriding the platform defaults (verification, invitation, magic-link, reset-password)                                                                                                                                              |
-
-**Module hooks** (via `hooks` property):
-
-| Hook          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `beforeUsage` | Unified admission gate (first-match-wins), discriminated union over `run` \| `chat`. Returns `{ code, message, status }` rejection or `null`. Fires for **every** metered operation — the platform reports neutral facts (`credentialSource`, `executionPlane`, `timeoutSeconds`) and never pre-filters; this module quotes a model + compute estimate from them and gates on the total. Read-only: no billing here — the cursor sweep bills. |
-
-**Module events** (broadcast-to-all, via `events` property):
-
-| Event               | Description                                                                     |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `onOrgCreate`       | Free tier credit allocation                                                     |
-| `onOrgDelete`       | Billing account cleanup + Stripe subscription cancel                            |
-| `onOrgMemberRemove` | Drops the member's billing-manager row + re-pushes the owner fallback to Stripe |
-
-**Module features** (merged into `AppConfig.features` at boot):
-
-| Flag      | Meaning                                                                |
-| --------- | ---------------------------------------------------------------------- |
-| `billing` | The billing surface exists — the dashboard renders plan/usage/checkout |
-
-> **Custom space roles are not owned by this module.** `/api/roles` — defining, editing, deleting a bundle, and every path that grants one — is platform code, gated by the `roles:*` permissions and by nothing else (RBAC spec §9). This module contributes no `custom_roles` flag; do not introduce one.
-
-> **Signup gating is not owned by this module.** Domain allowlist (`AUTH_ALLOWED_SIGNUP_DOMAINS`), invitation-only signup (`AUTH_DISABLE_SIGNUP`), platform-admin allowlist (`AUTH_PLATFORM_ADMIN_EMAILS`), and bootstrap-owner auto-org (`AUTH_BOOTSTRAP_OWNER_EMAIL`) all live natively in the platform's `evaluateSignupPolicy`. This module contributes no `beforeSignup` hook.
-
-## Stack
-
-The repository's (Bun, Hono, Drizzle, PostgreSQL), plus:
-
-- **Stripe** (`stripe` SDK) — checkout, customer portal, webhooks
-
-## Code Structure
-
-```
-packages/module-billing/
-├── src/
-│   ├── index.ts              # Default: AppstrateModule + named: QuotaExceededError, emailOverrides
-│   ├── openapi.ts            # OpenAPI 3.1 contribution: paths + tags + component schemas for billing routes
-│   ├── config.ts             # Plan definitions (free/starter/pro), credit quotas, DEFAULT_QUOTE_RATES (compute rates ship at 0)
-│   ├── env.ts                # Zod-validated module env vars (Stripe keys)
-│   ├── platform.ts           # Holder for the PlatformServices handle injected at init(ctx)
-│   ├── http-errors.ts        # ApiError → RFC 9457 problem+json, the envelope core routes emit
-│   ├── db.ts                 # Drizzle client + migrator (lazy init on DATABASE_URL, ee_migrations journal)
-│   ├── logger.ts             # Creates and exports a pino logger instance via @appstrate/core/logger createLogger()
-│   ├── platform-org-queries.ts # Holder for the two ModuleInitContext org queries the module keeps after init()
-│   ├── billing/
-│   │   ├── managers.ts        # Billing managers: resolver, set replacement, principal-permission invalidation
-│   │   ├── contact.ts         # Billing contact: read/patch + Stripe customer email push
-│   │   ├── usage-quote.ts     # Pure quoteUsage(params, rates) → { modelCredits, computeCredits, totalCredits }
-│   │   ├── quota-check.ts     # Account read + entitlement gate; balance rule in pure isAffordable() (throws QuotaExceededError)
-│   │   ├── usage-recorder.ts  # Cursor sweep pass: claim + debit + advance watermark (one txn) + billLedgerRows primitive
-│   │   ├── billing-sweeper.ts # Periodic timer driving the cursor sweep + tick observability + throttled entitlement resync
-│   │   ├── org-drain.ts       # Bounded final drain of ONE org's usage on deletion (never moves the watermark)
-│   │   ├── org-cancellation.ts # Durable, retried Stripe cancellation + `ee_*` row cleanup on org deletion
-│   │   ├── repair-account.ts  # Re-provision a missing billing account and apply its recorded debt
-│   │   └── storage-entitlement.ts # Plan → platform file-storage limit projection (setFileStorageLimit)
-│   ├── stripe/
-│   │   ├── client.ts         # Stripe SDK singleton
-│   │   ├── checkout.ts       # Stripe Checkout session creation (refuses a second subscription)
-│   │   ├── plan.ts           # In-place plan change of an existing subscription (prorated)
-│   │   ├── portal.ts         # Stripe Customer Portal session creation
-│   │   └── webhooks.ts       # Webhook processing (idempotent, handles subscription lifecycle)
-│   ├── credits.ts            # Dollar-to-credits conversion (centralized, will evolve)
-│   ├── emails/
-│   │   ├── types.ts          # Template prop types + the BillingEmailType union
-│   │   ├── layout.ts         # Shared chrome: white card, optional footer, text link
-│   │   ├── recipients.ts     # Who a billing email goes to (contact ∪ CC ∪ managers)
-│   │   ├── registry.ts       # BillingEmailType → renderer map (the one place a template is named)
-│   │   ├── send.ts           # Render + fan out to the recipients, via the platform mailer injected at init()
-│   │   └── templates/        # 12 templates. Billing lifecycle: subscription-confirmed, subscription-expired,
-│   │                         #   cancellation-confirmed, plan-changed, payment-receipt, payment-failed,
-│   │                         #   card-expiring, quota-warning. Platform overrides
-│   │                         #   (via emailOverrides): verification, invitation, magic-link, reset-password
-│   ├── onboarding/
-│   │   └── post-signup.ts    # Free tier credit allocation + final drain / Stripe cancel on org deletion
-│   ├── scripts/
-│   │   └── repair-account.ts # CLI: bun run repair:account -- <orgId> <ownerEmail>
-│   └── routes/
-│       └── billing.ts        # GET /billing, POST /checkout, POST /plan, POST /portal, POST /webhooks,
-│                              #   GET|PUT /billing/managers, GET|PATCH /billing/contact
-├── drizzle/
-│   ├── schema.ts             # Billing tables (Drizzle ORM)
-│   ├── drizzle.config.ts     # Drizzle Kit config (tablesFilter: ee_* tables only)
-│   └── migrations/           # SCHEMA only — incremental & re-runnable (production data exists)
-├── test/                     # Runs under the repository's test harness — see "Testing"
-├── package.json
-└── tsconfig.json
-```
-
-## Billing Model
-
-Plans define quotas in **integer credits** (not floats, not dollars). All DB columns (`credits_used`, `credit_quota`, `cost_credits`) are `integer` storing credits. Conversion: 1 dollar = 1000 credits — one `CREDITS_PER_DOLLAR` constant in `src/credits.ts` (will evolve). The billing sweep reads each `llm_usage` row's `cost_usd` from the platform cursor and converts to credits via `dollarsToCredits()`. Frontend displays credits and usage percentage.
-
-| Plan    | Credits | Display | Price  |
-| ------- | ------- | ------- | ------ |
-| free    | 5,000   | 5K cr.  | $0/mo  |
-| starter | 20,000  | 20K cr. | $29/mo |
-| pro     | 80,000  | 80K cr. | $99/mo |
-
-Each plan has a `tier` (0/1/2) for upgrade ordering and a `name` for display.
-
-### Upgrading: checkout creates, `POST /api/billing/plan` moves
-
-Stripe Checkout only ever CREATES a subscription — it never reads
-`stripe_subscription_id`. Completing one for an org Stripe already holds a
-subscription for leaves both running and bills the customer twice. So the two
-doors are separate and the SERVER enforces which one an org may use, not the
-dashboard's buttons:
-
-- `POST /api/billing/checkout` refuses an account whose subscription status is
-  one Stripe still HOLDS the object at (`HELD_SUBSCRIPTION_STATUSES`: `active`,
-  `trialing`, `past_due`, `unpaid`, `paused`, `incomplete`) — `409
-subscription_exists`. An `unpaid` or `paused` org fixes its payment through
-  the Customer Portal, which the dashboard offers for every account that carries
-  a subscription. Outside that set — `canceled`, `incomplete_expired`, or no
-  status — Stripe holds nothing whatever id the row still carries, and the
-  checkout goes through;
-- `POST /api/billing/plan` (`billing:manage`, 5/min) moves the EXISTING
-  subscription's single price item onto the new plan with
-  `proration_behavior: "create_prorations"`, and refuses an account with no live
-  subscription — `409 no_active_subscription`. The item id travels with the
-  price: `items: [{ price }]` alone ADDS a second priced item instead of
-  replacing the first, which is the same double charge in a smaller package.
-
-The route writes nothing to `ee_billing_accounts`. Stripe answers with
-`customer.subscription.updated`, and that handler — which resolves the plan from
-the live price item — remains the single place a plan transition is applied, so
-the returned snapshot may still name the previous plan while everything else in
-it is current. Downgrading to free is unchanged: it is a cancellation, taken
-through the Customer Portal.
-
-The SERVER also says which door the dashboard should use: the billing snapshot
-carries `plan_action` — `plan-change`, `portal` or `checkout` — computed by
-`planAction()` in `config.ts` from the same two status sets both endpoints refuse
-on. One predicate, three readers, so a dashboard that follows it never calls an
-endpoint this API is going to reject.
-
-### Subscription identity
-
-Every subscription-scoped webhook writes only to the account that **currently carries that subscription id**. Stripe orders nothing, so an org that replaced `sub_old` with `sub_new` still receives `sub_old`'s tail of events, and `metadata.orgId` is identical on both — it says which org OWNS a subscription, never that the org is still on it. Matching on `orgId` alone lets a `customer.subscription.deleted` for the dead subscription downgrade the live one to free with zero credits on an account Stripe is still charging; reversed order and late delivery are the same fault. The `ee_stripe_events` id dedupe does not help: each of those events is new and genuinely from Stripe.
-
-The handlers that ATTACH a subscription share the "no held subscription" arms: an account qualifies when it carries no subscription id, or when the id it carries names a subscription outside `HELD_SUBSCRIPTION_STATUSES`. That second arm is what a stale id needs — only `customer.subscription.deleted` nulls the column, so a lost or late one leaves a dead id behind, and pinning on the id alone drops the org's next paid checkout as "superseded", leaving it charged with no plan and no quota. An account on a different subscription Stripe DOES hold is excluded.
-
-`checkout.session.completed` and `invoice.paid` add one arm: they also write the account already carrying THAT subscription, because both carry authoritative data for it and neither may depend on winning the ordering race against the other. `customer.subscription.created` only attaches an unheld account. All three retrieve the live subscription and refuse ended subscriptions before granting entitlements.
-
-Subscription-scoped handlers take a PostgreSQL transaction advisory lock keyed by subscription id **before** any live Stripe read. The lock covers the account update and event completion together: a cancellation waits for an in-flight attach, then clears its grant. If cancellation was processed first, the attach's live read sees the ended subscription. Distinct event-id claims alone cannot provide this ordering. Storage projection and emails run after commit, so they see the committed account and never consume a second connection while lock waiters occupy the pool.
-
-The condition lives in the `UPDATE` rather than in a preceding `SELECT`, so two handlers cannot both win it. An event about any other subscription matches no row, changes nothing, and is logged at `info` — the expected tail of a replacement, not a fault.
-
-### Subscription status sync
-
-The `subscriptionStatus` field caches Stripe's status while a subscription is attached; `customer.subscription.deleted` normalizes it to `null`, the canonical free/no-subscription state, without re-granting credits. Admission distinguishes hard service blocks (`unpaid`, `paused`) from ended paid entitlements (`canceled`, `incomplete_expired`). Hard blocks reject every quote. Ended entitlements still admit an exact-zero quote (for example platform BYOK while compute is unbilled) but reject any positive quote with `subscription_blocked`. `past_due` remains allowed as a grace period during Stripe dunning retries. These sets are centralized in `config.ts` (`HARD_BLOCKED_STATUSES`, `ENDED_SUBSCRIPTION_STATUSES`, `WARNING_STATUSES`).
-
-### Billing flow (admission gate + cursor sweep)
-
-```
-beforeUsage(params)                              // returns rejection or null
-  run:  { orgId, context:"run",  packageId, runningCount,
-          credentialSource:"system"|"org"|null, executionPlane:"platform"|"remote",
-          timeoutSeconds: number|null }          // effective, post-ceiling
-  chat: { orgId, context:"chat", sessionId, credentialSource, executionPlane:"platform" }
-
-  → SELF-FUNDED SHORT-CIRCUIT: credentialSource !== "system" && executionPlane
-      !== "platform" (a remote BYOK run) → return null BEFORE any billing DB
-      read — such an org may legitimately have no billing account at all
-  → quoteUsage(params, DEFAULT_QUOTE_RATES) — pure, per-component, ceil per part
-    · modelCredits   = credentialSource === "system"
-                         ? (run ? ESTIMATED_MODEL_CREDITS_PER_RUN × runningCount
-                                : ESTIMATED_MODEL_CREDITS_PER_CHAT_TURN)
-                         : 0
-    · computeCredits = executionPlane === "platform"
-                         ? (run ? (timeoutSeconds === null ? 0        // seam does
-                                     : COMPUTE_CREDITS_PER_RUN_SECOND  // not own
-                                       × timeoutSeconds)               // this run's
-                                : COMPUTE_CREDITS_PER_CHAT_TURN)       // compute
-                         : 0
-    · total = modelCredits + computeCredits
-    COMPUTE RATES SHIP AT 0 — compute is not charged yet. Flipping them to a
-    non-zero value is the ONLY change needed to start gating on compute: no new
-    hook, no new core field, no change to where admission fires.
-  → checkQuota(orgId, quote) — reads the account, then in this order:
-    · no_account → reject ONLY if total > 0 (a missing account cannot owe)
-    · status     → unpaid/paused reject every quote; canceled/incomplete_expired
-                   reject only when total > 0 (exact-zero BYOK remains available)
-    · budget     → isAffordable(quote, account): remaining = max(0, quota − used);
-                   reject iff total > remaining (equal FITS and is admitted)
-  → on error: { code: "subscription_blocked" | "quota_exceeded", message, status: 402 }
-      status → subscription_blocked · budget/no_account → quota_exceeded
-
-… usage happens; the platform appends rows to its llm_usage ledger …
-
-billing sweeper (periodic, cursor over llm_usage.id):
-  → each tick DRAINS consecutive full batches (a backlog is worked down within
-      one tick, not one batch per interval) — keep sweeping while the last pass
-      filled its batch AND advanced the cursor, bounded by MAX_DRAIN_ITERATIONS
-      (50) so the tick stays finite; a short batch or a head-of-line stall stops it
-  → services.usage.list({ afterId: max(floor_id, cursor − REPLAY_WINDOW) }) — one
-      batch per pass, id ASC. Scans BELOW the watermark because a serial id is taken
-      at INSERT and published at COMMIT: a row can commit below an already-advanced
-      watermark and would otherwise be unreachable forever. Clamped at floor_id, the
-      frontier the cursor was seeded at, so the window never walks back into the
-      history the cutover excluded. READ offset only — the watermark itself never
-      rewinds. The replay span is read ON TOP of the batch
-      (limit = span + batch, ≤ 1000, the platform's usage.list hard cap), so the
-      forward slice keeps its full BILLING_RECONCILIATION_BATCH_SIZE
-  → frontier = leading rows the watermark may pass: settled rows always; an
-      UNSETTLED row stalls ONLY if credentialSource === "system" (billed once it
-      settles). Unsettled NON-system rows (BYOK/null) are advanced PAST (never
-      billed; credentialSource is immutable) so a long BYOK run can't wedge billing.
-      The blocking row may sit BELOW the watermark (a late-committing row replay
-      recovered): intended — the stall is what keeps it inside the replay window
-      until it settles. stalledBelowWatermark tells the two apart.
-  → for each SETTLED row with credentialSource === "system":
-      claim into ee_billed_llm_usage (ON CONFLICT DO NOTHING), stamping the row's
-        pricing_status — priced | partial | unpriced | unknown (a null pricingStatus
-        is NEVER read as priced)
-      CHARGE only priced and partial rows. partial is a floor, so billing it
-        under-charges by an unknown amount; unpriced/unknown are claimed for 0
-        credits — a cost of 0 there means "could not price", not "free" — and one
-        `error` line per pass names the counts and the orgs
-      per (context_type, context_id): cost_usd += cost_usd; debit the DELTA
-      dollarsToCredits(new cost_usd) − prior cost_credits (remainder carries forward)
-      null-context rows join the org's DURABLE (unattributed, orgId) bucket, so
-      they obey the exact same carry-forward rule — no remainder is dropped
-      an org with NO billing account is isolated: usage recorded, `error` logged
-      with its id, pass commits (see `repair:account`) — never fatal
-  → advance ee_billing_cursor in the SAME transaction; on error nothing advances (retry next tick)
-  → one structured heartbeat per tick: processed / billed / alreadyBilled /
-      replayed / replayBilled / orphanedOrgs / partialPriced / unpriced /
-      unknownPriced / cursorTo / stalledOnId /
-      stalledBelowWatermark (a cursorTo that stands still across ticks is the
-      "billing is behind" signal;
-      replayBilled > 0 warns — revenue recovered from below the watermark;
-      alreadyBilled counts re-reads ABOVE the watermark only, so the replay
-      window does not make that warning fire every tick)
-  → then STARTS (never awaits) the throttled storage-entitlement reconcile
-
-org deletion (onOrgDelete, awaited by the platform BEFORE its cascade):
-  → bounded final drain of that org's settled system rows, out of band
-      (never moves the global watermark; the sweep later finds them claimed).
-      Starts at the SAME max(floor_id, cursor − REPLAY_WINDOW) the sweep uses —
-      one shared rule — because a row of this org that committed late below the
-      watermark has no second chance: its ledger row cascades away next
-  → stamp cancel_requested_at, THEN ask Stripe to cancel. The rows are deleted
-      only once Stripe confirms (a subscription it no longer has counts as
-      confirmed); an unconfirmed cancellation keeps them, and the sweeper's tick
-      retries every account with cancel_requested_at set until it clears
-  → a second call for the same org is a no-op — the account is already gone
-```
-
-Only platform-provided models (`credentialSource === "system"`) are billed; org-credential (BYOK) and null-credential rows advance the watermark but are never debited. A run on a platform-provided model has no runner row: its inference goes through the platform's LLM proxy (`runs.inference_route = 'proxy'`), which writes one settled row per call. A NULL route is a remote-origin run: it resolved no platform model, so its runner row is null-credential (never debited), and when its inference went through the system LLM proxy that runner row is dropped from `usage.list` as a mirror of its proxy rows. **Runner rows are cumulative** (one growing row per run) and only settle at a terminal run status — the sweep never advances past an unsettled _system_ row, and skips past an unsettled BYOK or null-credential one. Cutover: the cursor is seeded to the platform's **settled frontier** (`usage.settledFrontier()` — the highest id below which every row is settled, NOT a plain max id, which would strand an in-flight runner row already holding a low id) **synchronously in the module's `init()`, at boot before the server takes traffic** (`ensureCursorSeeded`, shared with an in-sweep safety-net fallback). That same frontier is written to `ee_billing_cursor.floor_id` and never moves again: the watermark drifts forward and every pass reads `REPLAY_WINDOW` ids below it, so without the floor the second pass walks back under the seed and bills the very history the cutover excluded. `floor_id` defaults to `0` for a cursor that predates the column — its original frontier was never recorded, and 0 is exactly the behaviour those deployments already have. Seeding at init rather than at the first sweep tick closes the loss window: usage recorded between boot and that first tick (~5 min) is billed by the tick instead of falling below a watermark only set at the tick. Rows already claimed by the previous model are never re-billed — the claim table dedupes. But because the first sweep starts at the settled frontier, settled-but-unclaimed rows ABOVE it (the recent window since the oldest in-flight run began) ARE billed on the first pass — deliberate, so an in-flight run's revenue is not stranded; rows at or below the floor are never revisited.
-
-#### Known over-quote on the system-proxy seam (accepted)
-
-Two platform seams dispatch the `run` variant, and they meter different units.
-The preflight gate admits one run **launch**; the system-proxy seam admits one
-raw `/api/llm-proxy` **call** of an already-running run (recognisable by
-`timeoutSeconds: null`). `ESTIMATED_MODEL_CREDITS_PER_RUN` is a per-run rate, so
-on the second seam it is charged per call — an agent making many proxy calls is
-quoted far above what it will consume. The direction is safe (a soft cap that
-over-gates, never under-gates) and the fix is deliberately deferred: it needs a
-unit discriminant (launch vs. call) on `BeforeUsageParams`, i.e. a core contract
-change. The comment sits on the multiplication in `billing/usage-quote.ts`.
-
-A platform run's OWN inference on a platform-provided model also goes through
-the proxy (`/internal/llm-proxy`, authenticated by the run token), but it is not
-this second unit: the preflight gate already admitted that launch, model
-component included, so the proxy dispatches no `beforeUsage` for those calls —
-the same rule as a chat turn's proxied calls.
-
-### Billing managers and billing contact
-
-Two separate things, both owned by this module (RBAC spec §10) — one is about WHO may
-act on billing, the other about WHERE the paperwork goes.
-
-**Billing managers.** Org users who hold `billing:read` + `billing:manage`
-without being owners or admins. The grant is not an org role: `billing` is module
-vocabulary and core's `org_role` enum is core, so a `billing_manager` role
-would put the one inside the other. It travels instead through the module
-contract's `principalPermissions` member — `mayGrant: ["billing:read",
-"billing:manage"]` plus a resolver that is one primary-key lookup into
-`ee_billing_managers`. The platform caches each principal's answer for 10s
-and CANNOT know when that table changed, so every write in
-`billing/managers.ts` calls `invalidatePrincipalPermissions(orgId, userId)` for
-each principal it touched — added AND removed, since a stale cache is wrong in
-both directions.
-
-`PUT /api/billing/managers` replaces the whole set (the dashboard edits a list
-and saves it, so two concurrent saves resolve to one of the two lists rather
-than to a merge neither chose) and refuses two things with a 400:
-
-- a user id that is **not a member of the org** — checked through
-  `ctx.getOrgMembers`, never a SQL join, because the module imports no platform schema
-  and reads platform data only through `ctx.services`;
-- an **owner or admin**, who already holds both strings by role. Accepting it
-  would write a row that grants nothing and, worse, leave a list the org reads
-  as "these people can act on billing" while the people who actually can are the
-  ones missing from it.
-
-A manager who leaves the org, or is removed from it, loses the row too:
-`onOrgMemberRemove` (emitted by the platform after the membership is gone)
-deletes that `(org_id, user_id)` row and invalidates the principal. The grant is
-keyed on the pair, not on the membership, so without it the same user invited
-back would hold `billing:manage` again without anyone granting it.
-
-**Billing contact.** `ee_billing_accounts.billing_email` (nullable) plus
-`billing_cc text[]` (capped at 5 by the route, not by a CHECK — the cap is a
-product decision that may move). `GET`/`PATCH /api/billing/contact`, both
-`billing:manage`. Neither address has to belong to a platform user: "send the
-invoices to accounting@" is the case this exists for.
-
-`billing_email` NULL is not "unset, nothing happens" — it falls back to the
-org's OWNERS, resolved at send time through `ctx.getOrgOwnerEmails`. A live
-fallback rather than a copied default, so an org that changes owners keeps
-reaching a real person. At org creation `onOrgCreate` seeds it with the
-creator's address **as typed**, not `normalizeEmail`'s output: normalization
-strips plus- and dot-addressing to make the free-tier claim hard to alias, which
-is the right rule for a claim key and the wrong one for an address a human
-reads.
-
-Two consumers:
-
-- **Stripe.** `customers.create({ email, metadata })` at checkout and
-  `customers.update({ email })` when the contact moves, both using
-  `billing_email ?? the org's first owner`. Without it Stripe has no address at
-  all and every payment notice depends on the module noticing the webhook first. The
-  update is best-effort and runs AFTER the local commit — the contact is the module's
-  record, and a Stripe outage must not refuse an address change. The owner
-  fallback is live for the module's emails but COPIED into Stripe, so `onOrgMemberRemove`
-  also re-pushes it when `billing_email` is NULL and a customer exists: otherwise
-  an owner who was the fallback and left keeps receiving Stripe's receipts. That
-  push is fire-and-forget (logged on failure) because the platform awaits the
-  handler inside the leave/remove request; the billing-manager delete is not.
-- **`sendBillingEmail`.** Recipients are
-  `billing_email ?? owner emails` ∪ `billing_cc` ∪ emails of billing managers,
-  composed by the pure `composeBillingRecipients` in `emails/recipients.ts`
-  (de-duplicated case-insensitively, first spelling wins). This replaced a
-  fan-out to every org admin: an admin runs agents, a billing contact pays for
-  them, and the two are routinely different people. `getOrgAdminEmails` is
-  **deleted** from `ModuleInitContext`, not kept as a fallback.
-
-**What the platform must provide** (`ModuleInitContext`, core 10.0.0):
-`getOrgOwnerEmails(orgId)` and `getOrgMembers(orgId, userIds)` — the latter
-resolves ids to `{ userId, email, role }` and simply OMITS an id that is not a
-member of that org, which is what makes one call serve both the membership
-refusal above and the manager address book. `src/platform-org-queries.ts` holds
-the pair captured at `init(ctx)`, typed as a `Pick` of `ModuleInitContext` so
-the shape stays core's to define. `getAccountLocale(email)` is the language each
-recipient's email is written in: `fr` for an address without an account.
-
-### Org deletion and the Stripe cancellation
-
-Calling `subscriptions.cancel`, logging a failure and deleting the billing
-account regardless would take the subscription id down with the row, so a Stripe
-blip would leave a subscription charging a customer every month for an
-organization that is gone, with nothing in the system able to name it. A log
-line is a diagnosis, not a recovery.
-
-The intent is therefore written down first —
-`ee_billing_accounts.cancel_requested_at` — and the row survives a failed
-cancellation, `stripe_subscription_id` included. Rows are deleted only after
-Stripe confirms; a subscription Stripe does not have
-(`resource_missing`/404, or a 400 carrying its one already-canceled sentence,
-`A canceled subscription can only update its cancellation_details`, matched
-anchored so an unrelated 400 is a real failure) counts as confirmed, because the
-response to an earlier attempt may simply have been lost. Every billing tick calls `retryPendingCancellations`, which re-runs
-the same body for each account still carrying a `cancel_requested_at` and
-removes its rows on success. Steady state is zero rows and zero work, and a
-second `onOrgDelete` for the same org is a no-op — the account is already gone.
-
-### Storage-entitlement reconcile
-
-`resyncAllStorageEntitlements` blind-rewrites every account's platform storage
-limit — the backfill for orgs created before the feature and the repair loop for
-transition syncs that failed. It rides the billing tick on an hourly throttle,
-**started but never awaited**: the tick's completion schedules the next sweep, so
-awaiting a fleet-wide pass here would delay billing. The pass is
-concurrency-bounded internally (8 orgs at a time) and a pass that left orgs
-unrepaired logs at `error`; the next window simply repeats the idempotent
-rewrite. `shutdown()` drains it along with the sweep — re-reading both handles
-after every wait, because the tick starts the reconcile from inside the very
-promise the drain is awaiting, and a single snapshot taken at entry missed it.
-
-### Operator recovery
+The billing module sells Appstrate usage. It adds Stripe subscriptions, credit quotas, usage
+metering and billing managers. It is opt-in and Apache-2.0, like the rest of the repository.
+
+A **credit** is the billing unit: 1 dollar = 1000 credits (`CREDITS_PER_DOLLAR` in
+`src/credits.ts`). Only usage paid with a platform-provided model is billed. Usage paid with an
+organization's or a member's own model credential is never debited.
+
+## Enable it
+
+1. Append `@appstrate/module-billing` to `MODULES`.
+2. Set `DATABASE_URL`. The module needs PostgreSQL and refuses to start on PGlite.
+3. Set the four `STRIPE_*` variables.
+4. Point a Stripe webhook endpoint at `POST /api/billing/webhooks` (events [below](#stripe-events)),
+   on the API version pinned by `STRIPE_API_VERSION` (`src/stripe/client.ts`).
+
+Absent from `MODULES`, the module is never imported: no routes, no `billing:*` permissions and no
+Stripe code. It ships inert in the platform image.
+
+The four `STRIPE_*` and four `BILLING_RECONCILIATION_*` variables are validated by the module's own
+Zod schema (`src/env.ts`) and documented in `docs/ENV.md`.
+
+`@appstrate/core` is a `workspace:*` dependency, so there is no npm publish and no peer range to
+keep in step.
+
+Some stored names carry an `ee` prefix: the `ee_*` tables, the `drizzle.ee_migrations` journal and
+the `ee-stripe-subscription:` advisory-lock key. Deployed databases hold them, so they keep their
+spelling. A new name never uses it.
+
+## What it adds to the platform
+
+The module implements `AppstrateModule` from `@appstrate/core/module`, and the platform loads it at
+boot (`apps/api/src/lib/modules/`). A module declared in `MODULES` but not installed stops the boot.
+
+| Contribution                | What it is                                                                                                                                      |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init()`                    | Checks the environment, migrates the tables, seeds the billing cursor and starts the sweeper                                                    |
+| `createRouter()`            | The [routes](#routes) below, plus their OpenAPI paths, tags and schemas                                                                         |
+| `hooks.beforeUsage`         | The [admission gate](#admission-gate) for runs and chat                                                                                         |
+| `events`                    | `onOrgCreate` (free tier), `onOrgDelete` (final billing, Stripe cancellation), `onOrgMemberRemove` (billing manager and Stripe contact cleanup) |
+| `permissionsContribution()` | `billing:read` (owner, admin, member) and `billing:manage` (owner, admin), org level. A guest holds neither                                     |
+| `principalPermissions`      | The same two permissions for [billing managers](#billing-managers)                                                                              |
+| `emailOverrides`            | Branded verification, invitation, magic-link and reset-password emails                                                                          |
+| `features`                  | `billing: true`, which makes the dashboard show plan, usage and checkout                                                                        |
+| `shutdown()`                | Stops the sweeper, waits for the pass in flight and closes the database pool                                                                    |
+
+The two permissions are session-only: no API key or end user can hold them.
+
+The module does not own these:
+
+- **Custom space roles.** `/api/roles` is platform code, gated by `roles:*` alone (RBAC spec §9).
+  Do not gate it on a plan here.
+- **Signup rules.** Domain allowlist, invitation-only signup, platform admins and the bootstrap
+  owner live in the platform's `evaluateSignupPolicy`. The module has no `beforeSignup` hook.
+
+### Routes
+
+| Route                               | Permission       | What it does                                            |
+| ----------------------------------- | ---------------- | ------------------------------------------------------- |
+| `GET /api/billing`                  | `billing:read`   | Plan, usage, status, offered upgrades                   |
+| `POST /api/billing/checkout`        | `billing:manage` | Stripe Checkout for a new subscription (5/min)          |
+| `POST /api/billing/plan`            | `billing:manage` | Moves the existing subscription to another plan (5/min) |
+| `POST /api/billing/portal`          | `billing:manage` | Stripe Customer Portal session (5/min)                  |
+| `GET`, `PUT /api/billing/managers`  | `billing:manage` | Lists or replaces the billing managers                  |
+| `GET`, `PATCH /api/billing/contact` | `billing:manage` | Reads or changes the billing contact                    |
+| `POST /api/billing/webhooks`        | Stripe signature | Stripe events                                           |
+
+Checkout, plan change, manager and contact writes are recorded in the platform audit log.
+
+## Plans
+
+| Plan    | Credits | Price  | File storage |
+| ------- | ------- | ------ | ------------ |
+| free    | 5,000   | $0/mo  | 1 GiB        |
+| starter | 20,000  | $29/mo | 20 GiB       |
+| pro     | 80,000  | $99/mo | 100 GiB      |
+
+Plans are declared in `src/config.ts`. Each has a `tier` (0, 1, 2) for upgrade ordering.
+
+The free tier is granted once per email address, and its credits never renew. An alias of an address
+that already claimed it (`+tag`, or dots on Gmail) gets an account with 0 credits.
+
+The module writes each plan's storage limit to the platform (`setFileStorageLimit`), at every plan
+change and again once an hour. Going below current usage blocks new writes and removes nothing.
+
+## How billing works
+
+Two mechanisms, with separate jobs:
+
+- the **admission gate** only reads. It refuses new usage an organization cannot pay for;
+- the **sweeper** is the only biller. It reads what was spent and debits it afterwards.
+
+### Admission gate
+
+The platform calls `beforeUsage` before each metered operation and reports facts, never a price:
+
+| Field              | Values                          | Meaning                                              |
+| ------------------ | ------------------------------- | ---------------------------------------------------- |
+| `context`          | `run`, `chat`                   | What is being admitted                               |
+| `credentialSource` | `system`, `org`, `user`, `null` | Who pays the model                                   |
+| `executionPlane`   | `platform`, `remote`            | Whose machine runs it                                |
+| `runningCount`     | runs only                       | Runs in flight, this one included                    |
+| `timeoutSeconds`   | runs only, may be `null`        | The run's time limit; `null` when no compute is owed |
+
+The module then:
+
+1. Admits at once, without reading the database, when the platform funds nothing: a model it does
+   not pay for, on a `remote` machine. Such an organization may have no billing account.
+2. Quotes a price (`quoteUsage`). Model: 200 credits × `runningCount` for a run, 20 for a chat turn,
+   and 0 unless `credentialSource` is `system`. Compute: its rates are 0 today.
+3. Checks the quote against the account (`checkQuota`), in the order of the table below.
+
+| Condition                                     | Refused when           | Code (HTTP 402)        |
+| --------------------------------------------- | ---------------------- | ---------------------- |
+| No billing account                            | the quote is above 0   | `quota_exceeded`       |
+| Subscription `unpaid` or `paused`             | always                 | `subscription_blocked` |
+| Subscription `canceled`, `incomplete_expired` | the quote is above 0   | `subscription_blocked` |
+| Balance                                       | quote > `quota − used` | `quota_exceeded`       |
+
+A quote equal to the remaining balance is admitted. `past_due` is admitted while Stripe retries the
+payment.
+
+The gate **fails closed**. When the billing tables cannot be read, it answers 500 and blocks the run
+or chat turn. An unreadable billing database therefore pauses new usage.
+
+The quota is a soft cap: usage already admitted is billed in full, even past the quota.
+
+Compute is not charged yet. To charge it, set `COMPUTE_CREDITS_PER_RUN_SECOND` and
+`COMPUTE_CREDITS_PER_CHAT_TURN` in `src/config.ts`; nothing else changes.
+
+**Known over-quote.** A raw call to `/api/llm-proxy` for a run is admitted one call at a time
+(`timeoutSeconds: null`). Each such call is quoted the full per-run estimate, so an agent making many
+calls is gated early. The error is in the safe direction. Fixing it needs `BeforeUsageParams` to tell
+a launch from a call, which is a core contract change (`billing/usage-quote.ts`).
+
+A platform run's own inference goes through `/internal/llm-proxy` and is not admitted again: the
+launch was.
+
+### The billing sweeper
+
+The platform appends what each model call cost to its `llm_usage` ledger. Every 5 minutes (with
+±15 % jitter) the sweeper reads it through `services.usage.list`, never by SQL join.
+
+The ledger has two kinds of row. A **proxy** or chat row is one call, final when written. A
+**runner** row is one growing total per run, final (**settled**) only when the run ends.
+
+One pass does this:
+
+1. Reads from the **watermark** (the last processed ledger id), minus a replay window, one batch.
+2. Stops before the first unsettled row that the platform pays for. Unsettled rows of other payers
+   are passed over.
+3. Claims each settled `system` row in `ee_billed_llm_usage`, with its `pricing_status`.
+4. Adds the cost to the run's or chat session's record, and debits the difference in credits.
+5. Advances the watermark in the same transaction. On error, nothing moves and the next tick
+   retries.
+
+A tick repeats passes while the batch comes back full and the watermark moves, up to 50 times.
+
+**Rounding.** Each context keeps its cumulative dollars, and a pass debits the new total in credits
+minus what was already debited. Fractions of a credit carry forward instead of being lost. Rows with
+no run or chat session share one `unattributed` record per organization.
+
+**Unpriced rows.** Only `priced` and `partial` rows are charged. A `partial` cost is a floor, so it
+under-charges. `unpriced` and `unknown` rows are claimed for 0 credits: their zero cost means "could
+not price", not "free". Each pass logs one `error` naming the counts and the organizations.
+
+**Who writes what.** A platform run on a platform-provided model has proxy rows only
+(`runs.inference_route = 'proxy'`). A remote run resolves no platform model, so its runner row is
+never debited. `usage.list` drops that runner row when the same run also has proxy rows.
+
+#### No double billing
+
+A ledger row is claimed once: its id is the primary key of `ee_billed_llm_usage`. Claims are never
+purged, so re-reading a row debits nothing, even after you rewind the watermark by hand. The
+watermark only moves forward.
+
+#### Late, stuck and orphaned rows
+
+| Case                                              | What prevents the loss                                                                                            |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| A row is committed after a later id was processed | Each pass re-reads `BILLING_RECONCILIATION_REPLAY_WINDOW` ids (default 200) below the watermark                   |
+| A paid row is not settled yet                     | The sweep waits on it, for every organization. It is a delay, not a loss                                          |
+| The organization has no billing account           | The usage is recorded, logged at `error` and left for [`repair:account`](#an-organization-has-no-billing-account) |
+| The organization is being deleted                 | A final drain bills its rows first (`billing/org-drain.ts`)                                                       |
+
+A serial id is assigned at insert but visible only at commit, hence the first case. A wait can also
+sit below the watermark, on a late row the replay window recovered. It is deliberate: moving on would
+let the row leave the window before it settles.
+
+#### First start
+
+At its first boot the module sets the watermark to the platform's **settled frontier**: the highest
+id below which every row is settled. It does so in `init()`, before the server takes traffic.
+
+The same id is stored as `floor_id`. No pass ever reads at or below it, so earlier history is never
+billed. Settled rows above it are billed, including those from before the module was enabled.
+
+#### What the sweeper logs
+
+Each tick writes one line, `billing sweep tick complete`.
+
+| Signal                                   | Meaning                                                                |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| `cursorTo` unchanged while usage accrues | Billing is behind                                                      |
+| `stalledOnId`                            | The row the sweep waits on                                             |
+| `stalledBelowWatermark: false`           | A run in progress at the front of the ledger                           |
+| `stalledBelowWatermark: true`            | A late row held for by the replay window; check its run is progressing |
+| `replayBilled > 0` (`warn`)              | The replay window recovered revenue                                    |
+| `orphanedOrgs`, `unpriced` and the like  | Revenue not charged, see above                                         |
+| 3 failed ticks in a row (`error`)        | Usage is not being billed                                              |
+
+### Organization deletion
+
+The platform refuses to delete an organization with a run in progress, then awaits `onOrgDelete`,
+then deletes. The module:
+
+1. Bills the organization's settled rows, without moving the global watermark. The drain stops after
+   50 batches and logs a warning if rows remain.
+2. Sets `cancel_requested_at` on the account.
+3. Cancels the Stripe subscription.
+4. Deletes the account, usage records and billing managers once Stripe confirms. The free-tier claim
+   is kept.
+
+If Stripe does not confirm, the rows stay and every tick retries, even when metering is paused.
+Deleting them would lose the subscription id, and Stripe would keep charging for a deleted
+organization.
+
+A subscription Stripe no longer has counts as confirmed. So does its "already canceled" answer,
+matched exactly so that another 400 still counts as a failure (`stripe/cancel.ts`).
+
+## Subscriptions and Stripe
+
+### Checkout creates, `/plan` moves
+
+Stripe Checkout always creates a subscription. Completing it for an organization that already has
+one would charge the customer twice, so the server enforces which route applies:
+
+| Subscription                             | Route to use | The other route answers      |
+| ---------------------------------------- | ------------ | ---------------------------- |
+| None, `canceled` or `incomplete_expired` | `/checkout`  | `409 no_active_subscription` |
+| `active`, `trialing`, `past_due`         | `/plan`      | `409 subscription_exists`    |
+| `unpaid`, `paused`, `incomplete`         | `/portal`    | both refuse                  |
+
+`GET /api/billing` returns `plan_action` (`checkout`, `plan-change` or `portal`), computed by the
+same function (`planAction()` in `config.ts`). Moving to the free plan is a cancellation, done in the
+Customer Portal.
+
+`/plan` swaps the price of the existing subscription item, with prorations. It must send the item id:
+a price alone would add a second item. It writes nothing locally. The
+`customer.subscription.updated` event applies the change, so the answer may still show the old plan.
+
+### Stripe events
+
+| Event                           | Effect                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------- |
+| `checkout.session.completed`    | Attaches the subscription and its quota; emails `subscription-confirmed`           |
+| `customer.subscription.created` | Attaches a subscription created outside Checkout                                   |
+| `customer.subscription.updated` | Applies status, plan and period; emails `cancellation-confirmed` or `plan-changed` |
+| `customer.subscription.deleted` | Back to free with 0 credits; emails `subscription-expired`                         |
+| `invoice.paid`                  | Sets quota and period; resets used credits on a renewal; emails `payment-receipt`  |
+| `invoice.payment_failed`        | Emails `payment-failed`                                                            |
+| `customer.source.expiring`      | Emails `card-expiring`                                                             |
+| `charge.dispute.created`        | Logs a warning for manual review                                                   |
+
+The sweeper also sends `quota-warning` when a debit takes usage past 80 % of the quota.
+
+Each event id is processed once (`ee_stripe_events`). A claim left unfinished for 5 minutes is
+released for Stripe's next retry.
+
+### Which account an event may write
+
+Stripe does not order events, and `metadata.orgId` is the same on an old and a new subscription. So
+an event writes an account only if the condition below holds. The condition is part of the `UPDATE`,
+so two handlers cannot both win. An event that matches no row is logged and changes nothing.
+
+| Event                                          | The account must                        |
+| ---------------------------------------------- | --------------------------------------- |
+| `subscription.updated`, `subscription.deleted` | carry this subscription id              |
+| `subscription.created`                         | hold no subscription                    |
+| `checkout.session.completed`, `invoice.paid`   | hold no subscription, or carry this one |
+
+"Holds no subscription" means no id, no status, or a status Stripe no longer keeps. A lost
+`deleted` event leaves a dead id behind, and this rule lets the next checkout replace it.
+
+The three attaching events read the live subscription first and ignore an ended one. A checkout that
+loses the attach to another subscription cancels its own duplicate.
+
+Handlers take a PostgreSQL advisory lock on the subscription id before that live read. A cancellation
+then waits for an attach in flight and clears it. Emails and storage limits run after commit.
+
+### Subscription status
+
+`subscriptionStatus` caches Stripe's status while a subscription is attached.
+`customer.subscription.deleted` sets it to `null`, the free state, without granting credits again.
+The status sets live in `config.ts`.
+
+## Billing managers
+
+A billing manager holds `billing:read` and `billing:manage` without being an owner or admin. It is a
+grant to one person, not a role: `billing` is module vocabulary, so core's `org_role` enum does not
+carry it (RBAC spec §10).
+
+`PUT /api/billing/managers` replaces the whole list. It answers 400 for:
+
+- a user who is not a member of the organization;
+- an owner or admin, who already holds both permissions.
+
+The platform caches each person's grants for 10 s, so every write invalidates the people added and
+removed. A member who leaves the organization loses their row, so a later invitation does not
+restore the grant.
+
+## Billing contact
+
+The contact decides where the paperwork goes. It has `billing_email` and up to 5 `billing_cc`
+addresses. Neither needs a platform account.
+
+- A new organization gets its creator's address, as typed.
+- When `billing_email` is empty, the organization's owners receive the mail, looked up at send time.
+- Billing emails go to `billing_email` (or the owners), the CC list and the billing managers, without
+  duplicates. Admins are not recipients by role.
+- Each email is written in the recipient's account language, French without an account.
+
+Stripe gets the same primary address on its customer, so its own receipts arrive. The update is
+best-effort, after the local save. When the owner who served as fallback leaves, the address is sent
+to Stripe again.
+
+The module asks the platform for `getOrgOwnerEmails` and `getOrgMembers`
+(`src/platform-org-queries.ts`). `getOrgMembers` omits ids that are not members.
+
+## Operating
+
+### Turning the module off and on
+
+Removing the module from `MODULES`, or setting `BILLING_RECONCILIATION_INTERVAL_SECONDS=0`, stops
+the sweep. The platform keeps writing to `llm_usage`.
+
+**When it resumes, the whole gap is billed** against today's quotas, and this cannot be undone. So
+the module refuses to boot when both are true:
+
+- the sweep last confirmed the watermark more than `BILLING_RECONCILIATION_MAX_GAP_SECONDS` ago
+  (default 1 day);
+- more rows are waiting than one tick can process.
+
+Choose one:
+
+- **Forgive the gap:** run `DELETE FROM ee_billing_cursor;` and boot. The watermark is set again at
+  the current settled frontier. This is the usual answer when customers were told billing was off.
+- **Bill the gap:** set `BILLING_RECONCILIATION_MAX_GAP_SECONDS` above the age in the error (`0`
+  disables the check). Rehearse it first.
+
+With the interval at `0`, the module is still loaded: the gate, the events and the retry of pending
+cancellations keep working. Removing it from `MODULES` costs more:
+
+- organizations created meanwhile have no billing account. Their first paid usage is refused until
+  you repair them;
+- usage of organizations deleted meanwhile is gone with their ledger rows.
+
+### An organization has no billing account
+
+It happens when the organization was created with the module off, or when `onOrgCreate` failed. From
+`packages/module-billing`, with `DATABASE_URL` and the `STRIPE_*` variables set:
 
 ```sh
 bun run repair:account -- <orgId> <ownerEmail>
 ```
 
-Re-provisions a missing `ee_billing_accounts` row (idempotent, reuses the same
-free-tier claim path so no second free tier is minted) and applies the debt the
-sweep recorded while the account was absent
-(`credits_used = SUM(ee_usage_records.cost_credits)`). Refuses an org that
-already has an account — that sum is only the un-debited debt for a brand-new
-account, since a Stripe renewal resets `credits_used` while usage records remain.
+The command creates the account (through the same free-tier claim, so no second free tier) and sets
+`credits_used` to the usage recorded while it was missing. It refuses an organization that already
+has an account: after a renewal, that sum would overwrite a legitimate reset.
 
-The sum is the only way to apply that debt: the orphaned ledger rows were claimed
-and the watermark advanced past them in the same committed transaction that
-recorded them, so no future sweep can ever read them again.
+### Changing stored data
 
-### Turning the module off, and back on
+`drizzle/migrations/*.sql` describes the schema only and runs on every database with this module. A
+one-time rewrite of rows goes in `scripts/migration/<NNNN>-<slug>.{sql,ts}` at the repository root,
+run by an operator (`docs/NO_TRANSITIONAL_CODE.md` §2).
 
-Taking `@appstrate/module-billing` out of `MODULES` (or pinning
-`BILLING_RECONCILIATION_INTERVAL_SECONDS=0`) stops the sweep. It does **not** stop the
-platform appending to `llm_usage` — metering is platform-side. Three things
-happen across such a window, and only the first is guarded:
+`bun run verify:no-migration-dml` enforces this here too. `0001_cursor_billing` and
+`0003_normalize_free_subscription_status` are exempt (`BILLING_GRANDFATHERED`); that list may
+shrink, never grow.
 
-1. **The gap is still billable.** The watermark outlives the window, so the first
-   tick after re-enabling claims every row that accumulated in it and debits the
-   lot against the organizations' **current** quotas — soft-cap overshoots and
-   quota-warning emails fleet-wide, credits already spent by the time anyone
-   reads the heartbeat, and irreversible (the claim table is never purged, so the
-   rows cannot be un-billed by re-reading them). `assertCursorResumable`
-   (`src/billing/billing-sweeper.ts`) refuses that boot instead: it fires when the
-   sweep last confirmed the watermark more than `BILLING_RECONCILIATION_MAX_GAP_SECONDS`
-   ago (default a day) **and** more rows piled up than one tick can drain. Both
-   halves are required — age alone would refuse a platform that was simply shut
-   down for a week, backlog alone a sweep that is honestly behind while ticking.
-   The guard counts actual rows through bounded `usage.list` pages: at most one
-   tick plus one forward row and the replay window. Missing serial ids do not
-   count. Unsettled BYOK rows can be passed; an unsettled system row, including
-   below the watermark in the replay window, stops the scan just as it stops the sweep.
-   The two decisions the refusal names:
-   - **forgive the gap** — `DELETE FROM ee_billing_cursor;`, then boot. `init()`
-     re-seeds the watermark _and_ `floor_id` at the current settled frontier,
-     exactly as the original cutover did, so nothing below it is ever read again.
-     This is the usual answer: customers were told billing was off;
-   - **bill the gap** — set `BILLING_RECONCILIATION_MAX_GAP_SECONDS` above the age the
-     refusal printed (`0` resumes over any gap). Rehearse it: the debits land
-     against today's balances, not the window's.
-2. **Orgs created in the window have no billing account.** `onOrgCreate` never
-   fired for them, so their first metered usage is refused (`no_account` →
-   `402 quota_exceeded`) and the sweep reports each one at `error`. Repair with
-   `bun run repair:account -- <orgId> <ownerEmail>` above. This is deliberately
-   NOT reconciled at boot: the module reads the platform only through
-   `ctx.services` and the two org queries, and none of them enumerates
-   organizations — a fleet-wide backfill would need a new core query, and
-   provisioning free tiers for orgs an operator never saw is a commercial call.
-3. **Usage of orgs deleted in the window is gone.** `onOrgDelete`'s final drain
-   never ran and the platform cascade took their `llm_usage` rows with them.
-   Nothing can recover that revenue after the fact — it is the cost of the window,
-   and worth knowing before opening one.
+These tables hold money. Rehearse any change to `credits_used`, `credit_quota`, `cost_credits` or
+`cost_usd` on a restored copy: the sweep debits the difference against the stored total, so a
+rewritten total re-bills or under-bills.
 
-### One-off data repair
+## Data model
 
-`drizzle/migrations/*.sql` describes the **schema** and is replayed on every
-platform database this module is enabled on, forever. A one-off rewrite of row
-**contents** is not schema — it goes in `scripts/migration/<NNNN>-<slug>.{sql,ts}`
-at the REPOSITORY root, beside the platform's own, and is run deliberately by an
-operator (`docs/NO_TRANSITIONAL_CODE.md` §2 there is the authority). The root
-`bun run verify:no-migration-dml`
-scans this directory alongside the platform's and fails a new migration that
-writes rows unless a `SET NOT NULL` / `CHECK` / `VALIDATE CONSTRAINT` on the
-**same table** in the same file licences it. `0001_cursor_billing` and
-`0003_normalize_free_subscription_status` predate the gate and are listed in
-`BILLING_GRANDFATHERED` — that list may shrink, never grow.
+The tables are in the platform database. `init()` applies `drizzle/migrations` and records them in
+`drizzle.ee_migrations`, separate from the platform's journal. No foreign key crosses to a platform
+table, and the core schema declares no `ee_*` table.
 
-Money is what these tables hold. A task that touches `credits_used`,
-`credit_quota`, `cost_credits` or `cost_usd` is rehearsed against a restored
-copy, never reasoned about in the abstract — the billing sweep derives each
-debit as a **delta** against the stored cumulative
-(`src/billing/usage-recorder.ts`), so a rewritten cumulative silently re-bills or
-under-bills the next pass.
+| Table                 | Content                                                                                              |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ee_billing_accounts` | One per organization: plan, credits used and quota, Stripe ids and status, contact                   |
+| `ee_usage_records`    | One per `(context_type, context_id)`: cumulative `cost_usd` and debited `cost_credits`. Never purged |
+| `ee_billed_llm_usage` | One claim per billed ledger row, with its `pricing_status`. Never purged                             |
+| `ee_billing_cursor`   | One row: the watermark and `floor_id`                                                                |
+| `ee_stripe_events`    | Processed Stripe event ids                                                                           |
+| `ee_free_tier_claims` | Email addresses that claimed the free tier                                                           |
+| `ee_billing_managers` | `(org_id, user_id, added_by, created_at)`                                                            |
+
+`cost_usd` is `numeric(24,12)` because the difference billed must be exact.
+
+## Code layout
+
+```
+packages/module-billing/
+├── src/
+│   ├── index.ts               # The module (default export), QuotaExceededError, emailOverrides
+│   ├── openapi.ts             # OpenAPI paths, tags, schemas
+│   ├── config.ts              # Plans, quote rates, subscription status sets
+│   ├── credits.ts             # Dollar to credit conversion
+│   ├── env.ts                 # Zod schema of the STRIPE_* and BILLING_* variables
+│   ├── db.ts                  # Drizzle client and migrator
+│   ├── platform.ts            # Holds the PlatformServices received at init
+│   ├── platform-org-queries.ts
+│   ├── http-errors.ts         # RFC 9457 errors
+│   ├── logger.ts
+│   ├── billing/               # Sweeper, usage recorder, quote, quota check, org drain and
+│   │                          #   cancellation, managers, contact, repair, storage limit
+│   ├── stripe/                # Client, checkout, plan change, portal, cancel, webhooks
+│   ├── emails/                # Recipients, layout, registry, send, 12 templates
+│   ├── onboarding/            # Organization created, deleted, member removed
+│   ├── routes/billing.ts
+│   └── scripts/repair-account.ts
+├── drizzle/                   # schema.ts, drizzle.config.ts (ee_* tables only), migrations/
+└── test/
+```
+
+The package's named exports are `QuotaExceededError` and `emailOverrides`, beside the module itself.
 
 ## Testing
 
@@ -589,110 +436,51 @@ bun test packages/module-billing              # from the repository root
 cd packages/module-billing && bun test        # same thing, same root preload
 ```
 
-The root preload (`test/setup/preload.ts`) discovers this package like any other
-`packages/module-*`, applies the env in `test/requirements.ts`, and runs the real
-`init(ctx)` against the platform's test PostgreSQL — the module migrates its
-`ee_*` tables into that same database on the way. Two consequences worth
-knowing:
+The root preload (`test/setup/preload.ts`) discovers this package like any `packages/module-*`, and
+runs its real `init()` against the test PostgreSQL.
 
-- `test/requirements.ts` declares `{ postgres: true }`, so under `TEST_TIER=0`
-  (`bun run test:tier0`) the module is not imported, not initialized, and its
-  test files are not collected. It needs PostgreSQL and `postgres.js`, neither
-  of which the tier-0 PGlite adapter offers. The runner prints the skip.
-- the same file sets `BILLING_RECONCILIATION_INTERVAL_SECONDS=0`, which pauses
-  METERING — a sweep firing mid-suite would bill rows a test seeded. `init()`
-  still arms the maintenance tick that keeps running under it; `useBillingTestSeams()`
-  is what disarms that. The sweep functions are driven directly by
-  `test/integration/services/billing-sweeper.test.ts`.
+- `test/requirements.ts` declares `{ postgres: true }`. Under `TEST_TIER=0` the module's tests are
+  not collected, and the runner says so.
+- It also sets `BILLING_RECONCILIATION_INTERVAL_SECONDS=0`, so no sweep bills seeded rows. Tests call
+  the sweep functions themselves.
+- `useBillingTestSeams()` (`test/helpers/setup.ts`) disarms the maintenance tick and installs an
+  in-memory ledger and organization directory. Integration test files call it at the top.
+- `test/tables.ts` lists the tables that `truncateAll()` clears.
 
-`test/helpers/setup.ts` installs the two seams these tests drive themselves: the
-in-memory `llm_usage` ledger (`mock-platform.ts`) in place of the real
-`services.usage`, and the in-memory org directory (`org-queries.ts`) in place of
-the platform's member lookups. Both are plain setters, not mocks. Every
-integration test file calls `useBillingTestSeams()` at the top; it is idempotent.
-`test/tables.ts` lists the seven `ee_*` tables, so the root `truncateAll()`
-clears them between tests along with every platform table.
+### The Stripe mock and its limits
 
-### The Stripe mock, and what it cannot prove
+Tests run against a hand-written Stripe (`test/helpers/stripe.ts`) that records each request. It
+checks what the module **sends**. It cannot prove what Stripe returns, because the answers are ours.
 
-Everything above runs against a hand-written Stripe in `test/helpers/stripe.ts`
-— a `Bun.serve` on port 0 that records every request and answers from fixtures.
-It is the right tool for what the module _sends_: the request bodies are
-asserted (see the plan-change case in
-`test/integration/routes/billing.test.ts`, which pins `items[0][id]` because
-sending the price alone would ADD a second priced item instead of replacing the
-first — a double charge on every plan change).
+A fixture written from a stale belief passes: Stripe puts `current_period_end` on the subscription
+item, and a fixture keeping it at the top level would leave every test green while production reads
+`null`. Two checks close the gap.
 
-It cannot prove anything about what Stripe _returns_, or how Stripe _interprets_
-what we sent, because we wrote those answers. The failure mode is not
-theoretical: Stripe moved the billing-cycle end onto the subscription ITEM in
-the 2025-03-31 API version, the fixture kept it at the top level, and
-`subscriptionPeriodEnd` (`src/stripe/webhooks.ts`) — which reads the item — was
-therefore returning `null` in every test that touched it. The confirmation
-e-mail silently fell back to today's date, and no test noticed, because the
-fixture and the assertions were written from the same stale belief.
+**Typed fixtures, no key needed.** `Fixture<T>` is a deep partial of the SDK type: a fixture may omit
+a field, but every field it has must exist on the real type. A `stripe` upgrade that moves a field
+then fails the typecheck. One blind spot: TypeScript does not check spread properties, so write
+fixture fields directly.
 
-Two things close that gap, and they are worth separating because only one of
-them needs a Stripe key.
+**Live contract suite, test-mode key.** `test/live/stripe-contract.test.ts` checks:
 
-**Without a key — the fixtures are typed.** `test/helpers/stripe.ts` declares
-`Fixture<T>`, a deep-partial of the real SDK type: a fixture may omit any field
-production never reads, but every field it DOES carry must exist on
-`Stripe.Subscription`, `Stripe.Invoice`, … with a compatible type. The module's
-`tsconfig.json` includes `test` for exactly this reason. So a bump of `stripe`
-that RELOCATES a field fails `bunx tsc --noEmit -p packages/module-billing` on the
-fixture, on any machine, with no account involved. That is the check the
-2025-03-31 move of `current_period_end` would have tripped. Note the one hole it
-cannot see: TypeScript exempts spread properties from excess-property checking,
-so fixture fields are written as direct properties (`amount_paid: undefined`)
-rather than `...(cond ? {} : { amount_paid })`.
+- every field path in a fixture exists on the live object, for subscription, customer, checkout
+  session, portal session and invoice;
+- every path production reads exists on both;
+- `subscriptions.update` replaces the priced item;
+- the error classes the routes branch on;
+- every enabled webhook endpoint renders the pinned API version. The SDK pin governs only what a
+  `retrieve` returns.
 
-**With a key — the live contract suite.** `test/live/stripe-contract.test.ts`
-runs against real Stripe in **test mode** and checks the two things neither the
-mock nor the typechecker can:
-
-- **Shape** — every key path a fixture claims must exist on the live object,
-  for Subscription, Customer, Checkout.Session, BillingPortal.Session and
-  Invoice. Extra live fields are ignored (the fixtures are deliberately
-  minimal); invented ones fail. It also asserts that every path production
-  dereferences resolves on the live object AND on the fixture — a path present
-  in only one of the two is a test proving nothing. The invoice set covers
-  `parent.subscription_details.subscription`, the post-basil replacement for the
-  removed top-level `invoice.subscription`, on which budget allocation hangs.
-- **Semantics** — that `subscriptions.update` replaces the priced item, that
-  `current_period_end` is a timestamp on the item, that a forged webhook
-  signature raises `StripeSignatureVerificationError` and an unknown id raises
-  `StripeInvalidRequestError` (both classes are branched on in `src/routes/`),
-  and that every enabled webhook endpoint on the account renders payloads at the
-  version the module pins. That last one is a separate contract: the SDK pin
-  governs what a `retrieve` returns, while a webhook payload is rendered at the
-  version configured on the ENDPOINT, and `subscriptionPeriodEnd` is applied to
-  `event.data.object` too.
-
-The API version lives in exactly one place, `STRIPE_API_VERSION` in
-`src/stripe/client.ts`, pinned with `satisfies Stripe.LatestApiVersion` — a
-literal type, so an SDK bump makes that line a hard `TS2322`. The live suite
-imports it rather than restating it.
-
-It creates a customer and a subscription and deletes them in `afterAll`, so it
-needs a key that may mutate the account:
+The API version is pinned once, `STRIPE_API_VERSION` in `src/stripe/client.ts`, so an SDK upgrade
+fails the typecheck until you update it. The suite creates and deletes a customer and a subscription:
 
 ```sh
 STRIPE_LIVE_SECRET_KEY=sk_test_… bun test packages/module-billing/test/live
 ```
 
-Without that variable the suite skips itself and stays silent — the same opt-in
-shape as `scripts/conformance/probes.ts`. It is deliberately **not**
-`STRIPE_SECRET_KEY`: a developer `.env` holding a working key must never make
-`bun test` start creating objects in an account nobody aimed at. A key that does
-not begin with `sk_test_` is refused outright rather than skipped.
+Without the variable it skips. It refuses a key that does not start with `sk_test_`. It deliberately
+ignores `STRIPE_SECRET_KEY`, so that a developer's `.env` never creates Stripe objects by accident.
 
-In CI it is `.github/workflows/stripe-live.yml`: weekly, on demand, on every
-**push to `main`** touching `packages/module-billing/**`, and on any PR touching the
-same paths. The push trigger is not redundant — a Dependabot PR reads the
-_Dependabot_ secret store, not repository secrets, so `STRIPE_LIVE_SECRET_KEY`
-is empty there, every test skips, and the job would otherwise report green on
-the one PR that most needs the check. The merge of that PR is what runs the
-suite for real. Fork PRs skip for the same structural reason and are equally
-tolerated; on `push`, `schedule` and `workflow_dispatch`, where repository
-secrets ARE available, a missing key **fails** the job instead of skipping.
+In CI, `.github/workflows/stripe-live.yml` runs it weekly, on demand, and on pushes and pull requests
+touching the module. A fork or Dependabot pull request cannot read the key and skips; the push to
+`main` then runs it. A missing key fails a push, scheduled or manual run.

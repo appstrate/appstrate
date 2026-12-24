@@ -56,9 +56,9 @@ No Docker, no PostgreSQL, no Redis. Appstrate boots with PGlite (embedded databa
 **Tier 3 (full stack, for Docker execution or production-like testing):**
 
 ```sh
-bun install
-bun run setup       # starts Docker infra, runs migrations, builds frontend
-bun run dev         # → http://localhost:3000
+bun run setup -- --tier 3   # installs dependencies, writes .env, starts the Docker services, builds
+# → uncomment DATABASE_URL, REDIS_URL and S3_BUCKET in .env
+bun run dev                 # → http://localhost:3000 (boot applies the migrations)
 ```
 
 See the [Progressive Infrastructure](./README.md#progressive-infrastructure) section in the README for all 4 tiers.
@@ -71,39 +71,36 @@ The `.env.example` ships with dev-ready defaults — no manual secret generation
 bun run build-runtime    # rebuilds BOTH appstrate-sidecar and appstrate-mcp-runner-pi
 ```
 
-There is deliberately no command that rebuilds one of the two. `SIDECAR_IMAGE` and
-`RUNNER_IMAGE_PI` are a version contract — the sidecar starts the `pi` runner and
-speaks MCP to the sandbox server it executes, and both change in the same commit —
-and a pair built from two different commits starts normally, passes every health
-check, then fails sandbox runs with an error that names neither image. The other
-runner images are built by `bun run docker:build:runners`. Both images are stamped with the
-git revision they were built from, and the platform warns at boot when the two
-stamps disagree.
+No command rebuilds one of the two. `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are a version contract: the sidecar starts the `pi` runner and speaks MCP to the sandbox server it executes, and both change in the same commit.
+
+A pair built from two different commits starts normally, passes every health check, then fails sandbox runs with an error that names neither image. Both images are stamped with the git revision they were built from, and the platform warns at boot when the two stamps disagree.
+
+The other runner images are built by `bun run docker:build:runners`.
 
 ### Useful Commands
 
-| Command                        | Description                                                    |
-| ------------------------------ | -------------------------------------------------------------- |
-| `bun run setup`                | One-command dev bootstrap (first time)                         |
-| `bun run dev`                  | Start API + web (turbo, hot-reload)                            |
-| `bun run check`                | The full quality gate — task list in `AGENTS.md`               |
-| `bun test`                     | All tests (~11,400 `it()` across ~875 files) — requires Docker |
-| `bun run test:tier0`           | All tests on PGlite, split across processes — no Docker        |
-| `bun run test:tier3`           | All tests, split across processes — requires Docker            |
-| `bun test apps/api/test/unit/` | Unit tests only (fast, no DB)                                  |
-| `bun run build`                | Build frontend + shared packages                               |
-| `bun run db:migrate`           | Apply database migrations                                      |
-| `bun run verify:openapi`       | OpenAPI spec validation                                        |
-| `bun run audit:deps`           | Known-CVE scan of `bun.lock` — CI job, not part of `check`     |
+| Command                        | Description                                                |
+| ------------------------------ | ---------------------------------------------------------- |
+| `bun run setup`                | One-command dev bootstrap (first time)                     |
+| `bun run dev`                  | Start API + web (turbo, hot-reload)                        |
+| `bun run check`                | The full quality gate — task list in `AGENTS.md`           |
+| `bun test`                     | All tests in one process — requires Docker                 |
+| `bun run test:tier0`           | All tests on PGlite, split across processes — no Docker    |
+| `bun run test:tier3`           | Same on real services, which it starts — requires Docker   |
+| `bun test apps/api/test/unit/` | Unit tests only (fast, no DB)                              |
+| `bun run build`                | Build frontend + shared packages                           |
+| `bun run db:migrate`           | Apply database migrations                                  |
+| `bun run verify:openapi`       | OpenAPI spec validation                                    |
+| `bun run audit:deps`           | Known-CVE scan of `bun.lock` — CI job, not part of `check` |
 
-**Working on the Firecracker execution backend?** It's an opt-in built-in module (`apps/api/src/modules/firecracker/`, not in the default `MODULES`). The privileged engine runs as the `appstrate-runner` daemon (`bun run firecracker:runner`) and needs a Linux KVM host (`/dev/kvm`) — on macOS, run it inside a Lima VM with nested virtualization. Guest artifacts build via `bun run firecracker:build:{kernel,rootfs}`. Architecture + dev workflow: [`docs/architecture/FIRECRACKER.md`](./docs/architecture/FIRECRACKER.md).
+**Working on the Firecracker execution backend?** It's an opt-in built-in module (`apps/api/src/modules/firecracker/`, not in the default `MODULES`). The privileged engine runs as the `appstrate-runner` daemon (`bun run firecracker:runner`) and needs a Linux KVM host (`/dev/kvm`) — on macOS, run it inside a Lima VM with nested virtualization. Guest artifacts build via `bun run firecracker:build`. Architecture + dev workflow: [`docs/architecture/FIRECRACKER.md`](./docs/architecture/FIRECRACKER.md).
 
 ### Branch Naming
 
-- `feat/short-description` — New features
-- `fix/short-description` — Bug fixes
-- `docs/short-description` — Documentation
-- `refactor/short-description` — Refactoring
+- `feat/<short-description>` — New features
+- `fix/<short-description>` — Bug fixes
+- `docs/<short-description>` — Documentation
+- `refactor/<short-description>` — Refactoring
 
 ### Commit Messages
 
@@ -142,86 +139,42 @@ git config commit.gpgsign true
 
 1. Create a feature branch from `main`
 2. Make your changes with clear, focused commits
-3. Ensure `bun run check` and `bun test` pass
-4. Open a PR against `main` with a clear description
-5. Wait for CI checks and code review
-6. Squash and merge after approval
-
-Step 5 is currently advice rather than a rule. The `Protect main` ruleset
-(`gh api repos/appstrate/appstrate/rulesets/14614228`) carries only `pull_request` and
-`non_fast_forward`; it declares **no** `required_status_checks`, and
-`repos/appstrate/appstrate/branches/main/protection` returns 404. So every gate in this repository —
-`check`, the test suites, CodeQL, secret scanning — is mergeable red today.
+3. Update the page under `docs/site/` when the change alters what a user sees, runs or configures
+4. Ensure `bun run check` and the tests your change touches pass
+5. Open a PR against `main` with a clear description and the template's **Documentation** section filled in
+6. Wait for CI checks and code review
+7. Squash and merge after approval
 
 ### Required Checks (maintainers)
 
-The set that should gate a merge. Names are the GitHub check-run names, verbatim
-(`gh api repos/appstrate/appstrate/commits/main/check-runs --jq '.check_runs[].name'`):
+The `Protect main` ruleset blocks a merge until these check-runs pass or are skipped:
 
-| Check                                                   | Workflow       |
-| ------------------------------------------------------- | -------------- |
-| `check`                                                 | `check.yml`    |
-| `Package resolves for consumers (packages/core)`        | `check.yml`    |
-| `Package resolves for consumers (packages/afps-shared)` | `check.yml`    |
-| `Unit tests`                                            | `test.yml`     |
-| `Platform container health e2e`                         | `test.yml`     |
-| `Secret Scanning`                                       | `security.yml` |
-| `Dependency Audit`                                      | `security.yml` |
-| `Analyze`                                               | `codeql.yml`   |
+| Check                                                   | Workflow    |
+| ------------------------------------------------------- | ----------- |
+| `check`                                                 | `check.yml` |
+| `Package resolves for consumers (packages/core)`        | `check.yml` |
+| `Package resolves for consumers (packages/afps-shared)` | `check.yml` |
+| `Schema catalog matches the migration chain`            | `check.yml` |
+| `Unit tests`                                            | `test.yml`  |
+| `Integration tests`                                     | `test.yml`  |
+| `Platform container health e2e`                         | `test.yml`  |
+| `EE container health e2e`                               | `test.yml`  |
+| `Runtime container e2e`                                 | `test.yml`  |
+| `E2E tests`                                             | `test.yml`  |
 
-Deliberately **not** required, because a required check that does not report blocks the PR forever:
-`Scorecard Analysis` has no `pull_request` trigger at all.
-`Integration tests`, `Runtime container e2e` and `E2E tests` are gated by an `if:` on the job, not on
-the workflow, so they always report: `skipped` satisfies a required check, a job that is never created
-does not. `Integration tests` and `Runtime container e2e` run on the `integration` / `e2e` label or on
-`main`. `E2E tests` runs on those too, and also **automatically on any PR that changes `apps/web/**`,
-`packages/ui/**`, `packages/module-chat/src/ui/**`, `e2e/**`, the root `package.json`, `bun.lock`
-or the test workflow itself** (the `Detect E2E-relevant changes` job in `test.yml`); add the `e2e` label
-for a change outside those paths that the Playwright suite exercises (API, runtime).
-The same rule applies to any check added later: require it only once it is observed reporting on an
-ordinary PR. `Dependency Audit` meets it: it triggers on `pull_request` like `Secret Scanning`, so it
-reports on every PR — confirm it appears in the `check-runs` listing above before applying.
+Three of them run on a PR only in some cases, and report `skipped` otherwise:
 
-Applying it — a ruleset `PUT` **replaces** the whole ruleset, so read the live one and merge into it
-rather than writing a body from scratch:
+- `Integration tests` runs with the `integration` label, and on `main`.
+- `Runtime container e2e` runs with the `e2e` label, and on `main`.
+- `E2E tests` runs in those same two cases, and on any PR that changes `apps/web/**`, `packages/ui/**`, `packages/module-chat/src/ui/**`, `e2e/**`, the root `package.json`, `bun.lock` or `test.yml`. Add the `e2e` label for a change outside those paths that the Playwright suite exercises (API, runtime).
 
-```sh
-gh api repos/appstrate/appstrate/rulesets/14614228 > /tmp/main-ruleset.json
+`skipped` satisfies a required check, but a job that is never created does not: that PR stays blocked forever. So gate an optional job with an `if:` on the job, never with a filter on the workflow, and require a new check only once it reports on an ordinary PR.
 
-jq '.rules += [{
-      type: "required_status_checks",
-      parameters: {
-        strict_required_status_checks_policy: false,
-        do_not_enforce_on_create: false,
-        required_status_checks: [
-          { context: "check" },
-          { context: "Package resolves for consumers (packages/core)" },
-          { context: "Package resolves for consumers (packages/afps-shared)" },
-          { context: "Unit tests" },
-          { context: "Platform container health e2e" },
-          { context: "Secret Scanning" },
-          { context: "Dependency Audit" },
-          { context: "Analyze" }
-        ]
-      }
-    }]
-  | del(.id, .source_type, .source, .node_id, .created_at, .updated_at, ._links,
-        .current_user_can_bypass)' \
-  /tmp/main-ruleset.json > /tmp/main-ruleset-update.json
-
-gh api --method PUT repos/appstrate/appstrate/rulesets/14614228 --input /tmp/main-ruleset-update.json
-```
-
-`del(...)` rather than a `{name, target, …}` whitelist: the whitelist form emits `bypass_actors: null`
-when the live ruleset has none, and picking the fields to keep is the version of this edit that
-silently drops whatever GitHub adds to the payload next.
-`strict_required_status_checks_policy: false` means a PR does not have to be rebased onto the newest
-`main` before merging; set it to `true` only if stale-base merges become a real problem, since it
-makes every merge to `main` invalidate every open PR's status.
+To read the live ruleset: `gh api repos/appstrate/appstrate/rulesets/14614228`. A `PUT` on it **replaces** the whole ruleset, so read it and merge into it rather than writing a body from scratch.
 
 ### Review Criteria
 
-- Quality gate passes (`bun run check` + `bun test`)
+- Quality gate passes (`bun run check`) and CI is green
 - Changes match the PR description
 - No unrelated changes bundled
 - New features include tests

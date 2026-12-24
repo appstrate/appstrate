@@ -14,18 +14,18 @@ Each notification belongs to one **recipient** and one [space](/features/spaces)
 
 ## What you are notified of
 
-| Type                            | When                                                                                                                                             | Recipient                                                                                                          | A click opens                                               |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| `run_failed`                    | A run ends `failed` or `timeout`.                                                                                                                | The member or end-user who launched it. For a run with no actor, the organization's owners and admins.             | The run                                                     |
-| `agent_message`                 | A running agent calls the `notify` [platform tool](/features/tools#platform-tools).                                                              | The run's recipients, as for `run_failed`, at most once per run.                                                   | The run, with the message at its top                        |
-| `credential_needs_reconnection` | The credential of an integration connection no longer works and cannot be renewed.                                                               | The connection's owner.                                                                                            | The connection, in **Account**                              |
-| `connection_scopes_requested`   | A server refuses a call and [names scopes](/integrations/how-integrations-work#when-a-server-asks-for-more-scopes) the connection does not hold. | The connection's owner.                                                                                            | The connection, in **Account**                              |
-| `connection_requested`          | Someone [asks you to connect](/integrations/how-integrations-work#connection-requests) an integration with a permission set.                     | The members asked.                                                                                                 | The integration's **Connections** tab, on the requested set |
-| `integration_tools_review`      | A remote server lists new or changed tools that [wait for approval](/integrations/remote-tool-approvals#review-the-tools).                       | The writers of the integration's home space, and the other people who decide on integrations for the organization. | The integration's sheet, on its **Tools** tab               |
+| Type                            | When                                                                                                                                           | Recipient                                                                                                          | A click opens                                               |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| `run_failed`                    | A run ends `failed` or `timeout`.                                                                                                              | The member or end-user who launched it. For a run with no actor, the organization's owners and admins.             | The run                                                     |
+| `agent_message`                 | A running agent calls the `notify` [platform tool](/features/tools#platform-tools).                                                            | The run's recipients, as for `run_failed`, at most once per run.                                                   | The run, with the message at its top                        |
+| `credential_needs_reconnection` | The credential of an integration connection no longer works and cannot be renewed.                                                             | The connection's owner.                                                                                            | The connection, in **Account**                              |
+| `connection_scopes_requested`   | A server refuses a call and [names scopes](/integrations/connecting-accounts#when-a-server-asks-for-more-scopes) the connection does not hold. | The connection's owner.                                                                                            | The connection, in **Account**                              |
+| `connection_requested`          | Someone [asks you to connect](/integrations/connecting-accounts#connection-requests) an integration with a permission set.                     | The members asked.                                                                                                 | The integration's **Connections** tab, on the requested set |
+| `integration_tools_review`      | A remote server lists new or changed tools that [wait for approval](/integrations/remote-tool-approvals#review-the-tools).                     | The writers of the integration's home space, and the other people who decide on integrations for the organization. | The integration's sheet, on its **Tools** tab               |
 
-A scheduled run refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds or is cancelled is not notified: it is only [unread](#unread-runs). Three kinds of run never raise a failure notice, because their result already reaches whoever launched them: the runs of an inline agent, the runs a chat conversation launched, and [child runs](/features/tools#child-runs) (Preview).
+A scheduled run refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds or is cancelled is not notified: it is only [unread](#unread-runs). Three kinds of run never raise a failure notice, because their result already reaches whoever launched them: the runs of an inline agent, the runs a chat conversation launched, and [child runs](/features/child-runs) (Preview).
 
-An agent has `notify` only when its manifest selects it under `integrations_configuration["@appstrate/platform"].tools`; it is not one of the integration's default tools. The `notify` call of an inline agent's run is refused.
+An agent has `notify` only when its manifest selects it under `integrations_configuration["@appstrate/platform"].tools`; it is not one of the integration's default tools.
 
 ### Repeated failures
 
@@ -91,18 +91,18 @@ Both lists take `unread=true`, `type` (Preview), one or several types separated 
 Each item has `id`, `spaceId`, `type`, `runId`, `payload`, `subject`, `read_at` and `createdAt`. `subject` (Preview) is the package the notification is about, with its current `display_name`, `icon` and `color`, or `null`. An agent that is in none of your spaces any more, or a package that was deleted, keeps the name written in the notification and has no `icon` or `color`. The `payload` depends on the type:
 
 - `run_failed`: `packageId`, `agent_name` and `status`, then `error`, `model_error`, `failures` and `first_failed_at` (Preview).
-- `agent_message`: `packageId`, and the `title` and `message` the agent wrote. `runId` is the run that sent it.
+- `agent_message`: `packageId`, `agent_name`, and the `title` and `message` the agent wrote. `runId` is the run that sent it.
 - `integration_tools_review`: `packageId`, then `tools`, at most 20 names, and `tools_count`, how many wait (Preview).
 
 A field added after a notification was written is absent from it. The other payloads are in the [API reference](/api).
 
-The feed is the recipient's own, so no role permission is needed beyond being in the space. A delegated credential (an API key, for example) must be allowed to read runs.
+The feed is the recipient's own, so no role permission is needed beyond being in the space. A delegated credential (an API key, for example) must be allowed to read runs (`runs:read`). With an API key, the recipient is the member who created it, or the end-user named by `Appstrate-User`.
 
 The [change feed](/features/realtime#change-feed) announces that a notification was written, read or deleted. The web app re-reads its list and count on it, and every five minutes in case an announcement was lost.
 
 ## Unread runs
 
-A finished run, notified or not, becomes **unread** for its recipients (the same people as for `run_failed`) when it reaches a terminal status (`success`, `failed`, `timeout` or `cancelled`). Runs of an inline agent, runs launched from a chat conversation and [child runs](/features/tools#child-runs) are never unread (Preview for the last two). Opening a run reads it, and reads the failure notice that names it; reading a notification leaves the run unread.
+A finished run, notified or not, becomes **unread** for its recipients (the same people as for `run_failed`) when it reaches a terminal status (`success`, `failed`, `timeout` or `cancelled`). Runs of an inline agent, runs launched from a chat conversation and [child runs](/features/child-runs) are never unread (Preview for the last two). Opening a run reads it, and reads the failure notice that names it; reading a notification leaves the run unread.
 
 That state is served with the runs, computed for the caller:
 

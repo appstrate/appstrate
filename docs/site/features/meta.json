@@ -6,6 +6,8 @@
   "pages": [
     "agents",
     "runs",
+    "child-runs",
+    "continuing-runs",
     "run-cost",
     "run-liveness",
     "scheduling",

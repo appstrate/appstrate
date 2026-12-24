@@ -14,13 +14,13 @@ duplicating the detail.
 
 ## Tenancy & data
 
-- [**RBAC_PERMISSIONS_SPEC.md**](./RBAC_PERMISSIONS_SPEC.md) — Roles & permissions: fixed org roles, per-space membership with preset/custom role bundles, the effective-permission resolver, and the OSS/EE line for custom roles. Design spec.
+- [**RBAC_PERMISSIONS_SPEC.md**](./RBAC_PERMISSIONS_SPEC.md) — Roles & permissions: fixed org roles, per-space membership with preset/custom role bundles, and the resolver that computes a caller's effective permissions.
 - [**SPACES.md**](./SPACES.md) — Spaces: the org-scoped container for agents, runs and connections. `X-Space-Id` resolution, the `spc_` id guard, and the delete cascade.
 - [**FILES.md**](./FILES.md) — Files platform: staged uploads, agent outputs, `appfile://` refs, durable storage quotas, and the untrusted-HTML preview origin.
 
 ## Clients
 
-- [**CHAT.md**](./CHAT.md) — Chat and transcripts: the transcript shared with runs, the context a turn starts with, pinned skills.
+- [**CHAT.md**](./CHAT.md) — Chat and transcripts: the transcript shared with runs, how the assistant launches and continues agents, the context a turn starts with, pinned skills.
 - [**RESPONSES_API.md**](./RESPONSES_API.md) — Saved agents behind OpenAI's Responses API (`/api/responses`): what of a run each field gives, the parameters refused, what a client that leaves does to its run.
 - [**CODE_SYNC.md**](./CODE_SYNC.md) — `appstrate code sync`: the skills of an organization in Claude Code and Codex.
 

@@ -167,7 +167,7 @@ const LLMS_TXT = `# Appstrate
 Install the CLI (\`curl -fsSL https://get.appstrate.dev | bash\` or \`bunx appstrate\`), then:
 
 - \`appstrate login --instance <this-url>\` — RFC 8628 device flow, tokens land in the OS keyring
-- \`appstrate openapi list --json\` — discover endpoints without loading the full 191-operation spec
+- \`appstrate openapi list --json\` — discover endpoints without loading the full spec
 - \`appstrate openapi show <operationId> --json\` — fully dereferenced operation schema for body construction
 - \`appstrate api <METHOD> <path>\` — authenticated HTTP passthrough (\`curl\`-compatible), bearer never exposed
 

@@ -33,6 +33,7 @@ The target shape:
    - presign envelope (`POST /uploads`)
    - multi-entity operation report (`packages/import*` → per-item results)
    - synthetic test (`webhooks/:id/test`, `*/test` connection checks, `runs/inline/validate` dry-run)
+   - the OpenAI-compatible `POST /api/responses` surface (answers a Response object, not a platform resource)
    - transport passthroughs (`credential-proxy`/`llm-proxy`/`mcp` JSON-RPC, run-event HMAC ingestion ACKs) and browser auth flows (OIDC login/register/consent/activate, invite accept)
    - **bulk mutations** (`DELETE /runs`, `DELETE …/persistence`, `PUT /notifications/read-all`) — a mass delete/update is an action over a set, not a single resource. These keep a **documented operation result** (`{ deleted_count }` / `{ updated_count }`), NOT a 204 and NOT a resource. (Decision: 2026-06.)
      These return an operation result, not a single resource — that's correct.
@@ -52,9 +53,9 @@ One PR, one form before it and one form after it:
 
 When invoked, the executing assistant **drives the orchestration from the main thread** — sub-agents cannot call `Workflow` or `Agent` (those primitives exist only on the main thread), so do NOT delegate the orchestration to a single agent. The main thread either calls `Workflow` directly, or (if `Workflow` is unavailable) dispatches the Phase-1/Phase-2 agents itself in parallel via the `Agent` tool — exactly the pattern `/audit-casing` uses.
 
-1. Records starting state: `git -C appstrate status` + `git log --oneline -5`. Note HEAD SHA. **Read the real HEAD — don't trust a cited SHA.**
+1. Records starting state: `git status` + `git log --oneline -5`. Note HEAD SHA. **Read the real HEAD — don't trust a cited SHA.**
 2. Confirms the Workflow opt-in is satisfied — invoking this command IS the opt-in (these instructions tell you to call `Workflow`).
-3. **List the route surface first** (don't hardcode): `ls apps/api/src/routes/*.ts` AND `find apps/api/src/modules -name 'routes.ts' -o -name 'router*.ts'` — the module convention is `routes.ts` (mcp/oidc/webhooks), not `router*.ts`. Then orchestrate the audit, owning the fan-out yourself:
+3. **List the route surface first** (don't hardcode): `ls apps/api/src/routes/*.ts`, then `find apps/api/src/modules packages/module-*/src -name 'routes.ts' -o -name 'router*.ts' -o -path '*/routes/*.ts'` (module routers are not all named `routes.ts`, and some modules live under `packages/`). Then orchestrate the audit, owning the fan-out yourself:
    - **Preferred — `Workflow`**: author an Opus workflow (`model: 'opus'` on every agent) with the Phase 1/2/3 design below and run it.
    - **Fallback — parallel `Agent` dispatch** (when `Workflow` isn't in the toolset): split the route files across ~6 Opus agents, dispatched in ONE message, each returning structured rows; then you (main thread) synthesize Phase 3 and the completeness cross-check yourself.
 4. Relays the consolidated report to the user and asks whether to dispatch fix agents (one PR per family).
@@ -63,13 +64,13 @@ When invoked, the executing assistant **drives the orchestration from the main t
 
 Use `model: 'opus'` on every audit agent. Handler reality (the actual `c.json(...)`, following one level into the service if delegated) wins over OpenAPI claims.
 
-- **Phase 1 — Discover (fan-out, one agent per router/module slice).** Split all route files (`apps/api/src/routes/*.ts` + every `modules/**/routes.ts`) across N agents (≈4–6 files each). Each agent returns, for EVERY `POST`/`PUT`/`PATCH`/`DELETE`/`router.all` route in its files, a structured row: `{ file, verb, path, handlerReturn (verbatim-ish c.json shape, following one level into the service if delegated), openapiResponseSchema (from apps/api/src/openapi/paths/*), getDetailSerializerExists (name or null), hasLegacyCompat (which fields), category }`. Force structured output with a JSON schema so rows merge cleanly.
+- **Phase 1 — Discover (fan-out, one agent per router/module slice).** Split all route files listed in step 3 across N agents (≈4–6 files each). Each agent returns, for EVERY `POST`/`PUT`/`PATCH`/`DELETE`/`router.all` route in its files, a structured row: `{ file, verb, path, handlerReturn (verbatim-ish c.json shape, following one level into the service if delegated), openapiResponseSchema (from apps/api/src/openapi/paths/*), getDetailSerializerExists (name or null), hasLegacyCompat (which fields), category }`. Force structured output with a JSON schema so rows merge cleanly.
 - **Phase 2 — Classify + adversarially verify.** For each row, an Opus agent confirms the classification by reading the actual handler + OpenAPI + the GET-detail serializer: `conformant` / `stub` (id/bool only) / `partial` / `has-compat-shim` (returns resource BUT with legacy aliases/allOf to strip) / `legit-action`. Catch Phase-1 mislabels (OpenAPI claims a resource while the handler returns a stub, or vice-versa). Output per endpoint: `{ ...row, finalCategory, fieldsToRemove[], serializerToReuse, fixEffort: trivial|moderate|tricky, notes }`.
-- **Phase 3 — Synthesize (main thread or a final agent).** Dedup, group by family (models, agents, packages, runs, orgs, integrations, webhooks, oidc, …), produce the report below. Run a completeness critic: cross-check the discovered route count against a fresh `grep -rEc "\.(post|put|patch|delete|all)\(" apps/api/src/routes apps/api/src/modules` and reconcile the surplus (service-file `Map.delete`/array ops, `router.use`/`router.all`); list any route file no Phase-1 agent covered. Note that looped package-CRUD factories expand ×4 package types at runtime — count logical defects AND runtime instances.
+- **Phase 3 — Synthesize (main thread or a final agent).** Dedup, group by family (models, agents, packages, runs, orgs, integrations, webhooks, oidc, …), produce the report below. Run a completeness critic: cross-check the discovered route count against a fresh `grep -rEc "\.(post|put|patch|delete|all)\(" apps/api/src/routes apps/api/src/modules packages/module-*/src` and reconcile the surplus (service-file `Map.delete`/array ops, `router.use`/`router.all`); list any route file no Phase-1 agent covered. Note that looped package-CRUD factories expand ×4 package types at runtime — count logical defects AND runtime instances.
 
 Coverage guarantees:
 
-- Every file in `apps/api/src/routes/` and every `modules/**/routes.ts` is assigned to exactly one Phase-1 agent (log the assignment; assert none dropped).
+- Every route file listed in step 3 is assigned to exactly one Phase-1 agent (log the assignment; assert none dropped).
 - Handler reality wins over OpenAPI claims.
 - Distinguish the legitimate action exceptions (one-time secret, OAuth/flow init, presign envelope, multi-entity import report, synthetic test, transport passthroughs, browser auth flows) from real defects.
 - Report every compat field (`runId`, `success`, `lock_version`, `active`, `packageId`, version aliases, …) with its known consumers.

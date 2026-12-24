@@ -1,278 +1,243 @@
 # Appstrate CLI
 
-`appstrate` is the official command-line tool for installing, configuring, and authenticating against an Appstrate instance. It is a single self-contained binary (Bun runtime embedded) — no Node.js, npm, or pre-installed dependencies required on the host.
+`appstrate` is the command-line tool of [Appstrate](https://github.com/appstrate/appstrate). It installs and operates an instance, signs you in to any instance, and drives its API from a terminal or a script. It runs agents, edits packages in a local folder, and copies your skills into Claude Code and Codex.
 
-Lives at [`apps/cli/`](./) in the monorepo; versioned in lockstep with the platform.
+This page is the reference: every command, flag and exit code. The [CLI guide](https://docs.appstrate.com/using-appstrate/cli) covers the common cases.
 
-> **Driving this CLI from an AI coding agent?** Read [`AGENTS.md`](./AGENTS.md) first — it distills this reference into a zero-to-first-run recipe, rules of engagement, and a `curl` → `appstrate api` cheat sheet sized for an agent's context window.
+> **Driving this CLI from an AI coding agent?** Read [`AGENTS.md`](./AGENTS.md) first: a zero-to-first-run recipe, rules of engagement, and a `curl` to `appstrate api` cheat sheet.
+
+The source is in [`apps/cli/`](./) of the monorepo. The CLI is versioned with the platform.
 
 ## Install
-
-### One-liner (recommended)
 
 ```sh
 curl -fsSL https://get.appstrate.dev | bash
 ```
 
-Detects your OS/arch, downloads the matching binary of the release the served installer is pinned to (with `APPSTRATE_VERSION=latest`, the tag named by the minisign-signed channel manifest `https://get.appstrate.dev/channels/latest.json`) from [GitHub Releases](https://github.com/appstrate/appstrate/releases), drops it at `~/.local/bin/appstrate` (rootless default; override with `APPSTRATE_BIN_DIR`), and immediately execs `appstrate install`.
+This downloads the signed binary for your machine (`darwin-arm64`, `darwin-x64`, `linux-x64` or `linux-arm64`) from [GitHub Releases](https://github.com/appstrate/appstrate/releases), verifies it, and puts it at `~/.local/bin/appstrate`. The binary embeds the Bun runtime, so it needs no Node.js.
 
-Supported: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`. **Windows is not a v1 target** — run the one-liner inside WSL2 (which reuses the `linux-x64` binary), or invoke `bunx appstrate install` natively if you already have Bun on Windows.
+What happens next depends on the shell:
 
-### Alternate install paths
+- In an interactive terminal, the script stops and tells you to run `appstrate install`.
+- Unattended (`bash -s -- --yes`, `CI=true`, or stdout not a terminal), it runs `appstrate install --yes` itself.
+
+The installer script reads these variables:
+
+| Variable                 | Effect                                                                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPSTRATE_NO_LAUNCH=1`  | Install the CLI only, in every case.                                                                                                    |
+| `APPSTRATE_VERSION`      | Pin a release (`1.2.3` or `v1.2.3`). Default: the release the served script is pinned to. `latest` follows the signed channel manifest. |
+| `APPSTRATE_BIN_DIR`      | Install location (default `~/.local/bin`).                                                                                              |
+| `APPSTRATE_FORCE_DUAL=1` | Install even though another `appstrate` is already on your `PATH`.                                                                      |
+
+The channel manifest is `https://get.appstrate.dev/channels/latest.json`, signed with minisign.
+
+**Windows.** Run the one-liner inside WSL2, which uses the `linux-x64` binary. With Bun on native Windows, use `bunx appstrate install`.
+
+**Other routes**
 
 ```sh
-# Verified one-liner — fetches + minisign-verifies + runs
-curl -fsSL https://get.appstrate.dev/verify.sh | bash
-
-# Bun-native (if you already have Bun)
-bunx appstrate install
+curl -fsSL https://get.appstrate.dev/verify.sh | bash   # verify the installer script, then run it
+bun install -g appstrate                                # with Bun 1.3.9 or later
+bunx appstrate install                                  # run once without installing
 ```
 
-See [`examples/self-hosting/README.md`](../../examples/self-hosting/README.md#verifying-the-installer) for signature verification details (minisign + SLSA build provenance).
+[Verify the installer](../../examples/self-hosting/README.md#verify-the-installer) explains the minisign signature and the SLSA build provenance.
+
+## Quick start
+
+```sh
+appstrate install                                  # set up a local instance (skip if you have one)
+appstrate login --instance http://localhost:3000   # sign in
+appstrate api GET /api/agents                      # call the API
+appstrate run @acme/triage                         # run an agent on the instance
+```
 
 ## Commands
 
-| Command               | Purpose                                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `appstrate install`   | Install Appstrate locally (Tier 0) or bring up a Docker stack (Tiers 1/2/3).                                |
-| `appstrate start`     | Start the installed Docker stack (`docker compose up -d`).                                                  |
-| `appstrate stop`      | Stop the stack — containers off, volumes preserved.                                                         |
-| `appstrate restart`   | Restart all containers.                                                                                     |
-| `appstrate logs`      | Stream Compose logs (with `-f` and an optional service-name positional).                                    |
-| `appstrate status`    | Show container status (`docker compose ps`).                                                                |
-| `appstrate uninstall` | Tear down. Default keeps volumes; `--purge` wipes data + the install dir.                                   |
-| `appstrate login`     | Sign into an instance via RFC 8628 device-flow. Tokens land in the OS keyring.                              |
-| `appstrate logout`    | Revoke the active session server-side and wipe local credentials.                                           |
-| `appstrate whoami`    | Print the identity attached to the active profile.                                                          |
-| `appstrate token`     | Print metadata about the stored access + refresh tokens (debug).                                            |
-| `appstrate org`       | List, switch, or create organizations pinned on the active profile.                                         |
-| `appstrate space`     | List, switch, or create the default space of REST commands on the active profile.                           |
-| `appstrate code`      | Sync your spaces' skills, and their agents as commands, into Claude Code and Codex.                         |
-| `appstrate packages`  | Edit a package in a local folder, push it to its draft, publish it.                                         |
-| `appstrate api`       | Authenticated HTTP passthrough to the Appstrate API.                                                        |
-| `appstrate openapi`   | Explore the active profile's OpenAPI schema without flooding stdout.                                        |
-| `appstrate run`       | Execute an agent — a package id runs on the pinned instance, a `.afps`/`.afps-bundle` path runs in-process. |
-| `appstrate runner`    | Install and manage the Firecracker runner daemon on a KVM host.                                             |
+| Command                                                                          | Purpose                                                     |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| [`install`](#appstrate-install)                                                  | Install an instance: locally (Tier 0) or as a Docker stack. |
+| [`start`, `stop`, `restart`, `logs`, `status`, `uninstall`](#lifecycle-commands) | Operate an installed Docker stack.                          |
+| [`login`](#appstrate-login), [`logout`](#appstrate-logout)                       | Open and revoke a session.                                  |
+| [`whoami`](#appstrate-whoami), [`token`](#appstrate-token)                       | Check the identity and the stored tokens.                   |
+| [`org`](#appstrate-org), [`space`](#appstrate-space)                             | List, switch or create the pinned organization and space.   |
+| [`api`](#appstrate-api), [`openapi`](#appstrate-openapi)                         | Call the REST API and explore its schema.                   |
+| [`run`](#appstrate-run)                                                          | Run an agent, on the instance or on your host.              |
+| [`models list`](#appstrate-models-list)                                          | List the model presets of an instance.                      |
+| [`packages`](#appstrate-packages--pull-status-push-publish)                      | Edit a package in a local folder, push it, publish it.      |
+| [`code sync`](#appstrate-code-sync)                                              | Copy your spaces' skills into Claude Code and Codex.        |
+| [`self-update`](#appstrate-self-update), [`doctor`](#appstrate-doctor)           | Maintain the CLI itself.                                    |
+| [`runner`](#appstrate-runner)                                                    | Install the Firecracker runner daemon on a KVM host.        |
 
-All commands accept `--profile <name>` to target a specific profile (see [Profiles](#profiles)).
+Global flags:
+
+| Flag                   | Effect                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-p, --profile <name>` | Act on this profile (see [Profiles](#profiles)).                                                                                                  |
+| `--insecure`           | Allow an instance on plain HTTP that is not loopback. Tokens then travel in clear text: use it on a trusted network only. `APPSTRATE_INSECURE=1`. |
+| `-V, --version`        | Print the CLI version.                                                                                                                            |
+| `-h, --help`           | Print the help of a command.                                                                                                                      |
 
 ---
 
 ### `appstrate install`
 
-Interactive installer for a local Appstrate instance. Prompts for a tier, writes a generated `.env` with cryptographic secrets, and brings the stack up — then opens `http://localhost:3000` once the healthcheck passes.
+Installs an Appstrate instance. It asks for a tier, writes a `.env` with generated secrets, starts the stack and opens it in your browser once it answers.
 
 ```sh
-appstrate install                     # interactive
-appstrate install --tier 3            # skip the tier prompt
+appstrate install                                  # interactive
+appstrate install --tier 2 --yes                   # unattended
 appstrate install --tier 0 --dir ~/demo-appstrate
+appstrate install --yes --app-url https://appstrate.example.com
 ```
 
-**Flags**
+| Flag                                      | Description                                                                                                                                                     |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-t`, `--tier <0\|1\|2\|3>`               | Skip the tier prompt.                                                                                                                                           |
+| `-d`, `--dir <path>`                      | Install directory (default `~/appstrate`).                                                                                                                      |
+| `--port <port>`                           | Host port (default `3000`, or `APPSTRATE_PORT`).                                                                                                                |
+| `--app-url <url>`                         | Public origin of a deployment behind a reverse proxy (or `APPSTRATE_APP_URL`). Turns `TRUST_PROXY` on for a non-local URL. The proxy itself is yours to set up. |
+| `-y`, `--yes`                             | Accept the defaults without prompting (or `APPSTRATE_YES=1`): Tier 2 if Docker is there, else Tier 0, in `~/appstrate`.                                         |
+| `--force`                                 | Skip the check for another Compose project running under the same name. Back that install's data up first.                                                      |
+| `--sandbox-adapter <docker\|firecracker>` | Sandbox backend (default `docker`), or `APPSTRATE_SANDBOX_ADAPTER`. See below.                                                                                  |
+| `--runner-url <url>`                      | Firecracker, remote host: URL of an existing runner daemon, such as `https://runner.example.com:3100`.                                                          |
+| `--runner-token <token>`                  | Firecracker: bearer token shared with the runner daemon (default: generated).                                                                                   |
+| `--host-ip <ipv4>`                        | Firecracker, same host: LAN address on which the daemon and the guests reach the platform (default: detected).                                                  |
 
-| Flag                | Values                | Description                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-t`, `--tier`      | `0\|1\|2\|3`          | Skip the interactive tier prompt.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `-d`, `--dir`       | path                  | Install directory (default: `~/appstrate`).                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `--sandbox-adapter` | `docker\|firecracker` | Sandbox backend (default `docker`), written as `SANDBOX_ADAPTER` on every Docker tier. `firecracker` starts each run's sandbox in a microVM on a KVM host running the appstrate-runner daemon, and also writes `MODULES` / `FIRECRACKER_RUNNER_*`. On tier 0 only an explicit `docker` is written (with no flag tier 0 has no backend and runs only agents with no local source); `firecracker` is refused there. Also `APPSTRATE_SANDBOX_ADAPTER`. |
-| `--runner-url`      | url                   | Firecracker (remote): URL of an existing appstrate-runner daemon, e.g. `http://10.0.0.9:3100`. Implies the remote topology.                                                                                                                                                                                                                                                                                                                         |
-| `--runner-token`    | token                 | Firecracker: shared bearer token for the runner daemon (default: generate one).                                                                                                                                                                                                                                                                                                                                                                     |
+Running it again on the same directory upgrades the instance. The secrets, the port and the URL already in `.env` are kept.
 
 **Tiers**
 
 | Tier | Runtime deps | Services                   | Storage    | Notes                                                   |
 | ---- | ------------ | -------------------------- | ---------- | ------------------------------------------------------- |
-| 0    | Bun          | None (PGlite in-process)   | Filesystem | Hobby / evaluation. CLI auto-installs Bun if missing.   |
-| 1    | Docker       | PostgreSQL                 | Filesystem | Low-traffic single-node. In-memory scheduler / pubsub.  |
-| 2    | Docker       | PostgreSQL + Redis         | Filesystem | Recommended default. Adds Redis (BullMQ, rate-limiter). |
-| 3    | Docker       | PostgreSQL + Redis + MinIO | S3         | Advanced: Tier 2 plus bundled MinIO object storage.     |
+| 0    | Bun          | None (PGlite in-process)   | Filesystem | Evaluation. The CLI offers to install Bun if missing.   |
+| 1    | Docker       | PostgreSQL                 | Filesystem | Low-traffic single node. In-memory scheduler / pubsub.  |
+| 2    | Docker       | PostgreSQL + Redis         | Filesystem | Recommended default. Adds Redis (BullMQ, rate limiter). |
+| 3    | Docker       | PostgreSQL + Redis + MinIO | S3         | Tier 2 plus bundled MinIO object storage.               |
 
-**Tier 0 specifics**: `git clone`s the `appstrate/appstrate` monorepo at the CLI's release tag, runs `bun install`, writes `.env`, and `bun run dev` spawns the platform as a detached process. If Bun is absent, the CLI prompts to install it via the official installer into `~/.bun/bin` (user-local, no sudo).
+- **Tier 0** fetches the `appstrate/appstrate` source at the CLI's release tag, runs `bun install`, writes `.env`, and starts `bun run dev` as a detached process.
+- **Tiers 1 to 3** check `docker info`, write `docker-compose.yml` from the matching [self-hosting template](../../examples/self-hosting/) and `.env`, run `docker compose up -d`, and wait up to 120 seconds for the instance to answer.
 
-**Tier 1/2/3 specifics**: checks `docker info`, writes `docker-compose.yml` from an embedded template (`examples/self-hosting/docker-compose.tier{1,2,3}.yml`), writes `.env`, runs `docker compose up -d`, polls `/` for up to 120s.
+**Sandbox backend.** `SANDBOX_ADAPTER` is written on every Docker tier. With `firecracker`, each run's sandbox starts in a microVM on a KVM host that runs the runner daemon ([`appstrate runner`](#appstrate-runner)); the installer also writes `MODULES` and `FIRECRACKER_RUNNER_*`. An `http://` runner URL on a non-loopback host is accepted with a warning, as plain text: use it on a private link only.
+
+Tier 0 writes `SANDBOX_ADAPTER` only for an explicit `docker`, and refuses `firecracker`. With no flag it has no sandbox, and runs only agents with no local source.
+
+**Who can sign up.** A fresh unattended Docker install is closed: it prints a single-use bootstrap token, and you claim the instance at `<url>/claim`. An interactive Docker install asks for an owner email, and stays open if you leave it empty. Tier 0 stays open. `APPSTRATE_BOOTSTRAP_OWNER_EMAIL` names the owner on any tier, and `APPSTRATE_BOOTSTRAP_ORG_NAME` the first organization.
 
 ---
 
 ### Lifecycle commands
 
-After `appstrate install` (Tiers 1/2/3) every Compose verb has a thin
-wrapper that reads the recorded project name from
-`<dir>/.appstrate/project.json` — you never type the derived hash.
+These wrap Docker Compose for a Docker install (Tiers 1 to 3). They read the Compose project name from `<dir>/.appstrate/project.json`, so you never type it.
 
 ```sh
-appstrate start                       # docker compose up -d (idempotent)
-appstrate stop                        # docker compose stop (volumes intact)
+appstrate start                       # docker compose up -d
+appstrate stop                        # docker compose stop (containers and volumes kept)
 appstrate restart                     # docker compose restart
-appstrate logs -f                     # docker compose logs -f
-appstrate logs -f postgres            # filter to a single service
+appstrate logs -f                     # follow every service
+appstrate logs -f postgres            # follow one service
 appstrate status                      # docker compose ps
-appstrate uninstall                   # docker compose down (data preserved)
-appstrate uninstall --purge --yes     # destructive: down -v + rm -rf <dir>
+appstrate uninstall                   # docker compose down (volumes kept)
+appstrate uninstall --purge --yes     # destructive: down -v, then delete <dir>
 ```
 
-**Flags (all subcommands)**
+| Flag             | Commands    | Description                                                                                                     |
+| ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--dir`    | all         | Install directory (default `~/appstrate`).                                                                      |
+| `-f`, `--follow` | `logs`      | Stream new lines as they arrive.                                                                                |
+| `--purge`        | `uninstall` | Also delete the named volumes (PostgreSQL, Redis, MinIO data) and the install directory. Asks for confirmation. |
+| `-y`, `--yes`    | `uninstall` | Skip that confirmation (or `APPSTRATE_YES=1`). Required for `--purge` without a terminal.                       |
 
-| Flag          | Description                                             |
-| ------------- | ------------------------------------------------------- |
-| `-d`, `--dir` | Override the install directory (default `~/appstrate`). |
-
-**`appstrate logs`**
-
-| Flag             | Description                                       |
-| ---------------- | ------------------------------------------------- |
-| `-f`, `--follow` | Stream new lines as they arrive.                  |
-| `[service]`      | Optional positional — filter to a single service. |
-
-**`appstrate uninstall`**
-
-| Flag          | Description                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `--purge`     | Also remove named volumes (Postgres, Redis, MinIO data) and the install directory. Destructive — prompts unless `--yes`.       |
-| `-y`, `--yes` | Skip the destructive-action confirmation. Equivalent to `APPSTRATE_YES=1`. Required for `--purge` in non-interactive contexts. |
-
-The raw `docker compose --project-name <hash> <verb>` form remains
-supported — useful when you need a flag the wrapper doesn't expose.
-The project name is in `~/appstrate/.appstrate/project.json`.
+For a Compose flag the wrappers do not expose, run `docker compose --project-name <name> <verb>` yourself.
 
 ---
 
 ### `appstrate login`
 
-Authenticate against a running Appstrate instance via [RFC 8628](https://datatracker.ietf.org/doc/html/rfc8628) device-authorization grant. The CLI displays a short user-code + URL; the user visits the URL in a browser, signs in, and approves the device. The CLI polls the token endpoint until approved, stores the resulting session token in the OS keyring, and persists the profile in `~/.config/appstrate/config.toml`.
+Signs you in to an instance with the OAuth 2.0 device authorization grant ([RFC 8628](https://datatracker.ietf.org/doc/html/rfc8628)).
 
 ```sh
-appstrate login                                          # interactive prompt for instance URL
-appstrate login --instance http://localhost:3000         # skip prompt
-appstrate login --profile prod --instance https://app.my.io
+appstrate login                                          # prompts for the instance URL
+appstrate login --instance http://localhost:3000
+appstrate login --profile prod --instance https://app.example.com
 ```
 
-**Flags**
+1. The CLI prints a URL and a short code, and opens the URL in your browser. On a headless host, open it yourself.
+2. On the instance's `/activate` page, you sign in and approve within 10 minutes. An end-user of a space cannot approve a CLI session.
+3. The CLI receives a 15-minute access token and a 30-day rotating refresh token, stores both in your OS keyring, and writes the profile to `config.toml`.
+4. It pins an organization and a space.
 
-| Flag              | Values         | Description                                                                                                                                   |
-| ----------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--instance`      | URL            | Instance base URL. Skips the interactive prompt.                                                                                              |
-| `-p`, `--profile` | name           | Profile name to store credentials under (default: `default`).                                                                                 |
-| `--org`           | `<id-or-slug>` | After the token exchange, pin this organization on the profile non-interactively. Fails if the reference does not match any org.              |
-| `--create-org`    | `<name>`       | Create a new organization with this name and pin it. A default space + hello-world agent are provisioned server-side. Skips the prompt.       |
-| `--no-org`        | —              | Skip the post-login org-pinning step entirely. Subsequent calls must carry `-H 'X-Org-Id: …'`, or pin later via `appstrate org switch`.       |
-| `--space`         | `<id>`         | After the org pin, pin this space on the profile non-interactively. Fails if the reference does not match any space.                          |
-| `--create-space`  | `<name>`       | Create a new space with this name after login and pin it. Skips the cascade's default-space pick.                                             |
-| `--no-space`      | —              | Skip the post-login space-pinning step entirely. Subsequent calls must carry `-H 'X-Space-Id: …'`, or pin later via `appstrate space switch`. |
+| Flag                     | Description                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| `--instance <url>`       | Instance base URL. Skips the prompt.                                                        |
+| `-p`, `--profile <name>` | Profile to store the session under (default: the active one, see [Profiles](#profiles)).    |
+| `--org <id-or-slug>`     | Pin this organization. Fails if none matches.                                               |
+| `--create-org <name>`    | Create an organization and pin it. It comes with a default space and a `hello-world` agent. |
+| `--no-org`               | Pin no organization.                                                                        |
+| `--space <id>`           | Pin this space after the organization. Fails if none matches.                               |
+| `--create-space <name>`  | Create a space and pin it.                                                                  |
+| `--no-space`             | Pin no space.                                                                               |
+| `--device-name <name>`   | Label of this device in the dashboard's session list (default: the hostname).               |
 
-**Org pinning after login**: on success, the CLI calls `GET /api/orgs` and branches:
+**What gets pinned.** Every later call sends the pinned ids as `X-Org-Id` and `X-Space-Id`.
 
-- **Exactly one org** → auto-pin. The success banner names it: `Logged in as … to "Acme" (org_xxx)`.
-- **Zero orgs** (fresh signup, dashboard onboarding skipped) → offer inline creation (`POST /api/orgs`) which also provisions a default space + hello-world agent server-side.
-- **≥2 orgs** → interactive picker.
+| You belong to         | The CLI                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| One organization      | Pins it.                                                                              |
+| No organization       | Offers to create one. Without a terminal, it tells you to run `appstrate org create`. |
+| Several organizations | Shows a picker. Without a terminal, pass `--org`.                                     |
 
-The pinned org id is written to `config.toml` and automatically sent as `X-Org-Id` on every subsequent `appstrate api` call, so `appstrate api GET /api/me` works immediately after a fresh login with no extra flags.
+Then it pins the organization's only space, or its default space. After a `--no-org` or `--no-space` login, pass `-H 'X-Org-Id: …'` or `-H 'X-Space-Id: …'` on each call, or pin later with [`org switch`](#appstrate-org) and [`space switch`](#appstrate-space).
 
-**Space pinning after login**: after the org pin succeeds, the CLI cascades into `GET /api/spaces` and branches:
-
-- **Exactly one space** → auto-pin.
-- **≥2 spaces** → auto-pin the one with `isDefault: true` (the server provisions exactly one default per org). No interactive picker at login — use `appstrate space switch` afterwards for a different space.
-- **No default among ≥2 spaces** (defensive — should never happen) → warn on stderr, leave unpinned.
-
-On success, the banner names both: `Logged in as … to "Acme" (org_xxx) / space "Default" (spc_xxx)`. The pinned space id is sent as `X-Space-Id` on every `appstrate api` call, so space-scoped routes (`/api/agents`, `/api/runs`, `/api/schedules`, …) work with no extra flags.
-
-**Flow** (what happens on the wire):
-
-1. `POST /api/auth/device/code` → receive `device_code`, `user_code`, `verification_uri_complete`, `expires_in` (10 min), `interval` (5s).
-2. CLI prints the code, opens the verification URI in the browser via the [`open`](https://www.npmjs.com/package/open) package (silent fallback on headless hosts — the URL is still displayed in the terminal).
-3. User authenticates on the instance's `/activate` SSR page and clicks "Autoriser". A realm guard on `/device/approve` rejects cross-audience approval attempts (e.g. a space-level end-user trying to approve a CLI session).
-4. CLI polls `POST /api/auth/cli/token` every `interval` seconds (honoring `slow_down` backoff) until approval. On success: receives an `access_token` (15-minute signed JWT, ES256) + `refresh_token` (30-day opaque rotating token) pair.
-5. CLI decodes the JWT payload locally to extract `sub` (user id) and `email` from its claims. No second round-trip needed — the JWT is the authoritative identity source, and `/api/auth/get-session` does not understand Bearer JWTs (that endpoint is BA's cookie-based session reader).
-6. Tokens are stored in the OS keyring; profile is written to `config.toml`.
-
-**Session lifetime**: 15-minute access token + 30-day rotating refresh token (RFC 6819 §5.2.2.3 reuse detection). The CLI transparently refreshes on 401; re-run `appstrate login` only when the refresh token family is revoked or the 30-day window elapses.
+The CLI refreshes the tokens on its own. Run `appstrate login` again only if the session was revoked or the 30 days have passed.
 
 ---
 
 ### `appstrate logout`
 
-Revokes the selected profile's refresh-token family server-side (`POST /api/auth/cli/revoke`) and wipes the local keyring entry + profile from `config.toml`.
+Revokes the profile's session on the instance, then removes its stored tokens and its section of `config.toml`.
 
 ```sh
 appstrate logout
 appstrate logout --profile prod
 ```
 
-**Flags**
+- If the instance is unreachable, local credentials are wiped all the same, with a warning.
+- A failed skill cleanup does not stop the credential removal.
+- If the OS keyring refuses to delete its copy, the rest is cleaned up and the command exits non-zero, because a token still stored there is usable. With `APPSTRATE_ALLOW_PLAINTEXT_TOKENS=1` it exits 0.
 
-| Flag              | Values | Description                                                                                            |
-| ----------------- | ------ | ------------------------------------------------------------------------------------------------------ |
-| `-p`, `--profile` | name   | Profile to log out from (resolved through the usual flag, environment and default-profile precedence). |
+**Synced skills.** Logout also removes the skills [`code sync`](#appstrate-code-sync) installed for that profile:
 
-If the instance is unreachable, local credentials are still wiped (with a warning on stderr). Skill-cleanup failures do not skip credential removal either. An OS keyring that refuses to release its copy does not skip them either, but it is the one failure that changes the exit code: the profile, the credentials file and the skills are cleaned up all the same, and the command then ends non-zero — a token the store still holds is a usable credential, so a script chaining on `appstrate logout` must be able to tell that logout from a completed one. `APPSTRATE_ALLOW_PLAINTEXT_TOKENS=1` is the exception: that profile never had a keyring entry to remove, so the refusal is not a failure and the command exits 0.
+- The generated Claude plugin becomes the setup plugin, with no skills and no `.mcp.json`. Managed skills in shared folders are deleted.
+- Logging out another profile leaves the current installation alone.
+- Cleanup also runs when the credentials are already gone. A failed deletion stays recorded, so `appstrate logout --profile <name>` can retry it.
+- Unmanaged files, and targets recorded under another home directory, are kept.
 
-Logout also cleans the skill installations recorded as belonging to that profile: the generated Claude plugin becomes the setup plugin, without business skills or `.mcp.json`, and managed skills in shared targets are removed. Logging out another profile leaves the current installation alone. Cleanup also runs when credentials are already absent; failed deletions remain recorded so repeating `appstrate logout --profile <name>` can retry them. Unmanaged files and targets recorded under a different home directory are preserved.
+A Claude Code session already open keeps what it loaded. Run `claude plugin update appstrate@appstrate`, then start a new session. The next marketplace sync follows the active profile: if you removed the default profile, another configured profile may be selected and its skills installed.
 
-This immediately changes the generated source directory, not an already loaded Claude session. Run `claude plugin update appstrate@appstrate`, then start a fresh session to apply the installed copy. The next marketplace sync follows the active profile: deleting the default profile may select another configured profile and install its skills; without a configured profile, the setup plugin remains.
-
-The dashboard's **Account › Authorized apps** page (`/account/devices`, backed by `GET /api/auth/access-grants`) lets you revoke individual sessions. Org admins can revoke a member's CLI sessions via `GET/DELETE /api/orgs/:orgId/access-grants[/:grantId]` (requires the `access-grants:read|delete` RBAC grant — owners + admins by default), unless the member also belongs to another organization.
-
----
-
-### `appstrate self-update`
-
-Channel-aware in-place upgrade. The binary stamps its install source at build time (`__APPSTRATE_INSTALL_SOURCE__`), so `self-update` knows whether it was installed via curl, Bun, or bunx and dispatches accordingly.
-
-```sh
-appstrate self-update                 # update to the newest release
-appstrate self-update --release v1.2.3
-appstrate self-update --force         # bypass version-equality short-circuit
-```
-
-| Flag              | Values  | Description                                   |
-| ----------------- | ------- | --------------------------------------------- |
-| `--release <tag>` | git tag | Pin the upgrade to a specific release.        |
-| `-f`, `--force`   | —       | Re-install even if already on target version. |
-
-- **curl channel** — resolves the newest release from the signed channel manifest (`https://get.appstrate.dev/channels/latest.json` + `.minisig`, verified with minisign before it is read; any failure is fatal — `--release` skips it), downloads the new binary, verifies minisign + SHA-256, and atomically replaces `~/.local/bin/appstrate`.
-- **bun channel** — refuses to overwrite, prints the matching `bun update -g appstrate` invocation.
-- **unknown channel** — emits diagnostic instructions.
-
-Channel matrix and recipes: [`docs/cli/upgrades.md`](../../docs/cli/upgrades.md).
-
----
-
-### `appstrate doctor`
-
-Diagnoses the local install: detects every `appstrate` on `$PATH`, deduplicates by realpath, prints version + channel + binary location for each. Use when `which -a appstrate` returns multiple results or when `self-update` reports an unexpected channel.
-
-```sh
-appstrate doctor                      # human-readable report
-appstrate doctor --json               # machine-readable (for scripts / CI)
-```
-
-With a local Docker-tier install it also reports the sandbox backend its `.env` names in `SANDBOX_ADAPTER`. None is a state, not an error: the instance then runs only agents with no local source, and refuses at launch a run that needs a sandbox.
-
-If a dual install is detected (e.g. curl-installed binary shadowed by a Bun-global one), the runtime warns once per realpath set; ack persisted at `~/.config/appstrate/dual-install-ack.json` re-arms whenever the set changes. Override with `APPSTRATE_FORCE_DUAL=1` to silence non-interactively.
-
-A hidden `__install-source` subcommand exposes a stable JSON contract `{ version, source, schema: 1 }` for installers that need to gate on channel.
+**Sessions on the instance.** Revoke one session from **Account › Authorized apps**. Organization owners and admins (`access-grants:read|delete`) can revoke a member's CLI sessions with `GET /api/orgs/{orgId}/access-grants` and `DELETE /api/orgs/{orgId}/access-grants/{grantId}`, unless the member also belongs to another organization.
 
 ---
 
 ### `appstrate whoami`
 
-Prints the identity attached to a profile. Verifies the stored JWT is still valid by calling `GET /api/profile` (a 401 surfaces as a clear "re-login" error); the email comes from the profile persisted at login.
+Asks the instance who you are (`GET /api/profile`) and prints it with the pinned organization.
 
 ```sh
 appstrate whoami
 appstrate whoami --profile prod
 ```
 
-Output:
-
 ```
 Profile:  default
 Instance: https://app.example.com
 User:     alice@example.com
 Name:     Alice
-Expires:  2026-04-25T00:36:40.285Z
+Org:      Acme (org_123abc)
 ```
 
-Exits non-zero if the profile is missing, the session is revoked, or the instance is unreachable — useful in CI scripts that need to fail fast when auth drifts.
+It exits non-zero if the profile is missing, the session is revoked or the instance is unreachable. Scripts use it to fail early.
 
 ---
 
@@ -315,401 +280,137 @@ JWT claims
 
 Status vocabulary:
 
-- **Access**: `fresh` (> 30s remaining) · `rotating-soon` (< 30s — `api.ts` will rotate on the next call) · `expired` (past TTL; claims still render for diagnostics)
+- **Access**: `fresh` (> 30s remaining) · `rotating-soon` (< 30s — the next call refreshes it) · `expired` (past TTL; claims still render for diagnostics)
 - **Refresh**: `valid` (> 24h remaining) · `expiring-soon` (< 24h) · `expired` (re-run `appstrate login`)
 
 No network call — this command inspects local state only. A refresh token revoked server-side still looks `valid` here by design. Use `whoami` for a server-authoritative identity check.
 
-If the JWT `exp` claim and the locally stored `expiresAt` diverge by more than 2 seconds, `token` flags the mismatch — `api.ts`'s proactive-rotation logic keys off the stored value, so a skew between the two is worth surfacing before it causes unexpected 401s.
+If the JWT `exp` claim and the locally stored `expiresAt` diverge by more than 2 seconds, `token` flags the mismatch: the CLI decides when to refresh from the stored value, so a gap between the two can cause unexpected 401s.
 
 ---
 
 ### `appstrate org`
 
-Manage the organization pinned on the active profile. `login` auto-pins an org where possible (see above); `org switch` / `org create` let you change the pin without re-running the device flow. The pinned org id is sent as `X-Org-Id` on every `appstrate api` call and every `/api/*` endpoint that requires org context.
+Changes the organization the active profile acts in, without a new login. The pinned id is sent as `X-Org-Id`.
 
 ```sh
-appstrate org list            # enumerate orgs the profile has access to; pinned row is marked *
-appstrate org switch          # interactive picker (current org pre-highlighted)
-appstrate org switch acme     # non-interactive — by slug or id
-appstrate org current         # print the pinned orgId (scripts / shell prompts)
-appstrate org create          # interactive (name + optional slug) → auto-pin
-appstrate org create "Acme"   # non-interactive → auto-pin
+appstrate org list            # your organizations; the pinned one is marked *
+appstrate org switch          # picker
+appstrate org switch acme     # by slug or id
+appstrate org current         # print the pinned id
+appstrate org create          # prompt for name and slug, then pin
 appstrate org create "Acme" --slug acme-prod
 ```
 
-All four subcommands respect the global `--profile <name>` flag and talk to `GET /api/orgs` / `POST /api/orgs`. Creating an org server-side also provisions a default space + a hello-world agent, so the CLI lands on a fully-working setup with no extra steps.
+| Subcommand              | Purpose                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `org list`              | List the organizations you belong to.                                                                       |
+| `org switch [id\|slug]` | Pin another organization. With no argument, show a picker.                                                  |
+| `org current`           | Print the pinned id. Exits 1 when none is pinned, so it works in `if` and shell prompts.                    |
+| `org create [name]`     | Create an organization (with a default space and a `hello-world` agent) and pin it. `--slug` sets the slug. |
 
-**Subcommands**
-
-| Subcommand              | Purpose                                                                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `org list`              | List the orgs the active profile belongs to. The pinned one is marked with `*`.                                                          |
-| `org switch [id\|slug]` | Re-pin the active org on the profile. With no argument, show an interactive picker with the current one highlighted.                     |
-| `org current`           | Print the pinned org id to stdout. Exits 1 with a hint when no org is pinned — designed for `if` / shell prompts.                        |
-| `org create [name]`     | Create a new org and pin it. With no argument, prompt for name + optional slug. Use `--slug <slug>` for an explicit kebab-case override. |
-
-**Cascade — the space pin follows the org pin.** Every `org switch` / `org create` clears the current `spaceId` and re-pins the new org's default space in the same atomic operation. This keeps `appstrate api GET /api/agents` working immediately after switching — without the cascade the next call would return `404 Space '<id>' not found in this organization` (`apps/api/src/middleware/space-context.ts:159`) — the message the Troubleshooting section below indexes by.
+`org switch` and `org create` also re-pin the new organization's default space. Without that, the next space-scoped call would answer `404 Space '<id>' not found in this organization`.
 
 ---
 
 ### `appstrate space`
 
-Manage the space pinned on the active profile: the default space of the CLI's REST commands. `login` auto-pins the default space in the pinned org (see above); `space switch` / `space create` let you change the pin without re-running the device flow. The pinned space id is sent as `X-Space-Id` on every `appstrate api` call — required for space-scoped routes (agents, runs, schedules, api-keys, notifications, packages, integrations, end-users, uploads, files). `/api/webhooks` is not one of them — it takes an explicit `spaceId` field instead. `appstrate run --integrations=remote` requires it, `packages push --create` homes a new package there unless `--space` names another, and package reads fall back to it. It does not affect Claude Code: `code sync` never reads it, and the plugin's MCP server reaches every space you hold a role in.
+Changes the profile's default space, used by the CLI's REST commands. The pinned id is sent as `X-Space-Id`.
 
 ```sh
-appstrate space list            # enumerate spaces in the pinned org; pinned row is marked *, default row tagged [default]
-appstrate space switch          # interactive picker (current space pre-highlighted)
-appstrate space switch spc_xxx  # non-interactive — by id
-appstrate space current         # print the pinned spaceId (scripts / shell prompts)
-appstrate space create          # interactive (name) → auto-pin
-appstrate space create "Staging"   # non-interactive → auto-pin
+appstrate space list               # spaces of the pinned organization; * pinned, [default] default
+appstrate space switch             # picker
+appstrate space switch spc_xxx     # by id
+appstrate space current            # print the pinned id
+appstrate space create "Staging"   # create, then pin
 ```
 
-All four subcommands respect the global `--profile <name>` flag and talk to `GET /api/spaces` / `POST /api/spaces`. Spaces are identified by `id` only (there is no slug column server-side).
-
-**Subcommands**
-
-| Subcommand            | Purpose                                                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `space list`          | List the spaces in the pinned org. The pinned one is marked with `*`; the org's default is tagged `[default]`.           |
-| `space switch [id]`   | Pin another default space on the profile. With no argument, show an interactive picker with the current one highlighted. |
-| `space current`       | Print the pinned space id to stdout. Exits 1 with a hint when no space is pinned — designed for `if` / shell prompts.    |
-| `space create [name]` | Create a new space and pin it. With no argument, prompt for a name interactively.                                        |
-
----
-
-### `appstrate code sync`
-
-The first sync from a ledger that identifies an older ZIP or draft ETag backs up the managed directories it is about to replace or remove. The CLI prints their private backup path under its data directory in `skills-sync/backups/`. Retrying the same placement reuses an intact copy. If files change before the retry, both versions are kept.
-
-Materialize the union of skills placed in the spaces you reach in the pinned organization as [Agent Skills](https://agentskills.io/specification) directories on this machine — one Claude Code plugin, and/or the shared skill directories Claude Code and Codex scan directly. The connected Claude Code plugin also configures the organization's Appstrate MCP server, which offers every agent you can run as a prompt (see [Agents](#agents)).
-
-The command is designed to run **unattended**. Claude Code plugin marketplaces accept a `command` source: a locally installed tool prints the path of a directory holding a complete plugin, and Claude Code re-runs that command at install, then once per session in the background, reinstalling and reloading the plugin when the directory's content hash changes. That is the whole auto-sync mechanism — no daemon, no server-side change; the plugin's one `SessionStart` hook only prints the session notice (below).
-
-```sh
-appstrate code sync --target claude-plugin                                   # → the Claude Code plugin directory
-appstrate code sync --target codex                                           # → ~/.agents/skills/
-appstrate code sync --target claude-user                                     # → ~/.claude/skills/
-appstrate code sync --target claude-plugin --target codex                    # both, as the marketplace command does
-appstrate code sync --target claude-user --source draft                      # sync working copies instead of published versions
-appstrate code sync --target claude-plugin --space spc_prod --space spc_team # narrow this run
-appstrate code sync --target codex --dry-run                                 # report what would change, write nothing
-appstrate code sync --target claude-plugin --print-path                      # the plugin path as the ONLY stdout line
-```
-
-**Command and flags**
-
-| Flag / command    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `code sync`       | Reads the skills ACTIVE in every space this profile is a member of — a skill switched off in a space is not synced from it — and writes one directory per skill into each requested target.                                                                                                                                                                                                                                                                                                                                                                     |
-| `--target <name>` | **Required**, repeatable — there is no default target, and a bare `appstrate code sync` exits 1 with a usage line naming the three: `claude-plugin` → `$XDG_DATA_HOME/appstrate/claude-plugin/`; `codex` → `~/.agents/skills/`; `claude-user` → `~/.claude/skills/`.                                                                                                                                                                                                                                                                                            |
-| `--space <id>`    | Repeatable. Narrows this sync to the named spaces — IDs or unambiguous exact names from `appstrate space list`. Does not persist.                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `--source <name>` | `published` (default) syncs each skill's `latest` published version. `draft` syncs the working copy instead — for authors iterating on their own machine: the sync reads the drafts the instance lists for you (`GET /api/packages/skills/served?definition=draft`), which are those you may write (`skills:write` on the skill in its home space), published or not; a draft you may not write is not listed, so it is not synced. Every file is checked against the `sha256` digest the instance serves, and `SKILL.md` against the frontmatter of its entry. |
-| `--print-path`    | Print the plugin directory as the **only** stdout line; every message goes to stderr. This is what a marketplace `command` source consumes. Requires `--target claude-plugin`, and refuses `--dry-run`.                                                                                                                                                                                                                                                                                                                                                         |
-| `--dry-run`       | Print the per-target plan and write nothing. One line per target with the counts (`+N` new, `~N` refreshed, `=N` unchanged, `-N` removed), then one line per affected slug: `+`, `~` or `-`. Cannot be combined with `--print-path`: a dry run produces no plugin, so there is no path worth printing.                                                                                                                                                                                                                                                          |
-
-**Space selection: your access is the selection.** By default sync reads **every space you are a member of**: the ACTIVE skills of those where you may read skills. Being added to a space puts its skills on your machine at the next sync; being removed takes its skills off again, keeping any that another space you are still in also supplies. No second step, and nothing to edit.
-
-`appstrate space list` shows slightly more than that: an organization also lists its `closed` spaces to every member, so you can ask to be added to one. Those are not skill sources — the server refuses to serve a space you have not joined — and sync skips them silently rather than failing.
-
-`--space` and `syncSpaces` **narrow** that set. They never widen it: a space you have not joined cannot be synced, and a named space must supply skills.
-
-```sh
-appstrate code sync --target claude-plugin --space spc_prod --space spc_team   # this invocation only
-```
-
-For a persistent restriction, add IDs to the existing profile in `config.toml` (see the complete example below):
-
-```toml
-syncSpaces = ["spc_prod", "spc_team"]
-```
-
-Changing organization clears this list because space IDs belong to one organization. Removing `syncSpaces` restores the every-space-you-are-in default. Setting `syncSpaces = []` writes no business skills while retaining the MCP connection. A configured ID this profile can no longer use — one that is gone, one you are only listed for and have not joined, or one that supplies no skills — is skipped with a note on stderr saying which, and the other spaces still sync; a `--space` flag naming nothing, or naming a space that supplies no skills, fails the run instead, because you typed it just now. An organization that has revoked this profile's access to its spaces entirely leaves no source at all: the sync removes every skill it installed from it, or fails the run when `--space` was typed.
-
-**One copy per package, at the organization's `latest`.** A package is an organization-level row that `space_packages` attributes to any number of spaces, so the same skill is normally listed by several of the spaces you reach. It is downloaded once, from the first that listed it. That choice never decides _which_ version: the `latest` dist-tag is per organization, so what lands on your machine is the organization's latest published version, whichever space listed it first. It can still be newer than what an agent in that space executes — an agent resolves its skills against the semver ranges in its own manifest, and each run freezes what it resolved.
-
-**One active context per destination.** Profiles do not accumulate installations. A successful sync for another profile or organization replaces the previous context in the requested targets. No space is part of that identity, and `appstrate space switch` changes nothing in the plugin. The plugin switches its skills and MCP configuration together after the replacement has been prepared. Network, authentication or preparation failures during a context switch retain the previous plugin. Installed skill folders are generated copies: local edits are not sent back to Appstrate. Package authoring and bidirectional folder sync are outside this command.
-
-**Registering it with Claude Code.** Add the marketplace, then install the plugin — the consent screen shows the exact command string Claude Code will re-run each session:
-
-```sh
-appstrate login
-claude plugin marketplace add appstrate/claude-plugins
-claude plugin install appstrate@appstrate
-```
-
-The recorded command string is:
-
-```
-if command -v appstrate >/dev/null 2>&1; then exec appstrate code sync --target claude-plugin --target codex --print-path; else exec npx -y appstrate@latest code sync --target claude-plugin --target codex --print-path; fi
-```
-
-It must stay byte-stable: changing it stops the background re-runs until the user re-accepts via `claude plugin update appstrate@appstrate` — so a change ships with the CLI release that introduces it, and is announced in the CHANGELOG. Skills then appear as `/appstrate:<skill>`.
-
-**Fresh machine.** Installing the plugin is the only step that has to come first. The command uses the installed CLI when there is one and `npx` otherwise, and `--print-path` on a machine whose profile is not configured (or has no org pinned) still succeeds: it installs a plugin whose only skill, `/appstrate:setup`, states what is missing and the exact command to run, and the session notice (below) says so at every session start — to the user, and to Claude so it can offer to run `appstrate login` itself (the CLI opens the browser; the user only approves there; `login` pins the single organization and its default space by itself). The first connected sync replaces that skill with the organization's. Outside explicit logout, this only happens on a fresh plugin: once skills have been synced, a lapsed login fails the run, leaves the installed plugin untouched, and writes the session notice. Explicit logout performs the cleanup described above.
-
-**Session notice.** Every generated plugin has one `SessionStart` hook that prints `$XDG_DATA_HOME/appstrate/skills-sync/notice.json`, if present, and never fails. A run with `--target claude-plugin` (not `--dry-run`) writes it, with the run's time and the command that fixes the problem, when the run fails on a lost login, a missing profile or organization pin, or a typed `--space` on a revoked organization, and when a sync that went through finds a revoked organization; a fresh setup plugin and `appstrate logout` write the untimed setup notice with the login command. A plugin sync without such a problem deletes it; a network error, a 5xx or a CLI that cannot start leaves it alone. It shows at the next session start; after the fix, `claude plugin update appstrate@appstrate` re-runs the sync and a new session loads the result.
-
-**MCP connection.** A connected sync writes this `.mcp.json` at the plugin root, using the profile's instance and pinned organization:
-
-```json
-{
-  "mcpServers": {
-    "appstrate": {
-      "type": "http",
-      "url": "https://app.example.com/api/mcp/o/org_123abc"
-    }
-  }
-}
-```
-
-It contains no tokens. The setup plugin has no MCP configuration. In Claude Code, open `/mcp`, select `plugin:appstrate:appstrate`, and complete the browser OAuth flow if authentication is needed. This login is separate from `appstrate login`; the CLI's keyring session is never copied into the plugin. Tools use names such as `mcp__plugin_appstrate_appstrate__search`. [Claude Code plugin MCP reference](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers).
-
-**MCP reaches every space.** The organization's URL is not pinned to a space: it reaches every space you hold a role in, as the claude.ai connector does, and each tool call that acts in a space names it (`space_id`). An agent prompt names its own space. A free-form request has no implicit space: Claude takes `space_id` from what you asked, or asks you which space when several could serve; `appstrate space list` shows them. `--space`, `syncSpaces` and the CLI's pinned space change nothing here.
-
-**Upgrading or switching organizations.** The first sync after this CLI upgrade changes the plugin's content hash even if the skills are unchanged. Switching instance or organization also rewrites the connection; switching space does not. To apply it immediately:
-
-```sh
-appstrate org switch <id-or-slug>        # when changing organizations
-claude plugin update appstrate@appstrate # re-runs the default-profile sync
-```
-
-Then exit the active Claude Code session and start a new one, check the endpoint in `/mcp`, and authenticate for the new endpoint if requested before running an operation. Use this restart sequence for the first MCP upgrade too. Do not rely on `/reload-plugins` alone to switch organizations or instances: the active connection can retain the previous endpoint. For a different instance, connect the marketplace's default CLI profile to it with `appstrate login --instance <url>` first. A one-off sync with `--profile` is replaced by the default profile on the next marketplace refresh. The exact prompts depend on Claude Code's version, saved approvals and enterprise settings; a plugin update is not proof that OAuth or the endpoint switch succeeded. [Plugin component lifecycle](https://code.claude.com/docs/en/plugins-reference#plugin-caching-and-file-resolution).
-
-**Existing MCP connections and opt-out.** A manually configured `appstrate` server can coexist with the plugin server and expose another set of tools. Check their endpoints in `/mcp` and disable the connection you do not want; sync never removes your manual configuration. To keep the skills without the plugin's MCP connection, toggle `plugin:appstrate:appstrate` off in `/mcp` for the current project. [Disabling a server](https://code.claude.com/docs/en/mcp#disable-a-server-without-removing-it). Administrators can restrict the endpoint with `allowedMcpServers` / `deniedMcpServers` URL rules, or match the scoped server name `plugin:appstrate:appstrate` rather than the bare `appstrate` key. [Managed MCP configuration](https://code.claude.com/docs/en/managed-mcp).
-
-**What lands in a skill directory.** Every file of the published artifact except `manifest.json` and `RECORD` (Appstrate packaging, not skill content), with one rewrite in `SKILL.md`: the frontmatter `name` is pointed at the directory name when it differs, because the spec requires the two to match. Nothing else is touched — no description is invented, no key is reordered. The output is deterministic — no timestamps, no sync metadata — because a `mode: "copy"` plugin's version _is_ the hash of its contents.
-
-Appstrate refuses to publish a skill whose frontmatter is not valid Agent Skills YAML, but artifacts published before that rule existed are still synced exactly as authored. Each one is named once on stderr (`… does not pass the skill frontmatter rule …`): Claude Code and Codex may skip it, and the fix is to republish it from Appstrate.
-
-**Directory names.** The Agent Skills spec requires the frontmatter `name` to equal the parent directory name, and `@scope/name` is not a legal skill name, so the directory is the frontmatter `name` when it is legal, else the slugified package `name` segment. An installed name stays with its package while the catalogue still lists it, even when this run could not read it; it changes owner only when its holder leaves or renames itself. A newcomer claiming a held name becomes `<scope>-<name>`, then `-2`, `-3`, … Every rename is reported on stderr.
-
-**Failure modes.** The command never prompts and never assumes a TTY. Each of these is a _whole-run_ failure: it exits 1 with a one-line remedy on stderr, which Claude Code surfaces under `/plugin` → Errors; the actionable ones also write the session notice (see above). The first and fourth rows become the `/appstrate:setup` plugin instead under `--print-path` on a fresh plugin (see above).
-
-| Condition                                                   | stderr                                                                                                                                        |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Not logged in (or profile not configured)                   | `Profile "default" not configured. Run: appstrate login --profile default --instance <url>`                                                   |
-| No credentials (never stored, or refresh token expired)     | `No credentials for profile "default". Run: appstrate login --profile default --instance https://app.example.com`                             |
-| Session revoked (`invalid_grant`)                           | `Session for profile "default" is no longer valid (invalid_grant). Run: appstrate login --profile default --instance https://app.example.com` |
-| No organization pinned                                      | `No organization pinned. Run: appstrate org switch <org-id-or-slug> --profile default`                                                        |
-| `--print-path` without the plugin target                    | `--print-path prints the Claude Code plugin directory. Add: --target claude-plugin`                                                           |
-| `--print-path` together with `--dry-run`                    | `--print-path cannot be combined with --dry-run: a dry run writes no plugin.`                                                                 |
-| The catalogue call, a target write or the state file failed | the underlying error                                                                                                                          |
-
-**Per-skill failures within the same installed context are graded differently under `--print-path`.** A skill that was never published, whose bytes do not match the server's `X-Integrity`, or whose destination is not ours is reported on stderr and skipped; the rest of the sync completes.
-
-- Without `--print-path`, the command then exits 1 so a wrapper notices.
-- With `--print-path`, it exits **0** as long as the plugin tree itself was written (or was already up to date), and prints the path. A non-zero exit makes Claude Code discard the run, so failing the process over one unpublished skill would throw away a correct plugin. When the plugin tree could _not_ be produced, nothing is printed on stdout and the command exits 1.
-
-A skill whose refresh fails keeps the version already on disk and its state entry is preserved — a failed download (a 500, a second 429, a file that does not match its served digest) never deletes a working skill. A rate-limited download (429) is sent again once, after the wait the instance asks for (a minute at most). **Deletion is decided against the catalogue**: only a skill that has left the list the instance serves is removed, and a list that fails for any selected space fails the run before anything is written. The sync reads skills through `GET /api/packages/skills/served` and `POST /api/packages/skills/served/archive` (one request for up to 50 changed skills of a space, 16 MiB together), which serve the entries and files of the MCP Skills extension through the package API: on an instance older than the CLI, which does not serve these routes, they answer 404 and the sync fails with that explanation, before anything is written. An entry naming a file outside its skill directory, two paths that are one file on a case- or normalization-insensitive disk (`SKILL.md` and `skill.md`), an invalid name, a size or digest that is not one, or more than the extension's limits (512 files, 16 MiB) is reported and not written, and the skill already on disk is kept: what it writes is byte for byte what an MCP client reads, except the `name` line of a skill renamed to avoid a collision, and the ledger compares the served digests. The plan shows each skill's served `metadata.version` (`draft` for a working copy).
-
-**Deleting, and not overwriting.** `codex` and `claude-user` write into directories you also fill by hand. The sync only ever removes — or replaces — a directory its own state file records as managed for that target. A destination it does not own is left completely alone and reported:
-
-```
-Skipped @acme/pdf-tools on codex: /home/you/.agents/skills/pdf-tools exists and is not managed by appstrate — remove or rename it
-```
-
-There is no automatic rename: remove or rename the directory yourself and re-run. While a sync is in flight, staging happens under a dot-prefixed `.appstrate-staging/`, so neither Claude Code nor Codex can pick up a half-written skill. Concurrent syncs and logout cleanup are serialized by a `flock(2)` lock under `skills-sync/`. The kernel releases it when its descriptor closes or the process exits; the lock file is never removed. Where the platform or the filesystem has no working `flock(2)` — Windows, some NFS, 9p and virtiofs mounts — or the lock file cannot be created or opened, the sync runs unlocked and says so on stderr.
-
-Ownership is recorded per target **together with its profile context — profile name, instance, user and organization, and no space — and the root it was written under**. `HOME` is not a constant — the same profile run from cron, `launchd`, `sudo -E` or a devcontainer can resolve a different `~/.agents/skills` — so a state file whose recorded root does not match the current one is read as claiming nothing. Every directory it finds is then treated as unmanaged: refused, never overwritten. A state file that does not name its context is refused the same way, for the same reason: nothing can say whose those directories are. That is what a ledger written by `v1.0.0-beta.56` or `.57` looks like — `claude-plugin` is regenerated whole and costs you nothing, while skills already synced into `codex` or `claude-user` are reported unmanaged once and have to be removed by hand before sync will own them again.
-
-#### Agents
-
-Agents are not synced: the organization's MCP server offers each agent you can run as an MCP **prompt** named `run-<agent>`, which Claude Code lists as a slash command of the plugin's server (see [MCP clients](../../docs/guides/connecting-mcp-clients.md#agent-prompts)). A prompt is user-controlled: the model cannot invoke it on its own, so typing the command is what asks for the metered run. Every MCP client that supports prompts gets the same commands.
-
-#### Codex, and running without a Claude Code plugin
-
-The recorded marketplace command syncs both targets (`--target claude-plugin --target codex`), so if you use Claude Code, every session already refreshes `~/.agents/skills/` and Codex picks the skills up on its next start. This target supplies skills only, and it does not configure Codex MCP.
-
-**Connect Codex manually.** Run `appstrate whoami` to read the instance URL, `appstrate org list` to choose an organization, and `appstrate org current` to print its pinned ID. Substitute those values below, removing any trailing slash from the instance URL:
-
-```sh
-codex mcp get appstrate                   # inspect any existing entry first
-# If no entry exists:
-codex mcp add appstrate --url https://app.example.com/api/mcp/o/org_123abc
-codex mcp login appstrate
-```
-
-If `appstrate` already names the intended endpoint, keep its configuration and log in only if needed. If it names something else, use a distinct name such as `appstrate-acme` in both commands to preserve the existing connection. On an organization or instance switch, update only the intended entry's `url` under `[mcp_servers.<name>]` in `~/.codex/config.toml`, preserving its other settings, then run `codex mcp login <name>`, restart Codex and verify `/mcp` before using it. Skill sync does not update this URL or share the CLI's login. This organization URL reaches every space you hold a role in and each tool call names its `space_id`; to pin the connection to one space instead, append `/s/<spc_id>` to the URL (`appstrate space list` prints the ids). [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
-
-For Claude Code without the plugin, use the same instance and organization with an explicit user scope, then authenticate through `/mcp`:
-
-```sh
-claude mcp add --transport http --scope user appstrate https://app.example.com/api/mcp/o/org_123abc
-# append "/s/<spc_id>" to pin it to one space
-```
-
-Inspect an existing entry with `claude mcp get appstrate` before adding; keep it or choose another name rather than replacing it blindly. [Claude Code installation scopes](https://code.claude.com/docs/en/mcp#user-scope).
-
-Two cases need you to run the sync yourself: you do not use Claude Code at all, or your organization blocks command-sourced plugins (`disableCommandPluginSources`). Then schedule `appstrate code sync --target codex` (add or swap in `--target claude-user` to feed `~/.claude/skills/`, which Claude Code picks up live).
-
-A cron entry every 15 minutes — cron's `PATH` is minimal, so give the absolute path:
-
-```cron
-*/15 * * * * $HOME/.local/bin/appstrate code sync --target codex >/dev/null 2>&1
-```
-
-On macOS, prefer a `launchd` user agent running the same command every 900 seconds (`command -v appstrate` gives the absolute path).
-
-**The scheduler must reach your OS keyring.** The sync reads the profile's token from the keyring, and a keyring is bound to a session, not to a user id: a `launchd` **user agent** runs inside your logged-in session and can unlock the login keychain, while a system cron job (or anything under `sudo`) may not — the sync then fails with the "not logged in" remedy even though you are. That is why `launchd` is the recommended path on macOS. Remember that `HOME` differs per context too: a scheduler resolving a different `~/.agents/skills` than your shell does gets a state file that claims nothing, and every directory there is refused rather than overwritten.
-
-Per-skill toggles survive all of this. We never write `~/.codex/config.toml`, and directory names are stable across syncs, so a `[[skills.config]]` block disabling one of the synced skills keeps applying to the same skill after the next sync.
-
----
-
-### `appstrate packages` — pull, status, push, publish
-
-Edit a package (skill, agent, integration, MCP server) in a local folder with any tool, then write it back to its **draft** and publish it as a separate, deliberate step. [`appstrate code sync`](#appstrate-code-sync) is the other direction: it copies what is published (or, with `--source draft`, your draft) into your coding tools and never sends anything back.
-
-To try a skill before publishing it, even before pushing it, load its folder straight into Claude Code: `claude --plugin-dir <dir>` exposes it as `/<folder>:<name>` for that session, and `/reload-plugins` picks up edits. `push` prints that command for the folder it pushed. If the published version is installed too (`/appstrate:<name>` or a synced `/<name>`), the session holds both, so invoke the draft by its full name. To test whether Claude picks the skill on its own from its description, hide the published copy first: disable the `appstrate` plugin, or move a `claude-user` copy out of `~/.claude/skills/`. `code sync --source draft` is not the way to try one skill: it swaps every synced skill for its draft.
-
-```sh
-appstrate packages pull my-skill                 # the draft → <workDir>/<org>/packages/skills/@<org>/my-skill
-appstrate packages status my-skill --diff        # what the folder would change in the draft
-appstrate packages push my-skill                 # the folder → the draft; nobody else sees it yet
-appstrate packages publish my-skill              # the draft → a version every space resolves
-```
-
-**Authority is the package's home space.** A package lives in one space, its home, and only a caller who may write there can read its draft, push or publish. Anyone else who can read the package pulls its latest published version, read-only, and `push` refuses with a pointer to co-editing. The CLI asks the platform where the package lives (`GET /api/packages/{scope}/{name}/home`, across every space you reach), so a package homed in your personal space is found even while a team space is pinned. Sharing and activation are not part of this loop.
-
-**The draft version belongs to the folder.** `pull` of a draft records the draft's `ETag` for that folder (by its real path), and `push` sends it back as `If-Match`: a draft edited anywhere else in between (the dashboard, the chat, the API, another folder or machine) is refused with `412` and nothing is written. After a push the folder records the `ETag` its own write produced, never a later one it did not see. A lock table written by an older CLI (numeric locks) is refused with the steps to rebuild it. `status` warns about it before you push. A folder that never read the draft, or that pulled a published version, can only push with `--force`, which replaces the draft with the folder. Lock records are per profile and updated under an `flock(2)`, so two commands never lose each other's entries.
-
-| Subcommand                 | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pull <package> [dir]`     | `@scope/name` or a bare name under the org's slug, optionally `@<spec>`: `<package>@1.2.0`, `@latest`, a range or a tag pulls that published version instead of the draft; `@draft` pulls the draft, and is refused to someone who cannot write it. Refuses a non-empty folder unless `--force`, which makes the folder mirror the package: files it does not have are deleted, and listed.                                                                                                                                                                                                  |
-| `status <dir>`             | A folder path, or a bare name resolved in the work dir. `manifest.json` counts: a configuration-only edit is a change. `--diff` prints a line diff for each modified text file.                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `push <dir>`               | Writes every change in ONE atomic `PATCH /api/packages/{type segment}/{scope}/{name}`: all of it lands, or none. Bytes that are not UTF-8 text travel as base64, so binary annexes survive.                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `publish <package-or-dir>` | Creates a version from the draft, by the dashboard's rule. Given a folder, refuses when the folder holds anything the draft does not (unpushed edits, or a draft moved since the folder read it); given an id, publishes the draft as it is. The rule: a draft still at the latest version is bumped (`--bump patch\|minor\|major`, default `patch`), a draft ahead of it is cut as is, one behind it is refused. A specific number goes in `manifest.json`, pushed, as in the dashboard. The publish carries the `ETag` it read as `If-Match`, so a draft that moved in between is refused. |
-
-**What the folder is.** Dot-named entries (`.git`, `.env`, `.DS_Store`, editor state) and `__pycache__` are tooling state and secrets, not package content: never read, pushed, deleted from the draft or reported — on both sides, so a dotfile the draft holds is left alone — and `pull` never writes them either, so a package cannot plant a `.git/config` or an editor task in your folder (it lists what it skipped). `node_modules` is NOT ignored: an MCP server bundle ships `server/node_modules` as part of the package. A file the folder writes (added or modified) is at most 1 MiB, the platform's per-file write limit, checked before the write is sent; an unchanged larger file the draft already holds (an import is bounded only by the archive) is fine. `pull` refuses a package holding two paths that are one file on a case- or normalization-insensitive disk (`A.md` and `a.md`). a symbolic link is refused rather than followed. A folder without `manifest.json` is a skill (`SKILL.md` alone): its manifest is not compared or sent, and stays the draft's. `push` never changes the version — that is decided when you publish, as in the dashboard; a publish that bumps it carries the new version into the `manifest.json` of every folder current with the draft, leaving the rest of that file alone.
-
-**Creating a package publishes it.** `push` on an id that does not exist yet refuses unless you pass `--create`. It then zips the folder — listing on stderr the ignored entries it leaves out — into `POST /api/packages/import`, the one creation path every type has, which homes the package in `--space <id>` (default: the pinned space) and publishes its first version. The folder records the new draft's `ETag` and gets the manifest the platform stored — a `SKILL.md`-only folder gains the one it derived.
-
-**Work dir.** Default `~/Appstrate Packages`, overridable with a top-level `workDir` in `config.toml`. A package's working copy is `<workDir>/<org slug>/packages/<type segment>/@<scope>/<name>`: a bare name means `@<org slug>/<name>`, a scoped id keeps its scope, and a folder found there that holds another package is refused. An Appstrate instance directory (one holding `.appstrate/project.json`) is refused: `appstrate uninstall --purge` removes it wholesale.
-
----
-
-### `appstrate openapi`
-
-Explore the active profile's OpenAPI 3.1 schema without dumping the whole spec to stdout. The platform exposes a few hundred endpoints — `list`, `show`, and `export` subcommands make that corpus explorable at human scale (and agent-ingestable with `--json`).
-
-The schema is fetched once per profile and cached under `~/.cache/appstrate/openapi-<profile>.json` (or `$XDG_CACHE_HOME/appstrate/…`). Each cached copy pairs with an ETag sibling — subsequent invocations send `If-None-Match` and short-circuit on a `304` response, so re-running `list` / `show` during exploration costs one conditional round-trip instead of re-downloading the full spec.
-
-```sh
-appstrate openapi list                              # all operations, one per line
-appstrate openapi list --tag runs                   # filter by tag
-appstrate openapi list --method post                # filter by HTTP method
-appstrate openapi list --path '/api/runs/*'         # filter by path glob
-appstrate openapi list --search "create run"        # fuzzy match on id / summary / path
-appstrate openapi list --json                       # machine-readable index
-
-appstrate openapi show runAgent                     # by operationId
-appstrate openapi show GET /api/runs                # by METHOD + path
-appstrate openapi show runAgent --json              # full dereferenced object (agent input)
-
-appstrate openapi export                            # dump raw schema to stdout
-appstrate openapi export -o schema.json             # dump to file
-```
-
-**Subcommand flags**
-
-| Subcommand | Flag             | Description                                                                      |
-| ---------- | ---------------- | -------------------------------------------------------------------------------- |
-| `list`     | `--tag <t>`      | Filter by OpenAPI tag (case-insensitive exact match).                            |
-| `list`     | `--method <m>`   | Filter by HTTP method (`GET`, `POST`, …).                                        |
-| `list`     | `--path <glob>`  | Filter by path. Supports `*` (single segment) and `**` (any). Exact match else.  |
-| `list`     | `--search <q>`   | Case-insensitive substring across operationId, summary, description, path.       |
-| `list`     | `--json`         | Emit a minimal JSON array (method, path, operationId, summary, tags) for piping. |
-| `show`     | `--json`         | Emit the full dereferenced operation as JSON instead of the text summary.        |
-| `export`   | `-o`, `--output` | Write the schema to a file (default: stdout).                                    |
-
-**Shared flags** (all three subcommands)
-
-| Flag         | Description                                                           |
-| ------------ | --------------------------------------------------------------------- |
-| `--refresh`  | Force a fresh download; still update the on-disk cache on success.    |
-| `--no-cache` | Fully ephemeral — skip both cache read and write for this invocation. |
-
-**`list` output** — one colored line per operation:
-
-```
-GET    /api/runs — List runs [runs]
-POST   /api/runs — Create a run [runs]
-GET    /api/runs/{id} — Get a run [runs]
-DELETE /api/runs/{id} — Cancel a run [runs]
-GET    /api/deprecated — Legacy endpoint [legacy] [deprecated]
-```
-
-Colors are suppressed when stdout is not a TTY, or when `NO_COLOR` is set in the environment (respects [no-color.org](https://no-color.org)).
-
-**`show` output** — a human-readable operation summary. For `--json`, the response uses `@apidevtools/swagger-parser` to dereference every `$ref` in the operation tree, so nested request/response schemas inline fully — ideal for piping into an LLM prompt or a code generator.
-
-**`export` output** — the raw schema JSON. Use `-o schema.json` for file output (mode `0600`) or stdout for shell piping (`appstrate openapi export | jq '.info'`). Equivalent to calling `appstrate api GET /api/openapi.json`, but served from the local cache when possible.
+| Subcommand            | Purpose                                                           |
+| --------------------- | ----------------------------------------------------------------- |
+| `space list`          | List the spaces of the pinned organization.                       |
+| `space switch [id]`   | Pin another space. With no argument, show a picker.               |
+| `space current`       | Print the pinned id. Exits 1 when none is pinned.                 |
+| `space create [name]` | Create a space and pin it. With no argument, prompt for the name. |
+
+Spaces are identified by id only: they have no slug.
+
+**What needs a space.** The space-scoped routes are `agents`, `runs`, `responses`, `schedules`, `end-users`, `api-keys`, `notifications`, `packages`, `integrations`, `connection-requests`, `uploads` and `files`. `/api/webhooks` is not one of them: it takes a `spaceId` field.
+
+- A remote run with integrations through the instance (`appstrate run --local`) needs a space.
+- `packages push --create` puts a new package in the pinned space, unless `--space` names another.
+- Package reads fall back to the pinned space.
+- Claude Code is not affected: `code sync` never reads it, and the plugin's MCP server reaches every space you hold a role in.
 
 ---
 
 ### `appstrate api`
 
-Curl-like authenticated HTTP passthrough. Purpose-built so coding agents (Claude Code, Cursor, Aider, …) can call the Appstrate API in a shell-one-liner without ever seeing the raw bearer — the CLI injects `Authorization: Bearer …` + `X-Org-Id` + `X-Space-Id` from the keyring-backed profile.
+A curl-like, authenticated call to the instance's REST API. The CLI adds `Authorization: Bearer …`, `X-Org-Id` and `X-Space-Id` from your profile, so a script or a coding agent never handles the token.
 
 ```sh
 appstrate api GET /api/agents
 appstrate api /api/agents                         # method inferred
-appstrate api POST /api/agents/abc/run -d '@req.json'
-appstrate api https://app.example.com/api/health  # absolute URL ok if origin matches profile
+appstrate api POST /api/agents/@acme/email-sorter/run -d '@req.json'
+appstrate api https://app.example.com/api/health  # absolute URL, same origin as the instance
 ```
+
+The method is inferred when you give none: `HEAD` with `-I`, `PUT` with `-T`, `POST` with a body, else `GET`.
 
 #### Headless use with an API key
 
-For a CI job or a shell-only agent, pass a scoped, revocable `apst_…` API key instead of logging in — the same pair `appstrate run` reads:
+In CI or a shell-only agent, pass an `apst_…` API key instead of logging in:
 
 ```sh
-export APPSTRATE_API_KEY=apst_…                   # or --api-key <key> (the flag wins)
-export APPSTRATE_INSTANCE=https://app.example.com # optional when a profile exists: its instance is the fallback
+export APPSTRATE_API_KEY=apst_…                   # or --api-key <key>, which wins
+export APPSTRATE_INSTANCE=https://app.example.com # optional when a profile exists
 appstrate api GET /api/agents
 ```
 
-- **The key replaces the profile credential entirely.** The keyring is not read, nothing is refreshed, and no profile needs to exist. An empty `APPSTRATE_API_KEY` counts as unset.
-- **The key's own org and space apply.** A key is pinned to one org and one space server-side, so the CLI injects neither `X-Org-Id` nor `X-Space-Id` (the platform answers 403 to a header that disagrees with the key). Your own `-H` headers still pass through. `appstrate run` follows the same rule: it sends only the ids `APPSTRATE_ORG_ID` / `APPSTRATE_SPACE_ID` name, never the profile's; a run executed locally (`--local`, or a bundle file) with remote integrations needs `APPSTRATE_SPACE_ID`.
-- **An exported `APPSTRATE_API_KEY` switches every `appstrate api` call to the key.** If the variable is already set for `appstrate run`, `api` stops using your login in that shell: another principal, no org / space headers, and the instance `APPSTRATE_INSTANCE` names. Unset it to go back to the profile.
-- **Prefer the environment variable to `--api-key`.** A command-line argument is visible to other local users through `ps`. An empty `--api-key ""` is refused rather than falling back to your login.
-- **Only `api` and `run` read the key.** `appstrate openapi` and the other commands still use the profile, so with `APPSTRATE_INSTANCE` set they may describe a different instance than the one `api` calls.
-- **The key is visible to whatever launches the command.** "The agent never sees the bearer" holds for the profile path only: an environment variable or a flag is readable by the process that sets it. Give an agent a key scoped to what it may do, not a login.
+The key replaces the profile's credential entirely, and its own organization and space apply. [Call the API with an API key](https://docs.appstrate.com/using-appstrate/headless-runs#call-the-api-with-an-api-key) gives the rules. Also:
+
+- An empty `APPSTRATE_API_KEY` counts as unset. An empty `--api-key ""` is refused, so it never falls back to your login.
+- Only `api` and `run` read the key. `openapi` and the other commands use the profile, so with `APPSTRATE_INSTANCE` set they may describe another instance than the one `api` calls.
+- The process that sets the variable or the flag can read the key. Give an agent a key scoped to what it may do, not a login.
 
 #### curl → appstrate api mapping
 
-Every row below is a direct drop-in: an agent can replace `curl` with `appstrate api` and strip the hostname. All flags work identically.
+Replace `curl` with `appstrate api` and drop the hostname.
 
-| curl                            | `appstrate api`                       | Notes                                             |
-| ------------------------------- | ------------------------------------- | ------------------------------------------------- |
-| `curl https://app/api/x`        | `appstrate api /api/x`                | method defaults to GET                            |
-| `curl -X POST -d @body …`       | `appstrate api POST /api/x -d @body`  | literal `/ @file / @-` for stdin                  |
-| `curl -F 'file=@pkg.zip'`       | `appstrate api -F 'file=@pkg.zip'`    | `;type=mime` supported                            |
-| `curl -H 'X-Foo: bar'`          | `appstrate api -H 'X-Foo: bar'`       | repeatable; wins over defaults                    |
-| `curl --data-urlencode 'k=v w'` | same                                  | repeatable; 5 curl forms incl. `@file` / `@-`     |
-| `curl -G --data-urlencode …`    | `appstrate api -G --data-urlencode …` | `-G` projects values into the query string        |
-| `curl -T file`                  | `appstrate api -T file /x`            | PUT by default; `-T -` for stdin                  |
-| `curl -i`                       | `appstrate api -i`                    | status line + headers on stdout                   |
-| `curl -I`                       | `appstrate api -I`                    | HEAD only                                         |
-| `curl -L`                       | `appstrate api -L`                    | cross-origin: `Authorization` dropped, `-H` kept  |
-| `curl -k`                       | `appstrate api -k`                    | skip TLS verification (this request)              |
-| `curl -o out`                   | `appstrate api -o out`                | body → file                                       |
-| `curl -s` / `-sS`               | `appstrate api -s` / `-sS`            | silence / silence-but-errors                      |
-| `curl -f` / `--fail-with-body`  | same                                  | `-f` suppresses body; `--fail-with-body` keeps it |
-| `curl -v`                       | `appstrate api -v`                    | `Authorization` always `[REDACTED]`               |
-| `curl -w '%{http_code}\n'`      | `appstrate api -w '%{http_code}\n'`   | see write-out vars below                          |
-| `curl --connect-timeout N`      | `appstrate api --connect-timeout N`   | exit 28 on timeout                                |
-| `curl --max-time N`             | `appstrate api --max-time N`          | exit 28                                           |
-| `curl --retry N`                | `appstrate api --retry N`             | 408/429/5xx; exp. backoff; Retry-After honored    |
-| `curl --retry-connrefused`      | same                                  | off by default (matches curl)                     |
-| `curl --compressed`             | `appstrate api --compressed`          | advertise gzip/deflate/br                         |
-| `curl -r 0-1023`                | `appstrate api -r 0-1023`             | `Range: bytes=…`                                  |
-| `curl -A 'UA'`                  | `appstrate api -A 'UA'`               | shortcut; `-H` still wins                         |
-| `curl -e https://ref`           | `appstrate api -e https://ref`        | Referer shortcut                                  |
-| `curl -b 'k=v'`                 | `appstrate api -b 'k=v'`              | literal only; cookie-jar files rejected           |
+| curl                                | `appstrate api`                             | Notes                                                                 |
+| ----------------------------------- | ------------------------------------------- | --------------------------------------------------------------------- |
+| `curl https://app/api/runs`         | `appstrate api /api/runs`                   | method defaults to GET                                                |
+| `curl -X POST …`                    | `appstrate api POST …` or `-X POST`         | `-X` wins over the positional method                                  |
+| `curl -d @body`                     | `appstrate api POST /api/webhooks -d @body` | literal, `@file` or `@-` (stdin); also `--data-raw`, `--data-binary`  |
+| `curl -F 'file=@pkg.zip'`           | `appstrate api -F 'file=@pkg.zip'`          | `;type=mime` supported                                                |
+| `curl -H 'X-Foo: bar'`              | `appstrate api -H 'X-Foo: bar'`             | repeatable; wins over defaults                                        |
+| (no equivalent)                     | `appstrate api -q limit=5`                  | query parameter, repeatable. Not curl's `-q`                          |
+| `curl --data-urlencode 'k=v w'`     | same                                        | repeatable; the five curl forms, `@file` and `@-` included            |
+| `curl -G --data-urlencode …`        | `appstrate api -G --data-urlencode …`       | `-G` moves the values into the query string                           |
+| `curl -T file`                      | `appstrate api -T file /x`                  | PUT by default; `-T -` for stdin                                      |
+| `curl -i`                           | `appstrate api -i`                          | status line and headers on stdout                                     |
+| `curl -I`                           | `appstrate api -I`                          | HEAD only                                                             |
+| `curl -L`                           | `appstrate api -L`                          | see below                                                             |
+| `curl -k`                           | `appstrate api -k`                          | skip TLS verification for this request                                |
+| `curl -o out`                       | `appstrate api -o out`                      | body to a file (on a `--fail-with-body` error, it goes to stdout)     |
+| `curl -s` / `-sS`                   | `appstrate api -s` / `-sS`                  | silence / silence but errors                                          |
+| `curl -f` / `--fail-with-body`      | same                                        | `-f` drops the body; `--fail-with-body` keeps it                      |
+| `curl -v`                           | `appstrate api -v`                          | `Authorization` shows as `[REDACTED]`                                 |
+| `curl -w '%{http_code}\n'`          | `appstrate api -w '%{http_code}\n'`         | see write-out variables below                                         |
+| `curl --connect-timeout N`          | `appstrate api --connect-timeout N`         | exit 28 on timeout                                                    |
+| `curl --max-time N`                 | `appstrate api --max-time N`                | exit 28                                                               |
+| `curl --retry N`                    | `appstrate api --retry N`                   | 408, 429, 500, 502, 503, 504; exponential backoff; honors Retry-After |
+| `--retry-delay`, `--retry-max-time` | same                                        | base delay (default 1 s) and total budget                             |
+| `curl --retry-connrefused`          | same                                        | off by default, as in curl                                            |
+| `curl --compressed`                 | `appstrate api --compressed`                | asks for gzip, deflate or br                                          |
+| `curl -r 0-1023`                    | `appstrate api -r 0-1023`                   | `Range: bytes=…`                                                      |
+| `curl -A 'UA'`                      | `appstrate api -A 'UA'`                     | a later `-H` wins                                                     |
+| `curl -e https://ref`               | `appstrate api -e https://ref`              | sets `Referer`                                                        |
+| `curl -b 'k=v'`                     | `appstrate api -b 'k=v'`                    | literal only; cookie-jar files are refused                            |
 
-**About `-L`.** A `Location` is chosen by the server and is never re-validated against your profile origin, so following it is opt-in. On a cross-origin hop the runtime drops `Authorization` and `Cookie`, but every custom `-H` header you pass — plus `X-Org-Id` / `X-Space-Id` — is forwarded to that host. Don't pass a second credential via `-H` and assume `-L` is safe. Without `-L`, a 3xx is surfaced un-followed (usually an empty body, exit 0) and the CLI prints a hint on stderr naming the `Location`.
+**About `-L`.** The server chooses a `Location`, and the CLI never checks it against your instance, so following it is opt-in.
+
+- On a cross-origin hop, `Authorization` and `Cookie` are dropped. Your own `-H` headers, `X-Org-Id` and `X-Space-Id` are still sent to that host. Do not pass a second credential with `-H` and use `-L`.
+- Without `-L`, a redirect is not followed: the body is usually empty, the exit code is 0, and stderr names the `Location`.
 
 #### Write-out variables (`-w`)
 
@@ -737,7 +438,7 @@ Subset of curl's format string. Unknown variables pass through verbatim; `\n \r 
 | 2    | Usage error (foreign host, `-G` + `-F`, cookie-jar path) |
 | 6    | DNS failure (ENOTFOUND / EAI_AGAIN)                      |
 | 7    | Connection refused / unreachable                         |
-| 22   | HTTP ≥ 400 under `-f / --fail-with-body`                 |
+| 22   | Non-2xx below 500 under `-f` / `--fail-with-body`        |
 | 25   | HTTP ≥ 500 under `-f / --fail-with-body`                 |
 | 28   | `--max-time` or `--connect-timeout` expired              |
 | 35   | TLS handshake failure                                    |
@@ -758,96 +459,178 @@ Subset of curl's format string. Unknown variables pass through verbatim; `\n \r 
 - **`--retry` disabled automatically on stdin bodies**: `-d @-`, `-T -`, `--data-urlencode @-` can't be replayed after the stream is consumed. The CLI warns on stderr and falls back to a single attempt instead of silently replaying an empty body.
 - **`Retry-After` delta-seconds values capped at 1 hour**: server-suggested delays above 3600 seconds are ignored and fall back to exponential backoff. A hostile / misconfigured origin can't stall a CI job overnight.
 
-### `appstrate run`
+---
 
-Execute an agent. The shape of the target picks the execution mode:
+### `appstrate openapi`
 
-- **By package id** — `@scope/agent[@spec]`. Runs **remotely** by default: the CLI POSTs `/api/agents/{scope}/{name}/run` on the pinned instance (the same path as the dashboard "Run" button), then polls the run to its final status, printing its transcript as it goes (read from `GET /api/runs/{id}/transcript` every few seconds, rendered as for a local run, an entry this CLI cannot read skipped with a warning) and, at the end, its token/cost line and result. A transcript that could not be read to the end is reported on stderr and makes the exit code non-zero, whatever the run's status. An instance older than that route (it answers `404` or `405` before serving a page) is warned about once on stderr: the run is shown without its transcript, and its status alone decides the exit code. Pass `--local` to run the agent in-process instead — the CLI then calls `GET /api/agents/{scope}/{name}/bundle` to download a deterministic `.afps-bundle`, verifies its SRI integrity in memory, and runs it via the Pi runner. The bundle is the run: `@draft` downloads the author's working copy as the ROOT with its skills at the published version their manifest range selects and its integrations at the version a run's freeze picks (the published version the pin selects, or the system package's) — the closure a server-side draft run resolves — so a local run and a run on the instance execute the same bytes, and a dependency no published version satisfies fails the download with the same `422 dependency_unresolved` the run answers. The bytes are never written to disk — every invocation re-fetches.
-- **By file path** — a local `.afps` or `.afps-bundle` file. Runs **locally**, in-process via the Pi runner, with the caller's shell, FS, and env. No network roundtrip for the bundle. `--remote` is rejected on a path target: the CLI does not upload local bundles to the instance.
-
-`--local` and `--remote` are mutually exclusive.
-
-A local run works in a temporary workspace with Pi's own terminal and file tools, under their unprefixed names (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`). An integration that gives the run its workspace, such as `@appstrate/sandbox`, is therefore served by those tools: an agent that requires it runs locally, and the integration is never reported unavailable. On the platform the same tools are prefixed by the integration (`appstrate_sandbox__bash`, …) and run in the run's sandbox.
+Explores the OpenAPI 3.1 schema of the profile's instance without printing the whole document.
 
 ```sh
-# Run the latest version of an agent active in the pinned space
-appstrate run @scope/triage
+appstrate openapi list                              # all operations, one per line
+appstrate openapi list --tag runs
+appstrate openapi list --method post
+appstrate openapi list --path '/api/runs/*'
+appstrate openapi list --search "create run"
+appstrate openapi list --json                       # machine-readable index
 
-# Pin an exact version
-appstrate run @scope/triage@1.2.0
+appstrate openapi show runAgent                     # by operationId
+appstrate openapi show GET /api/runs                # by method and path
+appstrate openapi show runAgent --json              # every $ref resolved
 
-# Resolve via dist-tag
-appstrate run @scope/triage@beta
+appstrate openapi export                            # raw schema on stdout
+appstrate openapi export -o schema.json             # to a file (mode 0600)
+```
 
-# Run the author's working copy — only for people who can write the package
-appstrate run @scope/triage@draft
+| Flag                 | Subcommand | Description                                                |
+| -------------------- | ---------- | ---------------------------------------------------------- |
+| `--tag <t>`          | `list`     | Exact tag, case-insensitive.                               |
+| `--method <m>`       | `list`     | HTTP method.                                               |
+| `--path <glob>`      | `list`     | Path. `*` matches one segment, `**` any number.            |
+| `--search <q>`       | `list`     | Substring of operationId, summary, description or path.    |
+| `--json`             | `list`     | JSON array of method, path, operationId, summary and tags. |
+| `--json`             | `show`     | The operation as JSON, fully dereferenced.                 |
+| `-o`, `--output <f>` | `export`   | Write to a file.                                           |
+| `--refresh`          | all        | Download again, and update the cache.                      |
+| `--no-cache`         | all        | Neither read nor write the cache.                          |
 
-# Run a local bundle without hitting the instance
+The schema is cached per profile in `~/.cache/appstrate/openapi-<profile>.json` (or under `$XDG_CACHE_HOME`), with its ETag. A later call sends `If-None-Match` and reuses the copy on `304`.
+
+`list` prints one line per operation, such as `POST   /api/runs/{id}/cancel — Cancel a run [Runs]`, with `[deprecated]` where it applies. Colors are off when stdout is not a terminal or `NO_COLOR` is set.
+
+---
+
+### `appstrate run`
+
+Runs an agent. It can execute in two places:
+
+| Kind             | Where it executes                                                                                          | How you get it                                                    |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **Platform run** | On the instance, as with the dashboard's Run button.                                                       | A package id `@scope/agent[@spec]` (default), or `--remote`.      |
+| **Remote run**   | On your host, inside the `appstrate` process, with your shell, filesystem and environment (the Pi runner). | A `.afps` or `.afps-bundle` path, or a package id with `--local`. |
+
+The words can mislead: the `--remote` flag selects a platform run, while the dashboard's **Remote** badge marks a run executed on your host.
+
+`--local` and `--remote` exclude each other, and `--remote` is refused with a path: the CLI does not upload local bundles. [Headless and CI runs](https://docs.appstrate.com/using-appstrate/headless-runs) compares the two kinds and gives CI examples.
+
+```sh
+appstrate run @scope/triage                # latest published version, on the instance
+appstrate run @scope/triage@1.2.0          # exact version
+appstrate run @scope/triage@beta           # dist-tag
+appstrate run @scope/triage@draft          # your working copy, if you can write the package
+appstrate run @scope/triage --input '{"query":"hi"}'
 appstrate run ./out/triage-1.2.0.afps-bundle --integrations local --creds-file ./creds.json
 ```
 
-An id with no `@spec` runs the **latest published version**, on this surface as on every other. `draft` and `published` are the two reserved selectors: `@draft` runs the author's working copy and the instance answers `403 draft_not_writable` to anyone who cannot write the package, `@published` spells the default out loud. Neither can collide with a dist-tag: `latest` is the only dist-tag the platform ever writes, auto-managed at publication, and there is no route through which anyone creates another.
+#### What runs
 
-Run-config inheritance (model, generation settings, stored inputs) is fetched from `/api/spaces/{id}/packages/{scope}/{name}/run-config` and merged with flag/env overrides. Use `--no-inherit` to opt out (deterministic CI). The version is not part of it: a space holds no version of its own, so nothing about the version is inherited.
+An id with no `@spec` runs the **latest published version**. `draft` and `published` are reserved selectors: `@draft` runs the author's working copy (`403 draft_not_writable` for anyone who cannot write the package), and `@published` spells out the default. Neither collides with a dist-tag, since `latest` is the only one the platform writes.
 
-Agent parameters are supplied with `--input <json>` / `--input-file <path>`. Remote runs send your input verbatim — the instance resolves and validates it server-side. A **local** run reaches none of the server's code, so the CLI reproduces the same chain in-process:
+**Platform run.** The CLI calls `POST /api/agents/{scope}/{name}/run`, then follows the run to its final status. It reads the transcript from `GET /api/runs/{id}/transcript` every few seconds and prints it, then the token and cost line and the result.
 
-1. **Author defaults** — the `default` keywords in the agent's own `input` schema, always.
-2. **Stored per-space values** — `space_packages.input_settings.values`, i.e. what the dashboard's agent settings hold. Applied only when the target is a package id (`appstrate run @scope/agent`) and inheritance is on; a bundle read off disk has no space row behind it and stays on author defaults alone. `--no-inherit` skips this layer.
-3. **Your `--input` / `--input-file`** — wins over both, including an explicit `null` or `""`. Only an _absent_ key falls through to a lower layer.
+- A transcript entry this CLI cannot read is skipped with a warning.
+- A transcript that could not be read to the end is reported on stderr and makes the exit code non-zero.
+- An instance that does not serve the transcript route (`404` or `405`) is warned about once. The run is shown without its transcript, and its status alone decides the exit code.
 
-A field the editor **locked** cannot be set at launch: naming it in `--input` / `--input-file` is a hard error (`Field '<name>' is locked on this agent and cannot be set at launch`), not a silently dropped value — the same rule the server's `locked_input_field` enforces. Leave it out and the stored value applies.
+**Remote run of a package id.** The CLI downloads the bundle (`GET /api/agents/{scope}/{name}/bundle`), checks its integrity in memory and runs it. The bytes are never written to disk, and every invocation fetches them again.
 
-A local run registered on the instance (`--report`) sends your input with the registration, and the instance resolves and validates it as it does for a remote run. Under `--no-inherit` the run therefore executes without the stored values that its page shows, and naming a locked field refuses the registration.
+The bundle holds what a run on the instance would resolve. `@draft` takes your working copy of the agent, with skills at the published versions its ranges select and integrations at the version a run would freeze. A dependency that no published version satisfies fails the download with `422 dependency_unresolved`.
 
-The resolved result is then validated against the agent's `input` schema before anything executes, through the same validator the platform uses. A required field answered by no layer, or a value of the wrong type, exits non-zero with the offending field named rather than reaching the agent as an empty render.
+A remote run works in a temporary workspace with Pi's own tools, under their unprefixed names (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`). They serve an integration that gives a run its workspace, such as `@appstrate/sandbox`, so an agent that requires it runs locally. In a platform run the same tools carry the integration's prefix (`appstrate_sandbox__bash`) and run in the sandbox.
 
-**Remote runs and process lifetime**
+#### Input and stored configuration
 
-A remote run executes on the instance and outlives the CLI process by design — like closing a dashboard tab. What `SIGINT` / `SIGTERM` / `SIGHUP` does to that run depends on whether a human sent it:
+Pass parameters with `--input <json>` or `--input-file <path>`. A platform run sends them as they are, and the instance resolves and validates them.
 
-- **Interactive** (stdin is a TTY and `--json` is not set) — the signal **cancels** the run server-side (`POST /api/runs/{id}/cancel`) and the CLI keeps polling until the run reaches a terminal status, so the final state still prints. Ctrl-C at a keyboard is a cancel intent.
-- **Non-interactive** (`--json`, or stdin is not a TTY: CI, a supervisor, a background shell) — the signal **detaches**. No cancel is sent, the CLI stops tailing, and the run keeps going:
+A remote run of a package id also reads the space's run configuration (`GET /api/spaces/{id}/packages/{scope}/{name}/run-config`): model, generation settings and stored inputs. Your flags and environment variables override it. `--no-inherit` skips it, for deterministic CI. The version is never inherited.
+
+The input of a remote run is built from three layers, each overriding the one above:
+
+1. The `default` values in the agent's `input` schema.
+2. The values stored on the space (what the dashboard's agent settings hold). Only for a package id, and not under `--no-inherit`.
+3. `--input` or `--input-file`, including an explicit `null` or `""`. Only an absent key falls through.
+
+The result is validated against the agent's `input` schema before anything executes. A missing required field or a wrong type stops the command and names the field.
+
+- A field the editor **locked** cannot be set at launch: naming it fails with `Field '<name>' is locked on this agent and cannot be set at launch`.
+- A remote run registered on the instance also sends your input with the registration, which resolves it as for a platform run. Under `--no-inherit` the run page shows stored values the run did not use, and naming a locked field refuses the registration.
+
+#### Flags
+
+| Flag                                         | Run kind | Purpose                                                                                                                              |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `--local`, `--remote`                        |          | Force a remote run or a platform run.                                                                                                |
+| `--input <json>`, `--input-file <path>`      | both     | Agent parameters.                                                                                                                    |
+| `--connection <integration>=<connection-id>` | both     | Connection to bind to an integration (repeatable). See [Connections](#connections).                                                  |
+| `--model <id>`                               | both     | A model preset id. With `--model-source env`, a provider model id (default `claude-sonnet-4-5`).                                     |
+| `--api-key <key>`                            | both     | An `apst_…` key, instead of `APPSTRATE_API_KEY`.                                                                                     |
+| `--run-id <id>`                              | both     | Run id. A platform run sends it as `Idempotency-Key`, so repeating the command replays the first launch.                             |
+| `--json`                                     | both     | Events as JSON lines, plus the CLI's own envelopes.                                                                                  |
+| `--output <path>`                            | both     | Write the final `RunResult` as JSON.                                                                                                 |
+| `-v`, `--verbose`                            | both     | Also print the launch prompt, the agent's reasoning, and full tool arguments and results. Without `--json`. `APPSTRATE_VERBOSE=1`.   |
+| `-q`, `--quiet`                              | both     | No tool lines. Errors and the summary still print. Excludes `--verbose`.                                                             |
+| `--[no-]cancel-on-exit`                      | platform | Whether a signal cancels the run. See [Stopping](#stopping-and-exit-codes).                                                          |
+| `--integrations <remote\|local\|none>`       | remote   | Where credentials come from: the instance (default), a `--creds-file`, or nowhere.                                                   |
+| `--creds-file <path>`                        | remote   | JSON credentials file for `--integrations local`.                                                                                    |
+| `--model-source <env\|preset>`               | remote   | Your own LLM key, or the instance's presets through the LLM proxy. Default: `preset` for a package id with `--integrations remote`.  |
+| `--model-api <api>`                          | remote   | Model protocol, with `env` (default `anthropic-messages`).                                                                           |
+| `--llm-api-key <key>`                        | remote   | LLM key, with `env`. Else `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MISTRAL_API_KEY`, then `APPSTRATE_LLM_API_KEY` or `LLM_API_KEY`. |
+| `--no-inherit`                               | remote   | Skip the space's stored run configuration. A platform run ignores it.                                                                |
+| `--snapshot <path>`                          | remote   | JSON `{ memories?, history?, checkpoint? }` seeded into the run's context.                                                           |
+| `--report <auto\|true\|false>`               | remote   | Register the run on the instance and stream its events there. `auto` (default) is on with a profile or an API key.                   |
+| `--report-fallback <abort\|console>`         | remote   | What to do when the registration fails: stop (default), or go on with console output only.                                           |
+| `--sink-ttl <seconds>`                       | remote   | How long the run may keep reporting. The server caps it.                                                                             |
+
+A flag used with the wrong kind of run is refused with a message that names it, except `--no-inherit`. `--integrations remote` is accepted on a platform run.
+
+#### Stopping and exit codes
+
+A platform run lives on the instance and outlives the CLI. What `SIGINT`, `SIGTERM` or `SIGHUP` does depends on whether a person is there:
+
+| Context                                                   | The signal                                                                              |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Interactive: stdin is a terminal and no `--json`          | **Cancels** the run (`POST /api/runs/{id}/cancel`). The CLI waits for the final status. |
+| Otherwise: `--json`, CI, a supervisor, a background shell | **Detaches**: no cancel is sent, the CLI stops following, and the run goes on.          |
 
 ```
 detached — run run_9c1e4f2a is still running on https://app.example.com
   follow it with: appstrate api GET /api/runs/run_9c1e4f2a
 ```
 
-Under `--json` the detach is a single JSONL envelope on stdout instead: `{"type":"appstrate.remote.detached","runId":"…","instance":"…"}`. A detached run has no terminal status, so the CLI writes no `--output` file and prints no `[run complete]` / `[run failed]` line — a fabricated status would be worse than a missing one.
+Under `--json`, the detach is one `appstrate.remote.detached` line. A detached run has no final status, so no `--output` file and no `[run complete]` / `[run failed]` line are written.
 
-`--cancel-on-exit` / `--no-cancel-on-exit` force either behaviour and take precedence over both auto-rules. They are remote-only: passing either one on a local run is an error, not a silent no-op — an in-process run dies with the CLI and there is nothing to detach from.
+`--cancel-on-exit` and `--no-cancel-on-exit` force either behaviour. They are refused on a remote run, which dies with the CLI.
 
-Exit codes on the signal path are the conventional POSIX ones (128 + signal number), in both the cancel and the detach case: `130` for SIGINT, `143` for SIGTERM, `129` for SIGHUP.
+| Exit code           | When                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`, `1`            | Platform run: `0` on `success` with the whole transcript read, else `1`.                                                              |
+| (not the status)    | Remote run: the final status does not set the exit code. Read `status` in the `--output` file. A setup or validation error exits `1`. |
+| `129`, `130`, `143` | Stopped by `SIGHUP`, `SIGINT` or `SIGTERM`, whether the run was cancelled or left running.                                            |
 
-**Selected flags**
+#### `--json` envelopes
 
-| Flag                                         | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--connection <integration>=<connection-id>` | Connection the run binds to an integration (repeatable). Several values for one integration form its set under `--remote`; a run executed locally binds one connection per integration. Sent as the launch's `connection_overrides` — the answer to a `must_choose_connection` refusal (see Connection readiness). Where an admin pin or an enforced org default imposes connections on the integration they are always bound and `--connection` names additions only; one outside a set that allows none is refused with `override_outranked`. |
-| `--report <auto\|true\|false>`               | Local runs only: register the run on the instance and stream its events there. `auto` (default) is on with a profile or an API key. Decides which path integration calls take (see Integration calls of a locally executed run).                                                                                                                                                                                                                                                                                                                |
-| `--[no-]cancel-on-exit`                      | Remote runs only: whether SIGINT/SIGTERM/SIGHUP cancels the platform-side run. Default: on when stdin is a TTY and `--json` is not set (interactive Ctrl-C cancels), off otherwise — the CLI detaches and the run keeps going, like closing a dashboard tab.                                                                                                                                                                                                                                                                                    |
-| `--no-inherit`                               | Skip per-space run-config inheritance — flags + env vars + defaults only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `--json`                                     | Emit canonical RunEvents as JSONL on stdout, plus the CLI's own envelopes (below).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `-v, --verbose`                              | Verbose output: the launch prompt, the agent's reasoning, pretty-printed args and full results (~2 KB). Honoured only in human mode (without `--json`). Env: `APPSTRATE_VERBOSE=1`.                                                                                                                                                                                                                                                                                                                                                             |
-| `-q, --quiet`                                | Suppress per-tool output lines (name, args, result). Errors and final summary still print. Mutually exclusive with `--verbose`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+Besides the run's events, `--json` writes four envelopes, one JSON object per line, told apart by `type`:
 
-**`--json` envelopes**
-
-Besides the canonical RunEvents, `--json` writes four envelopes of the CLI's own, one JSON object per line, told apart by `type`:
-
-| `type`                       | When                                                                           | Fields                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `appstrate.remote.triggered` | `--remote`: the instance created the run, before the first event               | `runId`, `instance`, `warnings` (only when there are some) |
-| `appstrate.report.started`   | `--report`: the instance registered the locally executed run, before it starts | `runId`, `instance`, `warnings` (only when there are some) |
-| `appstrate.remote.detached`  | `--remote`: a signal detached the CLI from a run that keeps going              | `runId`, `instance`                                        |
-| `appstrate.finalize`         | Every mode: the run reached a terminal status (a detached run has none)        | `result` (the run's `RunResult`)                           |
+| `type`                       | When                                                           | Fields                                                     |
+| ---------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |
+| `appstrate.remote.triggered` | Platform run: the instance created it, before the first event  | `runId`, `instance`, `warnings` (only when there are some) |
+| `appstrate.report.started`   | Remote run: the instance registered it, before it starts       | `runId`, `instance`, `warnings` (only when there are some) |
+| `appstrate.remote.detached`  | Platform run: a signal detached the CLI                        | `runId`, `instance`                                        |
+| `appstrate.finalize`         | Both: the run reached a final status (a detached run has none) | `result` (the run's `RunResult`)                           |
 
 `warnings` holds the launch's items as the API returns them (`{ field, code, message, … }`), for the integrations the run starts without.
 
-**Transcript rendering**
+#### Transcript rendering
 
-A run executed locally reports its transcript one settled entry at a time — a whole message, never token by token. `--json` writes each `appstrate.transcript.entry` event as it comes (`{ type, timestamp, runId, entry }`). In human mode the agent's text prints as `→` lines, errors and warnings as `⚠` lines on stderr, the `output` and published files as `✓` lines; the launch prompt and the agent's reasoning print only with `-v`. Each tool call surfaces as one to three lines, its response matched to it by the call id's last 8 characters:
+A remote run reports its transcript one settled entry at a time: a whole message, never token by token. `--json` writes each `appstrate.transcript.entry` event as it comes (`{ type, timestamp, runId, entry }`).
+
+Without `--json`:
+
+- The agent's text prints as `→` lines.
+- Errors and warnings print as `⚠` lines on stderr.
+- The `output` and published files print as `✓` lines.
+- The launch prompt and the agent's reasoning print only with `-v`.
+
+Each tool call takes one to three lines, matched to its response by the last 8 characters of the call id:
 
 ```
 → tool: bash #c1d2e3f4
@@ -855,121 +638,508 @@ A run executed locally reports its transcript one settled entry at a time — a 
 ✓ result #c1d2e3f4 total 8 ↵ drwxr-xr-x 3 root ...
 ```
 
-Defaults: args truncated at 200 chars, result preview at 100 chars (newlines collapsed to `↵`). Pass `-v` to pretty-print args as multi-line JSON and reveal the full ~2 KB result; pass `-q` to suppress tool lines entirely (errors + summary always print). The bridge truncates oversized results to ~2 KB before transport — a `__truncated: true` marker stays visible in either mode so silent data loss is impossible.
+Arguments are cut at 200 characters and result previews at 100 (newlines shown as `↵`). `-v` prints arguments as indented JSON and the whole result, about 2 KB. A longer result is cut before transport, and a `__truncated: true` marker stays visible.
 
-The full flag set is documented under `appstrate run --help`.
+#### Connections
 
-**Connection readiness**
+The instance checks connections at launch, before anything starts. It answers `409 missing_integration_connection` when an integration the run binds:
 
-Connection readiness is enforced server-side at run-trigger time. A run is rejected with HTTP 409 (`missing_integration_connection`) before the container launches when an integration it binds is broken (expired, under-scoped, unavailable), when several of your connections are open to choose from, or when an integration the agent marks `required` (`integrations_configuration.<id>.required`) has nothing to bind or is inactive in the space; the CLI prints the refused items one per line. A choice (`must_choose_connection`) lists its candidates under the item — label, account, whether the connection is yours or shared, whether it needs reconnection — each with the flag that names it: re-run with `--connection <integration>=<connection-id>`. A set of several on a run executed locally is refused (`remote_binds_one_connection`). A run executed locally names connections through its `--report` registration, so `--connection` is refused whenever no run ends up registered (`--report=false`, no profile or API key, `--integrations none` or `local`, which resolve no connection on the instance, a registration that fails under `--report-fallback console`, whose failure the refusal carries). An integration the agent does not mark `required` never blocks for lack of a connection: the run starts without it and the CLI prints one `⚠` line per launch warning (`not_connected`: no connection you can reach serves the agent's selection; `must_choose_connection`: only connections shared by other members serve it, and a shared connection is never bound without a pick — its candidates print under the line, each with its `--connection` flag; `auth_key_mismatch`: your connections use another auth than the one the agent requires; `integration_unbound`: a pin, an org default or `connection_overrides` binds it to no connection on purpose — never an imposed set, which no override empties; `integration_not_active`: inactive in the space). With `--json` the warnings ride the launch envelope instead (above). Under `--report`, the locally executed agent is told which integrations it runs without, and their tools are not exposed to it. Repair a connection from your account's connections page (`${instance}/account/connections`); connect a new one from an integration's page in a space (`${instance}/o/<org>/s/<space>/integrations`).
+- has a broken connection (expired, under-scoped, unavailable),
+- has several of your connections to choose from, or
+- is marked `required` by the agent (`integrations_configuration.<id>.required`) and has nothing to bind, or is inactive in the space.
 
-On an instance with `SANDBOX_EGRESS=closed`, the registration of a locally executed run is refused with HTTP 409 (`sandbox_egress_unenforceable`) when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them): the platform cannot close the network of the machine the CLI runs on. Run that agent on the instance instead.
+The CLI prints the refused items, one per line. A choice (`must_choose_connection`) lists its candidates: label, account, yours or shared, needs reconnection, each with the flag that names it. Run again with `--connection <integration>=<connection-id>`.
 
-**Integration calls of a locally executed run**
+About `--connection`:
 
-A run executed locally (`--local`, or a bundle file) with `--integrations remote` (the default) sends each integration call to the instance's credential proxy (`/api/credential-proxy/proxy`), which injects the connection's credentials server-side. Which of the proxy's two paths a call takes depends on whether the run is registered on the instance:
+- Several values for one integration form its set in a platform run. A remote run binds one connection per integration and refuses a set (`remote_binds_one_connection`).
+- It is sent as the launch's `connection_overrides`.
+- Where an admin pin or an enforced organization default imposes connections, they are always bound, and `--connection` names additions only. A connection outside a set that allows no addition is refused (`override_outranked`).
+- A remote run names connections through its registration. So `--connection` is refused when no run gets registered: `--report=false`, no profile or API key, `--integrations none` or `local`, or a registration that fails under `--report-fallback console`.
 
-- **Registered** (`--report`, on by default with a profile or an API key) — every call names the run (`X-Run-Id`). It requires the `credential-proxy:call` permission and reaches the connections the run bound at registration: yours, one another member shared into the space, one an org default imposes, the one `--connection` names. Registering the run takes `agents:run`, which does not open the proxy: a role that launches runs without holding `credential-proxy:call` registers the run and sees each integration call refused `403`.
-- **Not registered** (`--report=false`, or a registration that failed under `--report-fallback console`) — every call is made outside a run. It requires `credential-proxy:call-own` or `credential-proxy:call`, which implies it (who holds which: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.4). With `credential-proxy:call-own` alone, a call reaches **your own** connections only. A shared connection is not reachable (`404 credential_not_found`), nor is any connection of an integration under an enforced org default (`403 call_permission_required`); several own connections of one integration answer `409 must_choose_connection`. With `credential-proxy:call`, a call reaches the connections usable in the space, yours and those another member shared into it, under its org defaults. These calls name no connection, so a shared one is used only where an org default designates it, and an org default holding several connections answers `409 must_choose_connection`, as does holding no connection of your own where a shared one is usable.
+An integration that is not `required` never blocks for lack of a connection. The run starts without it and the CLI prints one `⚠` line per launch warning (with `--json`, the warnings are in the launch envelope):
 
-A refused call is not retried and nothing falls back: the agent receives the platform's problem body as the tool's error, which `-v` shows in the tool-call rendering.
+| Warning                  | Meaning                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `not_connected`          | No connection you can reach serves the agent's selection.                                                                     |
+| `must_choose_connection` | Only connections shared by other members serve it, and a shared one is never bound without a pick. The candidates are listed. |
+| `auth_key_mismatch`      | Your connections use another auth than the one the agent requires.                                                            |
+| `integration_unbound`    | A pin, an organization default or `connection_overrides` binds it to no connection on purpose.                                |
+| `integration_not_active` | The integration is inactive in the space.                                                                                     |
 
-`GET /api/credential-proxy/connections` lists what a call outside a run would accept — your connections usable in the pinned space and, when you hold `credential-proxy:call`, those shared into it, each with `owned_by_actor` (`false` for a shared one), the `authorized_uris` a target must match, and `call_permission_required` and `needs_reconnection` on the entries a call would still refuse. It requires the same permission as such a call:
+In a registered remote run, the agent is told which integrations it runs without, and their tools are not exposed.
+
+Repair a connection from your account's connections page (`${instance}/account/connections`). Connect a new one from the integration's page in a space (`${instance}/o/<org>/s/<space>/integrations`).
+
+#### Integration calls of a remote run
+
+With `--integrations remote` (the default), each integration call of a remote run goes to the instance's credential proxy (`/api/credential-proxy/proxy`), which adds the connection's credential server-side. What a call can reach depends on whether the run is registered.
+
+**Registered** (`--report`, on by default with a profile or an API key). Every call names the run (`X-Run-Id`).
+
+- It needs the `credential-proxy:call` permission.
+- It reaches the connections the run bound at registration: yours, one another member shared into the space, one an organization default imposes, the one `--connection` names.
+- Registering takes `agents:run`, which does not open the proxy. A role with `agents:run` but without `credential-proxy:call` registers the run and gets `403` on each integration call.
+
+**Not registered** (`--report=false`, or a failed registration under `--report-fallback console`). Every call is made outside a run. It needs `credential-proxy:call-own`, or `credential-proxy:call`, which implies it ([who holds which](../../docs/architecture/RBAC_PERMISSIONS_SPEC.md)).
+
+| With                        | A call reaches                                                                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `credential-proxy:call-own` | **Your own** connections only. A shared one is `404 credential_not_found`; an integration under an enforced default is `403 call_permission_required`. |
+| `credential-proxy:call`     | The connections usable in the space, yours and the shared ones, under its organization defaults.                                                       |
+
+Calls outside a run name no connection. So a shared connection is used only where an organization default designates it. `409 must_choose_connection` is the answer when several connections could serve:
+
+- several of your own for one integration, under `call-own`;
+- an organization default that holds several connections;
+- no connection of your own where a shared one is usable.
+
+A refused call is not retried and nothing falls back: the agent gets the platform's problem body as the tool's error, which `-v` shows.
+
+To list what a call outside a run would accept:
 
 ```sh
 appstrate api GET /api/credential-proxy/connections | jq '.data[] | {integration_package_id, connection_id, label, owned_by_actor, call_permission_required}'
 ```
 
-A run executed on the instance (`--remote`, the default for a package id) involves none of this: its integrations are reached from inside its sandbox.
+It returns your connections usable in the pinned space and, with `credential-proxy:call`, those shared into it. Each entry has `owned_by_actor`, the `authorized_uris` a target must match, and `call_permission_required` or `needs_reconnection` when a call would still refuse it. The route takes the same permission as a call.
+
+A platform run involves none of this: its integrations are reached from the instance.
+
+#### Instance restrictions
+
+- **Protocol version.** A remote run reports in the run protocol of the CLI's release. An instance that speaks another version refuses it with `400 runner_protocol_mismatch` before creating the run: run `appstrate self-update`.
+- **Closed network.** With `SANDBOX_EGRESS=closed`, the instance refuses to register a remote run of an agent that declares an integration running in a sandbox (`@appstrate/sandbox` among them), with `409 sandbox_egress_unenforceable`: it cannot close your machine's network. Use a platform run.
+
+---
+
+### `appstrate models list`
+
+Lists the model presets of the instance: id, API shape and label.
+
+```sh
+appstrate models list
+appstrate models list --proxy-only --json
+```
+
+- A preset is flagged `default`, `disabled` or `needs-reconnection` when that applies.
+- `proxy-unsupported` marks a preset whose API shape the LLM proxy cannot route, so a remote run cannot use it. `--proxy-only` hides those.
+- `--json` prints the list for scripts.
+
+The command needs a logged-in profile.
+
+---
+
+### `appstrate packages` — pull, status, push, publish
+
+Edit a package (skill, agent or integration) in a local folder with any tool, write it back to its **draft**, then publish it as a separate step. [`code sync`](#appstrate-code-sync) goes the other way: it copies skills into your coding tools and sends nothing back.
+
+```sh
+appstrate packages pull my-skill                 # the draft → <workDir>/<org>/packages/skills/@<org>/my-skill
+appstrate packages status my-skill --diff        # what the folder would change in the draft
+appstrate packages push my-skill                 # the folder → the draft; nobody else sees it yet
+appstrate packages publish my-skill              # the draft → a version every space resolves
+```
+
+| Subcommand                 | What it does                                                                                                                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pull <package> [dir]`     | Downloads the draft, or a published version with `@<spec>` (`@1.2.0`, `@latest`, a range or a tag). Refuses a non-empty folder unless `--force`, which makes the folder mirror the package: other files are deleted, and listed.                       |
+| `status <dir>`             | Compares the folder with the draft. `manifest.json` counts. `--diff` prints a line diff of each modified text file.                                                                                                                                    |
+| `push <dir>`               | Writes every change to the draft in one atomic `PATCH /api/packages/{type}/{scope}/{name}`. Binary files travel as base64. `--dry-run` reports only. `--force` replaces the draft with the folder. `--create` with `--space <id>` creates the package. |
+| `publish <package-or-dir>` | Creates a version from the draft. `--bump patch\|minor\|major` (default `patch`) when the draft is still at the latest version.                                                                                                                        |
+
+`<package>` is `@scope/name`, or a bare name under your organization's slug. `status` and `push` also take a bare name, resolved in the work directory.
+
+**Who may write.** A package lives in one space, its home. Only someone who may write there can read the draft (`@draft`), push or publish. Anyone else who can read the package pulls the latest published version, read-only. The CLI asks the platform for the home space (`GET /api/packages/{scope}/{name}/home`), so a package of your personal space is found while a team space is pinned.
+
+**The folder remembers the draft it read.** `pull` records the draft's `ETag` for the folder, and `push` sends it back as `If-Match`.
+
+- A draft edited elsewhere in between (dashboard, chat, API, another folder or machine) is refused with `412`, and nothing is written.
+- A folder that never read the draft, or that pulled a published version, can only `push --force`.
+- A lock table written by an older CLI (numeric locks) is refused, with the steps to rebuild it. `status` warns first.
+
+**Publishing.** A draft still at the latest version is bumped, a draft ahead of it is published as is, and one behind it is refused. For a specific number, set it in `manifest.json` and push. Given a folder, `publish` refuses when the folder holds something the draft does not. Given an id, it publishes the draft as it is. A draft that moved in between is refused. A bump writes the new version into the `manifest.json` of each folder current with the draft. `push` never changes the version.
+
+**Creating a package publishes it.** `push` of an unknown id refuses without `--create`. With it, the CLI zips the folder, lists on stderr what it leaves out, and sends `POST /api/packages/import`. The package gets `--space`, or the pinned space, as its home, and its first version is published. A folder with only `SKILL.md` receives the manifest the platform derived.
+
+**What the folder is**
+
+- Entries starting with a dot (`.git`, `.env`, `.DS_Store`) and `__pycache__` are tooling state and secrets: never read, pushed, deleted from the draft or written by `pull`. So a package cannot plant a `.git/config` in your folder.
+- `node_modules` is not ignored: an MCP server bundle ships `server/node_modules`.
+- A file that `push` adds or modifies is at most 1 MiB. A larger unchanged file already in the draft is fine.
+- A symbolic link is refused. `pull` refuses two paths that are one file on a case-insensitive disk (`A.md` and `a.md`).
+- A folder without `manifest.json` is a skill: its manifest is not compared or sent.
+
+**Try a skill before publishing it.** `claude --plugin-dir <dir>` loads the folder as `/<folder>:<name>` for that session, and `/reload-plugins` picks up edits. `push` prints the command. A published copy may also be installed: call the draft by its full name. To test whether Claude picks the skill from its description, hide the published copy first (disable the `appstrate` plugin, or move it out of `~/.claude/skills/`).
+
+**Work directory.** `~/Appstrate Packages`, or a top-level `workDir` in `config.toml`. A working copy is `<workDir>/<org slug>/packages/<type>/@<scope>/<name>`. A folder there that holds another package is refused. So is an Appstrate instance directory (one with `.appstrate/project.json`), which `uninstall --purge` removes whole.
+
+---
+
+### `appstrate code sync`
+
+Writes the skills of your spaces to this machine as [Agent Skills](https://agentskills.io/specification) directories: a Claude Code plugin, or the shared skill folders that Claude Code and Codex scan. The plugin also connects Claude Code to the organization's Appstrate MCP server.
+
+The command runs **unattended**. A Claude Code plugin marketplace can name a local command as a plugin source: the command prints the path of a complete plugin directory. Claude Code runs it at install, then once per session in the background, and reloads the plugin when the directory's content changes. There is no daemon.
+
+```sh
+appstrate code sync --target claude-plugin                                   # the Claude Code plugin directory
+appstrate code sync --target codex                                           # ~/.agents/skills/
+appstrate code sync --target claude-user                                     # ~/.claude/skills/
+appstrate code sync --target claude-plugin --target codex                    # both, as the marketplace command does
+appstrate code sync --target claude-user --source draft                      # working copies, not published versions
+appstrate code sync --target claude-plugin --space spc_prod --space spc_team # only these spaces
+appstrate code sync --target codex --dry-run                                 # report the changes, write nothing
+appstrate code sync --target claude-plugin --print-path                      # the plugin path as the only stdout line
+```
+
+| Flag              | Description                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--target <name>` | **Required**, repeatable, no default. `claude-plugin` is `$XDG_DATA_HOME/appstrate/claude-plugin/`, `codex` is `~/.agents/skills/`, `claude-user` is `~/.claude/skills/`. |
+| `--space <id>`    | Sync only the named spaces, by ID or unambiguous exact name. Repeatable, not saved.                                                                                       |
+| `--source <name>` | `published` (default) takes each skill's `latest` version. `draft` takes working copies.                                                                                  |
+| `--print-path`    | Print the plugin directory as the only stdout line, every message on stderr. Needs `--target claude-plugin`, and refuses `--dry-run`.                                     |
+| `--dry-run`       | Write nothing. Print one line of counts per target (`+N` new, `~N` refreshed, `=N` unchanged, `-N` removed), then one line per changed skill.                             |
+
+With `--source draft`, the sync reads the drafts the instance lists for you (`GET /api/packages/skills/served?definition=draft`): those you may write (`skills:write` in the skill's home space), published or not. Every file is checked against the served `sha256` digest, and `SKILL.md` against the frontmatter of its entry.
+
+#### Which skills are synced
+
+**Your access is the selection.** By default the sync reads the skills active in every space you are a member of, where you may read skills. A skill switched off in a space is not synced from it. Joining a space adds its skills at the next sync. Leaving removes them, except those another of your spaces also supplies.
+
+`appstrate space list` can show more spaces: an organization lists its `closed` spaces to every member, so you can ask to join. The sync skips them.
+
+**Narrowing.** `--space` and `syncSpaces` never widen the set. `--space` applies to one run. For a lasting restriction, add IDs to the profile in `config.toml` (see [Configuration layout](#configuration-layout)):
+
+```toml
+syncSpaces = ["spc_prod", "spc_team"]
+```
+
+| Case                                                        | Result                                                                   |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `syncSpaces` removed                                        | Back to every space you are in.                                          |
+| `syncSpaces = []`                                           | No business skills. The MCP connection stays.                            |
+| A configured ID is gone, not joined, or supplies no skills  | Skipped with a note on stderr. The other spaces still sync.              |
+| A `--space` value matches nothing, or supplies no skills    | The run fails: you just typed it.                                        |
+| The organization revoked the profile's access to its spaces | Every skill installed from it is removed. With `--space`, the run fails. |
+| You switch organization                                     | The list is cleared: space IDs belong to one organization.               |
+
+**One copy per package.** A package belongs to the organization and can be listed by several of your spaces. It is downloaded once. The version is the organization's `latest`, whichever space listed it first. It can be newer than what an agent of that space runs: an agent resolves skills against the version ranges of its own manifest.
+
+**One context per destination.** A successful sync for another profile or organization replaces what was in the requested targets. Spaces are not part of that identity, so `appstrate space switch` changes nothing. The plugin switches skills and MCP configuration together, and a network, authentication or preparation failure keeps the previous plugin. Synced folders are generated copies: local edits are not sent to Appstrate. To edit a package locally, use [`packages`](#appstrate-packages--pull-status-push-publish).
+
+#### Set up Claude Code
+
+```sh
+appstrate login
+claude plugin marketplace add appstrate/claude-plugins
+claude plugin install appstrate@appstrate
+```
+
+The consent screen shows the command Claude Code will run each session:
+
+```
+if command -v appstrate >/dev/null 2>&1; then exec appstrate code sync --target claude-plugin --target codex --print-path; else exec npx -y appstrate@latest code sync --target claude-plugin --target codex --print-path; fi
+```
+
+This string must stay byte-for-byte the same. A change stops the background runs until you accept it again with `claude plugin update appstrate@appstrate`, so it ships with the CLI release that introduces it and is announced in the CHANGELOG. Skills then appear as `/appstrate:<skill>`.
+
+**Fresh machine.** You can install the plugin first: the command falls back to `npx` without an installed CLI. With no configured profile or no pinned organization, `--print-path` still succeeds. It installs a plugin whose only skill, `/appstrate:setup`, says what is missing and which command to run. Claude can offer to run `appstrate login` itself: you only approve in the browser. The first connected sync replaces that skill.
+
+This fallback applies to a fresh plugin only, or after `appstrate logout`. Once skills have been synced, a lapsed login fails the run, leaves the plugin as it is, and writes the session notice.
+
+**Session notice.** Each generated plugin has one `SessionStart` hook that prints `$XDG_DATA_HOME/appstrate/skills-sync/notice.json`, if present. It never fails.
+
+| Event                                                                                                   | The notice                                            |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| A `claude-plugin` sync fails on a lost login, a missing profile or organization, or a revoked `--space` | Written, with the time and the command that fixes it. |
+| A sync succeeds but finds a revoked organization                                                        | Written.                                              |
+| A fresh setup plugin, or `appstrate logout`                                                             | The setup notice, with the login command.             |
+| A plugin sync without any of these problems                                                             | Deleted.                                              |
+| A network error, a 5xx, or a CLI that cannot start                                                      | Left alone.                                           |
+
+The notice shows at the next session start. After the fix, run `claude plugin update appstrate@appstrate` and start a new session.
+
+#### The MCP connection
+
+A connected sync writes `.mcp.json` at the plugin root, from the profile's instance and pinned organization:
+
+```json
+{
+  "mcpServers": {
+    "appstrate": {
+      "type": "http",
+      "url": "https://app.example.com/api/mcp/o/org_123abc"
+    }
+  }
+}
+```
+
+It holds no token, and the setup plugin has none. In Claude Code, open `/mcp`, select `plugin:appstrate:appstrate` and complete the browser flow if asked. This login is separate from `appstrate login`: the CLI's session is never copied into the plugin. Tools are named like `mcp__plugin_appstrate_appstrate__search`. See [plugin MCP servers](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers).
+
+The URL is not pinned to a space. It reaches every space you hold a role in, and each tool call that acts in a space names it (`space_id`). Claude takes it from your request, or asks which space. `--space`, `syncSpaces` and the pinned space change nothing here.
+
+**Agents** are not synced as files. The MCP server offers each agent you can run as an MCP **prompt** named `run-<agent>`, which Claude Code lists as a slash command. The model cannot invoke a prompt on its own, so typing it is what asks for the metered run. Every MCP client with prompt support gets them: [MCP clients](../../docs/guides/connecting-mcp-clients.md#agent-prompts).
+
+**Switching organization or instance**, or upgrading the CLI, changes the plugin. To apply it now:
+
+```sh
+appstrate org switch <id-or-slug>        # when changing organizations
+claude plugin update appstrate@appstrate # re-runs the default-profile sync
+```
+
+1. For another instance, first run `appstrate login --instance <url>` on the default profile. A one-off sync with `--profile` is replaced by the default profile at the next marketplace refresh.
+2. Exit the Claude Code session and start a new one. `/reload-plugins` alone can keep the previous endpoint.
+3. Check the endpoint in `/mcp`, and authenticate if asked, before running an operation.
+
+A plugin update is no proof that the OAuth flow or the switch succeeded. See [plugin caching](https://code.claude.com/docs/en/plugins-reference#plugin-caching-and-file-resolution).
+
+**Your own MCP entries.** An `appstrate` server you configured yourself can coexist with the plugin's and expose a second set of tools. The sync never removes it: disable the one you do not want in `/mcp`. To keep the skills without the MCP connection, turn `plugin:appstrate:appstrate` off for the project ([disabling a server](https://code.claude.com/docs/en/mcp#disable-a-server-without-removing-it)). Administrators can restrict the endpoint with `allowedMcpServers` and `deniedMcpServers`, by URL or by the name `plugin:appstrate:appstrate` ([managed MCP](https://code.claude.com/docs/en/managed-mcp)).
+
+#### Codex, or no Claude Code plugin
+
+The marketplace command syncs `codex` too, so each Claude Code session also refreshes `~/.agents/skills/`, and Codex reads it at its next start. The target supplies skills only. It does not configure MCP.
+
+**Connect Codex to MCP by hand.** Get the instance URL from `appstrate whoami` and the organization ID from `appstrate org current` (`appstrate org list` shows the others). Drop any trailing slash from the URL.
+
+```sh
+codex mcp get appstrate                   # inspect any existing entry first
+# If no entry exists:
+codex mcp add appstrate --url https://app.example.com/api/mcp/o/org_123abc
+codex mcp login appstrate
+```
+
+- If `appstrate` already points where you want, keep it and log in only if needed. If it points elsewhere, use another name, such as `appstrate-acme`.
+- After a change of organization or instance, edit `url` under `[mcp_servers.<name>]` in `~/.codex/config.toml`, run `codex mcp login <name>`, restart Codex and check `/mcp`. The skill sync does neither.
+- Append `/s/<spc_id>` to the URL to pin the connection to one space.
+
+See [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+
+For Claude Code without the plugin:
+
+```sh
+claude mcp add --transport http --scope user appstrate https://app.example.com/api/mcp/o/org_123abc
+# append "/s/<spc_id>" to pin it to one space
+```
+
+Check `claude mcp get appstrate` first, and keep that entry or pick another name. See [installation scopes](https://code.claude.com/docs/en/mcp#user-scope).
+
+**Scheduling the sync.** Run it yourself if you do not use Claude Code, or if your organization blocks command-sourced plugins (`disableCommandPluginSources`). Schedule `appstrate code sync --target codex`, and add `--target claude-user` to feed `~/.claude/skills/`, which Claude Code reads live. With cron, give the absolute path:
+
+```cron
+*/15 * * * * $HOME/.local/bin/appstrate code sync --target codex >/dev/null 2>&1
+```
+
+On macOS, prefer a `launchd` user agent that runs the same command every 900 seconds:
+
+- The sync reads the token from the OS keyring, which is bound to a login session. A user agent runs inside yours. A system cron job, or anything under `sudo`, may not, and then fails as "not logged in".
+- `HOME` also differs per context. A scheduler that resolves another skills folder than your shell finds nothing it owns, and refuses every directory there.
+
+The sync never writes `~/.codex/config.toml`, and directory names are stable, so a `[[skills.config]]` block that disables a synced skill keeps applying.
+
+#### What gets written
+
+Each skill directory holds every file of the published package except `manifest.json` and `RECORD`. One rewrite applies: the `name` in the `SKILL.md` frontmatter is set to the directory name when they differ, as the specification requires. The output holds no timestamp or sync metadata, because Claude Code versions the plugin by the hash of its content.
+
+**Directory names.** The directory is the frontmatter `name` when it is a legal skill name, else the slug of the package name. A name stays with its package while the catalogue lists it. A newcomer claiming a taken name becomes `<scope>-<name>`, then `-2`, `-3`. Every rename is reported on stderr.
+
+A skill published before the current frontmatter rule is synced as written and named once on stderr (`… does not pass the skill frontmatter rule …`). Claude Code and Codex may skip it: publish it again from Appstrate.
+
+**Deleting and overwriting.** `codex` and `claude-user` are folders you also fill by hand. The sync only removes or replaces a directory that its state file records as managed for that target. Any other is left alone and reported:
+
+```
+Skipped @acme/pdf-tools on codex: /home/you/.agents/skills/pdf-tools exists and is not managed by appstrate — remove or rename it
+```
+
+Remove or rename it and run the sync again.
+
+- Ownership is recorded per target, with the profile context (profile, instance, user, organization) and the root written to. A state file whose root or context does not match claims nothing, so every directory is treated as unmanaged.
+- A state file that names no context is refused the same way. The plugin is then rebuilt whole, while skills in `codex` or `claude-user` must be removed by hand once.
+- A sync that replaces directories recorded in an older ledger format backs them up first, under `skills-sync/backups/` in the data directory, and prints the path. A retry reuses an intact backup, and keeps both if the files changed.
+- Files are staged under `.appstrate-staging/`, so no half-written skill is ever read.
+- Syncs and logout cleanup take a `flock(2)` lock under `skills-sync/`. Where it does not work (Windows, some NFS, 9p and virtiofs mounts), the sync runs unlocked and says so.
+
+#### Failures
+
+The command never prompts. A whole-run failure exits 1 with a one-line remedy on stderr, which Claude Code shows under `/plugin` → Errors. Under `--print-path` on a fresh plugin, the "not configured" and "no organization" cases install the setup plugin instead.
+
+| Condition                                                   | stderr                                                                                                                                        |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Not logged in, or profile not configured                    | `Profile "default" not configured. Run: appstrate login --profile default --instance <url>`                                                   |
+| No credentials (never stored, or refresh token expired)     | `No credentials for profile "default". Run: appstrate login --profile default --instance https://app.example.com`                             |
+| Session revoked (`invalid_grant`)                           | `Session for profile "default" is no longer valid (invalid_grant). Run: appstrate login --profile default --instance https://app.example.com` |
+| No organization pinned                                      | `No organization pinned. Run: appstrate org switch <org-id-or-slug> --profile default`                                                        |
+| `--print-path` without the plugin target                    | `--print-path prints the Claude Code plugin directory. Add: --target claude-plugin`                                                           |
+| `--print-path` with `--dry-run`                             | `--print-path cannot be combined with --dry-run: a dry run writes no plugin.`                                                                 |
+| The catalogue call, a target write or the state file failed | the underlying error                                                                                                                          |
+
+**One skill failing** does not stop the others: a skill never published, bytes that do not match the served digest, or a destination the sync does not own. It is reported on stderr and skipped.
+
+| Run                    | Exit code                                                                                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Without `--print-path` | `1`, so that a wrapper notices.                                                                                                                                                           |
+| With `--print-path`    | `0` when the plugin tree was written or already current, with the path printed. Claude Code would discard the run otherwise. `1` with nothing on stdout when no plugin could be produced. |
+
+- A skill whose download fails keeps the version on disk.
+- A `429` is retried once, after the wait the instance asks for, one minute at most.
+- A skill is deleted only when it left the list the instance serves. A list that fails for any selected space fails the run before anything is written.
+- An entry is not written when it names a file outside its directory, two paths that are one file on a case-insensitive disk, an invalid name, size or digest, or exceeds 512 files or 16 MiB.
+
+The sync reads `GET /api/packages/skills/served` and `POST /api/packages/skills/served/archive` (up to 50 changed skills and 16 MiB per request). They serve what an MCP client reads, byte for byte. An instance older than the CLI answers `404`: the sync then fails with that explanation, before writing anything.
+
+---
+
+### `appstrate self-update`
+
+Upgrades the CLI in place. The binary knows how it was installed, and acts accordingly.
+
+```sh
+appstrate self-update                    # newest release
+appstrate self-update --release v1.2.3
+appstrate self-update --force            # reinstall, or downgrade
+```
+
+| Flag                  | Description                                             |
+| --------------------- | ------------------------------------------------------- |
+| `--release <version>` | Install this release instead of the newest.             |
+| `-f`, `--force`       | Reinstall the current version, or install an older one. |
+
+| Installed with      | What happens                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `curl` one-liner    | Downloads the binary, verifies its minisign signature and SHA-256, and replaces it atomically. |
+| Bun (`bun`, `bunx`) | Changes nothing and prints the `bun update -g appstrate` command. Exit code 2.                 |
+| Unknown             | Changes nothing and prints what to do. Exit code 2.                                            |
+
+For the newest release, the curl channel reads the signed manifest (`https://get.appstrate.dev/channels/latest.json` and `.minisig`) and verifies it before reading it. Any failure there is fatal. `--release` skips the manifest.
+
+Both channels and their upgrade paths: [`docs/cli/upgrades.md`](../../docs/cli/upgrades.md).
+
+---
+
+### `appstrate doctor`
+
+Lists every `appstrate` on your `PATH`, with its version, channel and location. Use it when `which -a appstrate` shows several, or when `self-update` names an unexpected channel.
+
+```sh
+appstrate doctor                      # human-readable report
+appstrate doctor --json               # for scripts
+```
+
+- With a local Docker install, it also reports the sandbox backend that `.env` names in `SANDBOX_ADAPTER`. None is a valid state: the instance then runs only agents with no local source, and refuses the others at launch.
+- When several installations exist, any command warns once. The warning comes back when the set changes (the record is `~/.config/appstrate/dual-install-ack.json`). `APPSTRATE_NO_DUAL_INSTALL_CHECK=1` silences it.
+- A hidden `__install-source` subcommand prints `{ version, source, schema: 1 }` as JSON, for installers that depend on the channel.
 
 ---
 
 ### `appstrate runner`
 
-Install and manage the **Firecracker runner daemon** (`appstrate-runner`) on a KVM host. The daemon owns the privileged surface — KVM, TAP devices, nftables — and boots one microVM per run; the containerized platform stays a thin HTTP client (`SANDBOX_ADAPTER=firecracker`, `FIRECRACKER_RUNNER_URL`/`_TOKEN`). This is the same control-plane / host-daemon split AWS, Fly.io, and E2B use. Architecture: [`../../docs/architecture/FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
+Installs and manages the Firecracker runner daemon (`appstrate-runner`) on a KVM host. You only need it for the opt-in Firecracker sandbox backend. The daemon holds the privileged part (KVM, TAP devices, nftables) and boots one microVM per sandbox; the platform stays an HTTP client. Architecture: [`FIRECRACKER.md`](../../docs/architecture/FIRECRACKER.md).
 
-Runs on a Linux KVM host (not macOS). Requires `/dev/kvm` and root (systemd).
+It runs on Linux with `/dev/kvm` and systemd, not on macOS. `install`, `update` and `uninstall` need root.
 
 ```sh
-appstrate runner install --platform-url http://10.0.0.5:3000   # preflight + install + start via systemd
-appstrate runner doctor                                         # preflight + systemd state + daemon health + artifacts version
-appstrate runner doctor --json                                  # machine-readable
-appstrate runner update                                         # re-download the daemon for this CLI's version, verify, swap, restart
-appstrate runner status                                         # systemctl status appstrate-runner
-appstrate runner logs -f                                        # journalctl -u appstrate-runner
+appstrate runner install --platform-url http://10.0.0.5:3000   # check the host, install, start
+appstrate runner doctor [--json]                               # host checks, service state, daemon health, artifacts version
+appstrate runner update                                        # fetch the daemon of this CLI's version, verify, swap, restart
+appstrate runner status                                        # systemctl status appstrate-runner
+appstrate runner logs -f                                       # journalctl -u appstrate-runner
+appstrate runner uninstall                                     # stop and remove the daemon
 ```
 
-**`appstrate runner install` flags**
+| `install` flag         | Description                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `--platform-url <url>` | IPv4 URL on which the guests reach the platform, such as `http://10.0.0.5:3000`.                   |
+| `--token <token>`      | Shared bearer token (default: keep the existing one, else generate one).                           |
+| `--port <port>`        | Daemon port (default `3100`).                                                                      |
+| `--host <addr>`        | Bind address (default `0.0.0.0`).                                                                  |
+| `--socket <path>`      | Serve on a unix socket instead of a port, for a platform on the same host. Excludes the two above. |
+| `--data-dir <path>`    | State directory (default `/var/lib/appstrate-runner`).                                             |
+| `-y`, `--yes`          | Skip the prompts. Requires `--platform-url`.                                                       |
 
-| Flag             | Description                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| `--platform-url` | IPv4 URL the guests reach the platform on (e.g. `http://10.0.0.5:3000`).              |
-| `--token`        | Shared bearer token (default: preserve existing, else generate one).                  |
-| `--port`         | Daemon listen port (default: `3100`).                                                 |
-| `--data-dir`     | State root for kernel/rootfs/runs/firecracker (default: `/var/lib/appstrate-runner`). |
-| `--host`         | Daemon bind address (default: `0.0.0.0`).                                             |
-| `-y`, `--yes`    | Skip prompts (requires `--platform-url`).                                             |
+| `uninstall` flag    | Description                                                   |
+| ------------------- | ------------------------------------------------------------- |
+| `--keep-data`       | Keep the state directory (kernel, rootfs, runs, Firecracker). |
+| `--data-dir <path>` | State directory to remove (default: the installed one).       |
+| `-y`, `--yes`       | Skip the confirmation (or `APPSTRATE_YES=1`).                 |
 
-Point the platform at the daemon by setting `SANDBOX_ADAPTER=firecracker`, adding `firecracker` to `MODULES`, and exporting `FIRECRACKER_RUNNER_URL` / `FIRECRACKER_RUNNER_TOKEN` — or pass `--sandbox-adapter firecracker` to `appstrate install`, which writes these for you.
+To point the platform at the daemon, set `SANDBOX_ADAPTER=firecracker`, add `firecracker` to `MODULES`, and set `FIRECRACKER_RUNNER_URL` and `FIRECRACKER_RUNNER_TOKEN`. `appstrate install --sandbox-adapter firecracker` writes these for you.
 
 ## Profiles
 
-Multiple Appstrate instances (dev / prod / a customer deploy / ...) can be kept side by side via named profiles. Resolution cascade (first match wins):
+A profile holds one session: an instance, a user, and the pinned organization and space. Keep several to work with several instances. The first match wins:
 
-1. `--profile <name>` flag
-2. `APPSTRATE_PROFILE` environment variable
-3. `defaultProfile` key in `config.toml` (set on the first successful login)
-4. Literal `"default"`
-
-Each profile stores the instance URL + user identity in `~/.config/appstrate/config.toml` (TOML, `0600` perms); the session token lives in the OS keyring entry `(appstrate, <profile-name>)`.
+1. `--profile <name>`
+2. `APPSTRATE_PROFILE`
+3. `defaultProfile` in `config.toml` (set by the first successful login)
+4. `default`
 
 ```sh
-# Sign into prod, pinned profile name
 appstrate login --profile prod --instance https://app.example.com
-
-# Make prod the default for future invocations
 APPSTRATE_PROFILE=prod appstrate whoami
-# → or edit defaultProfile in ~/.config/appstrate/config.toml
 ```
+
+## Environment variables
+
+| Variable                                                              | Effect                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `APPSTRATE_PROFILE`                                                   | Profile to use.                                                                       |
+| `APPSTRATE_API_KEY`, `APPSTRATE_INSTANCE`                             | [Headless use](#headless-use-with-an-api-key) of `api` and `run`.                     |
+| `APPSTRATE_ORG_ID`, `APPSTRATE_SPACE_ID`                              | With an API key, the organization and space `run` sends.                              |
+| `APPSTRATE_INSECURE=1`                                                | Same as `--insecure`.                                                                 |
+| `APPSTRATE_CLI_NO_OPEN=1`                                             | `login` opens no browser.                                                             |
+| `APPSTRATE_ALLOW_PLAINTEXT_TOKENS=1`                                  | Accept the token file when the keyring refuses (see [Token storage](#token-storage)). |
+| `APPSTRATE_YES=1`                                                     | Accept the confirmations of `install`, `uninstall` and `runner`.                      |
+| `APPSTRATE_PORT`, `APPSTRATE_APP_URL`                                 | `install`: port and public URL.                                                       |
+| `APPSTRATE_SANDBOX_ADAPTER`                                           | `install`: sandbox backend.                                                           |
+| `APPSTRATE_BOOTSTRAP_OWNER_EMAIL`, `_ORG_NAME`                        | `install`: first owner and organization.                                              |
+| `APPSTRATE_MODEL_SOURCE`, `APPSTRATE_MODEL_ID`, `APPSTRATE_MODEL_API` | Remote runs: same as the `--model*` flags.                                            |
+| `APPSTRATE_LLM_API_KEY`, `LLM_API_KEY`                                | Remote runs with `env`: LLM key when the provider's own variable is unset.            |
+| `APPSTRATE_VERBOSE`                                                   | `run`: `1` for verbose, `quiet` for quiet.                                            |
+| `APPSTRATE_NO_DUAL_INSTALL_CHECK=1`                                   | No warning about several installations.                                               |
+| `APPSTRATE_DEBUG=1`                                                   | Print stack traces on errors.                                                         |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`                  | Move the directories below.                                                           |
+| `NO_COLOR`                                                            | No colors.                                                                            |
 
 ## Token storage
 
-Tokens are stored in the OS keyring when available, otherwise in a file fallback.
+Tokens live in the OS keyring, under `(appstrate, <profile>)`: the Keychain on macOS, libsecret on Linux, the Credential Manager on Windows.
 
-| Platform | Primary backend                             | Fallback                                            |
-| -------- | ------------------------------------------- | --------------------------------------------------- |
-| macOS    | Keychain (via `@napi-rs/keyring`)           | `~/.config/appstrate/credentials.json` (`0600`)     |
-| Linux    | libsecret / DBus (via `@napi-rs/keyring`)   | idem (triggers on stripped containers without DBus) |
-| Windows  | Credential Manager (via `@napi-rs/keyring`) | idem                                                |
+| Situation                                                       | What the CLI does                                                                  |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| No keyring on the host (bare CI runner, container without DBus) | Warns once and stores in `credentials.json` (mode `0600`) in the config directory. |
+| A keyring that refuses (locked Keychain, broken database)       | Fails, unless `APPSTRATE_ALLOW_PLAINTEXT_TOKENS=1`, which warns and uses the file. |
+| Windows, Credential Manager unavailable                         | Fails. There is no file fallback: NTFS does not enforce `0600`.                    |
 
-The fallback activates transparently when the keyring backend is missing (common in headless CI containers). A one-time stderr warning fires if the keyring backend reports a non-missing-backend error (corrupt DB, locked Keychain) — that way a legitimate misconfiguration doesn't silently degrade to plaintext storage.
+The file is plain text. The CLI refuses it when the file is not `0600` or the config directory is not `0700`.
 
 ## Configuration layout
 
 ```
 $XDG_CONFIG_HOME/appstrate/              (or ~/.config/appstrate/)
-├── config.toml                          # profiles, default profile pointer
-├── credentials.json                     # keyring fallback (only if keyring unavailable)
-└── credentials.lock                     # flock(2) target serializing login's save, logout's delete and the token refresh across processes (never removed; skipped where flock(2) or the lock file is unavailable)
+├── config.toml                          # profiles, default profile
+├── credentials.json                     # token file, only without a keyring
+├── credentials.lock                     # serializes token writes across processes
+└── dual-install-ack.json                # the set of installations already warned about
 
 $XDG_DATA_HOME/appstrate/                (or ~/.local/share/appstrate/)
-├── claude-plugin/                       # generated Claude Code plugin (`appstrate code sync`)
-├── skills-sync/state.json               # which skill directory each target owns, and from which artifact
-├── skills-sync/notice.json              # what the plugin's `SessionStart` hook prints (written and deleted by `code sync` and logout)
-├── packages/<profile>-locks.json       # working folder → package and the draft `ETag` it last saw (`appstrate packages`)
-├── packages/<profile>-locks.lock       # flock(2) target serializing updates of that file (never removed; unlocked where flock(2) or the lock file is unavailable)
-└── skills-sync/sync.lock                # flock(2) target serializing concurrent syncs (never removed; unlocked where flock(2) or the lock file is unavailable)
+├── claude-plugin/                       # plugin generated by `code sync`
+├── skills-sync/state.json               # which skill directory each target owns
+├── skills-sync/notice.json              # what the plugin's SessionStart hook prints
+├── skills-sync/sync.lock                # serializes syncs
+├── skills-sync/backups/                 # directories saved before an older-ledger replacement
+├── packages/<profile>-locks.json        # folder → package and the draft ETag it last saw
+└── packages/<profile>-locks.lock        # serializes updates of that file
 ```
 
-`skills-sync/state.json` lives outside every target tree on purpose: the generated plugin's version is the hash of its contents, so a state blob inside it would make each sync look like a new plugin version. It is also the only record of which directories in the shared `~/.agents/skills/` and `~/.claude/skills/` belong to the sync.
+The `.lock` files are `flock(2)` targets and are never removed. Where `flock(2)` or the lock file is unavailable, the command runs without the lock.
 
-**Deleting it does not reset the sync — it locks it out of the shared targets.** The plugin directory is rebuilt from scratch (it is wholly ours), but every directory already sitting in `~/.agents/skills/` and `~/.claude/skills/` becomes unmanaged: the sync can no longer prove it wrote them, so it refuses to overwrite or delete them and reports each one. Removing those directories by hand is what un-sticks it. The file also carries a format version; a sync from a CLI whose materialization changed treats every entry as stale and re-materializes, without giving up ownership.
+**Do not delete `skills-sync/state.json` to reset the sync.** It is the only record of which folders in `~/.agents/skills/` and `~/.claude/skills/` the sync wrote. Without it, the plugin is rebuilt, but every folder in those two targets counts as unmanaged: it is reported and left alone until you remove it by hand. The file lives outside the plugin because the plugin's version is the hash of its content.
 
-Example `config.toml`:
+`config.toml` (mode `0600`):
 
 ```toml
 defaultProfile = "prod"
-workDir = "~/Appstrate Packages" # optional: root of `appstrate packages` working copies
+workDir = "~/Appstrate Packages" # optional: root of `packages` working copies
 
 [profile.prod]
 instance = "https://app.example.com"
@@ -977,7 +1147,7 @@ userId = "EWnC2cLyy88EpCGBa3WrIdS7uqI648BB"
 email = "alice@example.com"
 orgId = "org_123abc"
 spaceId = "spc_abc123"
-syncSpaces = ["spc_abc123", "spc_team456"] # optional skill sync sources; spaceId is the REST default
+syncSpaces = ["spc_abc123", "spc_team456"] # optional: spaces `code sync` reads
 
 [profile.dev]
 instance = "http://localhost:3000"
@@ -985,52 +1155,38 @@ userId = "SVAA9PSXrmqQmg95A3RzyydtlravhhJR"
 email = "dev@example.com"
 ```
 
-`orgId` and `spaceId` are both optional — when set, every `apiFetch` request sends `X-Org-Id: <orgId>` (and `X-Space-Id: <spaceId>`) so the instance scopes requests correctly. Unset `orgId` means the user's default org applies server-side; unset `spaceId` means space-scoped routes (`/api/agents`, `/api/runs`, …) return `400 Space context required` and the caller must pass `-H X-Space-Id: …` manually.
+`orgId` and `spaceId` are sent as `X-Org-Id` and `X-Space-Id`. Without `orgId`, organization-scoped routes answer `400 X-Org-Id header is required`. Without `spaceId`, space-scoped routes answer `400 Space context required`. Pin with `org switch` and `space switch`, or pass the header with `-H`.
 
 ## Troubleshooting
 
-**`Unauthorized — your session may have been revoked`**
-Session expired or was revoked server-side. Re-run `appstrate login`.
+**`Unauthorized — your session may have been revoked`.** The session expired or was revoked. Run `appstrate login`.
 
-**`Space context required. Provide X-Space-Id header or use an API key.`**
-The pinned profile has no `spaceId`. Either the cascade at login skipped it (`--no-space`, zero spaces in the org, or no default found), or a previous `org switch` cleared it and the re-pin fetch flaked. Run `appstrate space switch` to pick one, or pass `-H 'X-Space-Id: …'` on the call.
+**`Space context required. Provide X-Space-Id header or use an API key.`** The profile has no space pinned: `--no-space`, an organization without a space, or a re-pin that failed during `org switch`. Run `appstrate space switch`.
 
-**`Space '<id>' not found in this organization`**
-The pinned `spaceId` belongs to a different org than the currently pinned `orgId`. Happens when something mutates `config.toml` between an `org switch` and the next API call, or after a manual hand-edit. Run `appstrate space switch` to re-pin a valid space under the current org.
+**`Space '<id>' not found in this organization`.** The pinned space belongs to another organization than the pinned one, typically after a hand edit of `config.toml`. Run `appstrate space switch`.
 
-**`This CLI is not registered on the target instance. The platform may be running an incompatible version.`**
-The instance's `appstrate-cli` OAuth client is missing. Boot the platform — `ensureCliClient()` auto-provisions it on startup. If the instance is much older than the CLI (pre-Phase-1 device flow), the CLI binary is incompatible — downgrade via `APPSTRATE_VERSION=<older-tag> curl get.appstrate.dev | bash`.
+**`This CLI is not registered on the target instance. The platform may be running an incompatible version.`** The instance has no `appstrate-cli` OAuth client. It is created at boot by the `oidc` module, so check that `MODULES` includes `oidc` and restart. If the instance is older than the CLI, install the CLI of its release: `curl -fsSL https://get.appstrate.dev | APPSTRATE_VERSION=<version> bash`.
 
-**`Docker is required for this tier but was not found`**
-`appstrate install --tier {1,2,3}` needs Docker. Install Docker Desktop (macOS) or the Docker engine (Linux) and re-run. On Windows, run inside WSL2 with the Docker engine installed in the WSL distro (Docker Desktop's WSL integration also works). Tier 0 doesn't need Docker.
+**`Docker is required for this tier but was not found`.** Tiers 1 to 3 need Docker: Docker Desktop on macOS, Docker Engine on Linux, and on Windows inside WSL2. Tier 0 does not.
 
-**`Bun is not installed.`**
-Tier 0 bootstrap couldn't find `bun` on PATH. The CLI offers to install it via the upstream `curl https://bun.sh/install | bash` (user-local, no sudo). Decline to install manually from [bun.sh](https://bun.sh/).
+**`Bun is not installed.`** Tier 0 needs `bun` on your `PATH`. The CLI offers to install it (`curl https://bun.sh/install | bash`, no `sudo`), or get it from [bun.sh](https://bun.sh/).
 
-**Keyring fallback warning**
-If you see `OS keyring ... failed ... falling back to ~/.config/appstrate/credentials.json`, the OS keyring is broken (libsecret unreachable on Linux, Keychain locked on macOS). The file fallback is `0600` but is plaintext — fix the keyring backend if you want secure-at-rest storage.
+**`OS keyring ... failed ... falling back to ~/.config/appstrate/credentials.json`.** The keyring is missing or refused. The file is plain text: fix the keyring to store tokens securely.
 
 ## Source + contributing
 
-Source at [`apps/cli/`](../../apps/cli/). Tests at `apps/cli/test/` (unit tests, run with `bun test` from the CLI directory).
+The source is in [`apps/cli/`](../../apps/cli/). Unit tests are in `apps/cli/test/`: run `bun test` from that directory.
 
-**Real device-flow smoke tests:** the OS keyring namespace is `(appstrate, <profile>)`;
-isolating XDG directories does **not** isolate credentials. Allocate a unique
-`smoke-<id>` profile and pass `--profile smoke-<id>` to every command, including
-`login`, validation commands and `logout` cleanup after success or failure.
-Never use `default`, another existing profile, or change the user's `defaultProfile`.
-Before login, check only the named fixture profile's non-secret metadata; never
-read or log credentials. Keep `XDG_CONFIG_HOME` and `XDG_DATA_HOME` in temporary
-fixture directories. Skill targets need separate isolation: these XDG settings
-do not redirect `~/.agents/skills/` or `~/.claude/skills/`. Do not run real `codex`
-or `claude-user` target writes unless their destinations are isolated too; use
-the existing fake-keyring test fixtures for those checks. Do not repurpose
-`HOME` or `CODEX_HOME` for a real CLI smoke run.
+**Smoke tests against a real instance.** The keyring is keyed by `(appstrate, <profile>)`, so isolating the XDG directories does not isolate credentials.
+
+- Use a new `smoke-<id>` profile and pass `--profile smoke-<id>` to every command, `login` and the final `logout` included, on success or failure.
+- Never use `default` or another existing profile, and never change the user's `defaultProfile`.
+- Before login, read only that profile's non-secret metadata. Never read or log credentials.
+- Point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary directories.
+- Those variables do not move `~/.agents/skills/` or `~/.claude/skills/`. Do not run real `codex` or `claude-user` writes unless their destinations are isolated: use the fake-keyring test fixtures. Do not repurpose `HOME` or `CODEX_HOME`.
 
 ### Building locally
 
-`bun build --compile --target=bun-<host>` produces a working standalone binary for the **host platform** — `@napi-rs/keyring`'s native `.node` binding is resolved from `node_modules` at bundle time and embedded into the output.
+`bun build --compile --target=bun-<host>` produces a standalone binary for the **host platform**: the native `@napi-rs/keyring` binding is taken from `node_modules` and embedded.
 
-**Cross-compiling from a single host does not work.** `bun build --compile --target=bun-linux-x64` from a macOS machine (or any other mismatched combination) will compile successfully but replace every `require("./keyring.<target>.node")` with a `throw new Error("Cannot require module …")`, because only the host-matching `@napi-rs/keyring-<platform>` optional dependency is installed by `bun install`. The binary will start, print `--help`, and crash the moment any code path touches the keyring (`login`, `logout`, `whoami`).
-
-The release pipeline (`.github/workflows/release.yml`) handles this by running one job per target on a native runner (macOS arm64, macOS x64, Linux x64, Linux arm64) — each job's `bun install` fetches the matching native binding. If you need a binary for a platform other than your host locally, run `bun build --compile` on that target's OS or wait for a GitHub Release.
+**Cross-compiling does not work.** `bun install` only fetches the binding of the host, so a binary built for another target compiles, prints `--help`, and crashes at the first keyring access (`login`, `logout`, `whoami`). The release pipeline (`.github/workflows/release.yml`) therefore builds each target on a native runner: macOS arm64 and x64, Linux x64 and arm64.

@@ -5,7 +5,7 @@ description: What an agent is, how it is defined, versioned, configured per spac
 
 ## What is an agent?
 
-An agent is an **LLM in a loop with tools**, running inside an isolated sandbox. You give it a goal, and it decides which tools to call, in what order, to reach it. Unlike a workflow (a predefined graph of steps), an agent plans and reacts as it goes.
+An agent is an **LLM in a loop with tools**. You give it a goal, and it decides which tools to call, in what order, to reach it. Unlike a workflow (a predefined graph of steps), an agent plans and reacts as it goes.
 
 An agent is an [AFPS package](/features/packages) of type `agent`. It is made of:
 
@@ -14,7 +14,15 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 
 At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-On a run the platform hosts, the model's last message is the run's answer when the agent declares no `output` (Preview): the run's **Results** tab shows it, the API returns it as `final_message`, and a run launched by another [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. What the model writes before that message, outside a tool call, stays in the run's journal. An application that calls the agent through the [Responses API](/api/responses-api) receives every message, and takes the last one for the answer (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. Everything else leaves a hosted run through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
+What the agent produces reaches you through its tools:
+
+- `output` for structured data;
+- `log` for progress;
+- `publish_file` for files, plus, on a run with a workspace, the files written under `./outputs/` (see [Files](/features/files)).
+
+An agent that declares no `output` answers with its last message (Preview). The run's **Results** tab shows it, the API returns it as `final_message`, and a run launched by a [run](/features/child-runs) or a [chat conversation](/using-appstrate/chat) returns it to what launched it. What the model writes before that, outside a tool call, stays in the run's journal.
+
+Two callers receive the model's messages directly. An application using the [Responses API](/api/responses-api) receives every message and takes the last one for the answer (Preview). A [remote run](/features/runs#remote-runs) started with `appstrate run` prints them in the terminal.
 
 ## Drafts, versions and where an agent lives
 
@@ -120,7 +128,7 @@ The fields the platform reads:
 | `input.schema`                            | JSON Schema 2020-12 for the run input. Drives the launch form.                                                                                                                                                                                                                                                                                  |
 | `output.schema`                           | JSON Schema 2020-12 for the result. If set, the run has the `output` tool.                                                                                                                                                                                                                                                                      |
 | `dependencies.skills` / `integrations`    | Flat maps of package id to semver range.                                                                                                                                                                                                                                                                                                        |
-| `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`, and the [`api_call` limit](/integrations/how-integrations-work#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                         |
+| `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
 | `skills_configuration.<id>`               | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
 | `icon`, `_meta["dev.appstrate/ui"].color` | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
 
@@ -137,7 +145,7 @@ The platform validates manifests on every write path.
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
-- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/tools#child-runs) still in progress waits for them by ending its turn (Preview).
+- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/child-runs) still in progress waits for them by ending its turn (Preview).
 
 Tools are not listed in the prompt. The model discovers them through MCP, each tool carrying its own description. Write the prompt as the task and constraints, not as a tool manual.
 
@@ -150,7 +158,7 @@ Tools are not listed in the prompt. The model discovers them through MCP, each t
 Values resolve in this order, last one wins:
 
 1. the author `default` in the schema;
-2. the **stored value** saved for the agent in this space;
+2. the **stored value** saved for the agent: this space's, else the organization's (see [Spaces](/features/spaces));
 3. the caller's input at launch, or, for a scheduled run, the value frozen on the [schedule](/features/scheduling). A run has one or the other, never both.
 
 A member who holds `agents:configure` in the space (the `admin` and `builder` roles) can save stored values and **lock** fields. A locked field is not asked at launch, and a caller that sets it gets `400 locked_input_field`.
@@ -168,11 +176,11 @@ Without `agents:read`, run responses return `input: null` for registered agents,
 
 #### An agent people talk to
 
-An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/runs#continuing-a-run): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
+An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/continuing-runs): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
 
 Two input field names have a meaning by convention (Preview):
 
-- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/runs#continuing-a-run).
+- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/continuing-runs).
 - **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 
 They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
@@ -185,7 +193,7 @@ In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to a
 
 ### Output
 
-The `output` tool takes one argument, `data`, the object to return. When `output.schema` is declared, it is the schema of `data`, and the model sees it in the tool definition. The call is validated in the sandbox and again on the server. A mismatch marks the run `failed`. The payload is still stored, never dropped.
+The `output` tool takes one argument, `data`, the object to return. When `output.schema` is declared, it is the schema of `data`, and the model sees it in the tool definition. The call is validated against that schema: an invalid one is refused with the errors, and the model can correct it. The server validates again when the run ends: a mismatch marks the run `failed`, and the payload is still stored (up to 512 KiB).
 
 The `output` tool exists exactly when `output.schema` is declared, as a non-empty object: an empty schema (`{}`) declares none. The prompt's **Output Format** then tells the model to call it exactly once, as its final action. A run that ends without calling it gets one corrective turn, and is then validated as if it had returned `{}`: it is `failed` when the schema requires a property, `success` when it requires none. A run with no output schema has no `output` tool and finishes without a structured result.
 
@@ -202,7 +210,12 @@ Attachment is **manifest-only**: edit the draft, then publish a version. There i
 
 ### Integrations need connections
 
-An integration only works for an actor that holds a usable **connection** to it. Before launching, `GET /api/agents/{scope}/{name}/connection-readiness` returns one verdict covering every declared integration and whether the agent is active in the space. A launch with a missing connection answers `409 missing_integration_connection`, with one error item per integration to fix. The connection model (pins, org defaults, launch overrides) belongs to the integrations pages.
+An integration only works for an actor that holds a usable **connection** to it. Without one, the outcome depends on `required` in `integrations_configuration`:
+
+- `required: true`: the launch answers `409 missing_integration_connection`, with one error item per integration to fix;
+- otherwise the run starts without the integration, the agent is told, and the launch answers a `warnings` item.
+
+Before launching, `GET /api/agents/{scope}/{name}/connection-readiness` returns one verdict covering every declared integration and whether the agent is active in the space. Which connection a run uses (pins, organization defaults, launch overrides) is covered in [Integrations](/integrations/how-integrations-work).
 
 ## Model and generation settings
 
@@ -210,7 +223,7 @@ Each space can pin a model and generation settings (temperature, reasoning level
 
 1. `modelId` in the run request;
 2. the model override of a schedule, when a schedule fires the run;
-3. the model pinned for the agent in this space;
+3. the model pinned for the agent in this space, else in the organization;
 4. the organization default model;
 5. the system default.
 
@@ -229,7 +242,7 @@ The same per-space settings are also available through `PATCH /api/spaces/{id}/p
 
 ## Running an agent
 
-An agent can be launched from the web app, the API, an OpenAI client through the [Responses API](/api/responses-api) (Preview), the CLI, a [schedule](/features/scheduling), the [chat](/using-appstrate/chat) assistant or an [MCP client](/using-appstrate/mcp-clients). See [Runs](/features/runs). A run that has ended can be [continued](/features/runs#continuing-a-run) with a new message (Preview).
+An agent can be launched from the web app, the API, an OpenAI client through the [Responses API](/api/responses-api) (Preview), the CLI, a [schedule](/features/scheduling), the [chat](/using-appstrate/chat) assistant or an [MCP client](/using-appstrate/mcp-clients). See [Runs](/features/runs). A run that has ended can be [continued](/features/continuing-runs) with a new message (Preview).
 
 An agent must be **active** in the space to be launched there. A space that has it switched off answers `404 agent_not_active_in_space`, while reads keep working.
 

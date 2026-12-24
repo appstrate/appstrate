@@ -15,17 +15,17 @@ The normative text, JSON Schemas, examples, and the proposal process are in a pu
 
 **[github.com/afps-spec/afps-spec](https://github.com/afps-spec/afps-spec)**
 
-It is published under CC-BY-4.0, and the schemas and TypeScript types are on npm as `@afps-spec/schema` and `@afps-spec/types`. Appstrate validates every manifest it reads or writes with `@afps-spec/schema`. At the time of writing the specification is a **2.0 draft**; the manifests Appstrate writes declare `schema_version: "0.3"`, the revision of the manifest schema they conform to.
+It is published under Apache-2.0, and the schemas and TypeScript types are on npm as `@afps-spec/schema` and `@afps-spec/types`. Appstrate validates manifests with `@afps-spec/schema`. The specification is a draft, at version `0.3`: the manifests Appstrate writes declare `schema_version: "0.3"`.
 
 ## Package types
 
 AFPS defines three types. Appstrate stores, versions, and runs all three.
 
-| Type          | What it is                                                                                                                                                                                    | Main file                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `agent`       | A goal for an agent to pursue, with the resources it depends on, and optional input, output, and configuration schemas                                                                        | `prompt.md`                                                     |
-| `skill`       | Reusable instructions, compatible with Anthropic's Agent Skills                                                                                                                               | `SKILL.md` (with optional `scripts/`, `references/`, `assets/`) |
-| `integration` | A connection to a service: its authentication methods, the URLs it may call, and the MCP tools it exposes, backed by a local MCP server declared inline (`source.server`) or a remote MCP URL | `manifest.json`                                                 |
+| Type          | What it is                                                                                                                                                                                                       | Main file                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `agent`       | A goal for an agent to pursue, with the resources it depends on, and optional input and output schemas                                                                                                           | `prompt.md`                                                     |
+| `skill`       | Reusable instructions, compatible with Anthropic's Agent Skills                                                                                                                                                  | `SKILL.md` (with optional `scripts/`, `references/`, `assets/`) |
+| `integration` | A connection to a service: its authentication methods, the URLs it may call, and the MCP tools it exposes, backed by a local MCP server declared inline (`source.server`), a remote MCP URL, or a plain HTTP API | `manifest.json`                                                 |
 
 Packages are identified by a scoped name, `@scope/name`, and versioned with semver.
 
@@ -35,11 +35,11 @@ A package is a ZIP archive, conventionally `.afps`, with `manifest.json` at its 
 
 The spec describes packages. These are Appstrate behaviors built on it:
 
-- **Versioning and catalog.** Published versions are immutable and forward-only, resolved by exact version, dist-tag, or semver range, and recorded with a SHA-256 integrity hash. Packages are installed per space.
+- **Versioning and catalog.** Published versions are immutable and forward-only, resolved by exact version, dist-tag, or semver range, and recorded with a SHA-256 integrity hash. A space decides which packages are active in it.
 - **Least-privilege tools and scopes.** An agent selects the tools it uses from each integration, and the OAuth scopes requested at consent are inferred from that selection.
-- **Bundles.** An agent and its dependencies export as one `.afps-bundle`, with integrity hashes computed per file, per package, and over the whole bundle. `GET /api/agents/{scope}/{name}/bundle` exports one and `POST /api/packages/import-bundle` imports it. Import also accepts single `.afps` files.
+- **Bundles.** An agent and its dependencies export as one `.afps-bundle`, with integrity hashes computed per file, per package, and over the whole bundle. `GET /api/agents/{scope}/{name}/bundle` exports one and `POST /api/packages/import-bundle` imports it. Import also accepts single `.afps` and `.zip` files.
 - **Signatures.** Bundles can be signed with Ed25519. The `AFPS_SIGNATURE_POLICY` setting (`off`, `warn`, or `required`) and the `AFPS_TRUST_ROOT` allowlist decide what an instance accepts.
-- **Portable execution.** `@appstrate/afps-runtime` loads and runs a bundle outside Appstrate, and ships an `afps` command for bundle tooling: `keygen`, `sign`, `verify`, `inspect`, `render`, `bundle`, and `conformance`. It lives in the [Appstrate repository](https://github.com/appstrate/appstrate/tree/main/packages/afps-runtime) and is not published to npm. To execute an agent against a model, use `appstrate run`.
+- **Portable execution.** `@appstrate/afps-runtime` loads and runs a bundle outside Appstrate, and ships an `afps` command for bundle tooling: `keygen`, `sign`, `verify`, `inspect`, `render`, and `conformance`. It lives in the [Appstrate repository](https://github.com/appstrate/appstrate/tree/main/packages/afps-runtime) and is not published to npm. To execute an agent against a model, use `appstrate run`.
 
 Integrity, signing, and bundles are runtime features: the specification itself does not define them.
 

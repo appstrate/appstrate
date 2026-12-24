@@ -1,53 +1,71 @@
 # Custom Skill Example
 
-Demonstrates how to create a minimal Appstrate skill: instructions the agent reads, with a companion file beside them.
+A minimal Appstrate skill: instructions an agent reads, with a companion file beside them.
 
-## What is a Skill?
-
-A skill is a package of instructions the AI agent reads during agent runs. Skills are defined by a `SKILL.md` file (with YAML frontmatter) and the companion files it references. At run time, a skill's files are placed in the run's workspace at `.pi/skills/{id}/` when the run has one; otherwise the agent reads them by URI with its `read_resource` tool.
-
-## File Structure
+A **skill** is a package of instructions for the agent. It is defined by a `SKILL.md` file with YAML
+frontmatter, plus the files it refers to. The [Skills](../../docs/site/features/skills.mdx) page
+covers how skills are used in the product.
 
 ```
 custom-skill/
-  SKILL.md       # Skill definition with YAML frontmatter
-  skill.ts       # Companion file shipped beside SKILL.md
+  SKILL.md                  # the skill: frontmatter and instructions
+  scripts/word_count.py     # a companion file, shipped beside SKILL.md
 ```
 
-## How It Works
+## `SKILL.md`
 
-1. **`SKILL.md`** describes the skill's purpose in YAML frontmatter (`name`, `description`). The agent reads this file to understand what the skill does and when to invoke it.
+The frontmatter needs two fields:
 
-   Both fields are **required** and validated on every path that WRITES a skill — editor create and save, publish, version restore, ZIP/bundle/GitHub/MCP import — where a violation is a `400`. Reading an already-published skill is not gated, so a skill published before this rule keeps loading; fix it by editing its draft and publishing again.
+| Field         | Rule                                                                                           |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `name`        | 1 to 64 characters of `a-z`, `0-9` and `-`, no leading, trailing or double hyphen, on one line |
+| `description` | Not empty, at most 1024 characters. A YAML block scalar works                                  |
 
-   The block is parsed with the [`yaml`](https://eemeli.org/yaml/) library at the same major the skill runtime uses, so anything the agent can parse Appstrate accepts, and anything YAML rejects (`description: a: b`, `name:x`, a duplicate key, a non-string value) Appstrate rejects too. Save the file **without a byte-order mark**: a runtime that looks for a literal `---` at offset zero reads no frontmatter behind a BOM, so Appstrate refuses to publish one.
+`name` follows the [Agent Skills specification](https://agentskills.io/specification). It is the
+bare skill name (`word-count`), not the scoped package name (`@acme/word-count`).
 
-   `name` follows the [Agent Skills specification](https://agentskills.io/specification) — 1-64 characters of lowercase `a-z`, `0-9` and `-`, no leading, trailing or consecutive hyphen — written **inline on one line**, and is the bare skill slug (`word-count`), not the scoped package id (`@acme/word-count`). `description` must be non-empty and at most 1024 characters; block scalars work:
+```yaml
+description: |
+  Counts the number of words in a given text.
+  Use when the user asks for word statistics.
+```
 
-   ```yaml
-   description: |
-     Counts the number of words in a given text.
-     Use when the user asks for word statistics.
-   ```
+Appstrate checks both fields whenever a skill is written: editor, publish, version restore, and every
+import. A violation is a `400`. A published skill that breaks the rule still loads; fix its draft and
+publish again.
 
-2. **`skill.ts`** is a companion file: it is shipped with the skill and placed beside `SKILL.md`, where the agent can read it. The platform does not load it as a Pi extension, so it adds no tool: a run's tools come from its integrations.
+The frontmatter is parsed with the [`yaml`](https://eemeli.org/yaml/) library, at the same major as
+the agent's runtime. What YAML rejects (`description: a: b`, `name:x`, a duplicate key, a value that
+is not a string) is rejected here. Save the file **without a byte-order mark**: some runtimes read no
+frontmatter after one, so Appstrate refuses to publish it.
 
-3. When an agent that declares the skill runs, its `SKILL.md` is in the agent's system prompt. With `on_demand: true` in the agent's `skills_configuration`, the prompt gives its `description` only, and the agent reads the `SKILL.md` when the task calls for it.
+## Companion files
 
-## Packaging
+`scripts/word_count.py` ships with the skill. The agent can read it, and run it when its run has a
+terminal. A companion file never adds a tool: a run's tools come from its integrations.
 
-To use this skill in Appstrate, package it as an AFPS archive. The canonical
-extension is `.afps` (that is what everything in `system-packages/` uses); the
-import routes also accept a plain `.zip` with identical contents.
+## In a run
+
+When an agent declares the skill, the whole `SKILL.md` is in its system prompt. With
+`on_demand: true` in the agent's `skills_configuration`, the prompt holds only the name and
+description, and the agent reads the `SKILL.md` when the task calls for it.
+
+The skill's files are in the run's workspace at `.pi/skills/{id}/` when the run has a workspace.
+Otherwise the agent reads them with its `read_resource` tool.
+
+## Package and import it
+
+A skill is imported as a ZIP archive. The canonical extension is `.afps`; a `.zip` with the same
+content is accepted too.
 
 ```
-custom-skill-1.0.0.afps      # a ZIP archive under the hood
-  manifest.json              # AFPS manifest
+custom-skill-1.0.0.afps
+  manifest.json
   SKILL.md
-  skill.ts
+  scripts/word_count.py
 ```
 
-The `manifest.json` follows the AFPS (Agent Format Packaging Standard) format:
+This example has no `manifest.json`: create one.
 
 ```json
 {
@@ -61,34 +79,25 @@ The `manifest.json` follows the AFPS (Agent Format Packaging Standard) format:
 }
 ```
 
-Two things this example gets asked about a lot:
+- **`name` must be scoped**, as `@scope/name`. A bare `"custom-skill"` is rejected with
+  `Must follow @scope/name format`. Use your own scope: `@appstrate` is reserved for system packages.
+- **There is no `entrypoint` field.** A skill is its `SKILL.md` and the files beside it. An unknown
+  key such as `entrypoint` is accepted and ignored.
+- **`schema_version`** is optional for a skill. Set it anyway, to be safe from a future major
+  version.
 
-- **`name` MUST be scoped** — `@scope/name`, matching
-  `/^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$/`. A bare
-  `"custom-skill"` is rejected at validation time with
-  `Must follow @scope/name format`. Use your own scope, not `@appstrate`
-  (reserved for system packages).
-- **There is no `entrypoint` field.** A skill's contract is `SKILL.md` plus the
-  files shipped alongside it; the manifest carries metadata only. Unknown keys
-  are tolerated by the loose AFPS object schema, so an `entrypoint` would be
-  silently ignored rather than honoured — which is worse than an error.
-
-`schema_version` is optional for skills in the AFPS schema, but every real
-package declares it and pinning it protects you from a future major bump —
-include it.
-
-From the Appstrate monorepo root, validate the archive before publishing:
+Check the archive from the root of the monorepo:
 
 ```sh
 bun -e 'import { parsePackageZip } from "./packages/core/src/zip.ts";
   parsePackageZip(await Bun.file(process.argv[1]).bytes())' /path/to/custom-skill-1.0.0.afps
 ```
 
-Import from the dashboard (Agents > Import Package) or via the API.
+Then import it from the **Skills** page of the dashboard (**Import**), or with
+`POST /api/packages/import`.
 
-## Further Reading
+## Further reading
 
-- Real skill and integration manifests: `scripts/system-packages/*/manifest.json`
-- AFPS specification: <https://github.com/afps-spec/afps-spec/blob/main/spec.md>
-- Manifest validation source of truth: `packages/core/src/validation.ts`
-- Pi Coding Agent SDK: `@earendil-works/pi-coding-agent`
+- Real manifests: `scripts/system-packages/*/manifest.json`
+- [AFPS specification](https://github.com/afps-spec/afps-spec/blob/main/spec.md)
+- Manifest validation: `packages/core/src/validation.ts`

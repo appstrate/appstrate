@@ -16,7 +16,9 @@ A webhook is attached to one of two levels:
 | `space` | Runs of one space (`spaceId`)           | `webhooks:write` in that space | `admin` and `builder` space roles |
 | `org`   | Runs of every space in the organization | `org-webhooks:write`           | organization `owner` and `admin`  |
 
-Each level also has `read` and `delete` permissions. An optional `packageId` narrows the webhook to one agent. API keys can create space-level webhooks for their own space only. Org-level webhooks are session-only. Each space, and the organization itself, can hold at most 20 webhooks.
+Each level also has `read` and `delete` permissions. An API key works with the webhooks of its own space only, and cannot create or read org-level webhooks.
+
+An optional `packageId` narrows a webhook to one agent. Each space, and the organization itself, holds at most 20 webhooks (`400` `webhook_limit_reached`).
 
 ## Creating a webhook
 
@@ -44,9 +46,17 @@ curl -X POST https://your-instance/api/webhooks \
 | `payloadMode` | `full` (default) or `summary`.                                                                                                                          |
 | `enabled`     | `true` by default.                                                                                                                                      |
 
-The response is the stored webhook plus the signing `secret` (`whsec_...`), **returned only once**. Update a webhook with `PATCH /api/webhooks/{id}` (merge semantics). The secret and the level cannot be changed. Deleting a webhook deletes its delivery history. `GET /api/webhooks` lists the webhooks you may read: the org-level ones by default, `spaceId=` adds one space's, and `all=true` (needs `org-webhooks:read`) spans every space. With an API key, the list is the webhooks of the key's space and these query parameters are ignored.
+The response is the stored webhook plus the signing `secret` (`whsec_...`), **returned only once**. `PATCH /api/webhooks/{id}` updates `url`, `events`, `packageId`, `payloadMode` and `enabled`. The level and the space cannot be changed, and the secret changes only by [rotation](#rotating-the-secret). Deleting a webhook deletes its delivery history.
 
-In the web app, the **Webhooks** page creates and edits webhooks, shows the delivery history of each one, rotates the secret and sends a test ping.
+`GET /api/webhooks` lists the webhooks you may read:
+
+- by default, the org-level ones;
+- with `spaceId=`, those of one space as well;
+- with `all=true` (needs `org-webhooks:read`), those of every space.
+
+With an API key, the list is the webhooks of the key's space and these parameters are ignored.
+
+In the web app, the **Webhooks** page of a space's settings creates and edits webhooks, shows the delivery history of each one, rotates the secret and sends a test ping.
 
 ## Events
 
@@ -92,6 +102,8 @@ In the web app, the **Webhooks** page creates and edits webhooks, shows the deli
 | `data.object` | The run, kept minimal on purpose.                                            |
 
 `data.object` carries `id`, `packageId` and `status` on every run event. Terminal events add `duration` (milliseconds). `run.success` adds `result` (an object holding the `output`). Failed, timed out and cancelled runs add `error` (a string). Runs of an inline agent add `package: { "ephemeral": true }`. Fetch `GET /api/runs/{id}` for everything else (input, cost, files).
+
+On `run.started`, `status` is `started`. `integrationsUnbound` then lists the integrations the run starts without, each with `integrationPackageId` and a `code`.
 
 For `run.connection_missing`, `data.object` has `object: "run_attempt"`, the `packageId`, the `actor` (`type` and `id`) and an `errors` list. Treat it as informational: nothing was persisted.
 
@@ -182,7 +194,9 @@ curl -X POST https://your-instance/api/webhooks/wh_xxx/rotate \
   -d '{ "windowSeconds": 604800 }'
 ```
 
-The body is optional. The response returns the new `secret`, the `secretPrevious` and `rotationWindowEndsAt`. During the window (7 days by default, 30 at most) every delivery is signed with both secrets, so you can switch your receiver without dropping events. After the window, the previous secret is retired.
+The body is optional. The response returns the new `secret`, the `secretPrevious` and `rotationWindowEndsAt`. During the window every delivery is signed with both secrets, so you can switch your receiver without dropping events. After the window, the previous secret is retired.
+
+`windowSeconds` sets the window: 7 days by default, and a value over 30 days is cut to 30. Rotating again during the window replaces the new secret with another one. The original secret keeps signing.
 
 ## Testing
 

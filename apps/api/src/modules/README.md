@@ -1,16 +1,26 @@
 # Built-in Modules
 
-Built-in modules extend the Appstrate platform with optional features. They follow the same `AppstrateModule` contract as external modules published on npm, but live inside the API package so they can share test infrastructure and be discovered automatically.
+A module adds an optional feature to the platform: routes, permissions, hooks, model providers, a sandbox backend. It implements the `AppstrateModule` contract of `@appstrate/core/module`, whether it lives in this directory, in `packages/module-*` or in its own npm package. This guide is for whoever writes one.
 
-**This file is the owner of two facts other docs point at**: which directories are built-in modules, and the database-ownership rule below. The directories at the time of writing are `core-providers`, `firecracker`, `mcp`, `oidc` and `webhooks` — `ls apps/api/src/modules/` is the authority, because the loader reads the directory and not a list (see Auto-discovery). Of those, `firecracker` is opt-in and absent from the `MODULES` default.
+To write a built-in module, add a directory here ([Directory layout](#directory-layout)), export a module from its `index.ts` ([Required manifest shape](#required-manifest-shape)), add its id to `MODULES`, and put any table in the core schema ([Database ownership rules](#database-ownership-rules)).
+
+**This file owns two facts other documents point at**: which directories are built-in modules, and the database-ownership rule.
+
+| Directory        | What it adds                            | In the `MODULES` default |
+| ---------------- | --------------------------------------- | ------------------------ |
+| `core-providers` | The built-in API-key model providers    | Yes                      |
+| `mcp`            | The platform REST API as an MCP server  | Yes                      |
+| `oidc`           | End-user OAuth 2.1 and OIDC identity    | Yes                      |
+| `webhooks`       | Signed HTTP notifications of run events | Yes                      |
+| `firecracker`    | The `firecracker` sandbox backend       | No, opt-in               |
 
 ## Auto-discovery
 
 At boot, `apps/api/src/lib/modules/module-loader.ts` scans this directory and registers every subdirectory with an `index.ts` as a candidate built-in module. The module `id` equals the directory name. The loader does not read any hardcoded list — adding a new module is literally dropping a new folder here.
 
-Only modules listed in the `MODULES` environment variable are actually initialized. Everything else is inert: no tables, no routes, no workers, no hook handlers.
+Only the modules listed in the `MODULES` environment variable are initialized. The others are inert: no routes, no workers, no hook handlers.
 
-The default value is `oidc,webhooks,mcp,core-providers,@appstrate/module-chat` — `oidc`/`webhooks`/`mcp`/`core-providers` are built-in dir modules and `@appstrate/module-chat` is a workspace npm module (all Apache-2.0 OSS), loaded out of the box. Override `MODULES` to extend (by appending external npm specifiers) or to remove any of them.
+The default is `oidc,webhooks,mcp,core-providers,@appstrate/module-chat`: four built-in directory modules and one workspace package. Set `MODULES` to remove one, or to append an npm specifier.
 
 ## Directory layout
 
@@ -18,7 +28,7 @@ The default value is `oidc,webhooks,mcp,core-providers,@appstrate/module-chat` �
 apps/api/src/modules/<id>/
 ├── index.ts           # Default-exports an `AppstrateModule`
 ├── README.md          # Purpose, hooks/events, disable behavior
-├── routes.ts          # (or routes/)  Hono router mounted under /api
+├── routes.ts          # (or routes/)  Hono router, mounted at the origin root
 ├── service.ts         # Business logic, workers, lifecycle
 ├── lib/               # Module-private utilities (cron parser, helpers…)
 ├── test/              # Pure unit tests for module-internal logic (no DB/HTTP)
@@ -77,7 +87,26 @@ The loader checks that range against the platform's `CORE_VERSION` at boot. It e
 
 A mismatch refuses to boot by default, naming the module and both versions. `MODULE_CONTRACT_ENFORCE=warn` downgrades it to a log line — the escape hatch for an operator running a module that has not been republished against the core major the platform ships.
 
-Everything else (`hooks`, `events`, `openApiComponentSchemas`, `openApiSchemas`, `emailOverrides`, `publicPaths`, `manifest.dependencies`) is optional. Use `publicPaths` for routes that bypass auth (e.g. inbound webhook callbacks). Modules that need `X-Space-Id` context for their routes gate it themselves (e.g. an explicit `spaceId` body/query field validated against the caller's org).
+### What a module can contribute
+
+Only `manifest` and `init()` are required.
+
+| Member                                                                             | Contributes                                                                 |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `manifest.dependencies`                                                            | Module ids to load first (topological order).                               |
+| `createRouter()`                                                                   | Routes. The router is mounted at `/`: declare full paths, under `/api/*`.   |
+| `publicPaths`                                                                      | Full paths that bypass authentication, such as an inbound webhook callback. |
+| `openApiPaths()`, `openApiComponentSchemas()`, `openApiSchemas()`, `openApiTags()` | Its part of the [OpenAPI document](#openapi-contributions).                 |
+| `permissionsContribution()`, `principalPermissions`                                | [Permissions](#permissions).                                                |
+| `authStrategies()`, `betterAuthPlugins()`                                          | [Authentication](#auth-strategies).                                         |
+| `hooks`, `events`                                                                  | [Hooks and events](#hooks-and-events).                                      |
+| `modelProviders()`                                                                 | [Model providers](#model-providers).                                        |
+| `sandboxBackends()`                                                                | [Sandbox backends](#sandbox-backends).                                      |
+| `features`, `appConfigContribution()`                                              | Flags and structured fields merged into the SPA's `AppConfig` at boot.      |
+| `emailOverrides`                                                                   | Replacement email templates.                                                |
+| `shutdown()`                                                                       | Cleanup when the process stops.                                             |
+
+A route has no space context unless the module enters one (see [the space-level case](#a-space-level-resource-on-a-route-the-platform-does-not-space-scope)).
 
 ## Database ownership rules
 
@@ -119,7 +148,7 @@ FROM organizations` written in the module compiles, runs and returns rows, so
 The platform ships RBAC as a typed contract that **both** core and modules contribute to. The role-to-permission matrix lives in `apps/api/src/lib/permissions.ts` — it composes:
 
 1. **Core resources** (`CoreResources` interface from `@appstrate/core/permissions`): the static platform catalog (`agents`, `runs`, `org`, `api-keys`, …). Each one declares its LEVEL in `CORE_RESOURCE_LEVELS` next to its actions; org-level resources are mapped to org roles and space-level ones to the four space-role presets, both in `apps/api/src/lib/permissions.ts`.
-2. **Module-contributed resources** (`AppstrateModule.permissionsContribution()` + `declare module "@appstrate/core/permissions" { interface ModuleResources { … } }`): **every** module — built-in (`webhooks`, `oidc`) and external — declares new resources through TypeScript declaration merging plus a runtime contribution. The platform aggregates them at boot, merges the grants into `orgPermissions(role)` / `presetPermissions(preset)`, and exposes them through the same RBAC machinery.
+2. **Module-contributed resources** (`AppstrateModule.permissionsContribution()` + `declare module "@appstrate/core/permissions" { interface ModuleResources { … } }`): **every** module — built-in (`webhooks`, `oidc`, `mcp`) and external — declares new resources through TypeScript declaration merging plus a runtime contribution. The platform aggregates them at boot, merges the grants into `orgPermissions(role)` / `presetPermissions(preset)`, and exposes them through the same RBAC machinery.
 
 Built-in and external modules use the **exact same contribution pattern**. Built-ins do not extend `CoreResources` — that interface is reserved for the platform's own resource catalog. The only difference is where the module source lives (this directory vs. an npm package).
 
@@ -315,7 +344,7 @@ Core resources are reserved for the platform itself. If the platform (not a modu
 
 ## Model providers
 
-Modules contribute model providers (the LLM backends Appstrate knows how to authenticate against and talk to) via `modelProviders()` on the `AppstrateModule` contract. Each `ModelProviderDefinition` carries its wire format (`apiShape`, `defaultBaseUrl`, `forceStream`/`forceStore`), auth mode (`api_key` or `oauth2` + `oauth` config), model catalog, and an optional `hooks` block. The platform aggregates every loaded module's contributions into a runtime registry (`apps/api/src/services/model-providers/registry.ts`) and resolves by `providerId` — it never reaches into a module's internals.
+Modules contribute model providers (the LLM backends Appstrate knows how to authenticate against and talk to) via `modelProviders()` on the `AppstrateModule` contract. Each `ModelProviderDefinition` carries its wire format (`apiShape`, `defaultBaseUrl`, `baseUrlOverridable`), auth mode (`api_key` or `oauth2` + `oauth` config), model catalog, and an optional `hooks` block. The platform aggregates every loaded module's contributions into a runtime registry (`apps/api/src/services/model-providers/registry.ts`) and resolves by `providerId` — it never reaches into a module's internals.
 
 Provider hooks (`ModelProviderHooks`):
 
@@ -324,7 +353,7 @@ Provider hooks (`ModelProviderHooks`):
 
 Declarative gate: `requiredIdentityClaims: readonly (keyof ModelProviderIdentity)[]` on the provider definition makes the platform refuse to import a credential whose mandatory slots can't be resolved — fail-loud at import time instead of silently persisting a dead credential.
 
-Reference module: `core-providers` (openai/anthropic/openai-compatible — API keys only, no hooks needed). Workspace OAuth modules under `packages/module-*/` show how to implement the two hooks together with `requiredIdentityClaims`. External operator-installed providers extend the catalog the same way.
+Reference module: `core-providers` (OpenAI, Anthropic and others: API keys only, no hooks needed). Workspace OAuth modules under `packages/module-*/` show how to implement the two hooks together with `requiredIdentityClaims`. External operator-installed providers extend the catalog the same way.
 
 ## Sandbox backends
 
@@ -363,27 +392,25 @@ property of the call site. `packages/core/src/module.ts` splits the map in two
 (`FirstMatchHooks` / `BroadcastHooks`); the platform's two dispatchers are typed
 to accept only their own half, so the wrong-mode call does not compile.
 
-- **First-match-wins hooks** (`callHook`, `FirstMatchHooks`): `beforeUsage`,
-  `conversationAccess`. Only the first module providing one is called; its
-  answer is authoritative. `beforeUsage` gates metered LLM usage on a surface —
-  a discriminated union over `run` (agent run) and `chat` (chat turn).
-  `conversationAccess` answers whether a user may read a conversation (its
-  `orgId`, `userId`, `chatSessionId` and the caller's `reach`), for the
-  platform's transcript stream (`GET /api/realtime/transcript?chat_session_id=`);
-  the module that owns conversations provides it (`@appstrate/module-chat`), and
-  with none no conversation's transcript is served. One verdict is wanted, so a
-  second implementer would need a merge rule the contract does not define.
-- **Broadcast hooks** (`callAllHooks`, `BroadcastHooks`): `beforeSignup`,
-  `afterSignup`. **Every** module providing them is called, in load order, and
-  errors **propagate** — a throwing `beforeSignup` aborts user creation. These
-  are gates several modules may legitimately veto (a metering module's
-  free-tier policy and OIDC's per-client org policy are independent), so
-  dispatching them first-match-wins would silently disable all but the first.
-- **Events** (`emitEvent`, broadcast-to-all): `onRunStatusChange`,
-  `onRunConnectionMissing`, `onCredentialNeedsReconnection`, `onOrgCreate`, `onOrgDelete`,
-  `onOrgMemberRemove`.
-  Handlers run for side effects only; errors in one handler are **isolated** and
-  do not block others — that isolation is the difference from a broadcast hook.
+| Kind                                              | Names                               | Who is called                             | A thrown error          |
+| ------------------------------------------------- | ----------------------------------- | ----------------------------------------- | ----------------------- |
+| First-match hook (`callHook`, `FirstMatchHooks`)  | `beforeUsage`, `conversationAccess` | The first module that provides it, alone. | Reaches the caller.     |
+| Broadcast hook (`callAllHooks`, `BroadcastHooks`) | `beforeSignup`, `afterSignup`       | **Every** provider, in load order.        | Aborts the operation.   |
+| Event (`emitEvent`, `ModuleEvents`)               | see below                           | Every listener.                           | Isolated: others go on. |
+
+- `beforeUsage` admits or refuses metered LLM usage, on a `run` or a `chat` turn. See [below](#beforeusage--admission-core-500).
+- `conversationAccess` answers whether a user may read a conversation (`orgId`, `userId`, `chatSessionId`, the caller's `reach`), for `GET /api/realtime/transcript?chat_session_id=`. The module that owns conversations provides it (`@appstrate/module-chat`). With none, no conversation transcript is served.
+- The signup hooks are broadcast because several modules may veto: a metering module's free-tier rule and OIDC's per-client organization policy are independent. A throwing `beforeSignup` aborts user creation.
+
+Events run for side effects only:
+
+| Event                           | Emitted when                                             |
+| ------------------------------- | -------------------------------------------------------- |
+| `onRunStatusChange`             | A run changes status.                                    |
+| `onRunConnectionMissing`        | A launch is refused for a missing connection.            |
+| `onCredentialNeedsReconnection` | A stored credential stops working and needs a reconnect. |
+| `onOrgCreate`, `onOrgDelete`    | An organization is created or being deleted.             |
+| `onOrgMemberRemove`             | A member left or was removed from an organization.       |
 
 `onOrgDelete` must be **idempotent**. The platform reserves the deletion
 (`organizations.deleting_at`) before it emits, so the organization cannot be
@@ -485,7 +512,21 @@ const myModule: AppstrateModule = {
 
 **Ordering.** Strategies are tried in module load order (topological sort by `manifest.dependencies`). First non-null resolution wins. Core auth (API key + cookie) runs only when every strategy has returned `null`.
 
-**What a resolution sets on `c`.** Mirrors what core API-key auth sets: `user`, `orgId`, `orgRole`, `authMethod`, `principalKind`, `spaceId`, `permissions` (as a string set), optional `endUser`. `principalKind` is REQUIRED and declares what the credential is — `"user"` (the platform user themselves, by any transport), `"delegate"` (an API key or a third-party OAuth client — the user's authority under a ceiling of its own, never their identity) or `"end_user"` (an external identity, set iff `endUser` is) — and it is what the personal-space, per-principal-grant and cross-organization gates read, they and nothing else (RBAC spec §7). The pipeline refuses a strategy that omits it or declares an unknown value rather than bucketing it. The three other inputs answer other questions: `authMethod === "api_key"` is read only about the key OBJECT itself (its space or org binding), `authMethod === "session"` only where the question IS the first-party cookie transport (a realm check, the platform-admin surfaces), and the optional `deferOrgResolution` only says WHEN org and permissions get resolved. None of the three is an identity signal. A resolution is inline or deferred (`AuthResolution` is a union): inline, `permissions` is its ceiling; deferred, it carries no `orgRole`, empty `permissions`, and its ceiling in `scopeCeiling`. Downstream middleware treats strategy-authenticated requests the same as API-key requests — org-context and permission-resolution middlewares are skipped because the strategy has already resolved everything.
+**What a resolution sets on `c`.** The same values as core API-key auth: `user`, `orgId`, `orgRole`, `authMethod`, `principalKind`, `spaceId`, `permissions` (a string set) and, optionally, `endUser`. Org-context and permission middleware are then skipped, because the strategy has resolved everything.
+
+`principalKind` is required. It says what the credential **is**, and the personal-space, per-principal-grant and cross-organization gates read it and nothing else (RBAC spec §7). The pipeline refuses a strategy that omits it or declares an unknown value.
+
+| `principalKind` | The credential is                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `"user"`        | The platform user themselves, by any transport.                                                             |
+| `"delegate"`    | An API key or a third-party OAuth client: the user's authority under its own ceiling, never their identity. |
+| `"end_user"`    | An external identity. Set if and only if `endUser` is set.                                                  |
+
+The other fields are no identity signal:
+
+- `authMethod === "api_key"` is read only about the key object itself (its space or organization binding).
+- `authMethod === "session"` is read only where the question is the first-party cookie: a realm check, the platform-admin surfaces.
+- `deferOrgResolution` only says when organization and permissions are resolved. An inline resolution carries `permissions` as its ceiling. A deferred one carries no `orgRole`, empty `permissions`, and its ceiling in `scopeCeiling`.
 
 **`permissions` type.** `readonly string[]` at the contract layer (not the typed `Permission[]` union) to keep the core RBAC catalog out of `@appstrate/core`. Use permission strings that match core's `resource:action` vocabulary — `requirePermission()` guards will 403 on unknown strings at request time.
 
@@ -572,7 +613,7 @@ Because discovery is filesystem-based, adding a new endpoint only requires touch
 
 The platform mounts `idempotencyGuard` (`apps/api/src/middleware/idempotency-guard.ts`) globally, **before** `registerModuleRoutes(app)`. Every mutating route a module registers is therefore subject to it: a request carrying `Idempotency-Key` on an unsafe method (`POST`/`PUT`/`PATCH`/`DELETE`) is refused with `400 idempotency_not_supported` unless the matched route mounts `idempotency()`.
 
-**Built-in dir modules opt in by relative import**, and two already do — `webhooks/routes.ts` (`POST /api/webhooks`) and `oidc/routes.ts` (`POST /api/oauth/clients`) both mount `idempotency()` from `../../middleware/idempotency.ts` and declare `$ref: "#/components/parameters/IdempotencyKey"` on that operation in their own `openapi/paths.ts`. Copy that pair — mount **and** declare — if a built-in route needs de-duplication.
+**Built-in dir modules opt in by relative import**, and two already do — `webhooks/routes.ts` (`POST /api/webhooks`) and `oidc/routes.ts` (`POST /api/oauth/clients`) both mount `idempotency()` from `apps/api/src/middleware/idempotency.ts` and declare `$ref: "#/components/parameters/IdempotencyKey"` on that operation in their own `openapi/paths.ts`. Copy that pair — mount **and** declare — if a built-in route needs de-duplication.
 
 **Package modules cannot** — the line is the package boundary, not the repo boundary. `idempotency()` lives in `apps/api/src/middleware/` and is exported from no package — not `@appstrate/core`, not anywhere an importer outside `apps/api` can reach (unlike `services.http.rateLimit()`, which the same routes get through `PlatformServices`). So `@appstrate/module-chat`, `@appstrate/module-claude-code`, `@appstrate/module-codex`, `@appstrate/module-billing` — in-tree workspace packages, all four — and any operator-installed module are permanently in "refuse" mode on every mutating route they expose. Nothing breaks today: none of them advertises the header, and `@appstrate/module-billing` de-duplicates Stripe deliveries in its own `ee_stripe_events` table rather than through the platform's. But the asymmetry is real: they are held to a policy they have no way to satisfy.
 

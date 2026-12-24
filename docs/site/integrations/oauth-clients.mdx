@@ -1,0 +1,118 @@
+---
+title: Set Up an Integration
+description: Activate an integration in a space, give it an OAuth client, and decide who can connect.
+---
+
+An administrator sets up an integration once. Members then [connect their own accounts](/integrations/connecting-accounts). The settings on this page need the `integrations:configure` permission, which an API key can never hold.
+
+## Setting up an integration
+
+<Steps>
+<Step>
+
+### Activate the integration in the space
+
+Activation uses the same call as every package type: `POST /api/spaces/{id}/packages`, and `DELETE /api/spaces/{id}/packages/{scope}/{name}` to deactivate. Deactivating keeps the settings and the existing connections. No environment variable activates an integration.
+
+An organization owner or admin can make an integration active in every team space at once, with `PUT /api/packages/{scope}/{name}/access` (`all_team_spaces: true`, `space_ids: []`). Members' personal spaces then reach it through their teams.
+
+</Step>
+<Step>
+
+### Provide an OAuth client (OAuth 2.0 only)
+
+An **OAuth client** is the application registered with the third-party service, with its client ID and usually a secret. The other auth types skip this step. So do the remote MCP integrations whose client [the platform provisions](#clients-the-platform-provisions).
+
+Register yours with `POST /api/integrations/{scope}/{name}/auths/{authKey}/oauth-clients`, with `client_id` and `client_secret`. A public client is declared with `token_endpoint_auth_method: "none"` and no secret.
+
+The redirect URI to register at the provider is `APP_URL` followed by `/api/integrations/callback`. The integration's setup panel shows the exact value.
+
+</Step>
+<Step>
+
+### Optionally restrict who can connect
+
+See [Restrict who can connect](#restrict-who-can-connect).
+
+</Step>
+</Steps>
+
+## Which OAuth client a connection uses
+
+An integration may have several clients. A new connection goes through the **default** client of its space. Each client reaches the spaces its access says: its integration's home space, every personal space, every team space, or team spaces chosen one by one.
+
+The default of a space is resolved each time it is needed, in this order:
+
+1. The space's own choice (`PUT …/default-client`; `client_ref: null` drops it).
+2. The **organization default**, when it reaches the space.
+3. The only client that reaches the space.
+
+If none applies, a connect without `client_ref` is refused with `oauth_client_default_missing`, and an administrator must choose a default.
+
+The first client you register that reaches every space becomes the organization default, when there is none. While another client reaches every space, deleting or narrowing the organization default is refused with `default_client_in_use`.
+
+Members always connect through the default. An administrator who manages OAuth clients can pick another one when connecting. An existing connection keeps the client it was made with until it reconnects. Each client shows how many connections it made. Deleting a client deletes them, so replace a client and wait for its count to reach zero.
+
+## Use a client provided by the platform
+
+The operator of the instance can provide **platform clients** through `SYSTEM_INTEGRATIONS` (see [Environment Variables](/self-hosting/environment-variables)). The registration dialog then offers **Client provided by the platform**.
+
+A platform client is never used until an administrator adopts it. Every organization that adopts it shares its quota, and the provider's consent screen shows the platform's name.
+
+## Clients the platform provisions
+
+Some remote MCP integrations declare a public client. Among the shipped ones: Notion, ClickUp, Canva, MCP Emails, GitLab, Twenty and Expo. The platform creates their client at connect time. There is nothing to configure, and registering a manual client is refused.
+
+The client is this instance's own **Client ID Metadata Document**, a public URL the authorization server reads, when all of these hold:
+
+- the server supports such documents and sends RFC 9207 `iss`;
+- `APP_URL` is a public HTTPS address;
+- the operator has not set `INTEGRATION_OAUTH_CIMD=off`.
+
+Otherwise the platform registers a client by dynamic client registration (RFC 7591), when the server offers it.
+
+The authorization server of a remote MCP integration must list PKCE `S256` in its metadata, or the connection is refused with `authorization_server_pkce_unsupported`. RFC 9207 `iss` is not required. A response that carries it must name the server the request was sent to, and a server that advertises it must send it.
+
+## Enforce one client everywhere
+
+An organization that must keep every connection on one approved OAuth app can **enforce its default**: **Enforce this client in every space**, under the organization default, or `PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement` with `{ "enforced": true }`.
+
+While enforced:
+
+- every new connection and reconnection goes through the organization default;
+- choosing a space default, picking another client, or registering a client that does not reach every team space is refused with `oauth_client_enforced`;
+- connections made through another client keep working, and move at their next reconnection.
+
+The choices the spaces had made are kept, and apply again once you release the default. The enforcement follows the default when another client becomes it, and ends when the organization has none left.
+
+Under the organization default, **All spaces** lists the spaces that chose their own client. **Restore** returns them to the organization's, one by one or all at once (`POST /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/reset` with `{ "space_ids": [...] }`).
+
+## When the authorization server changes
+
+The credentials you save belong to the authorization server the integration declared at that moment. A later version of the integration may name another `issuer`, or a token endpoint on another origin. The platform does not send your credentials there (Preview):
+
+- new connections are refused with [`oauth_client_server_changed`](/api/errors#code-oauth-client-server-changed);
+- existing connections keep their current token until it expires;
+- the OAuth clients table marks the client **Server changed** (`server_changed` in the client lists), and the integration's overview lists it among the points to check.
+
+To fix it, check the new server, then save the client's credentials again: type its secret, or save a public client as it is. A `client_id` cannot be edited. If the new server gave you another one, use **Register a client**, make the new client the default, then reconnect the existing connections.
+
+When the integration declares only an `issuer`, saving credentials reads the server's metadata. If the server does not answer, the save is refused with [`authorization_server_unreachable`](/api/errors#code-authorization-server-unreachable) and nothing is stored. A token endpoint that only that metadata moves shows up when someone connects.
+
+## Restrict who can connect
+
+Two settings, both on `PATCH /api/integrations/{scope}/{name}/settings`.
+
+**`block_user_connections`** stops members from creating their own connections in the space. They use the connections shared into the space and the ones already made in it.
+
+**`refuse_broader_connections`** (Preview) refuses a run bound to a connection that grants more than the agent asks. On the **Configuration** tab it is **Connections with broader permissions than the agent**: **Allowed** (the default) or **Refused**. It can also be set for the whole organization, and a space cannot lift that.
+
+When it refuses:
+
+- the run answers `409 missing_integration_connection`, with the code [`excess_scopes`](/api/errors#code-excess-scopes) and the extra scopes in `extra_scopes`;
+- it also applies to an integration the agent does not mark `required`;
+- the scopes of a selected tool stay allowed even when that tool is blocked;
+- only the scopes of the integration's `scope_catalog` are compared, on an OAuth auth that declares one;
+- calls made outside a run are not judged.
+
+Check [providers that add scopes on their own](/integrations/agent-access#providers-that-add-scopes-on-their-own) first. With one of them, this setting can leave users with no usable connection.

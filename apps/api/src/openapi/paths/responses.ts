@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MAX_STREAMS_PER_PRINCIPAL } from "../../lib/realtime-limits.ts";
-import { IGNORED_PARAMETERS } from "../../services/responses/request.ts";
+import { IGNORED_PARAMETERS, RETRIEVE_PARAMETERS } from "../../services/responses/request.ts";
 import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { responseStreamSchema } from "../sse-events.ts";
 
@@ -105,6 +105,21 @@ const EXAMPLE = {
   truncation: "auto",
 };
 
+/** What the official clients may send on a retrieve, each at the one value it is accepted at. */
+const RETRIEVE_QUERY = Object.entries(RETRIEVE_PARAMETERS).flatMap(([name, rule]) =>
+  "only" in rule
+    ? [
+        {
+          name,
+          in: "query" as const,
+          required: false,
+          schema: { type: "string", enum: [rule.only] },
+          description: "Accepted at this value alone, which changes nothing.",
+        },
+      ]
+    : [],
+);
+
 export const responsesPaths = {
   "/api/responses": {
     post: {
@@ -186,16 +201,18 @@ export const responsesPaths = {
         "402": refusal("Usage refused by a billing module, as on `runAgent`."),
         "403": refusal("Insufficient permissions, as on `runAgent`, or no `runs:read`."),
         "404": refusal(
-          "No such agent in the space, no such version, or no such response to continue: a run the caller cannot read is indistinguishable from a missing one.",
+          "No such agent in the space, one switched off there (`agent_not_active_in_space`), no such version, or no such response to continue or item to reference: a run the caller cannot read is indistinguishable from a missing one.",
         ),
         "409": refusal(
           "The conflicts of `runAgent`, among them those of `previous_response_id`. Only `idempotency_in_progress` passes by itself.",
         ),
-        "410": refusal("As on `runAgent`."),
+        "410": refusal("A file the input names has expired (`upload_expired`)."),
         "413": refusal("The request body is too large."),
-        "422": refusal("The refusals of `runAgent` with this status."),
+        "422": refusal(
+          "The same `Idempotency-Key` with another request (`idempotency_conflict`), or the published version to run cannot be loaded: its archive is missing or corrupt (`version_artifact_unavailable`) or too large once expanded (`package_archive_unreadable`), a dependency pin resolves to no published version (`dependency_unresolved`), the stored bundle is malformed (`bundle_invalid`) or fails the signature policy (`bundle_signature_invalid`).",
+        ),
         "429": retryLater(
-          `Rate limited, with the launches of \`runAgent\`; or \`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} realtime streams and followed responses on this server. No run was launched. A \`background\` request without \`stream\` is never refused for it.`,
+          `Rate limited, with the launches of \`runAgent\`; the organization's launch rate (\`org_run_rate_limited\`) or concurrent runs (\`org_run_concurrency_exceeded\`) are at their limit; or \`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} realtime streams and followed responses on this server. No run was launched. A \`background\` request without \`stream\` is never refused for it.`,
         ),
         "500": refusal(
           "Unexpected server error. The run may have been launched, so no client is asked to retry.",
@@ -217,6 +234,7 @@ export const responsesPaths = {
         { $ref: "#/components/parameters/AppstrateUser" },
         { $ref: "#/components/parameters/AppstrateVersion" },
         responseId,
+        ...RETRIEVE_QUERY,
       ],
       responses: {
         "200": {

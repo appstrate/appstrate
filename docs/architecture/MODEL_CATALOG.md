@@ -63,7 +63,7 @@ time in seconds and only ever grows.
 
 ## What an instance accepts
 
-`model-catalog-overlay.ts`, on every read of the channel:
+`model-catalog-overlay.ts` judges every file read from the channel:
 
 1. Ed25519 signature (base64, raw 64 bytes) over the exact bytes,
    against `MODEL_CATALOG_PUBLIC_KEY`, a constant in the source.
@@ -81,8 +81,11 @@ time in seconds and only ever grows.
 
 A record that fails 4 or 5 is skipped and logged. A file that fails 1 to 3 is
 refused whole and the one held stays. A file replaces the one a process holds
-only with a higher `serial`. Every read that fails or is refused logs one
-warning, so a process that cannot read its channel says so once an hour.
+only with a higher `serial`: the same serial is no change, a lower one is
+refused (`model-catalog-sync.ts`). Every read that fails or is refused logs one
+warning, so a process that cannot read its channel says so once an hour. A
+`404` is not a failure: no file is published for this Pi version, and the
+process stays silent.
 
 ## Who reads it
 
@@ -186,6 +189,9 @@ nothing.
   behaviour the pinned code lacks is published; the vendor answers 400 at first
   use.
 - **The price of a new model is Pi's**, read by no human before it is offered.
+- **No subscription check.** The producer proves that a request builds, not
+  that a subscription accepts the model. A subscription provider's live records
+  are listed with `subscription_unverified: true`, and the picker warns.
 - **The channel can withhold.** Whoever serves the file can keep serving an old
   one, or none. A signed expiry would close that, at the price of every
   instance dropping its models whenever the producer stops for a few days.

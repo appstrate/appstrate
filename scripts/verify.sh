@@ -13,12 +13,8 @@ set -euo pipefail
 umask 077
 
 # ─── Appstrate public key ────────────────────────────────────────────────────
-# This must match the private key held by the release workflow.
-# Rotation: publish the new key under scripts/appstrate.pub, update this value,
-# bump the installer, and document the change in the release notes.
-#
-# Placeholder — replaced once the signing keypair is generated and stored in
-# GitHub Actions secrets (see docs: examples/self-hosting/README.md#verifying).
+# A placeholder: publish-installer.yml writes the key of scripts/appstrate.pub
+# here when it publishes. Rotation: docs/deployment/INSTALLER_SIGNING_KEY.md.
 APPSTRATE_PUBKEY="__APPSTRATE_MINISIGN_PUBKEY__"
 
 BASE_URL="${APPSTRATE_BASE_URL:-https://get.appstrate.dev}"

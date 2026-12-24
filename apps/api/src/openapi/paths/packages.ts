@@ -24,12 +24,17 @@ const SCOPE_RESERVED_RULE =
  * integrations) — only the leading noun differs.
  */
 const listPackagesSharedDescription =
-  "ACTIVE in the current space (`X-Space-Id`) — the set it can launch: a system " +
-  "package, or one placed here (homed here, or holding a row here) and switched on. A " +
-  "package placed here and switched OFF is NOT on it — that is " +
-  "the space library's subject (`GET /api/spaces/{id}/library`), which names " +
-  "each placement's origin and state and carries the switch that activates it. For " +
-  "the organization-wide map of placements, use `GET /api/library`.";
+  "active in the space named by `X-Space-Id`: a system package, or one placed there, and switched on.\n\n" +
+  "A package placed there and switched off is not listed. `GET /api/spaces/{id}/library` lists it, with the reason it is there and its switch. `GET /api/library` maps every package to the spaces of the organization.";
+
+/** What both import routes answer with a 409. */
+const IMPORT_CONFLICT_CODES =
+  "The import conflicts with an existing package. The problem's `code` says how:\n\n" +
+  "- `draft_overwrite`: the package has unpublished draft changes the import would overwrite. `active_version` is the version the draft declares; `version` is present when a published version of that number differs too.\n" +
+  "- `integrity_mismatch`: the published `version` exists with different content.\n" +
+  "- `skill_unchanged`: the skill already exists with identical content.\n" +
+  "- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n" +
+  "- `name_collision`: the id belongs to a system package or to another organization.";
 
 /** The 409 both import routes answer: a problem naming what the import would overwrite. */
 const importConflictProblem = {
@@ -54,6 +59,13 @@ const importConflictProblem = {
   ],
 } as const;
 
+/** What each value of a package read's `?version` selects. */
+const VERSION_SELECTOR_VALUES =
+  "- Omitted: the draft for a caller who may write the package, else the latest published version, else the draft when nothing is published yet.\n" +
+  "- `draft`: the author's working copy, reserved to callers who may write the package (`403 draft_not_writable` otherwise).\n" +
+  "- Any other value: an exact version, a dist-tag or a semver range.\n\n" +
+  "A system package has a single definition: every value but `draft` reads it.";
+
 /**
  * The `?version` selector of the two generic package detail routes (skill /
  * integration), and the two answers that come with it.
@@ -70,7 +82,8 @@ const PACKAGE_DETAIL_VERSION_PARAM = {
   required: false,
   schema: { type: "string" },
   description:
-    "Which definition to project into `content`, `manifest` and the fields derived from them. OMITTED reads the one that EXISTS for this caller — the author's live draft when they may WRITE the package, the `latest` published version otherwise, and the draft again when nothing is published yet, because reading a definition is not running it and a package the listing shows must have a page. The response's `definition` says which of the two answered. An EXPLICIT `draft` is an author's act and is reserved to callers who may write the package: `403 draft_not_writable` otherwise. Any other value is resolved as a version spec (exact version, dist-tag, or semver range). A system package ships its definition with the platform, so every selector but the named `draft` reads the same stored tree.",
+    "Which definition `content`, `manifest` and the fields derived from them are read from. The response's `definition` names the one that answered.\n\n" +
+    VERSION_SELECTOR_VALUES,
 } as const;
 
 /**
@@ -99,11 +112,13 @@ const PACKAGE_DETAIL_DEFINITION_RESPONSES = {
  * one sentence for the detail, versions, files, download and fork-source doors.
  */
 const PACKAGE_CONTENT_READ_RULE =
-  " **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only.";
+  "\n\n" +
+  "**Who may read.** The caller needs the package type's `read` permission in a space where the package is placed: its home, a space it is shared with or offered to, or any space for a system package. The space in `X-Space-Id` does not authorize the read. A credential bound to one space, or limited to a set of spaces, reads only from the space it entered.";
 
 /** The per-space part of a detail (skill / integration): what the request's space decides. */
 const PACKAGE_DETAIL_PROJECTION =
-  " `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there, absent when the caller lacks the type's `read` there.";
+  "\n\n" +
+  "`availability` describes the space in `X-Space-Id`: `null` when the package is not placed there, absent when the caller lacks the type's `read` there.";
 
 /**
  * The refusals of a content door whose path names no type (files, file content, download, fork): the
@@ -163,25 +178,18 @@ function packageUpdateResponseSchema(detailRef: string) {
  * operations because their response is the bare resource (#657), which carries no warning.
  */
 const AGENT_PROGRESS_TOOL_RULE =
-  " An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) " +
-  "unless its manifest declares that integration: declared with no `tools` selection it gets the " +
-  "integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable " +
-  "to write its own progress entries, whatever the prompt asks: the journal of its runs shows only " +
-  "its messages and tool calls. An import of such an agent answers a warning.";
+  "\n\n" +
+  "An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.";
 
 /**
  * How an agent holds a conversation: nothing in the manifest's own schema says that a turn is a
  * run, nor that `output` takes the place of the agent's reply.
  */
 const AGENT_CONVERSATION_RULE =
-  " An agent people talk to, over several messages, answers one message per run: its " +
-  "`input.schema` requires a string `message`, what the user says, and it declares no `output`, so " +
-  "that the last message of the run, as text, is its reply. Each following message is a new run " +
-  "launched with `previous_response_id`, the id of the run before: it already holds the whole " +
-  "conversation, so neither the input nor the reply carries earlier answers or a progress state. " +
-  "To read documents given during the conversation, the agent declares, besides `message`, exactly " +
-  "one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take " +
-  "several at once.";
+  "\n\n" +
+  "An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\n" +
+  "Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\n" +
+  "To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.";
 
 /** `GET /packages/{type}/.../versions` → the standard list envelope of versions. */
 function versionListResponseSchema() {
@@ -231,14 +239,17 @@ function versionRestoreResponseSchema(detailRef: string) {
  * `X-Space-Id` is not what authorizes them.
  */
 const PACKAGE_MUTATION_AUTHORITY =
-  " **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.";
+  "\n\n" +
+  "**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\n" +
+  "A package the caller cannot read answers `404` rather than `403`.";
 
 const OWNER_ACCESS_ACTIVATION_SEQUENCE =
-  " **Changing owner, access and activations together.** No single call writes them; each step below is its own transaction, sent in this order (the dashboard's « Accès » dialog does exactly this): " +
-  "(1) when the owner changes, `PUT /api/packages/{scope}/{name}/home`, then re-read the package (its library entry, `GET /api/library`): the move switches the package on in its new home and keeps or withdraws the previous one (`keep_in_previous_home`), so what is left to write is planned on that new state; " +
-  "(2) `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands; " +
-  "(3) one space at a time, each switch that still differs and that step 2 did not settle: `POST /api/spaces/{id}/packages` to switch the package on, `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off, or, for a caller without the type's `share` in the home, `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` to withdraw it from a space. " +
-  "A refused step leaves every step answered before it in force: nothing is rolled back, and the steps after it are not sent. Re-read the package and plan the remaining steps on what it now holds, then send them in the same order. Replaying a step whose effect already stands is harmless (the same access writes nothing, a switch-on of an active package answers `200`, a switch-off of a placement already off `204`), except a withdrawal from, or a switch-off in, a space the package no longer holds, which answers `404`. A `409 package_has_no_version` at step 2 or 3 is resolved by publishing a version, then resuming.";
+  "\n\n" +
+  "**Changing the home, the access and the activations together.** No single call does it. Send these calls in this order; each takes effect on its own:\n\n" +
+  "1. When the home changes, `PUT /api/packages/{scope}/{name}/home`. Then read the package again (`GET /api/library`): the move switched it on in its new home, and kept or withdrew the previous one.\n" +
+  "2. `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands.\n" +
+  "3. For each space whose switch still differs, `POST /api/spaces/{id}/packages` to switch the package on, or `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off. A caller without the type's `share` in the home withdraws the package from a space with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`.\n\n" +
+  "A refused call undoes nothing: the calls before it stay in force. Read the package again and send what remains, in the same order. Sending a call whose effect already stands is harmless, except for a space that no longer holds the package, which answers `404`. On `409 package_has_no_version`, publish a version and resume.";
 
 const UPDATED_MANIFEST_DESCRIPTION =
   "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's " +
@@ -409,8 +420,9 @@ const integrationPackageListResponses = {
  */
 function orgPackageIndexDescription(noun: string, single: string, permission: string): string {
   return (
-    `Read-only index of the ${noun} of every space of the organization where the caller holds \`${permission}\`: the rows of \`${single}\`, one row per package ACTIVE in at least one of those spaces, in the order of the single-space index (newest first, then by id). ` +
-    "`space_ids` names those spaces (map them to names with `GET /api/spaces`), the package's home first when it is one of them, then in the order of `GET /api/spaces`. `home_space_id` and the `home_*` flags follow the caller's role in the package's home, as on the single-space index. A caller who reads this type in no space gets an empty list. An unknown query parameter is rejected with `400`. " +
+    `Lists the ${noun} active in at least one space of the organization where the caller holds \`${permission}\`, one row per package, in the order of \`${single}\` (newest first, then by id).\n\n` +
+    "Each row is the one of that single-space list, with `space_ids`, the spaces where the package is active: its home first, then the others in the order of `GET /api/spaces`, which gives their names.\n\n" +
+    "A caller who may read this type in no space gets an empty list. An unknown query parameter is a `400`.\n\n" +
     ORG_READ_REACH
   );
 }
@@ -666,7 +678,8 @@ export const packagesPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what `force=true` would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs — one forced import overwrites both).",
+            IMPORT_CONFLICT_CODES +
+            "\n\n`force=true` overwrites what `draft_overwrite` and `integrity_mismatch` name.",
           content: {
             "application/problem+json": {
               schema: importConflictProblem,
@@ -755,7 +768,8 @@ export const packagesPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "Package has unpublished draft changes that would be overwritten, the version exists with different content, a skill already exists with identical content, the version is new but lower than the highest published one, or the identifier is taken (a system package, or a package owned by another organization). RFC 9457 problem+json with `code` one of `draft_overwrite`, `integrity_mismatch`, `skill_unchanged`, `version_not_higher`, or `name_collision`. `version_not_higher` has no override and is answered before the two overwrite checks: bump the version in the manifest. The first two name what the import would overwrite: `packageId`, plus `active_version` (`draft_overwrite`) and `version` (`integrity_mismatch`, and `draft_overwrite` when a published version of that number also differs). This operation has no force option: publish or discard the draft changes, or bump the version in the source manifest, then import again.",
+            IMPORT_CONFLICT_CODES +
+            "\n\nThis operation has no option to force the import: publish or discard the draft changes, or raise the version in the source manifest, then import again.",
           content: {
             "application/problem+json": {
               schema: importConflictProblem,
@@ -772,11 +786,9 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "List the files in a package artifact",
       description:
-        "Flat index of every file in the package artifact — one entry per real file, sorted by `path`; " +
-        "directories are not synthesized. Text files up to 1 MiB carry their full content in `inline` " +
-        "while the response's cumulative inline budget lasts; `inline` is never a truncated prefix, so an " +
-        "entry without it must be fetched from `GET /api/packages/{scope}/{name}/files/content`. " +
-        "Read-only. Rate-limited to 50 requests/minute." +
+        "Lists every file of a package, one entry per file, sorted by `path`. Directories are not listed.\n\n" +
+        "A text file of up to 1 MiB carries its whole content in `inline`, until the response's total budget for inlined content is spent. An entry without `inline` is read with `GET /api/packages/{scope}/{name}/files/content`; `inline` is never a truncated text.\n\n" +
+        "Rate limit: 50 requests per minute." +
         PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -788,8 +800,7 @@ export const packagesPaths = {
           in: "query",
           required: false,
           schema: { type: "string" },
-          description:
-            "Which definition to read. OMITTED reads the one that exists for this caller — the author's live draft (the stored artifact overlaid with the authoritative `manifest.json` / primary content from the database) when they may WRITE the package, the `latest` published version otherwise, and the draft again when nothing is published yet. An EXPLICIT `draft` is an author's act and is reserved to callers who may write the package: `403 draft_not_writable` otherwise. Any other value is resolved as a version spec (exact version, dist-tag, or semver range) and returns exactly the published bytes, with no overlay. A system package ships its definition with the platform and has no published versions, so every selector but the named `draft` reads the same stored tree — nobody writes a platform-shipped package, so `?version=draft` answers `403 draft_not_writable` there like anywhere else.",
+          description: "Which definition to read.\n\n" + VERSION_SELECTOR_VALUES,
         },
         {
           name: "If-None-Match",
@@ -871,11 +882,9 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Download one file from a package artifact",
       description:
-        "Raw bytes of a single file from the package artifact — the fetch path for both preview and " +
-        "download. Always served as `application/octet-stream` with `nosniff` and `attachment`: package " +
-        "bytes are author-controlled and must never be rendered or executed in the platform origin. " +
-        "`path` must match an entry returned by `GET /api/packages/{scope}/{name}/files` exactly; " +
-        "anything else is a `404`. Read-only. Rate-limited to 50 requests/minute." +
+        "Returns the bytes of one file of a package, to preview or to download it. `path` is exactly the `path` of an entry of `GET /api/packages/{scope}/{name}/files`; any other value is a `404`.\n\n" +
+        "The file is always served as `application/octet-stream` with `nosniff` and `attachment`: it is its author's content, never to be run as a page of the platform.\n\n" +
+        "Rate limit: 50 requests per minute." +
         PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -994,7 +1003,9 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Download a package ZIP — a published version, or the draft",
       description:
-        "Download a specific version of a package as a ZIP file. Supports exact version, dist-tag, or semver range resolution. The literal `draft` downloads the author's working copy instead — the same tree `GET /api/packages/{scope}/{name}/files?version=draft` lists (the stored draft archive overlaid with the authoritative `manifest.json` and primary content from the database), zipped. Naming the draft is an author's act: it is reserved to callers who may WRITE the package (`403 draft_not_writable` otherwise, a system package included), on top of the read every download applies. `restrict_package_copy` does not apply to the draft: an author fetching their own working copy is editing it, as the file routes already let them, not copying it out. A draft archive has no integrity hash, so it carries no `X-Integrity`; it carries a strong `ETag` instead and answers `If-None-Match` with `304`. Rate-limited to 50 requests/minute." +
+        "Downloads one version of a package as a ZIP archive. The version is an exact version, a dist-tag or a semver range.\n\n" +
+        "**The draft.** `draft` downloads the author's working copy instead, reserved to callers who may write the package (`403 draft_not_writable` otherwise, and always for a system package). `restrict_package_copy` does not apply to it. A draft has no integrity hash, so the response carries no `X-Integrity`; it carries a strong `ETag`, and `If-None-Match` answers `304` while the draft is unchanged.\n\n" +
+        "Rate limit: 50 requests per minute." +
         PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1114,7 +1125,8 @@ export const packagesPaths = {
       "x-appstrate-space": { kind: "request", default: { personal: "first" } },
       tags: ["Packages"],
       summary: "Create a skill",
-      description: "Create a new skill in the organization packages.",
+      description:
+        "Create a skill from a manifest and the text of its `SKILL.md`. The current space becomes its home and the skill is switched on there. The manifest's `version` is published as the first version. `operations` adds the supporting files. Both `name` and `description` are required in the frontmatter of `SKILL.md`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1387,7 +1399,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Create a version from draft",
       description:
-        "Create an immutable version snapshot from the current skill draft. Version is determined by the manifest version field unless overridden." +
+        "Publishes the skill's draft as a version, which never changes afterwards. The version number is the manifest's, unless `version` gives another." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1450,7 +1462,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Restore a skill version into the draft",
       description:
-        "Restore a previously published version into the skill draft. Does not create a new version." +
+        "Replaces the skill's draft with the content of a published version. No version is created." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1715,7 +1727,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Create a user agent",
       description:
-        "Create a new user agent from manifest and content. Creates an initial version automatically." +
+        "Creates an agent from a manifest and a prompt, and publishes its first version." +
         AGENT_PROGRESS_TOOL_RULE +
         AGENT_CONVERSATION_RULE,
       parameters: [
@@ -1785,8 +1797,12 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get agent detail",
       description:
-        "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only." +
-        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there; `availability` is absent, and the stored input's locked values are withheld, where the caller lacks `agents:read` in that space.",
+        "Returns an agent: its content, its `input` and `output` schemas, its dependencies, and its state in the space named by `X-Space-Id`.\n\n" +
+        "**What the caller receives** depends on what they hold in a space where the agent is placed:\n\n" +
+        "- `agents:read`: the whole resource.\n" +
+        "- `agents:run` alone: a summary, enough to launch the agent. It holds `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations`. It leaves out the manifest, the prompt, the `ETag`, the version fields, `forked_from` and the agent's skills.\n\n" +
+        "The space in `X-Space-Id` does not authorize the read. A credential bound to one space, or limited to a set of spaces, reads only from the space it entered.\n\n" +
+        "**What depends on the space in `X-Space-Id`:** `active`, `last_run`, `running_runs`, the stored input values and `availability`. When the agent is not placed there, `active` is `false` and `availability` is `null`. When the caller lacks `agents:read` there, `availability` is absent and the values of locked fields are withheld.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1798,7 +1814,9 @@ export const packagesPaths = {
           required: false,
           schema: { type: "string" },
           description:
-            "Which agent definition to project: `draft` (the live editor working copy), `published` (latest published), or a version spec (exact version, dist-tag, or semver range). Omitted follows authority WITHOUT ever refusing a readable agent: the draft for a caller who may WRITE it, the latest published version for everybody else, and the draft in read-only when nothing is published at all — reading is not executing, and a package the listing shows must have a page. The response's `definition` says which of the two was projected. Explicit `draft` is a different act: naming the working copy requires that write authority and answers `403 draft_not_writable` otherwise. A concrete version returns `input` / `output` / `dependencies` from that published manifest — the same definition the run executes — so the run-with-options modal stays consistent with the selected version. Ignored for system agents.",
+            "Which definition to read. `input`, `output` and `dependencies` come from it, as they would for a run of that version. The response's `definition` says whether it is the draft or a published version.\n\n" +
+            "`published` names the latest published version.\n\n" +
+            VERSION_SELECTOR_VALUES,
         },
       ],
       responses: {
@@ -1830,7 +1848,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Update a user agent",
       description:
-        "Update manifest and content of a user agent, under its `If-Match`." +
+        "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`." +
         AGENT_PROGRESS_TOOL_RULE +
         AGENT_CONVERSATION_RULE +
         PACKAGE_MUTATION_AUTHORITY,
@@ -1982,7 +2000,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Create an agent version from draft",
       description:
-        "Create an immutable version snapshot. Version is determined by the manifest version field unless overridden." +
+        "Publishes the agent's draft as a version, which never changes afterwards. The version number is the manifest's, unless `version` gives another." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2110,7 +2128,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Delete an agent version",
       description:
-        "Permanently delete an agent version. Reassigns affected dist-tags to the next best stable version. Blocked if runs are in progress." +
+        "Deletes a published version of an agent for good. A dist-tag that named it moves to the next best stable version. Refused while runs of the agent are in progress." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2145,7 +2163,12 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Locate a package: its type, its home and the spaces you read it from",
       description:
-        "Resolve a package by id alone, across EVERY space the caller reaches. This is where a client that holds only the id (a CLI pointed at a working folder, for instance) learns the package's `type`, whether it may author it (`home_writable`, `home_deletable`, `home_shareable`), and the spaces where it is placed and seen (`read_space_ids`): a content door (detail, versions, files, download) answers from any request space, while a door acting on a placement (an agent's model, its runs, activation) and a credential pinned to one space need one of them. `home_space_id` follows the same projection as on every package shape: `null` when the home is not a space the caller reaches, even when a placement elsewhere makes the package readable. Answers 404 exactly when the package is not reachable: no space where the caller holds the type's sight permission (agents:read or agents:run for an agent) and the placement (home or row) grants it — a system package is readable wherever that read is held. Read-only.",
+        "Says where a package lives, from its id alone. It searches every space the caller reaches, so a client that holds only the id, such as a CLI in a working folder, starts here.\n\n" +
+        "- `type`: the package's type.\n" +
+        "- `home_space_id`: its home space, `null` when the caller does not reach it.\n" +
+        "- `home_writable`, `home_deletable`, `home_shareable`: what the caller may do with the package.\n" +
+        "- `read_space_ids`: the spaces where it is placed and the caller sees it. An operation on a package's content (detail, versions, files, download) answers from any space; one that acts on its placement (an agent's model, its runs) needs `X-Space-Id` to name one of these. A credential bound to one space reads the content only when that space is one of them.\n\n" +
+        "Answers `404` when no space of the caller holds the package with the permission to see it: the type's `read`, or `agents:run` for an agent.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2176,7 +2199,18 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Move a package to another home space",
       description:
-        "Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`, it is a personal space, or an offer of the organization reaches it. Where an offer reaches the old home, its row becomes an offer row (`enabled`, settings and schedules kept) whatever the flag says, and `GET /api/packages/{scope}/{name}/shares` does not list it; a personal old home no offer reaches loses the package. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. A row the old home keeps of its own now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. An integration's OAuth clients reach its home, so they follow it, and their governor moves with it: moving an integration also requires `integrations:configure`, clients or not, in BOTH the current home and the destination (`403` otherwise). The new home leaves their chosen spaces, and each client its axis did not bring there enters it; with `keep_in_previous_home` and a team space left, that space becomes a chosen space of each client that does not reach it through `all_team_spaces`; otherwise each client whose axis does not cover the old home stops serving it as a narrowing of its access does (the space's default-client choice of it goes, the schedules there naming a connection it minted are disabled, and an admin pin or org default there naming one refuses the move with `409 connection_pinned`). Each client whose access or reach changed is audited `integration.oauth_client.access_changed` (reason `package_home_moved`) under the new home, with its `space_entered` / `space_left`; a personal old home is named there by its owner, never by id. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`." +
+        "Moves a package to another home space. The home is the space whose members with the type's `write` permission edit, publish and rename the package, and whose members with `delete` delete it.\n\n" +
+        "**Who may do this.** The caller needs the type's `write` in the current home and in the destination. For an integration they also need `integrations:configure` in both, since its OAuth clients follow it.\n\n" +
+        "**The destination** is a team space the caller reaches (`404` otherwise). A personal space is refused with `409 home_move_into_personal_space`: it homes only what is created or forked in it, and `POST /api/packages/{scope}/{name}/fork` makes a private copy.\n\n" +
+        "**What changes in the spaces:**\n\n" +
+        "- The new home switches the package on, unless it had deliberately switched it off.\n" +
+        "- The previous home keeps the package when it is a team space with a switch of its own for it, unless `keep_in_previous_home` is `false`. A previous home the package reaches another way keeps it in every case (see `keep_in_previous_home`). A team space that keeps it without the offer is then listed by `GET /api/packages/{scope}/{name}/shares`.\n" +
+        "- Every other space keeps the package as it is.\n\n" +
+        "**An integration's OAuth clients** follow it to the new home:\n\n" +
+        "- A client is available in the new home from then on.\n" +
+        "- With `keep_in_previous_home`, a team space left behind keeps the clients it had.\n" +
+        "- Otherwise a client not offered to every team space stops serving the previous home, unless it still reaches it another way. The space loses it as its default client, connections made with it stop being shared there, and schedules there naming one are disabled. The move is refused with `409 connection_pinned` when an administrator's pin or the organization's default names such a connection there.\n\n" +
+        "The move is audited, as is each client whose access changed." +
         OWNER_ACCESS_ACTIVATION_SEQUENCE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2201,7 +2235,12 @@ export const packagesPaths = {
                   type: "boolean",
                   default: true,
                   description:
-                    "Does the space being LEFT keep the package? `true` (the default) leaves its `space_packages` row in place, so it goes on reading and running the package and nothing it had scheduled stops. `false` completes the move: that row is removed, settings and all, and every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed), in the same transaction. It asks no authority beyond the move's own `<type>:write` in both homes; requiring `<type>:share` as well would mean a caller holding `write` and not `share` could never move a package cleanly, only leave a copy behind, and withdrawing an access is the safe direction. Whatever the flag says, an old home an offer of the organization reaches keeps the package through the offer: its row, if any, becomes an offer row (`enabled`, settings and schedules kept), which `GET /api/packages/{scope}/{name}/shares` does not list. Otherwise a personal old home loses it (outside its home a personal space takes the organization's offer only), and so does an old home that held no row: nothing places the package there once the home has moved, so its schedules there are disabled all the same. The audit entry `package.home_space_changed` records it as `keptInPreviousHome`: `true` (its own row), `\"offer\"` (an offer reaches it) or `false` (withdrawn).",
+                    "Whether the space left behind keeps the package.\n\n" +
+                    "- `true` (the default): it keeps the package, with its settings and schedules.\n" +
+                    "- `false`: it loses the package and its settings there, and the schedules of the package in that space are disabled (`disabled_reason: package_removed`). It asks no permission beyond the move's.\n\n" +
+                    "Two cases ignore the flag:\n\n" +
+                    "- A space the package reaches another way keeps it, with its settings and schedules: a team space the organization's offer reaches, or a personal space whose owner had it on in one of their team spaces.\n" +
+                    "- Otherwise a personal space loses it, and so does a team space with no switch of its own for it.",
                 },
               },
               additionalProperties: false,
@@ -2292,7 +2331,17 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Share a package with a team space",
       description:
-        "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `400 validation_failed` on `spaceId`, coded `personal_space` (a personal space has what its owner's teams use; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. While the offer has `all_team_spaces`, every team space is reached by the axis and none is added alone: `409 space_covered_by_axis` (turn the axis off with `PUT …/access` to choose spaces one by one). EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
+        "Shares a package with one team space outside its home. The same as switching it on there with `POST /api/spaces/{id}/packages`, for a caller who may share it.\n\n" +
+        "**Who may do this.** The caller needs the package type's `share` permission in the package's home. The `admin` and `builder` roles carry it; an API key never does. A system package is refused with `403`: every space already has it.\n\n" +
+        "**On or off.** The package arrives switched on when the caller may activate packages of its type in the target space, and off otherwise: it runs with that space's credentials, so its members then switch it on themselves.\n\n" +
+        "**Refusals:**\n\n" +
+        "- `400 validation_failed` on `spaceId` (`personal_space`): a personal space takes no share. It has what its owner's teams use.\n" +
+        "- `404`: a space the caller does not reach.\n" +
+        "- `409 share_target_is_home`: the package already lives there.\n" +
+        "- `409 space_covered_by_axis`: the package is already offered to every team space. Turn `all_team_spaces` off with `PUT /api/packages/{scope}/{name}/access` to choose spaces one by one.\n" +
+        "- `409 package_has_no_version`: outside its home a package runs its latest published version, and it has none.\n\n" +
+        "Sharing the same package twice answers `201` with the same entry and leaves its switch as it stands.\n\n" +
+        "**Warnings.** Sharing an agent activates none of its integrations. When the agent is on in the target and the caller may activate there, `warnings[]` holds one `integration_not_active` item per integration that is not active in that space. `required` says whether a launch is refused until it is active, or starts without it. Activate it with `POST /api/spaces/{id}/packages`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2355,7 +2404,12 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Withdraw a package share",
       description:
-        "Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. `409 space_covered_by_axis` while the offer has `all_team_spaces`: the axis reaches the space, turn it off with `PUT …/access` to choose spaces one by one. Audited as the access door audits a change (`package.access_changed` in the home, `package.space_left` in the space), with `authority` (`home` or `recipient`) naming the side that withdrew it.",
+        "Withdraws a package from a team space outside its home. Its settings there are deleted, nobody can read or run it there any more, and its schedules in that space are disabled (`disabled_reason: package_removed`).\n\n" +
+        "**Who may do this.** Either side: a caller with the type's `share` permission in the package's home, or one who may deactivate packages of its type in the target space. A system package is refused with `403`.\n\n" +
+        "**Refusals:**\n\n" +
+        "- `404`: the package is not placed in that team space outside its home, or the space is a personal one.\n" +
+        "- `409 space_covered_by_axis`: the package is offered to every team space. Turn `all_team_spaces` off with `PUT /api/packages/{scope}/{name}/access` to choose spaces one by one.\n\n" +
+        "The audit log records which side withdrew it (`authority`: `home` or `recipient`).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2367,7 +2421,7 @@ export const packagesPaths = {
           required: true,
           schema: { type: "string" },
           description:
-            "The team space id (`spc_…`), the `spaceId` of a `GET …/shares` entry. Anything else is a 400.",
+            "The team space id (`spc_…`), the `spaceId` of a `GET …/shares` entry. A malformed id is a `400`.",
         },
       ],
       responses: {
@@ -2375,6 +2429,7 @@ export const packagesPaths = {
           description:
             "Placement removed, with its settings; the package's schedules in that space are disabled (`package_removed`).",
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -2396,8 +2451,26 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Set a package's complete access",
       description:
-        "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Two parts: `all_team_spaces`, the offer to the organization (every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With `all_team_spaces` `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; no published version `409 package_has_no_version`; a personal space or the home in `space_ids` is `400 validation_failed` on `space_ids[i]`, coded `personal_space` or `home_space`, and a space unknown to the organization or that the caller cannot see is a 404), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning the axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing the axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps the axis as it stands needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true." +
-        OWNER_ACCESS_ACTIVATION_SEQUENCE,
+        "Sets who has a package outside its home, in one call. The body is the complete access, both fields required:\n\n" +
+        "- `all_team_spaces`: offers the package to every team space of the organization, present and future.\n" +
+        "- `space_ids`: the team spaces chosen one by one, never the home. It must be empty while `all_team_spaces` is `true`.\n\n" +
+        "To add or withdraw a single space, use `POST` or `DELETE /api/packages/{scope}/{name}/shares`. To change the package's home as well, follow the order given by `PUT /api/packages/{scope}/{name}/home`.\n\n" +
+        "**Who may do this.** The caller needs the package type's `share` permission in its home. Changing `all_team_spaces` also takes an owner or admin of the organization, with a user credential that is not limited to spaces. A system package has no home: every change to it takes such an owner or admin, and its `space_ids` stays empty.\n\n" +
+        "**Offering to every team space** switches the package on in each team space that holds no switch of its own for it. A space that switched it off keeps it off. The spaces chosen until then keep their switch, settings and schedules, and depend on the offer from then on.\n\n" +
+        "**Ending the offer** withdraws the package from every space it reached, except its home and those listed in `space_ids`. Each withdrawn space loses its settings there, and its schedules of the package are disabled (`disabled_reason: package_removed`). A package the deployment activates by default stays where it is.\n\n" +
+        "**Choosing spaces:**\n\n" +
+        "- A space added receives the package switched on when the caller may activate it there or when the offer that ends was running it there, and off otherwise.\n" +
+        "- A space removed loses the package and its settings there; its schedules in that space are disabled (`disabled_reason: package_removed`).\n" +
+        "- A space the caller cannot see is left as it is. The answer's `space_ids` lists only the spaces they see.\n\n" +
+        "**Refusals:**\n\n" +
+        "- `400 validation_failed` on `space_ids`: spaces were listed together with `all_team_spaces`. On `space_ids[i]`: that space is personal (`personal_space`) or is the home (`home_space`).\n" +
+        "- `400`: `all_team_spaces: true` on a system package the deployment already activates by default. Narrowing an offer is accepted.\n" +
+        "- `404`: a space does not exist or the caller cannot see it.\n" +
+        "- `409 package_has_no_version`: outside its home a package runs its latest published version, and it has none.\n\n" +
+        "**The answer** is the access now in force. For an agent, `warnings[]` names the integrations it declares that are missing somewhere:\n\n" +
+        "- `integration_not_offered`: the integration's own offer does not reach every space the agent's reaches.\n" +
+        "- `integration_not_active`: the integration is not active in a space where the agent has just been switched on.\n\n" +
+        "A body equal to the current access changes nothing. A change is audited as `package.access_changed`, with one `package.space_entered` or `package.space_left` per space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2421,7 +2494,7 @@ export const packagesPaths = {
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, the package's home (`space_ids[i]` coded `home_space`) or a personal space (coded `personal_space`); `invalid_request` on `space_ids` for a system package.",
+            "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, the package's home (`space_ids[i]` coded `home_space`) or a personal space (coded `personal_space`); `invalid_request` for `space_ids` on a system package, or for `all_team_spaces: true` on one the deployment already activates by default.",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -2449,7 +2522,10 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Fork a package to your organization",
       description:
-        "Create a copy of a package the org does not already own (e.g. a read-only system package) under the current organization's scope. Org-owned packages are editable in place regardless of their scope name, so forking is only needed for packages the org does not own. The source is read under the content rule (RBAC spec §6.8): the source package type's `read` in a space where it is placed, whichever space `X-Space-Id` names, which only chooses the destination. Reading a source in another organization requires a session caller with live membership and package read access in that source organization; space-pinned credentials cannot cross organizations. Published versions alone do not grant visibility. The caller also needs the source package type's write permission in the destination space. The fork is based on the latest published version of the source package — the version manifest, content, and ZIP are copied. A local published version is automatically created. Returns 400 if the source has no published version.",
+        "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.\n\n" +
+        "The copy is made from the source's latest published version: its manifest, content and files. The copy's first version is published at once. A source with no published version is a `400`.\n\n" +
+        "**Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.\n\n" +
+        "To copy from another organization, the caller must use their own sign-in (not an API key or a third-party application's token) and be a member of that organization who may read the package. A credential bound to one space cannot, and a published version alone does not make a package visible.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2548,7 +2624,10 @@ export const packagesPaths = {
       operationId: "listIntegrationPackages",
       tags: ["Packages"],
       summary: "List integration packages",
-      description: "List the integration packages " + listPackagesSharedDescription,
+      description:
+        "List the integration packages " +
+        listPackagesSharedDescription +
+        "\n\nA system integration is not on by default: it is listed once switched on, apart from those bound to the run itself.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2698,7 +2777,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Create a version from draft",
       description:
-        "Create an immutable version snapshot from the current integration package draft. Version is determined by the manifest version field unless overridden." +
+        "Publishes the integration's draft as a version, which never changes afterwards. The version number is the manifest's, unless `version` gives another." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2757,7 +2836,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Restore an integration package version into the draft",
       description:
-        "Restore a previously published version into the integration package draft. Does not create a new version." +
+        "Replaces the integration's draft with the content of a published version. No version is created." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2832,7 +2911,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Delete an integration package version",
       description:
-        "Permanently delete an integration package version. Reassigns affected dist-tags to the next best stable version." +
+        "Deletes a published version of an integration for good. A dist-tag that named it moves to the next best stable version." +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2858,7 +2937,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get integration package detail",
       description:
-        "Get an integration package's full details including content. The space's view of the integration (its connections and auth status) is `GET /api/integrations/{packageId}`, a door of the placement in the request's space." +
+        "Returns an integration package with its `manifest` and its `content` (the `INTEGRATION.md`, or the manifest as text when it has none). For the integration as a space uses it, with its connections, read `GET /api/integrations/{packageId}`." +
         PACKAGE_CONTENT_READ_RULE +
         PACKAGE_DETAIL_PROJECTION,
       parameters: [

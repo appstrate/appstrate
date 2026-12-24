@@ -29,6 +29,8 @@
  *    → ProblemDetail, or the media type its NON_PROBLEM_ERROR_BODIES exemption names
  * 6c. Extensible code lists — a response list item's `code` takes `x-extensible-enum`, never
  *    `enum`, and `x-extensible-enum` never sits beside `enum`
+ * 6d. Descriptions — every operation has one, and no description of the spec holds a paragraph
+ *    longer than the documentation allows (scripts/lib/markdown.ts)
  * 7. Shared-type ↔ OpenAPI response required-field comparison — for each registered
  *    (spec-schema ↔ @appstrate/shared-types interface) pair, asserts the two agree on which
  *    fields are guaranteed, in BOTH directions: every type-required field is required in the
@@ -44,6 +46,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
+import { CODE_TO_SPEC_ALLOWLIST } from "./lib/undocumented-endpoints.ts";
 import { sseEventSchemas } from "../apps/api/src/openapi/sse-events.ts";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
@@ -73,6 +76,7 @@ import {
   checkErrorResponseBodies,
   type ErrorBodyExemptions,
 } from "./lib/openapi-error-responses.ts";
+import { checkDescriptions } from "./lib/openapi-descriptions.ts";
 import { checkExtensibleCodeLists } from "./lib/openapi-extensible-codes.ts";
 import { collectModuleOpenApi, discoverWorkspaceModuleDirs } from "./lib/module-openapi.ts";
 import { openSharedTypes, type TypeShape } from "./lib/ts-interface-required-keys.ts";
@@ -155,30 +159,8 @@ try {
       // Public endpoints (health, OAuth callback, OpenAPI spec, docs) intentionally
       // have no 4xx responses — they are unauthenticated and always succeed or 5xx
       "operation-4xx-response": "off",
-      // Everything else `recommended` ships is promoted from `warn` to `error`.
-      // This section fails on `error` only, so a `warn` rule here is not a
-      // lenient rule — it is an OFF rule that prints a line, and the
-      // LINT_ALLOWLIST below (whose whole premise is "keep rules globally ON so
-      // any NEW violation still surfaces") is decorative for as long as
-      // that holds: a violated rule still reports ALL CHECKS PASSED. Every rule
-      // listed here is clean; a genuine deviation earns a
-      // narrow, justified pointer entry in LINT_ALLOWLIST, never a downgrade
-      // back to `warn`. The two rules turned `off` above are the only blanket
-      // exemptions, and both state their reason.
-      "info-license": "error",
-      "info-license-strict": "error",
-      "no-duplicated-tag-names": "error",
-      "no-invalid-media-type-examples": "error",
-      "no-invalid-parameter-examples": "error",
-      "no-invalid-schema-examples": "error",
-      "no-mixed-number-range-constraints": "error",
-      "no-required-schema-properties-undefined": "error",
-      "no-server-example.com": "error",
-      "no-unused-components": "error",
-      "operation-2xx-response": "error",
-      "operation-operationId": "error",
-      "security-scopes-defined": "error",
-      "tag-description": "error",
+      // Whatever else `recommended` reports fails this section, a warning as well as an error: a
+      // genuine deviation is a narrow, justified LINT_ALLOWLIST entry.
     },
   });
 
@@ -220,9 +202,10 @@ try {
     "no-unused-components@#/components/schemas/StartRunResult",
     // Each SSE event's `data` component is referenced from the `x-sse-events` extension of the
     // streams, which the linter does not walk.
-    ...Object.keys(sseEventSchemas).map(
-      (name) => `no-unused-components@#/components/schemas/${name}`,
-    ),
+    // `TranscriptEntry` is also a resource of its own.
+    ...Object.keys(sseEventSchemas)
+      .filter((name) => name !== "TranscriptEntry")
+      .map((name) => `no-unused-components@#/components/schemas/${name}`),
   ]);
   // The manifest components are JSON Schemas generated from the validators the server applies
   // (`openapi/manifest-schemas.ts`), where a branch (`if` / `then` / `anyOf` / `allOf`) lists as
@@ -230,18 +213,23 @@ try {
   // branch. One entry per rule and component that reports it: `${ruleId}@${pointer prefix}`.
   const GENERATED_SCHEMA_EXEMPTIONS = [
     "no-required-schema-properties-undefined@#/components/schemas/AgentManifest/",
+    "no-required-schema-properties-undefined@#/components/schemas/InlineAgentManifest/",
     "no-required-schema-properties-undefined@#/components/schemas/IntegrationManifest/",
     "no-illogical-composition-keywords@#/components/schemas/IntegrationManifest/",
   ];
   const usedExemptions = new Set<string>();
   const problems = rawProblems.filter((p) => {
     const key = `${p.ruleId}@${p.location?.[0]?.pointer ?? ""}`;
-    const exemption = GENERATED_SCHEMA_EXEMPTIONS.find((prefix) => key.startsWith(prefix));
+    const exemption =
+      GENERATED_SCHEMA_EXEMPTIONS.find((prefix) => key.startsWith(prefix)) ??
+      (LINT_ALLOWLIST.has(key) ? key : undefined);
     if (exemption) usedExemptions.add(exemption);
-    return !exemption && !LINT_ALLOWLIST.has(key);
+    return !exemption;
   });
   // An exemption that suppresses nothing would pre-approve the next finding under its prefix.
-  const staleExemptions = GENERATED_SCHEMA_EXEMPTIONS.filter((e) => !usedExemptions.has(e));
+  const staleExemptions = [...GENERATED_SCHEMA_EXEMPTIONS, ...LINT_ALLOWLIST].filter(
+    (e) => !usedExemptions.has(e),
+  );
   if (staleExemptions.length > 0) {
     exitCode = 1;
     console.log(
@@ -249,25 +237,14 @@ try {
     );
   }
 
-  const errors = problems.filter((p) => p.severity === "error");
-  const warnings = problems.filter((p) => p.severity === "warn");
-
-  if (errors.length === 0 && warnings.length === 0) {
+  if (problems.length === 0) {
     console.log(`  OK — no lint issues.`);
   } else {
-    if (errors.length > 0) exitCode = 1;
-
-    console.log(`  ${errors.length} error(s), ${warnings.length} warning(s)\n`);
-
-    for (const p of errors) {
-      const loc = p.location?.[0];
-      const pointer = loc?.pointer || "";
+    exitCode = 1;
+    console.log(`  ${problems.length} issue(s)\n`);
+    for (const p of problems) {
+      const pointer = p.location?.[0]?.pointer;
       console.log(`  ERROR  [${p.ruleId}] ${p.message}${pointer ? ` (at ${pointer})` : ""}`);
-    }
-    for (const p of warnings) {
-      const loc = p.location?.[0];
-      const pointer = loc?.pointer || "";
-      console.log(`  WARN   [${p.ruleId}] ${p.message}${pointer ? ` (at ${pointer})` : ""}`);
     }
   }
 } catch (err: unknown) {
@@ -1225,30 +1202,38 @@ function extractCallText(src: string, openParenIdx: number): string | null {
 }
 
 /**
- * Infer the error status codes a route handler is GUARANTEED able to return,
- * from statically-certain signals in its `router.METHOD(...)` call text (guards
- * + handler body). Only SOUND signals (zero false positives) are used:
- *   - `requirePermission` / `requireCorePermission` / `requireModulePermission`
- *     middleware → 403 (the guard always 403s a caller lacking the permission).
- *   - `parseBody(` in the handler → 400 (it throws `invalidRequest` on a bad body).
- * 404 is deliberately NOT inferred: most `notFound` throws live deep in the
- * service layer (e.g. `setDefaultModel`), invisible at the route, so a 404
- * signal would be unsound in both directions. Comments are stripped first so a
- * commented-out guard never yields a phantom requirement.
+ * What a route registration says of its own refusals: each guard it mounts, each helper it calls
+ * and each error it throws answers these statuses. What a service throws is out of sight here; the
+ * tests hold it (`apps/api/test/helpers/response-validation.ts`).
  */
+const STATUS_SIGNALS: readonly [RegExp, ...string[]][] = [
+  [/\brequire(?:Core|Module|Any)?Permission\s*\(/, "403"],
+  [/\brequire(?:Any)?Ceiling\s*\(/, "403"],
+  [/\brequireDashboardSession\b/, "403"],
+  [/\brequire(?:Active)?Agent(?:OrInlineRun)?\s*\(/, "404"],
+  [/\brequirePackageInOrg\s*\(/, "403", "404"],
+  [/\brequire(?:PackageContent|ForkSource)Read\s*\(/, "404"],
+  [/\bassertIsIntegration\s*\(/, "404", "409"],
+  [/\bassertIfMatch\s*\(/, "412"],
+  // Not Hono's `c.req.parseBody()`, which reads a form and refuses nothing.
+  [/(?<!\breq\.)\b(?:parseBody|readJsonBody|parseListPagination|parseListLimit)\s*\(/, "400"],
+  [/\b(?:runLaunchIdempotency|idempotency)\s*\(/, "409", "422"],
+  [/\brateLimit(?:ed|AgentLaunch|By[A-Za-z]+|Mcp)?\s*\(/, "429"],
+  [/\bthrow (?:invalidRequest|validationFailed)\s*\(/, "400"],
+  [/\bthrow (?:forbidden|systemEntityForbidden)\s*\(/, "403"],
+  [/\bthrow notFound\s*\(/, "404"],
+  [/\bthrow conflict\s*\(/, "409"],
+  [/\bthrow gone\s*\(/, "410"],
+];
+
+/** The statuses `callText`, a whole `router.METHOD(...)` call, answers by {@link STATUS_SIGNALS}. */
 function inferRequiredStatuses(callText: string): Set<string> {
   const code = callText.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-  const out = new Set<string>();
-  if (/\brequire(?:Core|Module)?Permission\s*\(/.test(code)) out.add("403");
-  if (/\bparseBody\s*\(/.test(code)) out.add("400");
-  // A per-route rate limiter at the registration site always 429s a caller over
-  // the limit — same registration-site evidence as the 403/400 guards above, so
-  // it is inferable just as soundly. Matches the whole family: `rateLimit(`,
-  // `rateLimitByIp/ByRunId/ByBearer(`, `rateLimitMcp(`, and the chat module's
-  // `rateLimited(` wrapper. (404, by contrast, comes from `notFound` throws deep
-  // in the service layer — invisible here — so it stays un-inferred.)
-  if (/\brateLimit(?:ed|By[A-Za-z]+|Mcp)?\s*\(/.test(code)) out.add("429");
-  return out;
+  const thrown = [...code.matchAll(/\bthrow new ApiError\(\{\s*status: (\d{3})/g)].map(
+    (m) => m[1]!,
+  );
+  const signalled = STATUS_SIGNALS.filter(([signal]) => signal.test(code));
+  return new Set([...thrown, ...signalled.flatMap(([, ...statuses]) => statuses)]);
 }
 
 /**
@@ -1469,6 +1454,65 @@ function extractRouterRegistrations(
   return out;
 }
 
+/** The entries of the nearest `for (const <ident> of [A, "/b"])` ahead of a call, if it binds `ident`. */
+function loopedPaths(ident: string, before: string): { lit?: string; ref?: string }[] | null {
+  const loops = [
+    ...before.matchAll(new RegExp(`for \\(const ${ident} of \\[([^\\]]*)\\]\\)`, "g")),
+  ];
+  const entries = loops
+    .at(-1)?.[1]
+    ?.split(",")
+    .map((entry) => entry.trim());
+  return (
+    entries
+      ?.filter(Boolean)
+      .map((entry) => (/^["'`]/.test(entry) ? { lit: entry.slice(1, -1) } : { ref: entry })) ?? null
+  );
+}
+
+/** Error statuses a `<router>.use(pattern, …)` guard adds to every endpoint its pattern covers. */
+type RouterGuard = { pattern: string; statuses: Set<string> };
+
+/**
+ * Extract the guards a router mounts on a path pattern. Unlike a route registration they also hold
+ * for a router mounted later under the same prefix, whichever file declares it: the limiter
+ * `routes/internal.ts` puts on `/internal/*` answers the run LLM proxy's routes too.
+ */
+function extractRouterGuards(slice: string, fullSrc: string, file: string): RouterGuard[] {
+  const out: RouterGuard[] = [];
+  const idents = honoInstanceIdents(fullSrc);
+  if (idents.length === 0) return out;
+  const re = new RegExp(
+    `\\b(?:${idents.join("|")})\\.use\\s*\\(\\s*(?:["'\`]([^"'\`]*)["'\`]|([A-Za-z_$][\\w$]*))`,
+    "g",
+  );
+  for (const m of slice.matchAll(re)) {
+    const callText = extractCallText(slice, m.index + m[0].indexOf("("));
+    const statuses = callText ? inferRequiredStatuses(callText) : new Set<string>();
+    if (statuses.size === 0) continue;
+    const looped = m[2] ? loopedPaths(m[2], slice.slice(0, m.index)) : null;
+    const resolved = looped
+      ? looped.flatMap(({ lit, ref }) => resolvePathArg(lit, ref, fullSrc, file) ?? [])
+      : resolvePathArg(m[1], m[2], fullSrc, file);
+    if (!resolved || resolved.length < (looped?.length ?? 1)) {
+      unresolvedTemplatedRoutes.push({ file, verb: "use", raw: m[1] ?? m[2] ?? "<unknown>" });
+      continue;
+    }
+    for (const pattern of resolved) out.push({ pattern, statuses });
+  }
+  return out;
+}
+
+/** Whether a Hono `use` pattern (`/internal/*`, `/api/x/{id}/*`) covers a documented path. */
+function patternCovers(pattern: string, specPath: string): boolean {
+  if (pattern === "*" || pattern === "/*") return true;
+  const wildcard = pattern.endsWith("/*");
+  const want = (wildcard ? pattern.slice(0, -2) : pattern).split("/");
+  const have = specPath.split("/");
+  if (wildcard ? have.length < want.length : have.length !== want.length) return false;
+  return want.every((part, i) => part === have[i] || part.startsWith("{"));
+}
+
 /**
  * Normalise a Hono path to the OpenAPI equivalent.
  *  - `:id`              → `{id}`
@@ -1612,6 +1656,13 @@ function recordRouteStatuses(ep: string, statuses: Set<string>): void {
   codeRouteStatuses.set(ep, existing);
 }
 
+const routerGuards: RouterGuard[] = [];
+function recordRouterGuards(guards: RouterGuard[], prefix = ""): void {
+  for (const { pattern, statuses } of guards) {
+    routerGuards.push({ pattern: normaliseHonoPath(joinMountPath(prefix, pattern)), statuses });
+  }
+}
+
 // 4a. Direct `app.METHOD("path", ...)` calls in index.ts
 for (const m of indexSrc.matchAll(
   new RegExp(`app\\.(${ROUTE_VERB_PATTERN})\\s*\\(\\s*["']([^"']+)["']`, "g"),
@@ -1737,6 +1788,7 @@ for (const mount of mounts) {
     scope = body;
   }
 
+  recordRouterGuards(extractRouterGuards(scope, src, mount.file), mount.prefix);
   for (const reg of extractRouterRegistrations(scope, src, mount.file)) {
     const fullPath = normaliseHonoPath(joinMountPath(mount.prefix, reg.path));
     for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1774,6 +1826,7 @@ if (existsSync(modulesDir)) {
       // Same sanctioned whole-file skip as 4b (see SKIP_FILES' own comment for
       // why a widened skip still fails, at §5b).
       if (SKIP_FILES.has(rel.replace(/\.ts$/, ""))) continue;
+      recordRouterGuards(extractRouterGuards(src, src, rel));
       for (const reg of extractRouterRegistrations(src, src, rel)) {
         const fullPath = normaliseHonoPath(reg.path);
         for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1795,6 +1848,7 @@ for (const { name, srcDir } of discoverWorkspaceModuleDirs(workspaceModulesDir))
     const src = readFileSync(filePath, "utf8");
     if (!src.includes("new Hono")) continue; // only files that define a router
     const rel = name + "/src/" + filePath.slice(srcDir.length + 1);
+    recordRouterGuards(extractRouterGuards(src, src, rel));
     for (const reg of extractRouterRegistrations(src, src, rel)) {
       const fullPath = normaliseHonoPath(reg.path);
       for (const ep of expandRegistration(reg.verb, fullPath)) {
@@ -1805,65 +1859,11 @@ for (const { name, srcDir } of discoverWorkspaceModuleDirs(workspaceModulesDir))
   }
 }
 
-// 5. Allowlist — endpoints that exist in code by design but are intentionally
-//    NOT documented in the OpenAPI spec.
-const CODE_TO_SPEC_ALLOWLIST = new Set<string>([
-  // OIDC HTML pages — server-rendered CSRF-hardened forms (Post-Redirect-Get),
-  // not API endpoints. Convention across all OIDC implementations.
-  "GET /api/oauth/login",
-  "POST /api/oauth/login",
-  "GET /api/oauth/register",
-  "POST /api/oauth/register",
-  "GET /api/oauth/consent",
-  "POST /api/oauth/consent",
-  "GET /api/oauth/forgot-password",
-  "POST /api/oauth/forgot-password",
-  "GET /api/oauth/reset-password",
-  "POST /api/oauth/reset-password",
-  "GET /api/oauth/magic-link",
-  "POST /api/oauth/magic-link",
-  "GET /api/oauth/magic-link/confirm",
-  "POST /api/oauth/magic-link/confirm",
-  // NB: /api/oauth/logout is intentionally absent — it is a GET-only redirect
-  // documented in the spec (oidc/openapi/paths.ts), so it is not an orphan, and
-  // there is no POST route. An allowlist entry for either verb would be dead.
-  "GET /api/oauth/assets/social-sign-in.js",
-  "GET /api/oauth/assets/login-expiry.js",
-  // OIDC device-flow activation pages — server-rendered HTML.
-  "GET /activate",
-  "POST /activate",
-  "POST /activate/approve",
-  "POST /activate/deny",
-  // SPA fallback + unknown-API guard registered directly in index.ts.
-  "GET /api/*",
-  "POST /api/*",
-  "PUT /api/*",
-  "PATCH /api/*",
-  "DELETE /api/*",
-  "GET /*",
-  // Dev-time docs page served as plain text, not part of the JSON API.
-  "GET /llms.txt",
-  // Cookie-less HTML file preview — serves untrusted agent HTML (text/html)
-  // from a hardened, session-less route OUTSIDE /api, authorized by a signed
-  // token in the URL. Not a JSON API endpoint; intentionally undocumented in the
-  // OpenAPI surface (no typed client, no SDK consumer).
-  "GET /preview/files/{id}",
-  // MCP per-org endpoint method-not-allowed catch-all: `app.all(MCP_PATH, …)`
-  // throws 405 for every verb other than the documented POST + GET channels.
-  // These three are the catch-all, not real endpoints.
-  "PUT /api/mcp/o/{org}",
-  "PATCH /api/mcp/o/{org}",
-  "DELETE /api/mcp/o/{org}",
-  "PUT /api/mcp/o/{org}/s/{space}",
-  "PATCH /api/mcp/o/{org}/s/{space}",
-  "DELETE /api/mcp/o/{org}/s/{space}",
-  // The run MCP server's catch-all: the spec documents POST
-  // and GET (whose only answer is 405), and `router.all(…)` throws 405 for
-  // every verb but POST.
-  "PUT /api/runs/{id}/mcp",
-  "PATCH /api/runs/{id}/mcp",
-  "DELETE /api/runs/{id}/mcp",
-]);
+for (const { pattern, statuses } of routerGuards) {
+  for (const ep of specEndpoints) {
+    if (patternCovers(pattern, ep.slice(ep.indexOf(" ") + 1))) recordRouteStatuses(ep, statuses);
+  }
+}
 
 const orphans = [...codeEndpoints]
   .filter((ep) => !specEndpoints.has(ep) && !CODE_TO_SPEC_ALLOWLIST.has(ep))
@@ -1881,7 +1881,7 @@ if (orphans.length === 0) {
   for (const ep of orphans) console.log(`    - ${ep}`);
   console.log(
     `\n  Either document the endpoint in apps/api/src/openapi/paths/, or add a ` +
-      `justified entry to CODE_TO_SPEC_ALLOWLIST in this file.`,
+      `justified entry to CODE_TO_SPEC_ALLOWLIST (scripts/lib/undocumented-endpoints.ts).`,
   );
 }
 
@@ -2061,15 +2061,9 @@ if (staleSpecOnly.length === 0 && staleCodeToSpec.length === 0) {
 // Every documented operation that requires a credential (`security` other than
 // `[]`) declares 401, which `buildOpenApiSpec` adds.
 //
-// For every code-registered endpoint that IS documented, assert the spec
-// declares the error statuses the handler is STATICALLY CERTAIN to return:
-//   - a `requirePermission*` guard → 403
-//   - a `parseBody(` body validation → 400
-// (Sound, zero-false-positive signals only — see `inferRequiredStatuses`. 404
-// is not inferred because most `notFound` throws originate in the service layer,
-// invisible at the route.) This catches the "permission-guarded / body-parsing
-// route returns 403/400 but the spec omits it" drift that the runtime response
-// validator only catches when a test happens to exercise that exact error path.
+// Every code-registered endpoint that IS documented declares the statuses its registration
+// answers by itself (`inferRequiredStatuses`), which the runtime response contract only sees when
+// a test takes that exact path.
 
 console.log(`\n  5c. Documented Error Statuses`);
 console.log(`  -------------------------------`);
@@ -2111,7 +2105,7 @@ errorStatusGaps.sort();
 console.log(`  Endpoints with inferred error statuses: ${codeRouteStatuses.size}`);
 console.log(`  Authenticated operations: ${authenticatedOperations}`);
 if (errorStatusGaps.length === 0) {
-  console.log(`  OK — every guaranteed 400/401/403/429 is documented in the spec.`);
+  console.log(`  OK — every status a route's registration answers is documented in the spec.`);
 } else {
   exitCode = 1;
   console.log(
@@ -2121,8 +2115,8 @@ if (errorStatusGaps.length === 0) {
   console.log(
     `\n  An operation that requires a credential answers 401 without one: declare it, or ` +
       `\`security: []\` when anonymous callers are served. ` +
-      `A \`requirePermission*\` guard always 403s, and \`parseBody(\` always 400s, on the ` +
-      `failing path. Add the response to the endpoint in apps/api/src/openapi/paths/, or ` +
+      `The others come from STATUS_SIGNALS: a guard the route mounts, a helper it calls or an ` +
+      `error it throws. Add the response to the endpoint in apps/api/src/openapi/paths/, or ` +
       `(if genuinely unreachable) waive it in ERROR_STATUS_ALLOWLIST in this file with a reason.`,
   );
 }
@@ -2143,45 +2137,24 @@ console.log(`  -----------------------------`);
 
 // "METHOD /path STATUS" entries allowed to omit content/schema, with a reason.
 const RESPONSE_SCHEMA_ALLOWLIST = new Set<string>([
-  // OAuth/OIDC discovery metadata — shape owned by Better Auth, not consumed
-  // by the SPA's typed client.
-  "GET /.well-known/oauth-authorization-server 200",
-  "GET /.well-known/openid-configuration 200",
-  // RFC 8414 path-inserted variants — same Better-Auth-owned document, served
-  // for clients that derive the discovery URL from the `${APP_URL}/api/auth`
-  // issuer path (e.g. the Claude MCP SDK).
-  "GET /.well-known/oauth-authorization-server/api/auth 200",
-  "GET /.well-known/openid-configuration/api/auth 200",
   "GET /api/auth/oauth2/authorize 200",
   "GET /api/auth/oauth2/userinfo 200",
   "POST /api/auth/oauth2/revoke 200",
   // Redirect endpoint — the 200 is a degenerate no-body fallback (the real path
   // is a 302); logout always redirects, so there is no body to declare.
   "GET /api/oauth/logout 200",
-  // Server-rendered HTML pages (device-flow activation, OAuth callback).
-  "GET /activate 200",
-  "POST /activate/approve 200",
-  "POST /activate/deny 200",
-  "GET /api/integrations/callback 200",
-  "GET /api/integrations/callback/{tag} 200",
-  "GET /api/integrations/callback/cimd/{tag} 200",
-  // The three `/api/llm-proxy/*` 200s are NOT here: `openapi/paths/llm-proxy.ts`
-  // declares a permissive `{ type: "object", additionalProperties: true }`
-  // passthrough schema for them, so an exemption would contradict it and win by
-  // short-circuiting.
   // The MCP SDK transport's answer to a body of notifications or responses only:
   // 202 Accepted with no body (Streamable HTTP), not a 204 the platform chose.
   "POST /api/runs/{id}/mcp 202",
+  "POST /api/mcp/o/{org} 202",
+  "POST /api/mcp/o/{org}/s/{space} 202",
 ]);
 
 const JSON_MEDIA_TYPE = /^application\/([a-z0-9.+-]+\+)?json$/;
 
 const schemaGaps: string[] = [];
-// Every 2xx-non-204 response key this step considered, allowlisted or not —
-// the domain RESPONSE_SCHEMA_ALLOWLIST is allowed to name. Collected here
-// rather than re-walked afterwards so the "which responses does this step
-// judge" predicate exists once.
-const consideredResponses = new Set<string>();
+/** The RESPONSE_SCHEMA_ALLOWLIST entries that excuse something. */
+const excused = new Set<string>();
 for (const [specPath, pathItem] of Object.entries(
   openApiSpec.paths as Record<string, Record<string, unknown>>,
 )) {
@@ -2192,37 +2165,27 @@ for (const [specPath, pathItem] of Object.entries(
     for (const [status, rawResp] of Object.entries(responses)) {
       if (!/^2\d\d$/.test(status) || status === "204") continue;
       const key = `${verb.toUpperCase()} ${specPath} ${status}`;
-      consideredResponses.add(key);
-      if (RESPONSE_SCHEMA_ALLOWLIST.has(key)) continue;
-
       let resp = rawResp as Record<string, unknown>;
       if (typeof resp.$ref === "string") {
         resp = resolveRef(openApiSpec, resp.$ref) ?? {};
       }
       const content = resp.content as Record<string, Record<string, unknown>> | undefined;
-      if (!content || Object.keys(content).length === 0) {
-        schemaGaps.push(`${key} — no content declared (use 204 if truly body-less)`);
-        continue;
-      }
-      for (const [mediaType, media] of Object.entries(content)) {
-        if (!JSON_MEDIA_TYPE.test(mediaType)) continue;
-        if (!media || typeof media.schema !== "object" || media.schema === null) {
-          schemaGaps.push(`${key} — ${mediaType} has no schema`);
-        }
-      }
+      const gaps =
+        !content || Object.keys(content).length === 0
+          ? ["no content declared (use 204 if truly body-less)"]
+          : Object.entries(content)
+              .filter(([type, media]) => JSON_MEDIA_TYPE.test(type) && !media?.schema)
+              .map(([type]) => `${type} has no schema`);
+      if (gaps.length > 0 && RESPONSE_SCHEMA_ALLOWLIST.has(key)) excused.add(key);
+      else schemaGaps.push(...gaps.map((gap) => `${key} — ${gap}`));
     }
   }
 }
 
-// RESPONSE_SCHEMA_ALLOWLIST was the last hand-maintained exemption list in this
-// file without a staleness assertion — §4b's EXEMPT_REQUEST_BODIES, §5b's two
-// endpoint allowlists and §7's EXEMPT_SCHEMAS all carry one, for the reason §5b
-// states outright: an exemption that no longer applies is the failure mode. An
-// entry naming a response the spec no longer serves is not inert, it is a
-// pre-authorised hole waiting for the path to come back schema-less. (The only
-// list still exempt from this is ERROR_STATUS_ALLOWLIST, deliberately empty.)
+// An entry whose response declares its schema, or is gone, excuses nothing today and pre-approves
+// the schema-less body of tomorrow.
 const staleResponseSchema = [...RESPONSE_SCHEMA_ALLOWLIST]
-  .filter((key) => !consideredResponses.has(key))
+  .filter((key) => !excused.has(key))
   .sort();
 
 if (schemaGaps.length === 0 && staleResponseSchema.length === 0) {
@@ -2241,8 +2204,8 @@ if (schemaGaps.length === 0 && staleResponseSchema.length === 0) {
   }
   if (staleResponseSchema.length > 0) {
     console.log(
-      `\n  Stale RESPONSE_SCHEMA_ALLOWLIST entries — the spec declares no such ` +
-        `2xx response any more (${staleResponseSchema.length}):`,
+      `\n  Stale RESPONSE_SCHEMA_ALLOWLIST entries — no such 2xx response lacks a ` +
+        `schema any more (${staleResponseSchema.length}):`,
     );
     for (const key of staleResponseSchema) console.log(`    - ${key}`);
     console.log(
@@ -2292,9 +2255,6 @@ const NON_PROBLEM_ERROR_BODIES: ErrorBodyExemptions = {
   "POST /api/mcp/o/{org} 415": "application/json",
   "POST /api/mcp/o/{org}/s/{space} 406": "application/json",
   "POST /api/mcp/o/{org}/s/{space} 415": "application/json",
-  // The 2026-07-28 leg answers an unknown method with HTTP 404 and its JSON-RPC `-32601`.
-  "POST /api/mcp/o/{org} 404": "application/json",
-  "POST /api/mcp/o/{org}/s/{space} 404": "application/json",
   "POST /api/runs/{id}/mcp 406": "application/json",
   "POST /api/runs/{id}/mcp 415": "application/json",
   // OpenAI's error envelope (`ResponseError`), which its clients read on these paths.
@@ -2361,6 +2321,26 @@ if (codeListGaps.length === 0) {
   for (const gap of codeListGaps) console.log(`    - ${gap}`);
   console.log(
     `\n  Declare the values with \`extensibleEnum()\` (apps/api/src/openapi/extensible-enum.ts).`,
+  );
+}
+
+// ═══════════════════════════════════════════════════
+// 6d. Descriptions (scripts/lib/openapi-descriptions.ts)
+// ═══════════════════════════════════════════════════
+
+console.log(`\n  6d. Descriptions`);
+console.log(`  ----------------`);
+
+const descriptionGaps = checkDescriptions(openApiSpec);
+if (descriptionGaps.length === 0) {
+  console.log(`  OK — every operation has a description, and every description is in paragraphs.`);
+} else {
+  exitCode = 1;
+  console.log(`\n  Missing or unreadable descriptions (${descriptionGaps.length}):`);
+  for (const gap of descriptionGaps) console.log(`    - ${gap}`);
+  console.log(
+    `\n  Say what the operation does, then what is surprising: one idea per paragraph, separated ` +
+      `by a blank line, and a list for parallel cases.`,
   );
 }
 

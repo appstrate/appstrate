@@ -69,6 +69,7 @@ import { ApiError, badGateway, invalidRequest, internalError, notFound } from ".
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
 import { parseFieldSelection, paginate, projectFields } from "../lib/list-query.ts";
+import { INTEGRATION_LIST_FIELDS } from "../lib/projection-fields.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
 import { negotiatePopupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
@@ -1222,21 +1223,9 @@ export function createIntegrationsRouter() {
       .pipe(z.array(z.string()).max(100).optional()),
   });
 
-  const INTEGRATION_FIELDS = [
-    "id",
-    "manifest",
-    "orgId",
-    "source",
-    "active",
-    "block_user_connections",
-    "refuse_broader_connections",
-    "organization",
-    "user_connections_blocked",
-  ] as const;
-
   router.get("/", requirePermission("integrations", "read"), async (c) => {
     const scope = getSpaceScope(c);
-    const fields = parseFieldSelection(c, INTEGRATION_FIELDS);
+    const fields = parseFieldSelection(c, INTEGRATION_LIST_FIELDS);
     const pagination = parseListPagination(c, { defaultLimit: 100 });
     const query = parseStrictQuery(c, listIntegrationsQuerySchema);
     const summaries = await listIntegrations(scope, {
