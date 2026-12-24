@@ -70,8 +70,7 @@ export function DashboardPage() {
     for (const agent of agents) agentMap.set(agent.id, agent);
   }
 
-  // Deduplicate runs by packageId (keep first = most recent), limit to 8. A conversation is one
-  // agent's, so its line says as much as its runs, and leaves room for other agents.
+  // Deduplicate runs by packageId (keep first = most recent), limit to 8
   // Only include agents that still exist (agentMap lookup)
   const recentAgentIds: string[] = [];
   const seen = new Set<string>();

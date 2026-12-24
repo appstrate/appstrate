@@ -39,10 +39,7 @@ interface UseRunsOptions<Field extends keyof EnrichedRun = keyof EnrichedRun> {
   level?: "root" | "sub";
   /** Only the messages of conversations, or only the other runs. */
   inConversation?: boolean;
-  /**
-   * One row per run, where a row stands for a conversation held with runs: for a read that counts
-   * runs, or asks whether one exists, and draws no line.
-   */
+  /** One row per run, never per conversation: for a read that counts or looks up runs. */
   everyRun?: boolean;
   /** What each row carries beside its id; the whole row when absent. */
   fields?: readonly Field[];

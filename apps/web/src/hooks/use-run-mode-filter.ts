@@ -7,10 +7,7 @@ import type { ListState } from "../lib/list-params";
 const MODES = ["task", "conversation"] as const;
 const EVERY = "all";
 
-/**
- * The mode dimension of a run list: the messages of conversations held with runs, or the other
- * runs. « Tout » is the dimension left empty: neither the address nor the request carries it.
- */
+/** The runs of conversations, or the others. « Tout » leaves the dimension empty. */
 export function useRunModeFilter(list: Pick<ListState, "values" | "setValues">) {
   const { t } = useTranslation("agents");
   const [picked] = list.values("mode", MODES);

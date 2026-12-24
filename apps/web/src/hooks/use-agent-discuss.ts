@@ -11,9 +11,8 @@ import { useSpaces } from "./use-spaces";
 import { useHereSpaceId } from "./use-spans-spaces";
 
 /**
- * « Discuter »: opens a new conversation with the agent chosen in the message box, in the scope the
- * reader is in; nothing is sent. `offered` by {@link discussSpaces}. In « Tous les espaces », an
- * agent offered in several spaces asks which one at the click (`step`).
+ * « Discuter »: a new conversation with the agent in the message box, nothing sent. `step` asks the
+ * space when several offer it.
  */
 export function useAgentDiscuss({
   packageId,

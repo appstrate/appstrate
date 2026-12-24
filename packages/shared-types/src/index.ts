@@ -792,7 +792,6 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
   interaction_mode: AgentInteractionMode | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;

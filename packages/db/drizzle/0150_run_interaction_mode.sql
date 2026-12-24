@@ -1,7 +1,5 @@
--- A run records how its agent is meant to be used, and the runs of one conversation are read by index.
---
--- `runs.interaction_mode`: the agent's Conversation mark at launch, with no CHECK, which would scan
--- `runs`. `idx_runs_conversation_started` serves "the runs of this conversation, newest first".
+-- The agent's Conversation mark at launch (no CHECK, which would scan `runs`), and the index of a
+-- conversation's runs, newest first.
 --
 -- SHAPE ONLY (`docs/NO_TRANSITIONAL_CODE.md` §2). A run created before this migration keeps NULL,
 -- which means "not recorded".

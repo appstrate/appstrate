@@ -430,7 +430,6 @@ export const runs = pgTable(
     index("idx_runs_previous_run_started")
       .on(table.previousRunId, table.startedAt)
       .where(sql`${table.previousRunId} IS NOT NULL`),
-    // The runs of one conversation, newest first.
     index("idx_runs_conversation_started")
       .on(table.conversationId, table.startedAt)
       .where(sql`${table.conversationId} IS NOT NULL`),

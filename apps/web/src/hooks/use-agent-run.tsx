@@ -24,10 +24,7 @@ const NO_SPACES: readonly string[] = [];
 /** The agent « Lancer » launches, and what its page already knows of it. */
 export interface AgentLaunch {
   packageId: string;
-  /**
-   * The spaces the agent runs in: in « Tous les espaces » a click runs at once where one of them
-   * lets the reader run it, and asks which where several do.
-   */
+  /** The spaces the agent runs in: a click asks which where several let the reader run it. */
   spaceIds?: readonly string[];
   /** The agent's name in the space step's title; the detail's, else the package id, by default. */
   displayName?: string;
@@ -38,10 +35,9 @@ export interface AgentLaunch {
   disabled?: boolean;
   disabledTitle?: string;
   /**
-   * The refusal the working space's readiness already gives (`readinessRefusal`): asked before
-   * posting, and drawn as a non-blocking badge on the button. Iso with the run-kickoff 409 /
-   * MissingConnectionsModal (same server resolver). It does not disable the button: the user can
-   * still click Run and recover through the modal.
+   * The refusal the working space's readiness already gives (`readinessRefusal`), as the launch's 409
+   * would: asked before posting, and a badge on the button, which stays enabled for the click to
+   * recover through the modal.
    */
   knownRefusal?: LaunchRefusal | null;
 }
@@ -83,9 +79,7 @@ export function useAgentRun({
   // The space the last click acts in: its input form and its launch name it.
   const [target, setTarget] = useState<string | null>(null);
 
-  // Skip the fetch when the parent already provided the detail (detail page
-  // case). Otherwise a click fetches on demand in `startIn`: list pages
-  // render N of these buttons, and fetching every detail on mount is an N+1.
+  // Given by the page, or fetched at the click: a list draws many of these buttons.
   const { data: fetchedHere, isFetching: fetchingHere } = usePackageDetail(
     "agent",
     providedDetail ? undefined : packageId,
@@ -95,8 +89,6 @@ export function useAgentRun({
   const isFetching = !elsewhere && fetchingHere;
 
   const detail: AgentDetail | undefined = providedDetail ?? fetchedDetail;
-  // Draft for whoever authors the package, no selector at all for everyone
-  // else — see `defaultRunVersion`.
   const runVersion = defaultRunVersion(detail?.home_writable);
 
   /** Start the run in `spaceId`: the input modal when the agent declares input, else fire directly. */
@@ -105,9 +97,7 @@ export function useAgentRun({
     spaceId: string,
     refused: LaunchRefusal | null = null,
   ) => {
-    // The deferred-fetch path reaches here with a detail the disabled state
-    // never saw (list pages render this button without one). Same verdict,
-    // said the same way, rather than a 404 toast that names no cause.
+    // A list's button never saw this detail: name the cause here, not in a 404 toast.
     if (isNeverPublishedForReader(agentDetail)) {
       toast.error(t("detail.titleNeverPublished"));
       return;
@@ -130,7 +120,6 @@ export function useAgentRun({
   const startIn = (spaceId: string) => {
     setTarget(spaceId);
     const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId }, packageId);
-    // The target's own: the one held when it is the working space, else the one read for it.
     const known =
       spaceId === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
     if (known) {
@@ -138,8 +127,7 @@ export function useAgentRun({
       startRun(known, spaceId, spaceId === workingSpaceId ? knownRefusal : null);
       return;
     }
-    // Deferred fetch, on the key the detail query reads in the target space — `isFetching`
-    // drives the pending spinner meanwhile.
+    // On the key the detail query reads, whose `isFetching` drives the spinner meanwhile.
     qc.fetchQuery(inTarget).then(
       (fetched) => startRun(fetched, spaceId),
       () => toast.error(t("error.generic", { ns: "common" })),
@@ -164,11 +152,9 @@ export function useAgentRun({
 
   return {
     offered: canRun || (runsAgents && !!disabled && !!blockedTitle),
-    // Runs in the space the action acts in: every request `startIn` sends names it.
     start: () => runAction.run(startIn),
     pending: isPending,
     disabled: isDisabled,
-    /** Why it is greyed out, when that is known. */
     blockedReason: blockedTitle,
     dialogs: (
       <>

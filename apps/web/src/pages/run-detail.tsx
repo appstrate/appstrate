@@ -133,10 +133,8 @@ function RunDetailBody() {
 
   const markRead = useMarkRunRead();
 
-  // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
-  // refetched on its terminal frame, which brings `unread`. The write also reads the messages before
-  // this one: it is owed while its conversation has an unread one. It alone reads the notice of a
-  // failure: a later message read the run without it.
+  // Viewing a terminal run reads it and the messages before it; one that ends meanwhile is refetched
+  // on its terminal frame. This write alone reads a failure's notice: a later message leaves it.
   const failedMessage = !!run?.conversation && (status === "failed" || status === "timeout");
   const readOwed =
     !!status && !isRunning && (run?.unread || run?.conversation?.unread || failedMessage);

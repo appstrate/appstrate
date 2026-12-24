@@ -15,9 +15,8 @@ export interface AgentTalk {
 
 /**
  * The spaces where « Discuter » opens the chat on an agent; none: its main button is « Lancer ».
- * Those where it is active, the reader may run it and the chat acts for them, narrowed to
- * `hereSpaceId` when a space is selected. What only holds a run back (a missing connection, no
- * model, an empty prompt) is not asked: the chat opens all the same.
+ * What only holds a run back (a missing connection, no model, an empty prompt) is not asked: the
+ * chat opens all the same.
  */
 export function discussSpaces(
   { interactionMode, published, spaceIds }: AgentTalk,
@@ -44,7 +43,6 @@ export function discussSpaces(
     .map((space) => space.id);
 }
 
-/** {@link AgentTalk} of an agent's detail. */
 export function agentTalk(detail: AgentDetail): AgentTalk {
   return {
     interactionMode: detail.interaction_mode,

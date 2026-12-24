@@ -5,10 +5,7 @@ import { MessageSquare } from "lucide-react";
 import type { AgentInteractionMode } from "@appstrate/core/validation";
 import { MetaBadge } from "./status-badge";
 
-/**
- * « Conversation », on an agent made to be talked to; nothing on another. `compact`: its icon alone
- * until the container reaches 32rem (`@lg`), so a narrow table keeps its room for the name.
- */
+/** The mark of an agent made to be talked to. `compact`: its icon alone where the table is narrow. */
 export function ConversationBadge({
   mode,
   compact = false,

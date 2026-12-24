@@ -127,6 +127,23 @@ describe("the Responses API", () => {
       expect([named.model, latest.model]).toEqual([`${api.agent}@1.0.0`, `${api.agent}@2.0.0`]);
     });
 
+    it("records the agent's Conversation mark on the run, `null` without one", async () => {
+      const marked = await seedServedAgent(api.ctx, "marked", {
+        _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+      });
+      for (const model of [marked, api.agent]) {
+        await api.client.responses.create({ model, input: "Hi" });
+      }
+      const recorded = await db
+        .select({ agent: runs.packageId, mode: runs.interactionMode })
+        .from(runs)
+        .orderBy(runs.startedAt);
+      expect(recorded).toEqual([
+        { agent: marked, mode: "conversation" },
+        { agent: api.agent, mode: null },
+      ]);
+    });
+
     it("puts the last user messages in `message` and the ones before in `history`, without the tool calls", async () => {
       const talker = await seedServedAgent(api.ctx, "talker", {
         ...NOTE_TOOL,

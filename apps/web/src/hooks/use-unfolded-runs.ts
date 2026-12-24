@@ -21,7 +21,6 @@ interface MessagesBelow extends RunsAwaited {
 export interface RunUnfolding {
   /** A line unfolds: every row keeps the room of the button that unfolds one. */
   gutter: boolean;
-  /** What a line has to unfold. */
   holds: (run: EnrichedRun) => { subRuns: boolean; messages: boolean };
   /** By the row's `runRowKey`. */
   isUnfolded: (key: string) => boolean;

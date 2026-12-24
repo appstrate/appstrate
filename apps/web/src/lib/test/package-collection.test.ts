@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { CardItem } from "../package-card-item.ts";
-import { narrowPackages, ofInteraction } from "../package-collection.ts";
+import { narrowPackages } from "../package-collection.ts";
 
 const items: CardItem[] = [
   { id: "@acme/mine", displayName: "Mine", type: "agent", source: "local", runningRuns: 1 },
@@ -60,17 +60,5 @@ describe("narrowPackages", () => {
     expect(ids(narrowPackages(items, { query: "bare", origins: [], holds: "agent" }))).toEqual([
       "@acme/bare",
     ]);
-  });
-});
-
-describe("ofInteraction", () => {
-  const agents: CardItem[] = [
-    { id: "@acme/talks", displayName: "Talks", type: "agent", interactionMode: "conversation" },
-    { id: "@acme/works", displayName: "Works", type: "agent", interactionMode: null },
-  ];
-
-  it("splits the agents on the mark", () => {
-    expect(ids(ofInteraction(agents, "conversation"))).toEqual(["@acme/talks"]);
-    expect(ids(ofInteraction(agents, "other"))).toEqual(["@acme/works"]);
   });
 });

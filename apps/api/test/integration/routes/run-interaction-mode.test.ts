@@ -4,7 +4,8 @@
  * A run records the Conversation mark its agent carries when it starts, read from the SAVED
  * manifest whatever version it executes, and keeps it after the mark changes. Every launch door
  * creates its run through one of the two functions of `services/state/runs.ts`: `createRun`, held
- * here by four of them (child runs: `services/run-tree.test.ts`), and `createFailedRun`.
+ * here by four of them, and `createFailedRun`. Child runs: `services/run-tree.test.ts`; the Responses
+ * API: `responses.test.ts`; the chat launches through the run API's own routes.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";

@@ -5,10 +5,10 @@ import type { LucideIcon } from "lucide-react";
 import type { describeRunCounts, RunCounts } from "../lib/sub-runs";
 
 /**
- * When a pill beside a name gives its words up for figures, by the width of its container: the name
- * keeps its room. `short`: the total is a figure, the counts are words from 20rem. `long`: the total
- * is words from there, the counts from 24rem. `second`: beside a `long` one, its counts are left out
- * under 20rem and are words from 32rem, where both have their room.
+ * A pill beside a name draws figures for words where its container is too narrow for both. The total
+ * of a `short` one is always a figure, so its counts are words sooner than a `long` one's, whose total
+ * takes words too. `second` sits beside a `long` one: its counts are the first left out, the last in
+ * words.
  */
 const COUNTS_IN = {
   short: { figure: "@xs:hidden", words: "hidden @xs:inline" },
@@ -16,7 +16,6 @@ const COUNTS_IN = {
   second: { figure: "hidden @xs:inline @lg:hidden", words: "hidden @lg:inline" },
 };
 
-/** How many runs a run stands for or has below it, and how many of them failed or still go. */
 export function RunCountPill({
   icon: Icon,
   counts,

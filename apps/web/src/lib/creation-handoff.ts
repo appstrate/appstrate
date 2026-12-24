@@ -25,7 +25,6 @@ export function agentCreationWithIntegrationPath(
 export type CreationResource = "agent" | "skill" | "integration";
 export type CreationPromptTranslate = Translate<Record<string, string>>;
 
-/** The agent a new conversation opens on: its package, and the space it acts in. */
 export interface ChatHandoffAgent {
   packageId: string;
   spaceId: string;

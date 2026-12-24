@@ -24,9 +24,6 @@ import { notifyRunFinished } from "./notifications.ts";
 // writer is below. Reading a run also reads the failure notice it is the latest
 // run of: opening that run is how the failures it counts are acknowledged,
 // wherever they were seen.
-//
-// A message that finishes, or is read, reads those before it in its conversation
-// (`earlierMessages`), without their failure notices.
 
 /** Match the caller's own `run_reads` rows by their recipient tuple. */
 function recipientFilter(actor: Actor): SQL {

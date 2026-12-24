@@ -27,11 +27,9 @@ export const heldConversation = ({
 }: ConversationLine & Pick<EnrichedRun, "id">): ConversationSummary | null =>
   conversation && conversation.total > 1 ? conversation : null;
 
-/** A line is unread as long as one message it stands for is. */
 export const isLineUnread = (run: ConversationLine & Pick<EnrichedRun, "unread">): boolean =>
   run.conversation?.unread ?? run.unread;
 
-/** What a line says of its conversation: `describeRunCounts` over its messages. */
 export const describeMessages = (conversation: ConversationSummary, t: TFunction) =>
   describeRunCounts(
     conversation,

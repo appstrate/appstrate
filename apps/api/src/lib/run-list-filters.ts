@@ -126,7 +126,6 @@ export interface RunListFilters {
   conversationId?: string;
 }
 
-/** The query parameters behind {@link RunListFilters}. */
 export const runListFilterParams = {
   // Checked by `parseRunListFilters`.
   status: z.string().optional(),

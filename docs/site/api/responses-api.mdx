@@ -54,12 +54,12 @@ An agent that declares no `message` can be called too. What it declares decides 
 | The agent declares                    | The text goes                                                                                                                                                                   |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `message`                             | To `message`, as it is                                                                                                                                                          |
-| No field                              | To the agent, as it is. A schema with `additionalProperties: false` refuses it                                                                                                  |
+| No field, not even `history`          | To the agent, as it is. A schema with `additionalProperties: false` refuses it                                                                                                  |
 | One required field                    | To that field                                                                                                                                                                   |
 | One field, optional                   | To that field                                                                                                                                                                   |
 | Several fields, not just one required | To the fields named by its keys: the text must be a JSON object, such as `{"topic": "rain", "tone": "warm"}`. Any other text is a `400 invalid_request`, which names the fields |
 
-- `history` does not count among these fields: the earlier messages fill it.
+- `history` does not count among these fields: the earlier messages fill it. An agent that declares it alone refuses a plain text (`400 invalid_request`).
 - A required field counts even when it has a default, a stored value or a lock. A value stored later never changes how a text is read.
 - When the field that gets the text does not accept a text (a number, a list, an object), the text is read as JSON: `42`, `["a", "b"]`. A text that is not JSON stays a text.
 - When one field gets the text, this API cannot fill the others, with `message` as without it.

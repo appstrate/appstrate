@@ -57,12 +57,11 @@ const NO_SPACES: readonly string[] = [];
 
 /**
  * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
- * what the agent does in a space (run where the main button is « Discuter », run with options,
- * schedule, activate or deactivate, clear its runs or memory; spec §6.2). What it IS — its
- * versions, export, fork, deletion — is acted on from its sheet. With a space selected every deed
- * acts there. In « Tous les espaces » the space is asked at click: a step before the run-options
- * and schedule dialogs, a field in the confirmation of a deletion; « Activer » / « Désactiver »
- * give way to « Gérer l'accès » (the sheet's « Accès »).
+ * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
+ * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
+ * its sheet. With a space selected every deed acts there. In « Tous les espaces » the space is
+ * asked at click: a step before the run-options and schedule dialogs, a field in the confirmation
+ * of a deletion; « Activer » / « Désactiver » give way to « Gérer l'accès » (the sheet's « Accès »).
  * Off here, « Activer » is the page's band's (`PackageOffHereAlert`), not the menu's.
  * The menu is available once the agent detail has loaded.
  */

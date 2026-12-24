@@ -6,15 +6,11 @@ import type { ListState } from "../lib/list-params";
 import type { CardItem } from "../lib/package-card-item";
 import { INTERACTION_SIDES, ofInteraction } from "../lib/package-collection";
 
-/** The list parameter the choice lives in. */
 export const INTERACTION_PARAM = "interaction";
 
 const EVERY = "all";
 
-/**
- * The Conversation dimension of an agents list, for a list that knows each agent's mark. « Tous » is
- * the dimension left empty: the address then carries nothing.
- */
+/** The agents that carry the Conversation mark, or the others. « Tous » leaves the dimension empty. */
 export function useAgentInteractionFilter(list: Pick<ListState, "values" | "setValues">) {
   const { t } = useTranslation("agents");
   const [picked] = list.values(INTERACTION_PARAM, INTERACTION_SIDES);

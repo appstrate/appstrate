@@ -32,10 +32,7 @@ import { UnfoldLead } from "./unfold-lead";
 import { SkeletonLine } from "./skeleton-line";
 import { CellPlaceholder } from "./table-cells";
 
-/**
- * A line of the list, and what it unfolds: the sub-runs of its run (`level` from 1), the other
- * messages of the conversation it stands for.
- */
+/** A line, or a row it unfolds: a sub-run (`level` from 1), another message of its conversation. */
 export type RunTableRow =
   | { kind: "line"; run: EnrichedRun }
   | { kind: "sub"; run: TreeRun; level: number }

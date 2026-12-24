@@ -12,14 +12,13 @@
  * `validateLocalInput` (`apps/cli/src/commands/run.ts`), which gates a
  * local `appstrate run` on the verdict the server would have reached.
  *
- * Owns two Ajv2020 instances, one that coerces and one that does not, and the
- * ONE compiled-validator cache in front of them
- * ({@link compileCached}) — built from the shared factory in `./ajv.ts` so the
- * dialect (formats, strict-mode) matches every caller. `apps/api`'s
- * `validateInput` / `validateOutput` / `validateConnectionCredentials` compile
- * through the same cache rather than standing up an instance of their own: Ajv
- * keeps part of every schema it compiles, `removeSchema` or not, so an
- * instance without the cache in front grows at each compile.
+ * Owns two Ajv2020 instances, coercing and exact, behind the ONE
+ * compiled-validator cache ({@link compileCached}) — built from the shared factory
+ * in `./ajv.ts` so the dialect (formats, strict-mode) matches every
+ * caller. `apps/api`'s `validateInput` / `validateOutput` /
+ * `validateConnectionCredentials` compile through the same cache rather than
+ * standing up an instance of their own: Ajv keeps part of every schema it
+ * compiles, `removeSchema` or not, so one without the cache grows at each compile.
  *
  * Two levels, deliberately different about failure:
  * {@link compileCached} is the compile funnel and THROWS on a schema Ajv
@@ -61,8 +60,7 @@ export const MAX_CACHED_VALIDATORS = 500;
  * compile them through THIS cache — see the module doc for what another Ajv
  * instance costs.
  *
- * The validator coerces the values it is given, as a launch does.
- * `coerceTypes: false` gives one that judges them as they are.
+ * Coerces values as a launch does; `coerceTypes: false` judges them as they are.
  */
 export function compileCached(
   schema: JSONSchemaObject,

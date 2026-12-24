@@ -88,9 +88,7 @@ export interface FilterSpec {
    * be undone, and the values it holds (or none) never count as a filter the reader set.
    */
   defaultValues?: readonly string[];
-  /**
-   * The value that narrows nothing: named, never counted, and ticked while the dimension holds none.
-   */
+  /** The value that narrows nothing: never counted, ticked while the dimension holds none. */
   everything?: string;
   /** One value at most (the endpoint takes one): a radio list, a pick closes the menu. */
   single?: boolean;

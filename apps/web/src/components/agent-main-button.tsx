@@ -10,10 +10,7 @@ import type { AgentLaunch } from "../hooks/use-agent-run";
 import { ownClick } from "../lib/own-click";
 import { RunAgentButton, type AgentButtonLook } from "./run-agent-button";
 
-/**
- * An agent's main button, the same wherever one is drawn: « Discuter » where the chat can be opened
- * on it (`discussSpaces`), else « Lancer ».
- */
+/** « Discuter » where the chat can be opened on the agent (`discussSpaces`), else « Lancer ». */
 export function AgentMainButton({
   interactionMode,
   published,

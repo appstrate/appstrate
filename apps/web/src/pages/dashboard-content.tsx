@@ -53,10 +53,7 @@ export interface DashboardData {
   agents: AgentListItem[];
   /** The latest lines, a conversation held with runs being one. */
   runs: EnrichedRun[];
-  /**
-   * What the cards count: how many runs there are, and the latest ones, every message included.
-   * Like `runningTotal`, `undefined` while it loads, `null` when it could not be read.
-   */
+  /** What the cards count, every message included; `undefined` while loading, `null` on a failed read. */
   figures: { total: number; data: Pick<EnrichedRun, "status">[] } | null | undefined;
   runningTotal: number | null | undefined;
   /** Every schedule: the active ones are counted, the soonest listed. */

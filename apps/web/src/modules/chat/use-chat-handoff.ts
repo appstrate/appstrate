@@ -10,11 +10,9 @@ import {
 } from "../../lib/creation-handoff";
 
 /**
- * What the navigation handed to a new conversation (`chatHandoffState`), and the key that
- * conversation is known by. The agent is handed once: the page takes it out of the history entry, so
- * neither a reload nor « back » puts it in the message box again, and lets go of it when it leaves
- * the conversation. Rewriting the entry changes its `location.key`, and the key it had is kept in
- * its state: a new one would start another conversation.
+ * What the navigation handed to a new conversation, and its key. The agent leaves the history entry,
+ * so neither a reload nor « back » hands it again; the key stays there, as the rewrite changes
+ * `location.key`.
  */
 export function useChatHandoff(conversationId: string | undefined): ChatHandoff {
   const { key, pathname, state } = useLocation();

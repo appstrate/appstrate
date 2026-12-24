@@ -16,11 +16,9 @@ export interface InitialAgent {
 }
 
 /**
- * Puts the agent handed to a new conversation at the head of what its composer holds, once
- * (`seeded`), as soon as the commands list names it. Meanwhile the composer is the person's: what
- * they typed stays, and an agent they chose themselves is kept instead. Until then, draws why
- * nothing came: the list does not offer the agent, or could not be read. A list held since before
- * says neither: the agent may have been published since, so it is read once more first.
+ * Puts the handed agent at the head of the composer, once (`seeded`), when the commands list names
+ * it; an agent the person chose is kept. Else says why: not offered, or the list is unreadable. A
+ * list held since before is read once more first.
  */
 export function InitialComposerAgent({
   agent,

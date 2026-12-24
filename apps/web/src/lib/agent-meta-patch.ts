@@ -31,9 +31,8 @@ function agentMetaPatch(
 }
 
 /**
- * What the appearance picker changed: the manifest `icon`, and the `color` under
- * `_meta[AGENT_UI_META_KEY]` (`neutral` is a colour, written like any other). Only the fields that
- * changed are in the patch.
+ * What the appearance picker changed, and nothing else: the manifest `icon`, and the `color` under
+ * `_meta[AGENT_UI_META_KEY]` (`neutral` is a colour, written like any other).
  */
 export function agentAppearancePatch(
   manifest: Record<string, unknown>,
