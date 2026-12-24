@@ -5,9 +5,9 @@
  * `docker-compose.yml`'s `appstrate-minio` pins, next to its refresh recipe.
  *
  * The ref is copied into every compose file that starts MinIO (the server and
- * its bucket-init container share it) and into the READMEs that print the
+ * its bucket-init container share it) and into the documents that print the
  * volume-ownership repair. A refresh that misses one copy leaves a server and
- * an `mc` of different releases, or a README pulling a digest nothing else
+ * an `mc` of different releases, or a document pulling a digest nothing else
  * uses — both silent until someone runs that file. CHANGELOG entries are
  * excluded: a release note records the ref of its release.
  */
@@ -61,7 +61,7 @@ function composeMinioRefs(): Ref[] {
 /** Every Chainguard MinIO ref (tag or digest) printed in a tracked Markdown file, release notes excepted. */
 function docMinioRefs(): Ref[] {
   const refs: Ref[] = [];
-  for (const file of trackedIndexFiles(["*.md"], "Markdown file")) {
+  for (const file of trackedIndexFiles(["*.md", "*.mdx"], "Markdown file")) {
     if (file === "CHANGELOG.md" || file.endsWith("/CHANGELOG.md")) continue;
     read(file).forEach((text, i) => {
       for (const m of text.matchAll(DOC_REF)) refs.push({ file, line: i + 1, ref: m[0] });
@@ -94,11 +94,11 @@ describe("MinIO image ref", () => {
     expect(format(refs.filter((r) => r.ref !== canonical))).toEqual([]);
   });
 
-  it("is the same ref in every README that prints it", () => {
+  it("is the same ref in every document that prints it", () => {
     const refs = docMinioRefs();
-    // Anchors: the two READMEs that print the volume-ownership repair.
+    // Anchors: the two files that print the volume-ownership repair.
     const files = new Set(refs.map((r) => r.file));
-    for (const anchor of ["deploy/README.md", "examples/self-hosting/README.md"]) {
+    for (const anchor of ["deploy/README.md", "docs/site/self-hosting/object-storage.mdx"]) {
       expect(files.has(anchor)).toBe(true);
     }
     expect(format(refs.filter((r) => r.ref !== canonical))).toEqual([]);

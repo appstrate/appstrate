@@ -53,7 +53,7 @@ Cloudflare Pages project `appstrate-docs`, which serves `docs.appstrate.com`.
   fails on a broken MDX page or a dead internal link or anchor; with the secrets present it also deploys a
   preview at `<branch>.appstrate-docs.pages.dev`. A merge to `main` deploys production. Forks only build.
 - **Secrets.** `CLOUDFLARE_API_TOKEN` (Account > Cloudflare Pages > Edit) and `CLOUDFLARE_ACCOUNT_ID`.
-  Without them the deploy step is skipped.
+  Without them a pull request builds and does not deploy, and a push to `main` fails.
 - **API reference.** Generated at build time from the OpenAPI document of the same commit
   (`scripts/export-openapi.ts`, every module in the tree), so it changes in the pull request that changes
   the endpoint. A tag used by an operation should be declared in `apps/api/src/openapi/info.ts`.

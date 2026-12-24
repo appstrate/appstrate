@@ -43,6 +43,7 @@ data, model providers, platform posture. Its README is the index.
 
 - [**deployment/PREVIEW_DEPLOY.md**](./deployment/PREVIEW_DEPLOY.md): preview environments.
 - [**deployment/STAGING.md**](./deployment/STAGING.md): staging, which follows `main`.
+- [**deployment/INSTALLER_SIGNING_KEY.md**](./deployment/INSTALLER_SIGNING_KEY.md): the key that signs the installer and the CLI binaries, and its rotation.
 - [**deployment/RELEASING_CORE.md**](./deployment/RELEASING_CORE.md): publishing `@appstrate/core` to npm, and the consumer lockstep gate.
 - [`examples/self-hosting/README.md`](../examples/self-hosting/README.md) and [`AUTH_MODES.md`](../examples/self-hosting/AUTH_MODES.md): self-hosting in production.
 

@@ -11,6 +11,7 @@ import {
   sitePageProblems,
   unknownEndpoints,
   unknownScripts,
+  variablesLostToCurl,
   verifyDocs,
   type Finding,
 } from "../verify-docs.ts";
@@ -126,6 +127,21 @@ describe("unknownScripts", () => {
       "`bun run check`, `bun run scripts/x.ts`, `bun run db:migrate` and `bun run gone`";
     expect(messages(unknownScripts("x.md", markdown, scripts))).toEqual([
       "script that does not exist: bun run gone",
+    ]);
+  });
+});
+
+describe("variablesLostToCurl", () => {
+  const check = (markdown: string) => messages(variablesLostToCurl("x.md", markdown));
+
+  it("wants the variable on the shell that reads it", () => {
+    expect(check("curl -fsSL https://x.dev | APPSTRATE_VERSION=1.2.3 bash")).toEqual([]);
+    expect(check("TOKEN=abc curl https://x.dev/api")).toEqual([]);
+    const written =
+      '`VERSION=1 curl https://x.dev | bash`\n\nORG="Acme Inc" \\\n  curl https://x.dev | sh';
+    expect(check(written)).toEqual([
+      "VERSION is set on curl, not on the script: write curl … | VERSION=… bash",
+      "ORG is set on curl, not on the script: write curl … | ORG=… bash",
     ]);
   });
 });

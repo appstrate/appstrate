@@ -59,7 +59,7 @@ The CLI and the GitHub Action reach models and connected accounts through two pr
 - `LLM_PROXY_LIMITS` for `/api/llm-proxy/*`: `rate_per_min` (default 60) and `max_request_bytes` (10 MiB).
 - `CREDENTIAL_PROXY_LIMITS` for `/api/credential-proxy/proxy`: `rate_per_min` (100), `max_request_bytes` (10 MiB), `max_response_bytes` (50 MiB) and `session_ttl_seconds` (3600).
 
-Both variables are in Preview. With Docker Compose, set them in `.env` (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
+With Docker Compose, set them in `.env` (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 `API_BODY_LIMIT_BYTES` (default 10 MiB) caps request bodies globally. Durable files are capped separately by `FILE_MAX_BYTES` (default 100 MiB), and `ORG_STORAGE_QUOTA_BYTES` sets an optional per-organization storage quota. See [Environment Variables](/self-hosting/environment-variables).
 
@@ -81,7 +81,7 @@ These are the fixed per-minute limits set in code. The list is not complete: the
 | `POST /api/end-users`, `PATCH` and `DELETE /api/end-users/{id}`        | 60                               |
 | `GET /api/end-users`, `GET /api/end-users/{id}`                        | 300                              |
 | `POST /api/webhooks`, `PATCH` and `DELETE /api/webhooks/{id}`          | 10                               |
-| `POST /api/webhooks/{id}/rotate`                                       | 5                                |
+| `POST /api/webhooks/{id}/rotate`, `/test`                              | 5                                |
 | `GET /api/webhooks`, `/{id}`, `/{id}/deliveries`                       | 300                              |
 | `POST /api/auth/bootstrap/redeem` (by IP)                              | 5                                |
 | Inbound MCP endpoint, per envelope                                     | 120                              |

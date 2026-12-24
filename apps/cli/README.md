@@ -28,7 +28,7 @@ curl -fsSL https://get.appstrate.dev/verify.sh | bash
 bunx appstrate install
 ```
 
-See [`examples/self-hosting/README.md`](../../examples/self-hosting/README.md#verifying-the-installer) for signature verification details (minisign + SLSA build provenance).
+See [`examples/self-hosting/README.md`](../../examples/self-hosting/README.md#verify-the-installer) for signature verification details (minisign + SLSA build provenance).
 
 ## Commands
 
@@ -999,7 +999,7 @@ The pinned profile has no `spaceId`. Either the cascade at login skipped it (`--
 The pinned `spaceId` belongs to a different org than the currently pinned `orgId`. Happens when something mutates `config.toml` between an `org switch` and the next API call, or after a manual hand-edit. Run `appstrate space switch` to re-pin a valid space under the current org.
 
 **`This CLI is not registered on the target instance. The platform may be running an incompatible version.`**
-The instance's `appstrate-cli` OAuth client is missing. Boot the platform — `ensureCliClient()` auto-provisions it on startup. If the instance is much older than the CLI (pre-Phase-1 device flow), the CLI binary is incompatible — downgrade via `APPSTRATE_VERSION=<older-tag> curl get.appstrate.dev | bash`.
+The instance's `appstrate-cli` OAuth client is missing. Boot the platform — `ensureCliClient()` auto-provisions it on startup. If the instance is older than the CLI, install the CLI of its release: `curl -fsSL https://get.appstrate.dev | APPSTRATE_VERSION=<version> bash`.
 
 **`Docker is required for this tier but was not found`**
 `appstrate install --tier {1,2,3}` needs Docker. Install Docker Desktop (macOS) or the Docker engine (Linux) and re-run. On Windows, run inside WSL2 with the Docker engine installed in the WSL distro (Docker Desktop's WSL integration also works). Tier 0 doesn't need Docker.

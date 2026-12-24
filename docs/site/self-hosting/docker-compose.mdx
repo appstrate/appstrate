@@ -79,7 +79,7 @@ EOF
 
 With an HTTPS `APP_URL` in production the platform refuses to boot on `TRUST_PROXY=false`, because every caller would resolve to the proxy's address. See [Reverse proxy](#reverse-proxy).
 
-You also need at least one LLM provider. Set `SYSTEM_PROVIDER_KEYS` (a JSON array, see the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#llm-provider-setup)) or add a model in the dashboard after signing in.
+You also need at least one LLM provider. Add a model in the dashboard after signing in, or give every organization one with `SYSTEM_PROVIDER_KEYS` (see [Environment Variables](/self-hosting/environment-variables)).
 
 </Step>
 
@@ -98,6 +98,11 @@ The first start pulls the platform, the sidecar and the six MCP runner images. C
 </Steps>
 
 ## What the platform container receives
+
+<Callout type="info" title="Preview">
+  This section describes Compose files whose `appstrate` service has an `env_file`. A file without
+  one is described at the end of the section.
+</Callout>
 
 The `appstrate` service takes the whole `.env` beside the Compose file, through `env_file`. Every variable of [Environment Variables](/self-hosting/environment-variables) applies once it is in `.env` and the container is recreated with `docker compose up -d` (`docker compose restart` keeps the old values). No other service receives the file.
 
@@ -122,7 +127,7 @@ To see the result before you start the stack, run the command below. It prints y
 docker compose config appstrate
 ```
 
-A Compose file with no `env_file` comes from an earlier release: it hands the container only the variables named under `appstrate.environment`, and ignores the others without a word. Replace it with the current one (diff it against yours first). `appstrate install` on an existing directory rewrites the file for you, see [Upgrading](/self-hosting/upgrading).
+A Compose file with no `env_file` hands the container only the variables named under `appstrate.environment`, and ignores the others without a word. Replace it with the current one (diff it against yours first). `appstrate install` on an existing directory rewrites the file for you, see [Upgrading](/self-hosting/upgrading).
 
 ## Pin a version
 
@@ -159,7 +164,7 @@ docker compose exec -T appstrate-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc
   > appstrate-$(date +%F).dump
 ```
 
-Use `postgres` as the service name with a tier template. A stack written by `appstrate install` runs under a derived Compose project name, so add `--project-name "$(jq -r .projectName .appstrate/project.json)"` to every `docker compose` command, even from the install directory. Back up file storage by snapshotting the volume (`storagedata`, or `miniodata` on Tier 3) or the bucket, and see [Upgrading](/self-hosting/upgrading) for the full list. If MinIO crash-loops after a volume restore, the repair is in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#data-persistence).
+Use `postgres` as the service name with a tier template. A stack written by `appstrate install` runs under a derived Compose project name, so add `--project-name "$(jq -r .projectName .appstrate/project.json)"` to every `docker compose` command, even from the install directory. Back up file storage by snapshotting the volume (`storagedata`, or `miniodata` on Tier 3) or the bucket, and see [Upgrading](/self-hosting/upgrading) for the full list. If MinIO crash-loops after a volume restore, see [Repair a MinIO volume](/self-hosting/object-storage#repair-a-minio-volume).
 
 ```bash
 # DESTRUCTIVE: removes containers and all volumes
@@ -215,7 +220,7 @@ Caddy obtains certificates automatically, has no body limit by default and suppo
 
 ### Separate origin for agent HTML
 
-Agents can publish HTML that the dashboard renders in a sandboxed preview. For the strongest isolation, set `USERCONTENT_URL` to a second registrable domain that points at the same server. Boot fails if its host equals the host of `APP_URL`. Details: [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#agent-html-previews-usercontent_url).
+Agents can publish HTML that the dashboard renders in a sandboxed preview. For the strongest isolation, set `USERCONTENT_URL` to a second registrable domain that points at the same server. Boot fails if its host equals the host of `APP_URL`. See [Agent HTML previews](/self-hosting/isolation-and-security#agent-html-previews).
 
 ## Docker network pool
 
@@ -241,4 +246,4 @@ Pin the new version, pull and restart, after reading the operator notes of every
 
 ## Verifying the installer
 
-`install.sh` carries SLSA build provenance and a minisign signature, and the CLI binaries are published with minisign-signed checksums and SLSA provenance. The self-hosting README documents `gh attestation verify` and the offline minisign check.
+`install.sh` carries SLSA build provenance and a minisign signature, and the CLI binaries are published with minisign-signed checksums and SLSA provenance. The [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#verify-the-installer) gives the commands that check both.

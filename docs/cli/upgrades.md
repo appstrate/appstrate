@@ -73,7 +73,7 @@ must be on `$PATH`. There is no `--skip-verify` flag.
 
 This is the canonical npm package manager command — Appstrate adds nothing
 on top. Bun handles dependency resolution + the binary symlink in
-`~/.bun/install/global/bin/`.
+`~/.bun/bin/`.
 
 If you have both a curl install AND an npm install on the same machine,
 `bun update -g appstrate` only updates the npm one. Use `appstrate doctor`
@@ -91,7 +91,7 @@ Sample output:
 Found 2 installations of `appstrate` on $PATH:
 
    ★← /Users/me/.local/bin/appstrate                          [curl]     1.2.3
-      /Users/me/.bun/install/global/bin/appstrate             [bun]      1.2.0
+      /Users/me/.bun/bin/appstrate             [bun]      1.2.0
 
     ★ = running CLI
     ← = first on $PATH (resolved when you type 'appstrate')
@@ -149,7 +149,7 @@ refuses non-interactively and prompts `[y/N]` interactively.
 Override:
 
 ```sh
-APPSTRATE_FORCE_DUAL=1 curl -fsSL https://get.appstrate.dev | bash
+curl -fsSL https://get.appstrate.dev | APPSTRATE_FORCE_DUAL=1 bash
 ```
 
 This bypass is intended for users who deliberately want both binaries
@@ -165,7 +165,7 @@ one `appstrate` on `$PATH` at distinct realpaths:
 ```
 ! Multiple `appstrate` installations detected on $PATH (2 entries):
     /Users/me/.local/bin/appstrate
-    /Users/me/.bun/install/global/bin/appstrate
+    /Users/me/.bun/bin/appstrate
 ! Run `appstrate doctor` for the full report.
 ! To upgrade the npm-channel binary: bun update -g appstrate
 ! Silence this warning: APPSTRATE_NO_DUAL_INSTALL_CHECK=1

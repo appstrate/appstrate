@@ -9,7 +9,8 @@
  *   3. a `bun run <script>` names a script of a `package.json`;
  *   4. a page of `docs/site` follows the rules of `docs/site/README.md`: frontmatter, its
  *      folder's `meta.json`, no dash as punctuation, no paragraph above `MAX_PARAGRAPH_WORDS`;
- *   5. every refusal code the platform emits is on `docs/site/api/errors.mdx`, and that page names
+ *   5. a variable set for `curl … | bash` is set on the shell that reads it, not on `curl`;
+ *   6. every refusal code the platform emits is on `docs/site/api/errors.mdx`, and that page names
  *      no code the platform does not emit.
  *
  * Links between the site's pages are checked where they resolve, by the site's own build
@@ -258,6 +259,17 @@ export function unknownScripts(
   );
 }
 
+/** `NAME=value curl … | bash`: the variable reaches `curl`, and the script it pipes into never sees it. */
+export function variablesLostToCurl(file: string, markdown: string): Finding[] {
+  const lost =
+    /\b([A-Z][A-Z0-9_]*)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'`])*[ \t]+(?:\\\n\s*)?curl\b[^\n|`]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/g;
+  return [...markdown.matchAll(lost)].map(({ 1: name, index }) => ({
+    file,
+    line: markdown.slice(0, index).split("\n").length,
+    message: `${name} is set on curl, not on the script: write curl … | ${name}=… bash`,
+  }));
+}
+
 /** The rules of `docs/site/README.md` a page breaks. */
 export function sitePageProblems(file: string, mdx: string, listed: boolean): Finding[] {
   const findings: Finding[] = [];
@@ -398,6 +410,7 @@ export async function verifyDocs(
       ...missingPaths(file, markdown, repo),
       ...unknownEndpoints(file, markdown, endpoints),
       ...unknownScripts(file, markdown, scripts),
+      ...variablesLostToCurl(file, markdown),
       ...(file.startsWith(SITE) && file.endsWith(".mdx")
         ? sitePageProblems(file, markdown, isListed(file, repo))
         : []),

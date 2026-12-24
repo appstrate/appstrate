@@ -78,13 +78,13 @@ For a server reached on a public domain, give the installer the public origin so
 curl -fsSL https://get.appstrate.dev | bash -s -- --yes --app-url https://appstrate.example.com
 ```
 
-The installer does not set up the reverse proxy or TLS. Point your proxy at `localhost:<port>`. See [Self-Hosting](/self-hosting) and the [production considerations](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#production-considerations).
+The installer does not set up the reverse proxy or TLS. Point your proxy at `localhost:<port>`. See [Reverse proxy](/self-hosting/docker-compose#reverse-proxy) and the [production checklist](/self-hosting/production-checklist).
 
 ### Manage and upgrade the install
 
 On Docker tiers the CLI wraps Docker Compose: `appstrate start`, `stop`, `restart`, `logs -f [service]`, `status` and `uninstall` (add `--purge` to delete the data too). `appstrate self-update` upgrades a CLI installed with curl. Upgrading the instance is covered in [Upgrading](/self-hosting/upgrading), and the CLI channels in [Upgrading the CLI](https://github.com/appstrate/appstrate/blob/main/docs/cli/upgrades.md).
 
-To verify the installer before you run it, use `curl -fsSL https://get.appstrate.dev/verify.sh | bash`. Signature and provenance details are in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#verifying-the-installer).
+To verify the installer before you run it, use `curl -fsSL https://get.appstrate.dev/verify.sh | bash`. Signature and provenance details are in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#verify-the-installer).
 
 ## Drive your instance
 

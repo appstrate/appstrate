@@ -75,7 +75,7 @@ curl -fsSL https://get.appstrate.dev | bash -s -- --tier 1 --dir ~/apps/appstrat
 curl -fsSL https://get.appstrate.dev | bash -s -- --yes --app-url https://appstrate.example.com
 ```
 
-Also honored via `APPSTRATE_APP_URL`. The installer does **not** provision the reverse proxy or TLS -- point your proxy (Caddy, nginx, Traefik) at `localhost:<port>` yourself; see [`examples/self-hosting/README.md`](./examples/self-hosting/README.md#production-considerations).
+Also honored via `APPSTRATE_APP_URL`. The installer does **not** provision the reverse proxy or TLS -- point your proxy (Caddy, nginx, Traefik) at `localhost:<port>` yourself; see [Reverse proxy](https://docs.appstrate.com/self-hosting/docker-compose#reverse-proxy).
 
 **Want the interactive prompts?** Drop the binary without auto-launching, then run `install` yourself:
 
