@@ -18,6 +18,11 @@ describe("retryAfterSeconds", () => {
     expect(retryAfterSeconds(header, NOW)).toBe(seconds);
   });
 
+  it("caps at the longest wait its caller takes", () => {
+    expect(retryAfterSeconds("999999", NOW, 200_000)).toBe(200_000);
+    expect(retryAfterSeconds("97879", NOW, 200_000)).toBe(97_879);
+  });
+
   it.each([
     ["no header", null],
     ["an empty value", ""],
