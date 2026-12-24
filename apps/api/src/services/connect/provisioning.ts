@@ -36,7 +36,6 @@ import {
   publicKeyFromOpenSshPrivateKey,
   type PublicKeyType,
 } from "../../lib/openssh-key.ts";
-import { isBlockedHost } from "@appstrate/afps-shared/ssrf";
 import { isSystemPackage } from "../system-packages.ts";
 
 /**
@@ -269,14 +268,6 @@ async function provisionSshKeyPair(
   const port = rawPort === undefined || rawPort === "" ? 22 : Number(rawPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw invalidRequest("`port` must be a number between 1 and 65535");
-  }
-
-  // The RUNNER's floor, on literals only; a host from a connection value never skips it.
-  if (isBlockedHost(host)) {
-    throw invalidRequest(
-      "runs cannot reach this host: it is a private, loopback or link-local address, " +
-        "which the integration runner's egress refuses for a host entered on the connection",
-    );
   }
 
   // Checked only as far as this file interpolates it; shape is the manifest's.

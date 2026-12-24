@@ -101,7 +101,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SshConfig {
 
 // ────────────────────────────── ssh argv ──────────────────────────────
 
-/** Directory holding this file — `proxy-connect.ts` sits next to it. */
+/**
+ * Directory holding this file — `proxy-connect.ts` sits next to it. A target
+ * behind the run's egress proxy is reached through an OpenSSH `ProxyCommand`
+ * that runs that file as a program: OpenSSH has no CONNECT support of its
+ * own, and the busybox `nc` in the runner image has no `-X connect`. ssh
+ * expands `%h %p`, the helper opens the tunnel and splices its stdin/stdout
+ * onto it, and the SSH transcript rides the tunnel opaque.
+ */
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 
 export interface SessionPaths {
@@ -1247,7 +1254,7 @@ export async function editFileTool(
 
 // ─────────────────────── MCP stdio JSON-RPC loop ─────────────────────
 
-export const SERVER_VERSION = "1.1.1";
+export const SERVER_VERSION = "1.1.3";
 /** Newest first; [0] is answered to a client asking for anything else. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"] as const;
 /** A quarter of the MCP SDK's 60 s default request timeout. */
