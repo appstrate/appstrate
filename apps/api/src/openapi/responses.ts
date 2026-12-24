@@ -679,7 +679,7 @@ export const responses = {
 export const scopedRunListValidationError = {
   $ref: "#/components/responses/ValidationError",
   description:
-    "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters.",
+    "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters.",
 } as const;
 
 /** A successful page of space, organization, agent or schedule runs. */

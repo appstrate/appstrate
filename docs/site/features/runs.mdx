@@ -133,6 +133,7 @@ A finished run exposes:
 - `tool_call_count` (Preview): how many tools the agent called. It grows while the run is in flight and does not include the calls of its child runs. `null` means it was not recorded (a run launched before the count existed), not zero.
 - `client_tools` (Preview): the [tools of the application](/api/responses-api#your-own-tools) that launched the run, which executes them itself. It is `[]` for a run that only brought results of such tools, and `null` for any other run.
 - `sub_runs` (Preview): what the runs below this one in its [tree](/features/child-runs) add up to, at every depth, without the run itself: `total`, `active` (still in progress), `failed` (failed or timed out), `cost`, `cost_pricing_status` and `tool_call_count`. It is `null` when there is none. Runs launched through the MCP server are not counted.
+- `conversation` (Preview): what the [conversation](/features/continuing-runs#following-the-conversation) this run belongs to adds up to. It is `null` for a run in none.
 - **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input and output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).
 - `checkpoint`: the carry-over snapshot of the run (see [Memory](/features/memory)).
 - `connections_used`: the connections bound to the run, for display.
@@ -250,30 +251,36 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 
 `GET /api/runs` lists the runs of the current space. `limit` is at most 100, and `startingAfter` takes the last run id of the previous page. The filters:
 
-| Filter                    | Keeps                                                                                              |
-| ------------------------- | -------------------------------------------------------------------------------------------------- |
-| `id`                      | These runs: one or several ids, comma-separated, at most 100 (Preview).                            |
-| `user=me`                 | Your own runs.                                                                                     |
-| `kind`                    | `all`, `package` or `inline`.                                                                      |
-| `status`                  | One or several, comma-separated, as in `status=failed,timeout`.                                    |
-| `q`                       | Free text on the agent and the error, or the run number.                                           |
-| `start_date`, `end_date`  | A date range.                                                                                      |
-| `chat_session_id`         | The runs one of your chat conversations launched.                                                  |
-| `context_chat_session_id` | Those runs and every run of their trees (Preview).                                                 |
-| `space_kind`              | `team` or `personal` spaces, among those you reach.                                                |
-| `spaceId`                 | These spaces, comma-separated, among those you reach. Combines with `space_kind`.                  |
-| `origin_run_id`           | The runs that run launched: its [child runs](/features/child-runs) and MCP launches.               |
-| `level`                   | `root` for runs that belong to no other run's tree, `sub` for those launched inside one (Preview). |
-| `root_run_id`             | Every run of that root's tree, at every depth, without the root (Preview).                         |
-| `previous_response_id`    | The runs that [continue](/features/continuing-runs) that run directly (Preview).                   |
+| Filter                    | Keeps                                                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                      | These runs: one or several ids, comma-separated, at most 100 (Preview).                                                                         |
+| `user=me`                 | Your own runs.                                                                                                                                  |
+| `kind`                    | `all`, `package` or `inline`.                                                                                                                   |
+| `status`                  | One or several, comma-separated, as in `status=failed,timeout`.                                                                                 |
+| `q`                       | Free text on the agent and the error, or the run number.                                                                                        |
+| `start_date`, `end_date`  | A date range.                                                                                                                                   |
+| `chat_session_id`         | The runs one of your chat conversations launched.                                                                                               |
+| `context_chat_session_id` | Those runs and every run of their trees (Preview).                                                                                              |
+| `space_kind`              | `team` or `personal` spaces, among those you reach.                                                                                             |
+| `spaceId`                 | These spaces, comma-separated, among those you reach. Combines with `space_kind`.                                                               |
+| `origin_run_id`           | The runs that run launched: its [child runs](/features/child-runs) and MCP launches.                                                            |
+| `level`                   | `root` for runs that belong to no other run's tree, `sub` for those launched inside one (Preview).                                              |
+| `root_run_id`             | Every run of that root's tree, at every depth, without the root (Preview).                                                                      |
+| `previous_response_id`    | The runs that [continue](/features/continuing-runs) that run directly (Preview).                                                                |
+| `in_conversation`         | `true` for the runs of a [conversation held with runs](/features/continuing-runs#following-the-conversation), `false` for the others (Preview). |
+| `conversation_id`         | The run that opened that conversation, and every run that continues it (Preview).                                                               |
 
 Three other lists exist:
 
-- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `previous_response_id` too (Preview).
+- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `in_conversation` and `conversation_id` (Preview for the last three).
 - `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
 - `GET /api/orgs/{orgId}/runs/summary` takes those filters and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
 
-Every run list (these, and a schedule's runs) accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads (`input` is still read when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
+A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation` and `conversation_id` (Preview for the last two).
+
+Every run list, a schedule's included, accepts `fold=conversation` (Preview): one row per conversation, its latest run among those the filters keep. A run in no conversation keeps its row. `total`, `hasMore` and `startingAfter` then count these rows. The summary does not take it.
+
+Every run list also accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads (`input` is still read when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
 
 Visibility follows [roles and permissions](/features/roles-and-permissions): `runs:read` shows the runs you launched, `runs:read-all` shows every run of the space. `DELETE /api/agents/{scope}/{name}/runs` deletes every run of an agent in the space and needs `runs:delete` plus `runs:read-all`. While one of them is still `pending` or `running`, it is refused (`409 run_in_progress`).
 

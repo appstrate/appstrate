@@ -2774,6 +2774,7 @@
                   "origin_run": null,
                   "previous_run": null,
                   "sub_runs": null,
+                  "conversation": null,
                   "warnings": []
                 }
               }
@@ -2915,7 +2916,7 @@
         "operationId": "listAgentRuns",
         "tags": ["Runs"],
         "summary": "List runs for an agent",
-        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2960,6 +2961,15 @@
           },
           {
             "$ref": "#/components/parameters/RunSearch"
+          },
+          {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -3008,7 +3018,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3311,6 +3321,7 @@
                   "origin_run": null,
                   "previous_run": null,
                   "sub_runs": null,
+                  "conversation": null,
                   "inline_manifest": {
                     "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
                     "name": "@inline/summarize-attached-file",
@@ -3785,6 +3796,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -3809,6 +3826,9 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4034,6 +4054,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4058,6 +4084,9 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4280,6 +4309,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4445,7 +4480,7 @@
         "operationId": "markRunRead",
         "tags": ["Runs"],
         "summary": "Mark a run read",
-        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -4636,7 +4671,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -4814,7 +4850,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -5278,7 +5315,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -6545,7 +6583,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent. It goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text. A field that takes no text is given the JSON the text holds. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them). The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text. A field that takes no text is given the JSON the text holds. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -9175,6 +9213,15 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
+          },
+          {
             "$ref": "#/components/parameters/RunFields"
           }
         ],
@@ -9221,7 +9268,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -50037,6 +50084,34 @@
           "maxLength": 200
         }
       },
+      "RunInConversation": {
+        "name": "in_conversation",
+        "in": "query",
+        "required": false,
+        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it. `false`: only the others. Not about chat sessions (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "RunConversationId": {
+        "name": "conversation_id",
+        "in": "query",
+        "required": false,
+        "description": "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RunFold": {
+        "name": "fold",
+        "in": "query",
+        "required": false,
+        "description": "`conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.",
+        "schema": {
+          "type": "string",
+          "enum": ["conversation"]
+        }
+      },
       "RunFields": {
         "name": "fields",
         "in": "query",
@@ -52393,7 +52468,8 @@
           "file_counts",
           "origin_run",
           "previous_run",
-          "sub_runs"
+          "sub_runs",
+          "conversation"
         ],
         "properties": {
           "id": {
@@ -52897,6 +52973,41 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
+          },
+          "conversation": {
+            "type": ["object", "null"],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it continues no run, and no run the caller may read continues it. Not a chat session (`origin_chat_session_id`).",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many messages: the runs of the conversation, without their sub-runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages that ended `failed` or `timeout`."
+              },
+              "unread": {
+                "type": "boolean",
+                "description": "Whether the caller has not read one of the messages."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },
@@ -60875,6 +60986,41 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
+          },
+          "conversation": {
+            "type": ["object", "null"],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it continues no run, and no run the caller may read continues it. Not a chat session (`origin_chat_session_id`).",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many messages: the runs of the conversation, without their sub-runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages that ended `failed` or `timeout`."
+              },
+              "unread": {
+                "type": "boolean",
+                "description": "Whether the caller has not read one of the messages."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },

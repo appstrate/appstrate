@@ -58,6 +58,8 @@ import {
   parseGlobalRunListQuery,
   parseRunListFields,
   parseRunListFilters,
+  runListFilterParams,
+  runListPageParams,
 } from "../lib/run-list-filters.ts";
 import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
@@ -161,13 +163,7 @@ async function replayRun(c: Context<AppEnv>, response: Response): Promise<Respon
   return c.json({ ...cached, ...run }, 201, { "Idempotent-Replayed": "true" });
 }
 
-const scopedRunListQuery = z.strictObject({
-  limit: z.string().optional(),
-  startingAfter: z.string().optional(),
-  status: z.string().optional(),
-  q: z.string().optional(),
-  fields: z.string().optional(),
-});
+const scopedRunListQuery = z.strictObject({ ...runListFilterParams, ...runListPageParams });
 
 /** An agent's list also answers "which runs continue this one"; a schedule's continue none. */
 const agentRunListQuery = scopedRunListQuery.extend({
@@ -187,6 +183,7 @@ export async function respondScopedRunList(
     ...parseRunListFilters(query),
     fields: parseRunListFields(c),
     startingAfter: query.startingAfter || undefined,
+    fold: query.fold,
     previousRunId: query.previous_response_id || undefined,
     actor: getActor(c),
     visibility: runVisibilityFilter(c),

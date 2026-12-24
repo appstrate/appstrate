@@ -260,6 +260,18 @@ export interface SubRunsSummary {
 }
 
 /**
+ * A conversation held with runs (not a chat session), over its runs the caller may read: the counts
+ * are of its messages, the cost is also that of every run below them.
+ */
+export interface ConversationSummary extends Pick<
+  SubRunsSummary,
+  "total" | "active" | "failed" | "cost" | "cost_pricing_status"
+> {
+  /** One of them is unread by the caller. */
+  unread: boolean;
+}
+
+/**
  * One integration connection resolved for a run, projected from the internal
  * `runs.resolved_connections` snapshot for display — one entry per bound
  * connection, so several may share an `integration_package_id`. The raw `connectionId`
@@ -324,6 +336,8 @@ export type EnrichedRun = RunWireDto & {
   previous_run: RelatedRun | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
+  /** Null for a run in none: unmarked agent, continuing no run, continued by none the caller may read. */
+  conversation: ConversationSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
   package_ephemeral: boolean;
   /** For inline runs only — snapshot of the manifest submitted at run time. Null after compaction. */

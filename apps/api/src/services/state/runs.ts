@@ -28,7 +28,10 @@ import {
   runListConditions,
   type GlobalRunFilters,
   type GlobalRunListFilters,
+  type RunFold,
+  type RunListFilters,
 } from "../../lib/run-list-filters.ts";
+import { latestOfConversation } from "../../lib/run-conversation.ts";
 import { projectFields } from "../../lib/list-query.ts";
 import { db, toRows, type Db } from "@appstrate/db/client";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
@@ -123,6 +126,7 @@ import type {
   ListEnvelope,
 } from "@appstrate/shared-types";
 import { readRelatedRuns } from "./related-runs.ts";
+import { readConversations } from "./run-conversations.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
@@ -494,32 +498,38 @@ function mapEnrichedRun(
   };
 }
 
-type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs">;
+type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs" | "conversation">;
 
 /**
  * What the rows of a page say of other runs, only when `fields` selects it: one read for the runs
- * they name, one for those below them.
+ * they name, one for those below them, one for their conversations.
  * `readable` = the runs the caller may read, whatever the list is filtered on.
  */
 async function readRunRelatives(
   orgId: string,
   readable: SQL,
+  actor: Actor | null,
   rows: readonly RunProjection[],
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
   const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
-  const [relatedRuns, subRuns] = await Promise.all([
+  const [relatedRuns, subRuns, conversationOf] = await Promise.all([
     readRelatedRuns(readable, [
       ...rowsFor("origin_run").map((row) => row.originRunId),
       ...rowsFor("previous_run").map((row) => row.previousRunId),
     ]),
-    readSubRuns(orgId, rowsFor("sub_runs")),
+    readSubRuns(
+      orgId,
+      rowsFor("sub_runs").map((row) => row.id),
+    ),
+    readConversations(orgId, readable, actor, rowsFor("conversation")),
   ]);
   const named = (id: string | null) => (id && relatedRuns.get(id)) || null;
   return (row) => ({
     origin_run: named(row.originRunId),
     previous_run: named(row.previousRunId),
     sub_runs: subRuns.get(row.id) ?? null,
+    conversation: conversationOf(row),
   });
 }
 
@@ -2092,15 +2102,18 @@ async function listRunsWithFilter(
    */
   readable: SQL,
   filter: SQL,
-  page: { limit: number; startingAfter?: string },
+  page: { limit: number; startingAfter?: string; fold?: RunFold },
   actor: Actor | null,
   /** Decided per row, by the row's space: a list may span spaces. */
   canReadAgentInput: (spaceId: string) => boolean,
   fields: ReadonlySet<string> | null,
 ): Promise<RunListPage> {
-  const { limit, startingAfter } = page;
+  const { limit, startingAfter, fold } = page;
   const boundary = await olderThanTimestampCursor(runs.startedAt, runs.id, startingAfter, readable);
-  const pageFilter = and(filter, boundary);
+  // The boundary stays out of what the fold compares: a conversation shown on a page must not come
+  // back on the next through an older run.
+  const listed = fold ? and(filter, latestOfConversation(filter))! : filter;
+  const pageFilter = and(listed, boundary);
   // `total` counts the whole filtered list (not the part after the cursor); it
   // and the page are independent reads, issued concurrently. Both are
   // tenant-indexed; neither is a seq scan.
@@ -2109,7 +2122,7 @@ async function listRunsWithFilter(
       .select({ count: count() })
       .from(runs)
       .leftJoin(packages, eq(packages.id, runs.packageId))
-      .where(filter),
+      .where(listed),
     db
       .select(enrichedRunSelect(actor, fields))
       .from(runs)
@@ -2129,6 +2142,7 @@ async function listRunsWithFilter(
   const relativesOf = await readRunRelatives(
     orgId,
     readable,
+    actor,
     pageRows.map((row) => row.run),
     fields,
   );
@@ -2142,12 +2156,11 @@ async function listRunsWithFilter(
   return { ...listResponse(data, { hasMore }), total: countRow?.count ?? 0 };
 }
 
-interface ScopedRunListOptions {
+interface ScopedRunListOptions extends RunListFilters {
   limit?: number;
   startingAfter?: string;
+  fold?: RunFold;
   actor?: Actor | null;
-  status?: RunStatus[];
-  search?: string;
   /** Only the runs that continue this one. */
   previousRunId?: string;
   /** Caller's run-read predicate (`runVisibilityFilter`); absent = no narrowing. */
@@ -2167,8 +2180,8 @@ function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOp
   return listRunsWithFilter(
     scope.orgId,
     reach,
-    and(reach, target, continuing, ...runListConditions(options))!,
-    { limit: options.limit ?? 20, startingAfter: options.startingAfter },
+    and(reach, target, continuing, ...runListConditions(options, reach))!,
+    { limit: options.limit ?? 20, startingAfter: options.startingAfter, fold: options.fold },
     options.actor ?? null,
     () => options.canReadAgentInput ?? false,
     options.fields ?? null,
@@ -2205,7 +2218,6 @@ function globalRunConditions(
   const {
     ids,
     kind,
-    status,
     startDate,
     endDate,
     chatSessionId,
@@ -2215,7 +2227,6 @@ function globalRunConditions(
     rootRunId,
     previousRunId,
     packageId,
-    search,
     unread = false,
     ownOnly = false,
     spaceKind,
@@ -2223,7 +2234,7 @@ function globalRunConditions(
   } = filters;
 
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
-  const conditions = [readable, ...runListConditions({ status, search })];
+  const conditions = [readable, ...runListConditions(filters, readable)];
   if (ids) conditions.push(inArray(runs.id, ids));
   if (ownOnly) conditions.push(runReadCondition(grants, actor, ownOnly));
   if (unread) conditions.push(unreadRunCondition(actor));
@@ -2283,7 +2294,7 @@ export async function listGlobalRuns(
   grants: readonly SpaceGrant[],
   options: GlobalRunListFilters & { actor?: Actor | null } = {},
 ): Promise<RunListPage> {
-  const { limit = 20, startingAfter, fields = null, actor = null, ...filters } = options;
+  const { limit = 20, startingAfter, fold, fields = null, actor = null, ...filters } = options;
   const { readable, filter } = globalRunConditions(orgId, grants, filters, actor);
   const agentInput = new Set(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
@@ -2292,7 +2303,7 @@ export async function listGlobalRuns(
     orgId,
     readable,
     filter,
-    { limit, startingAfter },
+    { limit, startingAfter, fold },
     actor,
     (spaceId) => agentInput.has(spaceId),
     fields,
@@ -2377,7 +2388,7 @@ export async function getRunFull(
 
   // Not `visibility`: a launch or a cancellation answers its run without one.
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
-  const relativesOf = await readRunRelatives(orgId, readable, [row.run], null);
+  const relativesOf = await readRunRelatives(orgId, readable, actor, [row.run], null);
   return {
     ...mapEnrichedRun(
       row,
