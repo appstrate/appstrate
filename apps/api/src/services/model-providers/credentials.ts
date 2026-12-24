@@ -58,6 +58,7 @@ import type {
   ModelProviderCredentialInfo,
 } from "@appstrate/shared-types";
 import { clearResolvedModelCache } from "../resolved-model-cache.ts";
+import { clearQuotaSetAside } from "./quota-set-aside.ts";
 import { lockOrgMember } from "../space-members.ts";
 import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
@@ -599,7 +600,10 @@ export async function reconnectOAuthCredential(
       .where(where);
     return true;
   });
-  if (updated) clearResolvedModelCache();
+  if (updated) {
+    clearResolvedModelCache();
+    await clearQuotaSetAside({ orgId: input.orgId, credentialId: input.id });
+  }
   return updated;
 }
 
@@ -687,6 +691,10 @@ export async function updateModelProviderCredential(
   // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
   // takes effect immediately.
   clearResolvedModelCache();
+  // A new key may be another account's, and a resume asks for the connection to be tried again.
+  if (patch.apiKey !== undefined || (flipped && suspended === false)) {
+    await clearQuotaSetAside({ orgId, credentialId: id });
+  }
   return flipped;
 }
 
@@ -1209,6 +1217,7 @@ export async function deleteModelProviderCredential(
   // Any model backed by the deleted credential is now unresolvable — drop cached
   // resolutions so they don't serve a stale (now-deleted) secret.
   clearResolvedModelCache();
+  await clearQuotaSetAside({ orgId: caller.orgId, credentialId: id });
   return deleted;
 }
 

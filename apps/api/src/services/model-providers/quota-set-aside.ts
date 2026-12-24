@@ -4,15 +4,17 @@
  * The model connections whose provider reported an exhausted quota, each until the time it serves
  * again. Kept in the platform cache only: an entry lost to a concurrent write or a restart is
  * learned again from one failed call. A cache failure reads as "nothing set aside" and never
- * reaches the caller.
+ * reaches the caller. Nothing announces that a time has come: a model resolved before it is
+ * served by the next connection until it leaves the resolved-model cache (30 s).
  */
 
 import { z } from "zod";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { ExhaustedQuota } from "@appstrate/core/model-quota";
+import { readExhaustedQuota, type ExhaustedQuota } from "@appstrate/core/model-quota";
 import { getCache } from "../../infra/index.ts";
 import { logger } from "../../lib/logger.ts";
 import { clearResolvedModelCache } from "../resolved-model-cache.ts";
+import { readErrorReply } from "./error-reply.ts";
 
 export interface ModelConnectionRef {
   orgId: string;
@@ -38,6 +40,30 @@ export function isSetAside(setAside: QuotaSetAside, realModelId: string): boolea
   return setAside.connection !== undefined || Object.hasOwn(setAside.models, realModelId);
 }
 
+/**
+ * What the reply of a model call says of its connection's quota: a success lifts the set-aside
+ * (not awaited), an exhausted quota is recorded before the caller sees the error, so that its next
+ * call or launch is served by another connection. The reply is left whole.
+ */
+export async function observeQuota(
+  ref: ModelConnectionRef,
+  realModelId: string,
+  response: Response,
+): Promise<void> {
+  if (response.ok) {
+    void liftQuotaSetAside(ref, realModelId);
+    return;
+  }
+  // No other status reports a quota: its body is not copied.
+  if (response.status !== 402 && response.status !== 429) return;
+  const quota = readExhaustedQuota({
+    status: response.status,
+    headers: response.headers,
+    body: await readErrorReply(response),
+  });
+  if (quota) await recordQuotaSetAside(ref, realModelId, quota);
+}
+
 /** Set a connection aside, for the model that was called or for all of them. */
 export async function recordQuotaSetAside(
   ref: ModelConnectionRef,
@@ -46,12 +72,16 @@ export async function recordQuotaSetAside(
 ): Promise<void> {
   await orWarn(ref, async () => {
     const current = await load(ref);
+    // The refused retries of one call record again: only the time can have changed.
+    const known =
+      scope === "connection" ? current.connection !== undefined : isSetAside(current, realModelId);
     await store(
       ref,
       scope === "connection"
         ? { ...current, connection: until }
         : { ...current, models: { ...current.models, [realModelId]: until } },
     );
+    if (known) return;
     clearResolvedModelCache();
     logger.warn("model connection set aside: quota exhausted", {
       credentialId: ref.credentialId,

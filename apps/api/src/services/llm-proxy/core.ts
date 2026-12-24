@@ -34,6 +34,7 @@ import {
   parseProxyRequest,
 } from "./helpers.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
+import { observeQuota } from "../model-providers/quota-set-aside.ts";
 import { refusesApiKey } from "../model-providers/refused-key.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal } from "./types.ts";
 import { llmProxyUpstreamPath, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
@@ -316,6 +317,13 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
           credentialId: resolved.credentialId,
           error: getErrorMessage(err),
         }),
+    );
+  }
+  if (resolved.credentialId) {
+    await observeQuota(
+      { orgId: inputs.principal.orgId, credentialId: resolved.credentialId },
+      resolved.modelId,
+      upstream,
     );
   }
 

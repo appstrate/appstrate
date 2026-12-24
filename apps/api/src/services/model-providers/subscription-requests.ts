@@ -12,6 +12,7 @@ import { ApiError } from "../../lib/errors.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { inProcessRunTransport } from "../run-launcher/run-transport.ts";
 import type { OAuthToken } from "./credentials.ts";
+import { observeQuota, type ModelConnectionRef } from "./quota-set-aside.ts";
 
 /**
  * A token the loop can never have is dead: its credential is (410), the door that reads it
@@ -25,15 +26,27 @@ function isDead(error: unknown): boolean {
   );
 }
 
-/** The requests of one loop, over the door its token is read and refreshed through. */
-export function subscriptionModelRequests(door: {
-  read(): Promise<OAuthToken>;
-  refresh(): Promise<OAuthToken>;
-  /** Told of a dead credential, whichever request met it. */
-  onDead?(error: unknown): void;
-}): SubscriptionModelRequests {
+/**
+ * The requests of one loop to `modelId` (the provider's own id), over the door its token is read
+ * and refreshed through.
+ */
+export function subscriptionModelRequests(
+  connection: ModelConnectionRef,
+  modelId: string,
+  door: {
+    read(): Promise<OAuthToken>;
+    refresh(): Promise<OAuthToken>;
+    /** Told of a dead credential, whichever request met it. */
+    onDead?(error: unknown): void;
+  },
+): SubscriptionModelRequests {
+  const { provider } = inProcessRunTransport();
   return {
-    fetch: inProcessRunTransport().provider,
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await provider(input, init);
+      await observeQuota(connection, modelId, response);
+      return response;
+    }) as typeof fetch,
     auth: tokenRequestAuth({ ...door, isDead }),
     // The operator's bounds of this process's model streams (`LLM_PROXY_*_TIMEOUT_MS`), the
     // llm-proxy's own.

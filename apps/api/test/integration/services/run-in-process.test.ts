@@ -43,6 +43,7 @@ import {
   type ExecuteAgentInBackgroundInput,
 } from "../../../src/services/run-launcher/execute-background.ts";
 import { warningStep } from "../../../src/services/state/transcript.ts";
+import { readQuotaSetAside } from "../../../src/services/model-providers/quota-set-aside.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   runAgentInProcess,
@@ -1190,6 +1191,30 @@ describe("a subscription model", () => {
     expect((await statusOf(runId))?.status).toBe("success");
     expect(calls).toBe(2);
     expect(model.requests.map((r) => r.authorization)).toEqual(["Bearer tok-1"]);
+  });
+
+  it("sets its connection aside when the provider's quota is exhausted", async () => {
+    const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
+    setInProcessRunTransport({
+      ...scriptedTransport(),
+      provider: async () =>
+        Response.json(
+          { error: { type: "usage_limit_reached", message: "The usage limit has been reached" } },
+          { status: 429, headers: { "retry-after": "7200" } },
+        ),
+    });
+    const plan = subscriptionPlan();
+    try {
+      await launch(runId, plan, {
+        deps: { createRunner: (given) => new PiRunner({ ...given, modelRetry: false }) },
+      });
+    } finally {
+      setInProcessRunTransport(scriptedTransport());
+    }
+
+    expect((await statusOf(runId))?.status).toBe("failed");
+    const { models } = await readQuotaSetAside({ orgId: ctx.orgId, credentialId: "cred_test" });
+    expect(Object.keys(models)).toEqual([plan.llmConfig.modelId]);
   });
 
   it("ends the run once, with the resolver's error, on a dead credential", async () => {

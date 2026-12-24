@@ -63,6 +63,10 @@ import { openaiResponsesAdapter } from "../../../src/services/llm-proxy/openai-r
 import type { LlmProxyPrincipal } from "../../../src/services/llm-proxy/types.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModel } from "../../../src/services/org-models.ts";
+import {
+  isSetAside,
+  readQuotaSetAside,
+} from "../../../src/services/model-providers/quota-set-aside.ts";
 
 const app = getTestApp();
 
@@ -1496,12 +1500,13 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     principal: LlmProxyPrincipal,
     presetId: string,
     payment: { payerUserId: string | null; runCredentialId?: string | null },
-    onUpstream: () => void = () => {},
+    onUpstream: (authorization: string | null) => Response | void = () => {},
   ): Promise<{ status: number; authorization: string | null }> {
     let authorization: string | null = null;
     const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
-      onUpstream();
       authorization = new Headers(init?.headers as Record<string, string>).get("authorization");
+      const reply = onUpstream(authorization);
+      if (reply) return reply;
       return new Response(
         JSON.stringify({ id: "resp_personal", usage: { input_tokens: 11, output_tokens: 3 } }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -1632,6 +1637,72 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       payerUserId: h.ctx.user.id,
     });
     expect(publicCall.authorization).toBe("Bearer sk-added-later");
+  });
+
+  describe("an exhausted quota", () => {
+    /** Ranks a second key after the first, whatever the clock's resolution. */
+    const LATER = new Date("2099-01-01");
+    /** A code whose limit is the called model's: it is remembered under the provider's own id. */
+    const exhausted = () =>
+      Response.json({ error: { message: "Exhausted", code: "quota_exceeded" } }, { status: 429 });
+    const refusing =
+      (...keys: string[]) =>
+      (authorization: string | null) =>
+        keys.some((key) => authorization === `Bearer ${key}`) ? exhausted() : undefined;
+
+    it("hands a run's next call to the organization's next key", async () => {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org-2", LATER);
+      const run = { kind: "run", orgId: h.ctx.orgId } as const;
+      const call = () =>
+        proxyAs(run, h.presetId, runPayment(h.orgCredentialId, null), refusing("sk-org"));
+
+      expect(await call()).toEqual({ status: 429, authorization: "Bearer sk-org" });
+      expect(await call()).toEqual({ status: 200, authorization: "Bearer sk-org-2" });
+    });
+
+    it("changes nothing on a transient 429", async () => {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org-2", LATER);
+      const call = () =>
+        proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: null }, () =>
+          Response.json(
+            { error: { code: "rate_limit_exceeded" } },
+            { status: 429, headers: { "retry-after": "20" } },
+          ),
+        );
+
+      expect((await call()).authorization).toBe("Bearer sk-org");
+      expect((await call()).authorization).toBe("Bearer sk-org");
+    });
+
+    it("tries the first key when every one is exhausted, and keeps it once it answers", async () => {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org-2", LATER);
+      const call = (...keys: string[]) =>
+        proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: null }, refusing(...keys));
+      await call("sk-org", "sk-org-2");
+      expect((await call("sk-org", "sk-org-2")).authorization).toBe("Bearer sk-org-2");
+
+      expect(await call()).toEqual({ status: 200, authorization: "Bearer sk-org" });
+      const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+      // Lifted without holding the answer back.
+      while (isSetAside(await readQuotaSetAside(connection), "gpt-4o-2024-08-06")) {
+        await Bun.sleep(5);
+      }
+      expect((await call()).authorization).toBe("Bearer sk-org");
+    });
+
+    it("keeps a run on the personal key it launched with", async () => {
+      const h = await buildPersonalHarness();
+      await addKey(h.ctx, h.configId, h.ctx.user.id, "sk-personal-2", LATER);
+      const run = { kind: "run", orgId: h.ctx.orgId } as const;
+      const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
+
+      await proxyAs(run, h.presetId, launched, refusing("sk-personal"));
+
+      expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
+    });
   });
 
   it("a run whose personal credential was deleted is refused, never served by another member's key nor by its payer's new one", async () => {

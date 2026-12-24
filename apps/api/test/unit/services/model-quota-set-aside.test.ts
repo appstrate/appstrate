@@ -140,6 +140,27 @@ describe("quota set-aside", () => {
     expect(await dropsResolvedModels(() => clearQuotaSetAside(connection))).toBe(true);
   });
 
+  it("says a set-aside once: a call's refused retries only move its time", async () => {
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    const record = (hours: number, scope: "connection" | "model") =>
+      dropsResolvedModels(() => recordQuotaSetAside(connection, "opus", forHours(hours, scope)));
+    try {
+      expect(await record(1, "model")).toBe(true);
+      expect(await record(2, "model")).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect((await readQuotaSetAside(connection)).models).toEqual({ opus: start + 2 * HOUR });
+
+      // The other models of the connection stop serving too: that is news.
+      expect(await record(1, "connection")).toBe(true);
+      expect(await record(3, "connection")).toBe(false);
+      expect(await record(4, "model")).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect((await readQuotaSetAside(connection)).connection).toBe(start + 3 * HOUR);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it.each(["not json", "[]", '{"models":{"opus":"later"}}', "null"])(
     "reads an unparseable value as nothing set aside, and records over it: %s",
     async (stored) => {
