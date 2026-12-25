@@ -75,18 +75,12 @@ describe("a conversation's read", () => {
     };
     const broad = { schedule: (key: readonly unknown[]) => scheduled.push(key), dispose() {} };
     handleSSEMessage(queryClient, broad, "org_1", JSON.stringify(frame));
-    return scheduled
-      .filter(([family]) => family === runConversationKeys.all[0])
-      .map((key) => key[2]);
+    return scheduled.filter(([family]) => family === runConversationKeys.all[0]);
   }
 
-  it("is read again for a new message, and for the run that opened it", () => {
-    expect(moved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(["run_1"]);
-    expect(moved({ id: "run_1", status: "success" })).toEqual(["run_1"]);
-  });
-
-  it("is read again for a run one of its messages launched, not for another tree's", () => {
-    expect(moved({ rootRunId: "run_2" })).toEqual(["run_9", "run_1"]);
-    expect(moved({ rootRunId: "run_other" })).toEqual(["run_9"]);
+  it("is read again for its messages and for the runs below them, whose frames name their root alone", () => {
+    const held = [runConversationKeys.inOrg("org_1")];
+    expect(moved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(held);
+    expect(moved({ rootRunId: "run_other" })).toEqual(held);
   });
 });

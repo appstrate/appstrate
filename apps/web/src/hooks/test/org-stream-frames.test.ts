@@ -94,7 +94,7 @@ describe("handleSSEMessage", () => {
     expect(scheduled).toEqual([
       ...broadRunKeys(ORG, "spc_b"),
       runTreeKeys.of(ORG, "run_1"),
-      runConversationKeys.of(ORG, "run_1"),
+      runConversationKeys.inOrg(ORG),
     ]);
     const keys = scheduled.map((key) => JSON.stringify(key));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, "spc_b"]));

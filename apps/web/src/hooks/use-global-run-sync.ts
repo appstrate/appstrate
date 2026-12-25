@@ -39,7 +39,6 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
-import type { MessageRun } from "./use-run-conversation";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
 import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
@@ -324,20 +323,6 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
-/** The conversation a frame's run is a message of, and the read ones a message of which launched it. */
-function movedConversations(
-  qc: QueryClient,
-  orgId: string,
-  { id, conversationId, rootRunId }: RunUpdateEvent,
-): readonly (readonly unknown[])[] {
-  const launchers = rootRunId
-    ? qc
-        .getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) })
-        .flatMap(([key, messages]) => (messages?.some((run) => run.id === rootRunId) ? [key] : []))
-    : [];
-  return [runConversationKeys.of(orgId, conversationId ?? id), ...launchers];
-}
-
 /** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
 export function handleSSEMessage(
   qc: QueryClient,
@@ -362,7 +347,8 @@ export function handleSSEMessage(
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
-  for (const key of movedConversations(qc, orgId, evt)) broad.schedule(key);
+  // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
+  broad.schedule(runConversationKeys.inOrg(orgId));
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
