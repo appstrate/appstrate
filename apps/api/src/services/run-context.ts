@@ -82,6 +82,7 @@ function selectRunContext(scope: SpaceScope, runId: string) {
       organization: { id: organizations.id, name: organizations.name },
       space: { id: spaces.id, name: spaces.name, ownerUserId: spaces.ownerUserId },
       rootOriginRunId: root.originRunId,
+      rootOriginToolCallId: root.originToolCallId,
       chatSessionId: root.originChatSessionId,
       schedule: { id: schedules.id, name: schedules.name },
     })
@@ -116,10 +117,14 @@ function launchedBy({ run }: RunContextRow): RunContext["launched_by"] {
 /**
  * Whether the run's actor only lends its rights: the creator of an API key that named no end-user,
  * or the account through which a run called the Appstrate MCP server, for the whole tree of the run
- * so launched. A `start_run` child has an origin too, but its root has none.
+ * so launched. That run is a root a tool call launched outside any chat. Both origin columns count:
+ * the call id may be null, and it alone outlives the launching run. It outlives a chat conversation
+ * too, so a chat run whose conversation was deleted is not told apart, and names nobody.
  */
-function actorIsNotServed({ run, rootOriginRunId, endUser }: RunContextRow): boolean {
-  return rootOriginRunId !== null || (run.apiKeyId !== null && !endUser);
+function actorIsNotServed(row: RunContextRow): boolean {
+  const { run, endUser, rootOriginRunId, rootOriginToolCallId, chatSessionId } = row;
+  const rootLaunchedByTool = rootOriginRunId !== null || rootOriginToolCallId !== null;
+  return (rootLaunchedByTool && chatSessionId === null) || (run.apiKeyId !== null && !endUser);
 }
 
 function personOf(row: RunContextRow): RunContext["person"] {

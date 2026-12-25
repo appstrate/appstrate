@@ -15,6 +15,7 @@ import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
   chatSessions,
+  endUsers,
   notifications,
   organizationMembers,
   packagePersistence,
@@ -970,18 +971,40 @@ describe("run MCP server", () => {
         userId: ctx.user.id,
       });
       const chatSessionId = await seedChatSession();
-      const chatted = await seedRunningRun({ originChatSessionId: chatSessionId });
+      const chatted = await seedRunningRun({
+        originChatSessionId: chatSessionId,
+        originToolCallId: "toolu_chat_1",
+      });
       const scheduled = await seedRunningRun({ scheduleId: schedule.id });
       const orphan = await seedRunningRun({ userId: gone.user.id });
 
+      expect(await contextOf(chatted)).toMatchObject({
+        launched_by: "chat",
+        person: { type: "user", id: ctx.user.id },
+      });
       await db.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
-      expect(await contextOf(chatted)).toMatchObject({ launched_by: "direct", chat_session: null });
+      // Its tool call id remains, as for a run launched by a run deleted since: nobody is named.
+      expect(await contextOf(chatted)).toMatchObject({
+        launched_by: "direct",
+        person: null,
+        chat_session: null,
+      });
       await db.delete(schedules).where(eq(schedules.id, schedule.id));
       expect(await contextOf(scheduled)).toMatchObject({ launched_by: "direct", schedule: null });
       await db.delete(user).where(eq(user.id, gone.user.id));
       expect((await contextOf(orphan)).person).toBeNull();
       await db.delete(packages).where(eq(packages.id, pkgId));
       expect((await contextOf(chatted)).run).toEqual({ id: chatted.id, url: null });
+    });
+
+    it("names nobody once the end-user a key launched the run for is deleted", async () => {
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const key = await seedApiKey({ ...scope, createdBy: ctx.user.id });
+      const eu = await seedEndUser(scope);
+      const run = await seedRunningRun({ userId: null, endUserId: eu.id, apiKeyId: key.id });
+      expect((await contextOf(run)).person).toMatchObject({ type: "end_user", id: eu.id });
+      await db.delete(endUsers).where(eq(endUsers.id, eu.id));
+      expect(await contextOf(run)).toMatchObject({ launched_by: "api_key", person: null });
     });
 
     it("gives a null role to a person who left the organization", async () => {

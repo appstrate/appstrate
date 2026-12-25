@@ -46,8 +46,7 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   `services/state/related-runs.ts`), and none when `?fields=` leaves both out or no row has either.
 - **`run_context`.** The tool answers a run of a tree with the chat conversation and the schedule of
   the root, at any depth: a child's own row records neither. An MCP-launched run is its own root, so
-  both are null for it. Its person is null too, for it and for its children: the connected account
-  is not necessarily the person served.
+  both are null for it. What the tool returns: `docs/site/features/tools.mdx`, "Run context".
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
   sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the

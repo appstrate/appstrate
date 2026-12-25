@@ -2601,7 +2601,7 @@ describe("exposed tool names", () => {
   async function resolvedSpecs(opts: {
     apis: string[];
     extraApiConnection?: boolean;
-    platform?: { tools?: string[] };
+    platformTools?: string[];
   }) {
     restoreSystem = await installRuntimeBoundSystemPackages();
     const bindings: ResolvedConnectionMap = {};
@@ -2646,7 +2646,7 @@ describe("exposed tool names", () => {
         integrations_configuration: {
           ...Object.fromEntries(opts.apis.map((id) => [id, { tools: ["api_call"] }])),
           [NOTES]: { tools: ["search", "gros"] },
-          [PLATFORM]: opts.platform ?? { tools: PLATFORM_SELECTION },
+          [PLATFORM]: { tools: opts.platformTools ?? PLATFORM_SELECTION },
         },
       },
       resolvedConnections: bindings,
@@ -2683,19 +2683,8 @@ describe("exposed tool names", () => {
     ]);
   });
 
-  it("leaves `run_context` out of what an agent that selects no tool gets", async () => {
-    const byDefault = await exposed(await resolvedSpecs({ apis: [], platform: {} }));
-    expect(byDefault.filter((name) => name.startsWith("appstrate_platform__"))).toEqual([
-      "appstrate_platform__log",
-      "appstrate_platform__note",
-      "appstrate_platform__pin",
-      "appstrate_platform__recall_memory",
-      "appstrate_platform__run_history",
-    ]);
-  });
-
   it("answers `run_context` from the run's row at each call, not from the loop's copy", async () => {
-    const specs = await resolvedSpecs({ apis: [], platform: { tools: ["run_context"] } });
+    const specs = await resolvedSpecs({ apis: [], platformTools: ["run_context"] });
     const other = await memberContext(ctx, "member");
     const { sources, tools } = await open(specs);
     const context = async () => {

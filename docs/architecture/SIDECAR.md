@@ -504,7 +504,7 @@ The sidecar has no part in these three; the platform does them.
 
 `renderPlatformPrompt()` (in `@appstrate/afps-runtime`) returns `{ systemPrompt, task }`: the system prompt holds the platform's instructions and the run's environment (workspace, skills, integrations, deliverables, output format), the task holds the run's data (Launch, User Input, Files, Checkpoint, Pinned Slots, Memory) then the raw `prompt.md`, last; a run that continues another is told only what its conversation does not hold (`RUN_TREES.md`, "Continuing a run").
 
-The task is the first user message; the system prompt is never sent as one. No Handlebars. Memory archive and run history are NOT rendered as prompt sections — they are exposed as MCP tools (`recall_memory`, `run_history`) whose descriptions self-document the capability. The prompt names neither the person a run acts for nor its conversation: an agent that needs them selects the `run_context` tool.
+The task is the first user message; the system prompt is never sent as one. No Handlebars. Memory archive and run history are NOT rendered as prompt sections — they are exposed as MCP tools (`recall_memory`, `run_history`) whose descriptions self-document the capability.
 
 ### Output validation
 

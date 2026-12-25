@@ -22,6 +22,7 @@ import {
   openRunToolSources,
   type RunToolHost,
 } from "../../../src/services/run-loop/tool-sources/index.ts";
+import { readRunContext } from "../../../src/services/run-context.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -238,13 +239,18 @@ describe("a run calling the platform's own MCP endpoint", () => {
         originChatSessionId: null,
         originToolCallId: "toolu_parent_1",
       });
-      // The parent's deletion detaches the child; the call id stays.
+      // The connected account is not necessarily the person served: the child names nobody.
+      const context = () =>
+        readRunContext({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, children[0]!.id);
+      expect(await context()).toMatchObject({ launched_by: "run", person: null });
+      // The parent's deletion detaches the child; the call id stays, so the child still names nobody.
       await db.delete(runs).where(eq(runs.id, host.id));
       const [detached] = await db
         .select({ originRunId: runs.originRunId, originToolCallId: runs.originToolCallId })
         .from(runs)
         .where(eq(runs.id, children[0]!.id));
       expect(detached).toEqual({ originRunId: null, originToolCallId: "toolu_parent_1" });
+      expect(await context()).toMatchObject({ launched_by: "direct", person: null });
     } finally {
       await sources.close();
     }
