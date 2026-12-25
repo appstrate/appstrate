@@ -531,7 +531,7 @@ export function createCredentialProxyRouter() {
     requirePermission("credential-proxy", "call-own"),
     async (c) => {
       const caller = proxiedToolsCaller(c);
-      const body = await readJsonBody(c, callRemoteToolSchema);
+      const body = await readJsonBody(c, callRemoteToolSchema, { asReceived: ["arguments"] });
       const result = await callRemoteTool({
         ...caller,
         integrationId: body.integration_package_id,

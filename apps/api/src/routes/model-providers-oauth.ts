@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono, type Context } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import { getEnv } from "@appstrate/env";
 import { parseBearer } from "@appstrate/core/bearer";
@@ -54,7 +55,7 @@ export const importBody = z
      * `displayName` and dedupes against existing org credentials.
      * `@appstrate/connect-helper` does not invent one client-side.
      */
-    label: z.string().min(1).max(120).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).max(120).optional(),
     access_token: z.string().min(1, "access_token is required"),
     refresh_token: z.string().min(1, "refresh_token is required"),
     /** Unix ms timestamp; CLI converts pi-ai's `expires` field as-is. */

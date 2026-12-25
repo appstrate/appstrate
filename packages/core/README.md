@@ -66,6 +66,7 @@ import type { AppstrateModule } from "@appstrate/core/module";
 | `./telemetry`                                                              | OpenTelemetry façade — a no-op unless an observability module is loaded.                                  |
 | `./env` · `./errors` · `./api-errors` · `./safe-json` · `./sse` · `./html` | Environment access, error taxonomy, JSON/SSE/HTML helpers.                                                |
 | `./ssrf`                                                                   | SSRF guards (re-exported from `@appstrate/afps-shared`).                                                  |
+| `./storable-text`                                                          | Whether PostgreSQL stores a text (no NUL, no unpaired surrogate).                                         |
 | `./jwt`                                                                    | Reads the claims of a provider token. It does not check the signature.                                    |
 | `./pairing-token`                                                          | The token that tells the connect helper where to send a credential.                                       |
 | `./api-errors` · `./request-body` · `./list-query` · `./pagination-link`   | Problem responses, JSON body reading and list pagination for routes.                                      |

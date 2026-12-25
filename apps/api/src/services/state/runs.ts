@@ -2205,10 +2205,10 @@ function globalRunConditions(
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
-  if (originRunId) conditions.push(eq(runs.originRunId, toPgSafe(originRunId)));
+  if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
   if (level) conditions.push(level === "root" ? isNull(runs.rootRunId) : isNotNull(runs.rootRunId));
-  if (rootRunId) conditions.push(eq(runs.rootRunId, toPgSafe(rootRunId)));
-  if (previousRunId) conditions.push(eq(runs.previousRunId, toPgSafe(previousRunId)));
+  if (rootRunId) conditions.push(eq(runs.rootRunId, rootRunId));
+  if (previousRunId) conditions.push(eq(runs.previousRunId, previousRunId));
   if (spaceKind) {
     // One more AND on top of the reach: it can only narrow. A personal space has an owner.
     const kindOfSpace = db

@@ -23,6 +23,7 @@
  */
 
 import { parseSseFrames, parseSseJsonData } from "@appstrate/core/sse";
+import { isStorableText } from "@appstrate/core/storable-text";
 import { getEnv } from "@appstrate/env";
 import {
   DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS,
@@ -151,6 +152,7 @@ export function parseProxyRequest(
   if (typeof model !== "string" || model.length === 0) {
     throw invalidRequest("Request body must include a non-empty `model` field");
   }
+  if (!isStorableText(model)) throw invalidRequest("`model` is not a model id", "model");
   return {
     presetId: model,
     stream: obj["stream"] === true,

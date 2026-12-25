@@ -18,6 +18,7 @@ import { createInFlightRegistry } from "../lib/in-flight.ts";
 import type { Context } from "hono";
 import type { AuditPayload } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { auditEvents } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -71,8 +72,9 @@ export async function recordAudit(events: RecordAuditInput | RecordAuditInput[])
 }
 
 async function insertAuditRows(inputs: RecordAuditInput[]): Promise<void> {
+  // The values recorded are not all a request body's, which `readJsonBody` checks.
   await db.insert(auditEvents).values(
-    inputs.map((input) => ({
+    toPgSafe(inputs).map((input) => ({
       orgId: input.orgId,
       spaceId: input.spaceId ?? null,
       actorType: input.actorType,
