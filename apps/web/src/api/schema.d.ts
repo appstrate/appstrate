@@ -8730,6 +8730,8 @@ export interface components {
                 schema: {
                     [key: string]: unknown;
                 } & {
+                    /** @enum {unknown} */
+                    $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                     /** @constant */
                     type: "object";
                 };
@@ -8759,6 +8761,8 @@ export interface components {
                 schema: {
                     [key: string]: unknown;
                 } & {
+                    /** @enum {unknown} */
+                    $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                     /** @constant */
                     type: "object";
                 };
@@ -9245,6 +9249,8 @@ export interface components {
                 schema: {
                     [key: string]: unknown;
                 } & {
+                    /** @enum {unknown} */
+                    $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                     /** @constant */
                     type: "object";
                 };
@@ -9274,6 +9280,8 @@ export interface components {
                 schema: {
                     [key: string]: unknown;
                 } & {
+                    /** @enum {unknown} */
+                    $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                     /** @constant */
                     type: "object";
                 };
@@ -9590,6 +9598,8 @@ export interface components {
                 schema: {
                     [key: string]: unknown;
                 } & {
+                    /** @enum {unknown} */
+                    $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                     /** @constant */
                     type: "object";
                 } & {
@@ -9638,6 +9648,8 @@ export interface components {
                         schema: {
                             [key: string]: unknown;
                         } & {
+                            /** @enum {unknown} */
+                            $schema?: "https://json-schema.org/draft/2020-12/schema" | "https://json-schema.org/draft/2020-12/schema#";
                             /** @constant */
                             type: "object";
                         };

@@ -55392,6 +55392,12 @@
                     "type": "object",
                     "required": ["type", "properties"],
                     "properties": {
+                      "$schema": {
+                        "enum": [
+                          "https://json-schema.org/draft/2020-12/schema",
+                          "https://json-schema.org/draft/2020-12/schema#"
+                        ]
+                      },
                       "type": {
                         "const": "object"
                       }
@@ -55471,6 +55477,12 @@
                     "type": "object",
                     "required": ["type", "properties"],
                     "properties": {
+                      "$schema": {
+                        "enum": [
+                          "https://json-schema.org/draft/2020-12/schema",
+                          "https://json-schema.org/draft/2020-12/schema#"
+                        ]
+                      },
                       "type": {
                         "const": "object"
                       }
@@ -55822,6 +55834,12 @@
                     "type": "object",
                     "required": ["type", "properties"],
                     "properties": {
+                      "$schema": {
+                        "enum": [
+                          "https://json-schema.org/draft/2020-12/schema",
+                          "https://json-schema.org/draft/2020-12/schema#"
+                        ]
+                      },
                       "type": {
                         "const": "object"
                       }
@@ -55901,6 +55919,12 @@
                     "type": "object",
                     "required": ["type", "properties"],
                     "properties": {
+                      "$schema": {
+                        "enum": [
+                          "https://json-schema.org/draft/2020-12/schema",
+                          "https://json-schema.org/draft/2020-12/schema#"
+                        ]
+                      },
                       "type": {
                         "const": "object"
                       }
@@ -56532,6 +56556,12 @@
                     "type": "object",
                     "required": ["type", "properties"],
                     "properties": {
+                      "$schema": {
+                        "enum": [
+                          "https://json-schema.org/draft/2020-12/schema",
+                          "https://json-schema.org/draft/2020-12/schema#"
+                        ]
+                      },
                       "type": {
                         "const": "object"
                       }
@@ -56704,6 +56734,12 @@
                           "type": "object",
                           "required": ["type", "properties"],
                           "properties": {
+                            "$schema": {
+                              "enum": [
+                                "https://json-schema.org/draft/2020-12/schema",
+                                "https://json-schema.org/draft/2020-12/schema#"
+                              ]
+                            },
                             "type": {
                               "const": "object"
                             }
