@@ -63,7 +63,6 @@ export function useAgentRun({
   const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds, {
     title: t("runStep.title", { name: displayName ?? providedDetail?.display_name ?? packageId }),
     confirm: t("runStep.confirm"),
-    preselect: ownerSpaceId ? "owner" : "personal",
     ownerSpaceId,
     excludedReason: t("runStep.excluded"),
   });

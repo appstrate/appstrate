@@ -101,7 +101,7 @@ const RUN_LIST_FIELD_FLAGS = {
 export const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
 
 /** The `?fields=` projection of every run list; `null` = the full row. */
-export function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
+function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
   return parseFieldSelection(c, RUN_LIST_FIELDS);
 }
 
@@ -145,6 +145,27 @@ export const runListPageParams = {
   fields: z.string().optional(),
   fold: closedSet(RUN_FOLDS),
 };
+
+/** What {@link runListPageParams} ask, as the state layer takes it. */
+export interface RunListPageOptions {
+  limit: number;
+  startingAfter?: string;
+  fold?: RunFold;
+  /** `null`: whole rows. */
+  fields: ReadonlySet<string> | null;
+}
+
+export function parseRunListPage(
+  c: Context<AppEnv>,
+  query: z.infer<z.ZodObject<typeof runListPageParams>>,
+): RunListPageOptions {
+  return {
+    limit: parseListLimit(c, { defaultLimit: 20 }),
+    startingAfter: query.startingAfter || undefined,
+    fields: parseRunListFields(c),
+    fold: query.fold,
+  };
+}
 
 /** `status` on the terms of {@link parseClosedSetFilter}. */
 export function parseRunListFilters(
@@ -239,15 +260,6 @@ export interface GlobalRunFilters extends RunListFilters {
   spaceIds?: string[];
 }
 
-/** The filters of the two lists, and the page. */
-export interface GlobalRunListFilters extends GlobalRunFilters {
-  limit?: number;
-  /** `?fields=` (`parseRunListFields`); absent = the full row. */
-  fields?: Set<string> | null;
-  startingAfter?: string;
-  fold?: RunFold;
-}
-
 const runFilterQuerySchema = z
   .object({
     ...runListFilterParams,
@@ -308,15 +320,7 @@ export function parseGlobalRunFilterQuery(c: Context<AppEnv>): GlobalRunFilters 
  * `startingAfter` is the last run id of the previous page; `limit` is 20 when
  * absent.
  */
-export function parseGlobalRunListQuery(
-  c: Context<AppEnv>,
-): GlobalRunListFilters & { limit: number } {
+export function parseGlobalRunListQuery(c: Context<AppEnv>): GlobalRunFilters & RunListPageOptions {
   const query = parseStrictQuery(c, runListQuerySchema);
-  return {
-    ...globalRunFilters(query),
-    limit: parseListLimit(c, { defaultLimit: 20 }),
-    startingAfter: query.startingAfter || undefined,
-    fields: parseRunListFields(c),
-    fold: query.fold,
-  };
+  return { ...globalRunFilters(query), ...parseRunListPage(c, query) };
 }

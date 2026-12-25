@@ -93,48 +93,8 @@ export const paginatedRunsKeys = {
   inOrg: (orgId: Id) => ["paginated-runs", orgId] as const,
   /** Prefix — the lists of one space, or of the spaces spanning ones (`ACROSS_SPACES`). */
   inSpace: (orgId: Id, spaceId: Id) => ["paginated-runs", orgId, spaceId] as const,
-  /** Every filter is written, `undefined` included: `keepsRunRows` compares keys field by field. */
-  list: (
-    orgId: Id,
-    spaceId: Id,
-    {
-      endpoint,
-      user,
-      kind,
-      status,
-      unread,
-      period,
-      spaceKind,
-      spaceIds,
-      level,
-      inConversation,
-      fold,
-      fields,
-      search,
-      limit,
-    }: RunListFilters,
-  ) =>
-    [
-      "paginated-runs",
-      orgId,
-      spaceId,
-      {
-        endpoint,
-        user,
-        kind,
-        status,
-        unread,
-        period,
-        spaceKind,
-        spaceIds,
-        level,
-        inConversation,
-        fold,
-        fields,
-        search,
-        limit,
-      },
-    ] as const,
+  list: (orgId: Id, spaceId: Id, filters: RunListFilters) =>
+    ["paginated-runs", orgId, spaceId, filters] as const,
 };
 
 /** One entry per tree, named by its root: a run event refreshes the tree it belongs to, no other. */

@@ -299,8 +299,7 @@ export function ChatModulePage() {
             transport={transport}
             conversationId={conversationId ?? null}
             newChatKey={location.key}
-            initialComposerDraft={handoff.draft}
-            initialComposerAgent={handoff.agent}
+            handoff={handoff}
             onConversationChange={onConversationChange}
             composerBand={runningAgents}
             onOpenFile={presentFile}

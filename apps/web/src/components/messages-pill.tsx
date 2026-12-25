@@ -7,14 +7,7 @@ import { describeMessages } from "../lib/run-conversation";
 import { RunCountPill } from "./run-count-pill";
 
 /** How many messages the conversation a line stands for holds (`heldConversation`); nothing without one. */
-export function MessagesPill({
-  conversation,
-  compact = false,
-}: {
-  conversation: ConversationSummary | null;
-  /** Its number alone until its container reaches 20rem, its words whole from 24rem. */
-  compact?: boolean;
-}) {
+export function MessagesPill({ conversation }: { conversation: ConversationSummary | null }) {
   const { t } = useTranslation("agents");
   if (!conversation) return null;
   const words = describeMessages(conversation, t);
@@ -24,7 +17,7 @@ export function MessagesPill({
       counts={conversation}
       words={words}
       total={words.whole}
-      beside={compact ? "long" : undefined}
+      beside="long"
     />
   );
 }

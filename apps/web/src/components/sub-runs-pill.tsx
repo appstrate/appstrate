@@ -9,14 +9,11 @@ import { RunCountPill } from "./run-count-pill";
 /** How many runs a run has below it; nothing without any. */
 export function SubRunsPill({
   subRuns,
-  compact = false,
-  second = false,
+  beside,
 }: {
   subRuns: SubRunsSummary | null;
-  /** The figures alone until its container reaches 20rem, so that the name beside it keeps its room. */
-  compact?: boolean;
-  /** With `compact`: a `MessagesPill` follows it. */
-  second?: boolean;
+  /** Beside a name, `second` when a `MessagesPill` follows it. */
+  beside?: "short" | "second";
 }) {
   const { t } = useTranslation("agents");
   if (!subRuns) return null;
@@ -25,7 +22,7 @@ export function SubRunsPill({
       icon={GitBranch}
       counts={subRuns}
       words={describeSubRuns(subRuns, t)}
-      beside={compact ? (second ? "second" : "short") : undefined}
+      beside={beside}
     />
   );
 }

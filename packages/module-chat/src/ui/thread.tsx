@@ -76,7 +76,7 @@ import {
 } from "./file-attachment.tsx";
 import { isImageMime, localPreviewKind } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
-import { InitialComposerAgent, type InitialAgent } from "./initial-composer-agent.tsx";
+import { InitialComposerAgent, type ComposerHandoff } from "./initial-composer-agent.tsx";
 import {
   ACTION_BAR_CLASS,
   ACTION_ROW_CLASS,
@@ -126,8 +126,7 @@ export function Thread({
   composerTools,
   composerBand,
   activeRuns = 0,
-  initialComposerDraft,
-  initialComposerAgent,
+  handoff,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -136,8 +135,7 @@ export function Thread({
   composerBand?: React.ReactNode;
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
-  initialComposerDraft?: string;
-  initialComposerAgent?: InitialAgent;
+  handoff?: ComposerHandoff;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
@@ -167,8 +165,8 @@ export function Thread({
           // Lets a control inside find this thread's own composer (`ScrollToBottom`).
           data-chat-thread=""
         >
-          {initialComposerDraft && canWrite && (
-            <InitialComposerDraft draft={initialComposerDraft} seededRef={seededDraft} />
+          {handoff?.draft && canWrite && (
+            <InitialComposerDraft draft={handoff.draft} seededRef={seededDraft} />
           )}
 
           {/* Empty: composer centered mid-screen for a strong first impression.
@@ -179,9 +177,9 @@ export function Thread({
               queue={messageQueue}
               // The new conversation's composer alone: once a message is sent, the hand-off is over.
               composerNotice={
-                initialComposerAgent && (
+                handoff?.agent && (
                   <InitialComposerAgent
-                    agent={initialComposerAgent}
+                    agent={handoff.agent}
                     seeded={agentSeeded}
                     onSeeded={() => setAgentSeeded(true)}
                   />

@@ -31,7 +31,6 @@ export function useAgentDiscuss({
     step: {
       title: t("discussStep.title", { name: agentName }),
       confirm: t("discussStep.confirm"),
-      preselect: ownerSpaceId ? "owner" : "personal",
       ownerSpaceId,
       excludedReason: t("discussStep.excluded"),
     },

@@ -890,17 +890,14 @@ async function searchAgentKind({ ctx, spaces, tokens, limit, signal }: SearchCal
     name: hit.id,
     text: `${hit.display_name} ${hit.description}`,
   }));
-  const items = matches.slice(0, limit).map(({ item: { hit, spaceIds } }) => {
-    // The appearance and the home are the launch prompts' business, not part of what a search answers.
-    const {
-      icon: _icon,
-      color: _color,
-      integrations: _integrations,
-      home_space_id: _home,
-      ...listed
-    } = hit;
-    return { ...listed, ...(spaces ? { granted_in: spaceIds } : {}) };
-  });
+  // The rest of a hit is the launch prompts' business, not part of what a search answers.
+  const items = matches.slice(0, limit).map(({ item: { hit, spaceIds } }) => ({
+    id: hit.id,
+    display_name: hit.display_name,
+    description: hit.description,
+    published: hit.published,
+    ...(spaces ? { granted_in: spaceIds } : {}),
+  }));
   return {
     section: { total: matches.length, items, ...unsearched(refused) },
     searched: spacesShown(items),

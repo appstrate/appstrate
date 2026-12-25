@@ -27,8 +27,7 @@ import {
 import {
   runListConditions,
   type GlobalRunFilters,
-  type GlobalRunListFilters,
-  type RunFold,
+  type RunListPageOptions,
   type RunListFilters,
 } from "../../lib/run-list-filters.ts";
 import { conversationKey, latestOfConversation } from "../../lib/run-conversation.ts";
@@ -2102,13 +2101,11 @@ async function listRunsWithFilter(
    */
   readable: SQL,
   filter: SQL,
-  page: { limit: number; startingAfter?: string; fold?: RunFold },
+  { limit, startingAfter, fold, fields }: RunListPageOptions,
   actor: Actor | null,
   /** Decided per row, by the row's space: a list may span spaces. */
   canReadAgentInput: (spaceId: string) => boolean,
-  fields: ReadonlySet<string> | null,
 ): Promise<RunListPage> {
-  const { limit, startingAfter, fold } = page;
   const boundary = await olderThanTimestampCursor(runs.startedAt, runs.id, startingAfter, readable);
   // The boundary stays out of what the fold compares: a conversation shown on a page must not come
   // back on the next through an older run.
@@ -2158,17 +2155,13 @@ async function listRunsWithFilter(
   return { ...listResponse(data, { hasMore }), total: countRow?.count ?? 0 };
 }
 
-interface ScopedRunListOptions extends RunListFilters {
-  limit?: number;
-  startingAfter?: string;
-  fold?: RunFold;
-  actor?: Actor | null;
+interface ScopedRunListOptions extends RunListFilters, RunListPageOptions {
+  actor: Actor | null;
   /** Only the runs that continue this one. */
   previousRunId?: string;
   /** Caller's run-read predicate (`runVisibilityFilter`); absent = no narrowing. */
   visibility?: SQL;
-  canReadAgentInput?: boolean;
-  fields?: ReadonlySet<string> | null;
+  canReadAgentInput: boolean;
 }
 
 function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
@@ -2183,17 +2176,16 @@ function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOp
     scope.orgId,
     reach,
     and(reach, target, continuing, ...runListConditions(options, reach))!,
-    { limit: options.limit ?? 20, startingAfter: options.startingAfter, fold: options.fold },
-    options.actor ?? null,
-    () => options.canReadAgentInput ?? false,
-    options.fields ?? null,
+    options,
+    options.actor,
+    () => options.canReadAgentInput,
   );
 }
 
 export function listPackageRuns(
   scope: SpaceScope,
   packageId: string,
-  options: ScopedRunListOptions = {},
+  options: ScopedRunListOptions,
 ) {
   return listScopedRuns(scope, eq(runs.packageId, packageId), options);
 }
@@ -2201,7 +2193,7 @@ export function listPackageRuns(
 export function listScheduleRuns(
   scope: SpaceScope,
   scheduleId: string,
-  options: ScopedRunListOptions = {},
+  options: ScopedRunListOptions,
 ) {
   return listScopedRuns(scope, eq(runs.scheduleId, scheduleId), options);
 }
@@ -2294,21 +2286,15 @@ function globalRunConditions(
 export async function listGlobalRuns(
   orgId: string,
   grants: readonly SpaceGrant[],
-  options: GlobalRunListFilters & { actor?: Actor | null } = {},
+  options: GlobalRunFilters & RunListPageOptions,
+  actor: Actor | null,
 ): Promise<RunListPage> {
-  const { limit = 20, startingAfter, fold, fields = null, actor = null, ...filters } = options;
-  const { readable, filter } = globalRunConditions(orgId, grants, filters, actor);
+  const { readable, filter } = globalRunConditions(orgId, grants, options, actor);
   const agentInput = new Set(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
   );
-  return listRunsWithFilter(
-    orgId,
-    readable,
-    filter,
-    { limit, startingAfter, fold },
-    actor,
-    (spaceId) => agentInput.has(spaceId),
-    fields,
+  return listRunsWithFilter(orgId, readable, filter, options, actor, (spaceId) =>
+    agentInput.has(spaceId),
   );
 }
 

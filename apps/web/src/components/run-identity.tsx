@@ -82,8 +82,8 @@ export function RunIdentity({
           <>
             <RunProvenanceBadges run={run} compact />
             <RunDegradedBadge metadata={run.metadata} />
-            <SubRunsPill subRuns={run.sub_runs} compact second={conversation !== null} />
-            <MessagesPill conversation={conversation} compact />
+            <SubRunsPill subRuns={run.sub_runs} beside={conversation ? "second" : "short"} />
+            <MessagesPill conversation={conversation} />
           </>
         }
         detail={agent ? [number, start] : [number && start]}

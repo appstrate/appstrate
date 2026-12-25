@@ -43,10 +43,10 @@ describe("preselectedStepSpace", () => {
     expect(preselectedStepSpace([space("a")])).toBeNull();
   });
   it("owner: the owner when offered, else personal, else none", () => {
-    expect(preselectedStepSpace(all, "owner", "a")).toBe("a");
-    expect(preselectedStepSpace(all, "owner", "gone")).toBe("me");
-    expect(preselectedStepSpace(all, "owner", null)).toBe("me");
-    expect(preselectedStepSpace([space("b")], "owner", "gone")).toBeNull();
+    expect(preselectedStepSpace(all, "a")).toBe("a");
+    expect(preselectedStepSpace(all, "gone")).toBe("me");
+    expect(preselectedStepSpace(all, null)).toBe("me");
+    expect(preselectedStepSpace([space("b")], "gone")).toBeNull();
   });
 });
 

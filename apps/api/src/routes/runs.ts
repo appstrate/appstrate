@@ -30,7 +30,7 @@ import {
   requireRunsRead,
 } from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
-import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
+import { parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
 import {
@@ -61,7 +61,7 @@ import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   parseGlobalRunFilterQuery,
   parseGlobalRunListQuery,
-  parseRunListFields,
+  parseRunListPage,
   parseRunListFilters,
   runListFilterParams,
   runListPageParams,
@@ -184,11 +184,8 @@ export async function respondScopedRunList(
 ) {
   const query = parseStrictQuery(c, querySchema);
   const result = await list(getSpaceScope(c), id, {
-    limit: parseListLimit(c, { defaultLimit: 20 }),
     ...parseRunListFilters(query),
-    fields: parseRunListFields(c),
-    startingAfter: query.startingAfter || undefined,
-    fold: query.fold,
+    ...parseRunListPage(c, query),
     previousRunId: query.previous_response_id || undefined,
     actor: getActor(c),
     visibility: runVisibilityFilter(c),
@@ -200,8 +197,7 @@ export async function respondScopedRunList(
 
 /** The global run list over `grants`: `GET /api/runs` and `GET /api/orgs/{orgId}/runs`. */
 export async function respondRunList(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
-  const filters = parseGlobalRunListQuery(c);
-  const result = await listGlobalRuns(orgId, grants, { ...filters, actor: getActor(c) });
+  const result = await listGlobalRuns(orgId, grants, parseGlobalRunListQuery(c), getActor(c));
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);
 }

@@ -9,10 +9,12 @@ import { namesAgent } from "./directive-send.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { useChatCommands, useKnownAgent } from "./use-chat-commands.ts";
 
-/** The agent a new conversation opens on, as the host names it. */
-export interface InitialAgent {
-  packageId: string;
-  spaceId: string;
+/** What a host hands to the message box of a new conversation, each part on its own; nothing is sent. */
+export interface ComposerHandoff {
+  /** Text the reader can edit or discard. */
+  draft?: string;
+  /** The agent the conversation opens on, put in as the chip the `/` menu inserts. */
+  agent?: { packageId: string; spaceId: string };
 }
 
 /**
@@ -25,7 +27,7 @@ export function InitialComposerAgent({
   seeded,
   onSeeded,
 }: {
-  agent: InitialAgent;
+  agent: NonNullable<ComposerHandoff["agent"]>;
   seeded: boolean;
   onSeeded: () => void;
 }) {

@@ -24,7 +24,7 @@ import { cn } from "@appstrate/ui/cn";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { Thread } from "./thread.tsx";
-import type { InitialAgent } from "./initial-composer-agent.tsx";
+import type { ComposerHandoff } from "./initial-composer-agent.tsx";
 import {
   ChatTransportProvider,
   ChatHostProvider,
@@ -62,6 +62,7 @@ export type {
   ThreadItem,
   UseConversationFiles,
 } from "./runtime-context.ts";
+export type { ComposerHandoff } from "./initial-composer-agent.tsx";
 export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
@@ -148,16 +149,8 @@ export interface ChatPageProps {
    * never imports a router; the host supplies the signal.
    */
   newChatKey?: string;
-  /**
-   * Optional text staged in a brand-new conversation's composer. The module
-   * never sends it: the reader can edit or discard the handoff before sending.
-   */
-  initialComposerDraft?: string;
-  /**
-   * The agent a brand-new conversation opens on, put in its composer as the chip the `/` menu
-   * inserts; nothing is sent. Pass a stable object.
-   */
-  initialComposerAgent?: InitialAgent;
+  /** What a brand-new conversation's composer starts with. Pass a stable object. */
+  handoff?: ComposerHandoff;
   /**
    * Called when the active conversation changes (selection, new thread, or when
    * a brand-new conversation is created lazily on its first message). The host
@@ -218,8 +211,7 @@ export function ChatPage({
   transport,
   conversationId,
   newChatKey,
-  initialComposerDraft,
-  initialComposerAgent,
+  handoff,
   onConversationChange,
   composerBand,
   onOpenFile,
@@ -434,8 +426,7 @@ export function ChatPage({
                 id={activeId}
                 transport={transport}
                 isPersisted={isPersisted}
-                initialComposerDraft={isPersisted ? undefined : initialComposerDraft}
-                initialComposerAgent={isPersisted ? undefined : initialComposerAgent}
+                handoff={isPersisted ? undefined : handoff}
                 onConversationChange={onConversationChange}
                 uploadFile={uploadFile}
                 canWrite={canWrite}
@@ -457,8 +448,7 @@ interface ConversationProps extends Pick<
   ConversationRuntimeProps,
   "id" | "transport" | "isPersisted" | "onConversationChange" | "uploadFile" | "serverGenerating"
 > {
-  initialComposerDraft?: string;
-  initialComposerAgent?: InitialAgent;
+  handoff?: ComposerHandoff;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
   /** Server session row origin space; `undefined` = no row. */
@@ -638,14 +628,10 @@ function ConversationInner({
   composerTools,
   composerBand,
   activeRuns,
-  initialComposerDraft,
-  initialComposerAgent,
+  handoff,
   ...props
 }: ConversationRuntimeProps &
-  Pick<
-    ConversationProps,
-    "initialComposerDraft" | "initialComposerAgent" | "composerBand" | "activeRuns"
-  > & {
+  Pick<ConversationProps, "handoff" | "composerBand" | "activeRuns"> & {
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
@@ -664,8 +650,7 @@ function ConversationInner({
                 composerTools={composerTools}
                 composerBand={composerBand}
                 activeRuns={activeRuns}
-                initialComposerDraft={initialComposerDraft}
-                initialComposerAgent={initialComposerAgent}
+                handoff={handoff}
                 messageQueue={messageQueue}
               />
             </ReplyFilesProvider>

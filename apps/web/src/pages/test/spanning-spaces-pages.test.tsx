@@ -565,7 +565,7 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", level: "root", status: undefined, fold: "conversation", limit: 15 },
+        { endpoint: "/runs", level: "root", fold: "conversation", limit: 15 },
       ],
       [
         "paginated-runs",

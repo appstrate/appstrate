@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { partialMatchKey, useInfiniteQuery } from "@tanstack/react-query";
+import { hashKey, useInfiniteQuery } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -52,13 +52,14 @@ const RUNS_PAGE_SIZE = 25;
 /** One page of runs, newest first. */
 export type RunsPage<Row = EnrichedRun> = ListEnvelope<Row> & { total: number };
 
+type RunListKey = ReturnType<typeof paginatedRunsKeys.list>;
+
 /** Keep previous rows only when every criterion except the search is unchanged. */
-export function keepsRunRows(
-  previousKey: readonly unknown[],
-  currentKey: ReturnType<typeof paginatedRunsKeys.list>,
-) {
-  const [family, org, space, { search: _search, ...filters }] = currentKey;
-  return partialMatchKey(previousKey, [family, org, space, filters]);
+export function keepsRunRows(previous: RunListKey, current: RunListKey) {
+  const [asked, held] = [current, previous].map(([family, org, space, filters]) =>
+    hashKey([family, org, space, { ...filters, search: undefined }]),
+  );
+  return asked === held;
 }
 
 /** The runs list, paged with `fetchNextPage`. */

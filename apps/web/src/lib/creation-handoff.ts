@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { asRecord } from "@appstrate/core/safe-json";
+import type { ComposerHandoff } from "@appstrate/module-chat/ui";
 import type { Translate } from "@appstrate/ui/components/ui-labels";
 
 /** Companion of `?create=agent`: the integration the new agent starts with. */
@@ -25,19 +26,8 @@ export function agentCreationWithIntegrationPath(
 export type CreationResource = "agent" | "skill" | "integration";
 export type CreationPromptTranslate = Translate<Record<string, string>>;
 
-export interface ChatHandoffAgent {
-  packageId: string;
-  spaceId: string;
-}
-
-/** What a page hands to the message box of a new conversation, each part on its own. */
-export interface ChatHandoff {
-  draft?: string;
-  agent?: ChatHandoffAgent;
-}
-
 /** The navigation state that carries `handoff` to the chat; {@link readChatHandoff} reads it. */
-export function chatHandoffState({ draft, agent }: ChatHandoff): object {
+export function chatHandoffState({ draft, agent }: ComposerHandoff): object {
   return {
     ...(draft && { composerDraft: draft }),
     ...(agent && { composerAgent: agent }),
@@ -49,7 +39,7 @@ const chatHandoffAgentSchema = z.object({
   spaceId: z.string().min(1),
 });
 
-export function readChatHandoff(state: unknown): ChatHandoff {
+export function readChatHandoff(state: unknown): ComposerHandoff {
   const { composerDraft, composerAgent } = asRecord(state);
   return {
     draft: typeof composerDraft === "string" && composerDraft.trim() ? composerDraft : undefined,

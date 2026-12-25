@@ -94,7 +94,6 @@ export function useAgentActions(packageId: string) {
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds, {
     title: t("optionsStep.title", { name: agentName }),
     confirm: t("optionsStep.confirm"),
-    preselect: "owner",
     ownerSpaceId: detail?.home_space_id,
     excludedReason: t("optionsStep.excluded"),
   });
