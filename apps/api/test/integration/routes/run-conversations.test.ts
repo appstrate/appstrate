@@ -398,7 +398,6 @@ describe("run conversations", () => {
       for (const [ctx, id] of [
         [owner, second],
         [owner, "run_unknown"],
-        [owner, "run_%00"],
         [member, opener],
         [stranger, opener],
       ] as const) {

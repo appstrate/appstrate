@@ -927,6 +927,20 @@ describe("invoke_operation", () => {
     expect(calls.length).toBe(0);
   });
 
+  it("rejects a path param holding an unpaired surrogate, which no URL can carry", async () => {
+    const op = firstOp((o) => o.pathParams.length === 1 && o.pathParams[0] !== "scope");
+    const { byName, calls } = makeTools(["mcp:invoke"]);
+    const res = await byName
+      .get("invoke_operation")!
+      .handler(
+        { operation_id: op.operationId, path_params: { [op.pathParams[0]!]: "a\uD800b" } },
+        noExtra,
+      );
+    expect(res.isError).toBe(true);
+    expect(parseResult(res)).toMatchObject({ code: "missing_argument" });
+    expect(calls.length).toBe(0);
+  });
+
   it("declares scalar-only path_params and query in the inputSchema", () => {
     const { byName } = makeTools(["mcp:invoke"]);
     const props = byName.get("invoke_operation")!.descriptor.inputSchema.properties as Record<

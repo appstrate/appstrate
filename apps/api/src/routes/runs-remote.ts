@@ -26,6 +26,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getEnv } from "@appstrate/env";
 import { FILE_URI_PREFIX, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
 import { logger } from "../lib/logger.ts";
@@ -139,8 +140,8 @@ export const CreateRemoteRunBodySchema = z
       z
         .object({
           kind: z.literal("inline"),
-          manifest: z.record(z.string(), z.unknown()),
-          prompt: z.string().min(1),
+          manifest: z.record(z.string(), z.unknown()).overwrite(toPgSafe),
+          prompt: z.string().overwrite(toPgSafe).min(1),
         })
         .strict(),
       z
@@ -177,6 +178,7 @@ export const CreateRemoteRunBodySchema = z
     connection_overrides: connectionOverridesSchema.optional(),
     contextSnapshot: z
       .record(z.string(), z.unknown())
+      .overwrite(toPgSafe)
       .optional()
       .refine(
         (snap) => !snap || JSON.stringify(snap).length <= CONTEXT_SNAPSHOT_MAX_BYTES,

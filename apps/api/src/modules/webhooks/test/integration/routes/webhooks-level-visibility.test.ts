@@ -20,10 +20,10 @@
  * narrows to the one combination it is probing.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { auditEvents, webhookDeliveries } from "@appstrate/db/schema";
+import { auditEvents, webhookDeliveries, webhooks } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
@@ -282,14 +282,25 @@ describe("GET /api/webhooks — org-level rows need org-webhooks:read", () => {
   });
 
   it("a lookup failure that is not a miss stays a 500 for the same caller", async () => {
-    // A NUL byte makes the driver reject the statement, so `getWebhook` raises
-    // something that is not the not-found. Only the miss converts to 403; a
-    // failure laundered into an authz answer would read as "you may not know"
-    // and nobody would page on the outage.
-    const res = await app.request("/api/webhooks/wh_%00bad", {
-      headers: { "X-Test-Perms": "runs:read" },
-    });
-    expect(res.status).toBe(500);
+    // Only the miss converts to 403; a failure laundered into an authz answer
+    // would read as "you may not know" and nobody would page on the outage.
+    const select = db.select.bind(db) as (fields?: Record<string, unknown>) => {
+      from: (table: unknown) => unknown;
+    };
+    const selects = spyOn(db, "select").mockImplementation(((fields?: Record<string, unknown>) => ({
+      from: (table: unknown) => {
+        if (table === webhooks) throw new Error("connection lost");
+        return select(fields).from(table);
+      },
+    })) as never);
+    try {
+      const res = await app.request("/api/webhooks/wh_any", {
+        headers: { "X-Test-Perms": "runs:read" },
+      });
+      expect(res.status).toBe(500);
+    } finally {
+      selects.mockRestore();
+    }
   });
 
   it("a reader still gets 404 for an id that does not exist", async () => {

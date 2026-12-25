@@ -11,6 +11,7 @@ import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form"
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
 import { compileCached } from "@appstrate/core/schema-validation";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
 import { runInputSchema } from "../../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../../types/index.ts";
@@ -311,9 +312,10 @@ function fieldJudge(schema: JSONSchemaObject, name: string): (value: unknown) =>
   };
 }
 
+/** The JSON `text` holds, made storable: an escaped NUL is none in the text the body was cleaned of. */
 function parseJson(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return toPgSafe(JSON.parse(text));
   } catch {
     return undefined;
   }

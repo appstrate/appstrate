@@ -20,6 +20,7 @@ import {
 import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/input-resolution.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { updateSpacePackage } from "../services/space-packages.ts";
 import {
   readSettingLevels,
@@ -103,7 +104,7 @@ export const modelIdSchema = z
  */
 export const agentInputSettingsSchema = z
   .object({
-    values: z.record(z.string(), z.unknown()),
+    values: z.record(z.string(), z.unknown()).overwrite(toPgSafe),
     locked_fields: z.array(z.string().min(1)),
   })
   .strict();

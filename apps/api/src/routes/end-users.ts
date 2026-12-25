@@ -5,6 +5,7 @@
  */
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -25,17 +26,19 @@ import { recordAuditFromContext } from "../services/audit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 
-const endUserMetadataSchema = z.record(
-  z.string().min(1).max(40),
-  z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
-);
+const endUserMetadataSchema = z
+  .record(
+    z.string().min(1).max(40),
+    z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
+  )
+  .overwrite(toPgSafe);
 
 // Strict: reject unknown top-level keys. End-user identity is a sensitive
 // write surface — silently dropping an unexpected field could mask a client
 // bug or a privilege-shaped typo. Unknown keys surface as 400 `unknown_field`.
 export const createEndUserSchema = z
   .object({
-    name: z.string().max(200).nullable().optional(),
+    name: z.string().overwrite(toPgSafe).max(200).nullable().optional(),
     email: z.email().nullable().optional(),
     externalId: z.string().max(255).nullable().optional(),
     metadata: endUserMetadataSchema
@@ -49,7 +52,7 @@ export const createEndUserSchema = z
 
 export const updateEndUserSchema = z
   .object({
-    name: z.string().max(200).nullable().optional(),
+    name: z.string().overwrite(toPgSafe).max(200).nullable().optional(),
     email: z.email().nullable().optional(),
     externalId: z.string().max(255).nullable().optional(),
     // The key limit applies to the merged result (`updateEndUser`), not to the patch.

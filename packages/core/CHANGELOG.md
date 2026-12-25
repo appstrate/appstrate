@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/storable-text` (new subpath): `isStorableText`, whether PostgreSQL stores a text (no NUL, no unpaired surrogate), `unstorableTextErrors`, one field error per text of a JSON value that it does not, and `UNSTORABLE_TEXT_MESSAGE`, their message.
+- `readJsonBody` (`@appstrate/core/request-body`) takes `asReceived`: the top-level fields whose text the route takes as sent.
 - `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
 - `RUN_OWN_TOOLS` of `@appstrate/core/integration` is exported: the names of the tools of a run itself (#2839).
 - A `tool_call_response` part of `@appstrate/core/transcript` takes `name`, its tool's: set on the result of a client tool, whose call is in the transcript of the run before (#2839).
@@ -106,6 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `readJsonBody` (`@appstrate/core/request-body`) refuses a body holding a NUL or an unpaired surrogate with a 400 `validation_failed` naming each field, once the schema has run: a schema that replaces them (`.overwrite`) is not refused.
+- `parsePackageZip` (`@appstrate/core/zip`) refuses a manifest (`INVALID_MANIFEST`) or a content (`INVALID_CONTENT`) holding a character PostgreSQL does not store. `parseSkillUri` (`@appstrate/core/skill-address`) answers `null` for an ill-formed URI, where it threw a `URIError`.
 - `swapResponseModelJson` and `createSseModelSwapStream` (`@appstrate/core/model-swap`) replace any `modelVersion` with the alias, keep the CRLF line endings of a stream, and give the envelope that replaces an error frame the status the frame reports as a number. `syntheticAliasErrorBody` carries its status as a numeric `error.code` too, without which Google's SDK skips the frame. The stream lets out only what SSE defines, with data that is a JSON object or `[DONE]`: anything else, a bare error body included, is replaced by one error frame, at the status it reports or 502. It works on whole events, empties comments, and drops an `event:`, `id:` or `retry:` line that holds the upstream id.
 - `classifyModelError` (`@appstrate/core/model-error`) reads a 429 whose body carries Google's status `RESOURCE_EXHAUSTED` as `rate_limited`, retryable. Its wording, which names billing, made it `credential_unavailable`, which stays the verdict on a quota of 0 (`limit: 0`): the key's plan does not include the model. With `describeModelFailure` and `modelErrorReason`, it also reads a provider's error from the texts of Google's client (the bare body, the body behind `got status: …`, and the body nested in `error.message`), so a Gemini failure has its `status` and `providerMessage`.
 - `shapeStartRun` (`@appstrate/core/start-run-client`) refuses `prompt` and `manifest` for `kind: "agent"` with `invalid_argument`, naming `input` as the place of what the run must work on. They were ignored.

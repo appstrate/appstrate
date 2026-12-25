@@ -14,6 +14,7 @@
  */
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { rateLimit, rateLimitByIp } from "../middleware/rate-limit.ts";
@@ -30,7 +31,7 @@ import { getEnv } from "@appstrate/env";
 
 export const createUploadSchema = z
   .object({
-    name: z.string().min(1).max(255),
+    name: z.string().overwrite(toPgSafe).min(1).max(255),
     size: z.coerce.number().int().positive().max(UPLOAD_MAX_BYTES),
     mime: z.string().min(1).max(255),
     // Optional client integrity claim: lowercase-hex SHA-256, verified

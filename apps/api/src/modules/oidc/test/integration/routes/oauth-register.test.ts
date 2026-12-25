@@ -155,6 +155,21 @@ describe("Public registration page — /api/oauth/register", () => {
     expect(html).toContain("requis");
   });
 
+  it("POST /register treats a field holding a NUL as missing", async () => {
+    const { clientId } = await registerClient(ctx);
+    const qs = `?client_id=${encodeURIComponent(clientId)}`;
+    const { csrfToken, cookie } = await getCsrfFromGet(
+      await app.request(`/api/oauth/register${qs}`),
+    );
+    const res = await app.request(`/api/oauth/register${qs}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie },
+      body: `_csrf=${csrfToken}&name=a%00b&email=nul@test.com&password=longpassword123`,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("requis");
+  });
+
   it("POST /register with short password returns 400", async () => {
     const { clientId } = await registerClient(ctx);
     const qs = `?client_id=${encodeURIComponent(clientId)}`;

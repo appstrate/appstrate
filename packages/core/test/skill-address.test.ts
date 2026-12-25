@@ -46,6 +46,7 @@ describe("skill:// URIs", () => {
       "skill://spc_1/acme/kit/tone/%53KILL.md",
       "skill://spc_1/acme/kit/tone/refs/",
       "skill://spc_1/acme/kit/tone/%2Fetc/passwd",
+      "skill://spc_1/acme/kit/tone/a\uD800.md",
     ]) {
       expect(parseSkillUri(uri)).toBeNull();
     }

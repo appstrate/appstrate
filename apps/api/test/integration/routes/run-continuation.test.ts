@@ -297,7 +297,6 @@ describe("previous_response_id", () => {
       const { instance: _i, request_id: _r, requestId: _q, ...shape } = expected;
       for (const [id, headers] of [
         ["run_missing", authHeaders(ctx)],
-        ["run_\u0000missing", authHeaders(ctx)],
         [elsewhere.id, authHeaders(ctx)],
         [inOtherSpace.id, authHeaders(ctx)],
         [inPersonal.id, authHeaders(ctx)],
@@ -548,10 +547,10 @@ describe("previous_response_id", () => {
       }
     });
 
-    it("answers an id no run can have as a missing run", async () => {
+    it("refuses an id no run can have, naming its field", async () => {
       expect(await refusal({ rerun_from: "run_\u0000" })).toMatchObject({
-        status: 404,
-        body: { code: "not_found" },
+        status: 400,
+        body: { code: "validation_failed", errors: [{ field: "rerun_from" }] },
       });
     });
 

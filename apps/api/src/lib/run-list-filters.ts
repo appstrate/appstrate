@@ -3,7 +3,6 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { eq, ilike, inArray, not, or, type SQL } from "drizzle-orm";
-import { toPgSafe } from "@appstrate/db/pg-safe";
 import { runs } from "@appstrate/db/schema";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
@@ -190,7 +189,7 @@ export function runListConditions(filters: RunListFilters, readable: SQL): SQL[]
     const message = inConversation(readable);
     conditions.push(filters.inConversation ? message : not(message));
   }
-  if (filters.conversationId) conditions.push(runsOfConversation(toPgSafe(filters.conversationId)));
+  if (filters.conversationId) conditions.push(runsOfConversation(filters.conversationId));
   return conditions;
 }
 
