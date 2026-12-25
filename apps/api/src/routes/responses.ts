@@ -12,6 +12,7 @@ import { z } from "zod";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { readJsonBody } from "@appstrate/core/request-body";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { ApiError, invalidRequest, notFound } from "../lib/errors.ts";
@@ -60,13 +61,13 @@ const targets = new WeakMap<Context, ReturnType<typeof parseModel>>();
 const targetOf = (c: Context) => targets.get(c)!;
 
 const readTarget: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const { model } = await readJsonBody(c, z.looseObject({ model: z.string() }));
+  const { model } = await readJsonBody(c, z.object({ model: z.string() }));
   targets.set(c, parseModel(model));
   return next();
 };
 
 const readCreateRequest = async (c: Context) =>
-  parseCreateRequest(await readJsonBody(c, z.looseObject({})));
+  parseCreateRequest(await readJsonBody(c, z.looseObject({}).overwrite(toPgSafe)));
 
 function runReader(c: Context<AppEnv>, runId: string): RunReader {
   return {

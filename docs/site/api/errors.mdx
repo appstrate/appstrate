@@ -64,17 +64,17 @@ Every response, success or error, carries a `Request-Id` header of the form `req
 
 A request body that fails validation returns `400` with `code: "validation_failed"` and one `errors[]` entry per offending field, all in the same response. Bodies are strict: an unknown field is an error, not silently dropped, and a malformed JSON body is a `400` rather than a `500`.
 
-| Field `code`                                      | Meaning                                                |
-| ------------------------------------------------- | ------------------------------------------------------ |
-| `required`                                        | A required field is missing                            |
-| `invalid_type`                                    | Wrong type                                             |
-| `invalid_format`                                  | Wrong format: not an email, not a URL, not an ISO date |
-| `out_of_range`                                    | Too short, too long, too small, or too large           |
-| `unknown_field`                                   | The body contains a field the schema does not accept   |
-| `invalid_value`                                   | Not one of the allowed values, or a custom rule failed |
-| `invalid_union`, `invalid_key`, `invalid_element` | A nested union, map key, or array element failed       |
-| `invalid_manifest`                                | A field of a package manifest is invalid               |
-| `invalid_request`                                 | Any other validation failure                           |
+| Field `code`                                      | Meaning                                                                                                                                   |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `required`                                        | A required field is missing                                                                                                               |
+| `invalid_type`                                    | Wrong type                                                                                                                                |
+| `invalid_format`                                  | Wrong format: not an email, not a URL, not an ISO date, or a character the platform [cannot store](#characters-the-platform-cannot-store) |
+| `out_of_range`                                    | Too short, too long, too small, or too large                                                                                              |
+| `unknown_field`                                   | The body contains a field the schema does not accept                                                                                      |
+| `invalid_value`                                   | Not one of the allowed values, or a custom rule failed                                                                                    |
+| `invalid_union`, `invalid_key`, `invalid_element` | A nested union, map key, or array element failed                                                                                          |
+| `invalid_manifest`                                | A field of a package manifest is invalid                                                                                                  |
+| `invalid_request`                                 | Any other validation failure                                                                                                              |
 
 A missing field is `required` whatever its type, enum and union fields included. Three cases keep the code of the check that failed: a missing discriminator of a discriminated union (`invalid_union`), a field checked by a rule on the whole object (`invalid_value`), and a missing numeric field the schema coerces, such as `size` on `POST /api/uploads` (`invalid_type`).
 
@@ -83,6 +83,17 @@ Some operations put a field `code` of their own in `errors[]`, such as `invalid_
 `field` is a path: `scopes`, `metadata.plan`, or `items[0].name` for array elements.
 
 A single bad query parameter (one the operation does not know included) or header is reported with `code: "invalid_request"` and a `param` instead of an `errors[]` array.
+
+### Characters the platform cannot store
+
+PostgreSQL stores neither a NUL character (`\u0000`) nor an unpaired UTF-16 surrogate (such as `\ud800` alone). What the platform does with one depends on where it is:
+
+- **Free text** (a name, a label, a description, a message, a prompt, a run's input, a package's manifest and content sent as JSON) has it replaced with `U+FFFD`. The response shows the text as stored.
+- **Any other body field** (an id, a model, a URL, a scope, a password or another credential) is refused with `400 validation_failed`, and `errors[]` names it with the field `code` `invalid_format`. The sign-in endpoints under `/api/auth/*` refuse every field, in their own format, with the code `VALIDATION_ERROR`.
+- **A URL** holding a NUL (`%00`) is refused with [`nul_in_url`](#code-nul-in-url).
+- **The files of a package** are never rewritten: an import whose manifest or content (`prompt.md`, `SKILL.md`, `INTEGRATION.md`) holds one is a `400`, as is a file edit that puts one in the content. The other files are kept byte for byte.
+
+What the platform only relays, such as the messages of a model request or the arguments of an integration tool, is sent on unchanged.
 
 ## Type URIs
 
@@ -283,6 +294,7 @@ Codes marked **billing module** appear only when the optional billing module (St
 | <a id="code-not-found" />`not_found`, `NOT_FOUND`                                                    | 404 / 400             | The resource does not exist or is outside the caller's reach; the two are deliberately indistinguishable. `NOT_FOUND` (400) is a GitHub import whose repository or branch does not exist                                                                                                                                                                                                                                                                                          |
 | <a id="code-not-granted" />`not_granted`                                                             | Tool result           | MCP: the caller's role in the space, or its credential's scopes, lack the permission, or a file can be seen but not downloaded. Final: report it, and do not retry in another space                                                                                                                                                                                                                                                                                               |
 | <a id="code-not-sent" />`not_sent`                                                                   | Tool result           | MCP `{ns}__api_call` result entry: the batch reached its 45 s deadline before the request was sent. Repeat it                                                                                                                                                                                                                                                                                                                                                                     |
+| <a id="code-nul-in-url" />`nul_in_url`                                                               | 400                   | The path or a query parameter holds a NUL character (`%00`). `param` names the parameter; it is absent when the NUL is in the path                                                                                                                                                                                                                                                                                                                                                |
 | <a id="code-oauth-client-choice-forbidden" />`oauth_client_choice_forbidden`                         | 403                   | Choosing the OAuth client of a connection (`client_ref`) requires `integrations:configure`                                                                                                                                                                                                                                                                                                                                                                                        |
 | <a id="code-oauth-client-default-missing" />`oauth_client_default_missing`                           | 409                   | Connecting without `client_ref` in a space where several OAuth clients of the auth reach it and none is its default: no choice of its own, no organization default reaching it. An administrator chooses one with `PUT …/default-client`                                                                                                                                                                                                                                          |
 | <a id="code-oauth-client-enforced" />`oauth_client_enforced`                                         | 409                   | The organization enforces its default OAuth client for this auth (`PUT /api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement`): a `client_ref` naming another client on a connect, a space's choice of a default, and registering a client that does not reach every team space are refused. Connect without `client_ref`, or ask an organization administrator to release it                                                                           |

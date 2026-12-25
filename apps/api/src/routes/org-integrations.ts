@@ -52,6 +52,7 @@ import {
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
 import { assertPackageContentRead, mayDecideTools } from "../lib/package-access.ts";
 import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
 import {
   approveTools,
@@ -82,8 +83,8 @@ import {
   toolPolicyWriteGuards,
 } from "./integrations.ts";
 
-const scopeSetNameSchema = z.string().trim().min(1).max(80);
-const scopeSetDescriptionSchema = z.string().trim().max(300);
+const scopeSetNameSchema = z.string().overwrite(toPgSafe).trim().min(1).max(80);
+const scopeSetDescriptionSchema = z.string().overwrite(toPgSafe).trim().max(300);
 const scopeSetScopesSchema = z
   .array(scopeTokenSchema)
   .min(1)

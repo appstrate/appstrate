@@ -34,7 +34,9 @@
 
 import type { Context } from "hono";
 import type { z } from "zod";
-import { invalidRequest, parseBody } from "./api-errors.ts";
+import { invalidRequest, parseBody, validationFailed } from "./api-errors.ts";
+import { asRecord } from "./safe-json.ts";
+import { unstorableTextErrors } from "./storable-text.ts";
 
 /** Options for {@link readJsonBody}. */
 export interface ReadJsonBodyOptions {
@@ -42,18 +44,27 @@ export interface ReadJsonBodyOptions {
   param?: string;
   /** Treat a missing / whitespace-only body as `{}` instead of a 400. */
   allowEmpty?: boolean;
+  /**
+   * Top-level fields the route relays, or stores as file bytes: their text is taken as sent, and
+   * the route answers for what of it reaches the database.
+   */
+  asReceived?: readonly string[];
 }
 
 /**
  * Read + validate a JSON request body. Throws `invalidRequest` (400) on
  * unparseable JSON and `validationFailed` (400) on schema mismatch.
+ *
+ * Text PostgreSQL cannot store is a 400 naming its field too, once the schema has run: free text
+ * (a name, a prompt) is made storable by its schema, `.overwrite(toPgSafe)` of
+ * `@appstrate/db/pg-safe`, so what is refused is an identifier, which must not change silently.
  */
 export async function readJsonBody<T extends z.ZodType>(
   c: Context,
   schema: T,
   opts: ReadJsonBodyOptions = {},
 ): Promise<z.output<T>> {
-  const { param, allowEmpty } = opts;
+  const { param, allowEmpty, asReceived } = opts;
 
   let raw: unknown;
   if (allowEmpty) {
@@ -76,5 +87,13 @@ export async function readJsonBody<T extends z.ZodType>(
       throw invalidRequest("Request body is not valid JSON");
     }
   }
-  return parseBody(schema, raw, param);
+  const body = parseBody(schema, raw, param);
+  const checked = asReceived
+    ? Object.fromEntries(
+        Object.entries(asRecord(body)).filter(([key]) => !asReceived.includes(key)),
+      )
+    : body;
+  const errors = unstorableTextErrors(checked, param);
+  if (errors.length > 0) throw validationFailed(errors);
+  return body;
 }

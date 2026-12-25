@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { assertIfMatch, setEtag } from "../lib/conditional-request.ts";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -398,7 +399,7 @@ async function resolveScheduleActor(
  */
 export const createScheduleSchema = z
   .object({
-    name: z.string().optional(),
+    name: z.string().overwrite(toPgSafe).optional(),
     cron_expression: z.string().min(1, "cron_expression is required"),
     timezone: z.string().default("UTC"),
     input: inputValuesSchema.default({}),
@@ -435,7 +436,7 @@ async function inactiveScheduleAlternatives(c: Context<AppEnv>) {
 /** `.strict()` for the same reason as {@link createScheduleSchema}. */
 export const updateScheduleSchema = z
   .object({
-    name: z.string().optional(),
+    name: z.string().overwrite(toPgSafe).optional(),
     cron_expression: z.string().optional(),
     timezone: z.string().optional(),
     input: inputValuesSchema.optional(),

@@ -63,6 +63,7 @@ import {
   type OAuthClientRecord,
 } from "./services/oauth-admin.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { isStorableText } from "@appstrate/core/storable-text";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import {
   OrgSignupClosedError,
@@ -126,6 +127,7 @@ import {
 import { SOCIAL_SIGN_IN_SCRIPT } from "./pages/social-sign-in-script.ts";
 import { LOGIN_EXPIRY_SCRIPT } from "./pages/login-expiry-script.ts";
 import { oauthClient, deviceCode } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -165,7 +167,7 @@ const redirectUriSchema = z
 const createOrgClientSchema = z
   .object({
     level: z.literal("org"),
-    name: z.string().min(1).max(200),
+    name: z.string().overwrite(toPgSafe).min(1).max(200),
     redirectUris: z.array(redirectUriSchema).min(1),
     postLogoutRedirectUris: z.array(redirectUriSchema).optional(),
     scopes: z.array(z.string().min(1)).optional(),
@@ -180,7 +182,7 @@ const createOrgClientSchema = z
 const createSpaceClientSchema = z
   .object({
     level: z.literal("space"),
-    name: z.string().min(1).max(200),
+    name: z.string().overwrite(toPgSafe).min(1).max(200),
     redirectUris: z.array(redirectUriSchema).min(1),
     postLogoutRedirectUris: z.array(redirectUriSchema).optional(),
     scopes: z.array(z.string().min(1)).optional(),
@@ -213,6 +215,7 @@ export const smtpConfigUpsertSchema = z
     // concatenated into `"${fromName}" <${fromAddress}>` at send time.
     from_name: z
       .string()
+      .overwrite(toPgSafe)
       .max(200)
       .regex(/^[^"\r\n]*$/, "from_name must not contain quotes or line breaks")
       .optional(),
@@ -2803,15 +2806,12 @@ function stripResetParams(params: URLSearchParams): string {
   return s ? `?${s}` : "";
 }
 
+/** A text field of a form, the first of several; absent when the database could not store it. */
 function readFormString(
   form: Record<string, string | File | (string | File)[]>,
   key: string,
 ): string | undefined {
   const value = form[key];
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) {
-    const first = value[0];
-    return typeof first === "string" ? first : undefined;
-  }
-  return undefined;
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === "string" && isStorableText(first) ? first : undefined;
 }

@@ -39,6 +39,7 @@ import { db } from "@appstrate/db/client";
 import { chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   PERMISSION_REQUIREMENT_MARKER,
   reportPermissionDenial,
@@ -92,7 +93,7 @@ function likeContains(text: string): string {
 }
 
 export const createSessionSchema = z.object({
-  title: z.string().min(1).max(200).optional(),
+  title: z.string().overwrite(toPgSafe).min(1).max(200).optional(),
   /** The conversation's origin space: the space selected when it is created. */
   spaceId: z.string().min(1).optional(),
   /** Limited to the origin space (`spaceId` required). */
@@ -101,7 +102,7 @@ export const createSessionSchema = z.object({
 
 export const updateSessionSchema = z
   .object({
-    title: z.string().min(1).max(200).optional(),
+    title: z.string().overwrite(toPgSafe).min(1).max(200).optional(),
     /** Limit (`true`, needs an origin space the caller can act in) or lift (`false`) it. */
     restricted: z.boolean().optional(),
     /** The origin space of a conversation without one, given only by limiting it there. */

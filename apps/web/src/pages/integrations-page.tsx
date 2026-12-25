@@ -19,12 +19,7 @@ import { isSpaceId, packageRest, type SpaceId } from "../lib/addresses";
 import { useListView } from "../stores/list-view-store";
 import { DataTable } from "../components/data-table";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
-import {
-  EmptyState,
-  EmptyStateAction,
-  NoMatchState,
-  SpaceFilterEmpty,
-} from "../components/page-states";
+import { EmptyState, EmptyStateAction, NoMatchState } from "../components/page-states";
 import { CreationHandoffModal } from "../components/creation-handoff-modal";
 import { ImportModal } from "../components/import-modal";
 import { SpaceLibraryHint } from "../components/space-library-hint";
@@ -42,7 +37,6 @@ import { useOrg } from "../hooks/use-org";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
-import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 import { useSpaceLink } from "../hooks/use-current-space";
@@ -84,10 +78,7 @@ export function IntegrationsPage() {
 
   const space = useSpaceFilter("integrations", spanning);
   // The rows the space filter keeps, before the other filters.
-  const { rows: inFilteredSpaces, hiddenCount } = space.narrow(
-    active,
-    (integration) => integration.space_ids,
-  );
+  const inFilteredSpaces = space.narrow(active, (integration) => integration.space_ids);
   const shown = filterIntegrations(inFilteredSpaces, { query, origins, sources });
 
   const allColumns = useIntegrationListColumns(connectionCount, spanning);
@@ -116,15 +107,7 @@ export function IntegrationsPage() {
     },
   ];
   const filtering = query.trim() !== "" || readerFiltered(filters);
-  const empty = showsTeamEmpty({
-    readerFiltered: filtering,
-    hiddenCount,
-  }) ? (
-    <SpaceFilterEmpty
-      message={t("common:spaceFilter.empty.integrations")}
-      showAll={space.showAll}
-    />
-  ) : filtering ? (
+  const empty = filtering ? (
     <NoMatchState message={t("integrations.empty.filtered")} onReset={list.reset} />
   ) : (
     <EmptyState

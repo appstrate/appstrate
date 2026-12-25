@@ -245,7 +245,7 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
  */
 function holdsToolCall(id: string): SQL {
   const holding = (type: "tool_call" | "tool_call_response") =>
-    JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] });
+    JSON.stringify({ parts: [{ type, id }] });
   return sql`${transcriptEntries.entry}::jsonb @> ANY (ARRAY[${holding("tool_call")}, ${holding("tool_call_response")}]::jsonb[])`;
 }
 
