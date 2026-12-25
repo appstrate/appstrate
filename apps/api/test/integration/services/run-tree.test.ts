@@ -96,7 +96,7 @@ import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.1.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json";
 
 getTestApp();
 

@@ -5708,6 +5708,8 @@ export interface paths {
          *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
          *
          *     To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *
+         *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          */
         post: operations["createAgent"];
         delete?: never;
@@ -5761,6 +5763,8 @@ export interface paths {
          *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
          *
          *     To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *
+         *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          *
          *     **Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.
          *
@@ -7249,9 +7253,9 @@ export interface paths {
         put?: never;
         /**
          * Run MCP server of a remote run (HMAC)
-         * @description Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`.
          *
-         *     Each tool writes when it is called:
+         *     `recall_memory`, `run_history` and `run_context` only read. `run_context` returns the facts of the run: what launched it, the person it acts for, the organization, the space and the conversation. The other tools write when they are called:
          *
          *     - `log` appends a run log;
          *     - `note` adds an archive memory;
