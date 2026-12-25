@@ -24,7 +24,6 @@
 
 import { describe, it, expect, afterAll, afterEach, mock, spyOn } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
-import { ChatTurnDeadlineError } from "../src/pi-chat/pi-turn-closure.ts";
 import {
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
   CHAT_MAX_STEPS,
@@ -45,8 +44,8 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
-import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
-import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
+import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
@@ -64,7 +63,7 @@ import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { requestOf } from "./turn-fixture.ts";
 import { holdTimers } from "../../runner-pi/test/helpers.ts";
 import { wireResponse } from "../../runner-pi/test/wire-answers.ts";
-import { GEMINI_4, GEMINI_API, type GeminiContent } from "./gemini-request.ts";
+import { GEMINI_4, GEMINI_API, type GeminiContent } from "../../runner-pi/test/gemini-request.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -577,6 +576,7 @@ async function runTurn(
     buildMcpTools?: PiChatInput["buildMcpTools"];
     organization?: TurnSpaces;
     windDownGraceMs?: number;
+    deadlineMs?: number;
     /** The packages whose `SKILL.md` the system prompt shows. */
     systemSkills?: string[];
     readsSkills?: boolean;
@@ -654,6 +654,7 @@ async function runTurn(
       createSession: turn.createSession,
       ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
       ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
+      ...(turn.deadlineMs !== undefined ? { deadlineMs: turn.deadlineMs } : {}),
       system: "You are a helpful assistant.",
       systemSkills: new Set(turn.systemSkills),
       readsSkills: turn.readsSkills ?? true,
@@ -1203,22 +1204,24 @@ describe("runPiChat against a stub provider", () => {
       capture.bodies.length = 0;
       mcpSurface = connectorSurface([]);
       providerRefusal = () => AUTH_REFUSAL;
-      const deadline = new AbortController();
-      const { entries, outcome } = await runTurn(() => "unused", deadline.signal, undefined, {
+      const deadlineMs = 1_000;
+      const deadlineAt = Date.now() + deadlineMs;
+      const { entries, outcome } = await runTurn(() => "unused", undefined, undefined, {
         binding: binding(),
+        deadlineMs,
         // The deadline lands once the error is recorded, before the turn closes.
         sink: (base) => ({
           ...base,
           append: async (entry) => {
             const id = await base.append(entry);
             if (entry.kind === "step" && entry.type === "error") {
-              deadline.abort(new ChatTurnDeadlineError(1));
+              await Bun.sleep(Math.max(0, deadlineAt - Date.now()) + 100);
             }
             return id;
           },
         }),
       });
-      expect(deadline.signal.aborted).toBe(true);
+      expect(Date.now()).toBeGreaterThan(deadlineAt);
       expect(errored(entries)).toBe(true);
       expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
       expect(outcome.finishReason).toBe("error");
@@ -2780,6 +2783,55 @@ describe("runPiChat against a stub provider", () => {
     expect(entries.at(-1)).toEqual(stepsOf(entries, "turn_end")[0]!);
   }, 30_000);
 
+  it("closes on its deadline with what it wrote, and no failure", async () => {
+    capture.bodies.length = 0;
+    mcpSurface = {
+      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+    };
+    let settle!: (clientAborted: boolean) => void;
+    const providerTornDown = new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+    mcpAnswer = () => {
+      providerPark = { arrived: () => {}, settle };
+      return { content: [{ type: "text", text: "echo:ping" }] };
+    };
+    const { entries, outcome } = await runTurn(() => "loopback-deadline", undefined, undefined, {
+      deadlineMs: 1_500,
+    });
+    expect(await providerTornDown).toBe(true);
+    expect(outcome.finishReason).toBe("deadline");
+    expect(JSON.stringify(toolResponses(entries))).toContain("echo:ping");
+    expect(errored(entries)).toBe(false);
+    expect(entries.slice(-2)).toEqual([
+      { kind: "step", type: "deadline", level: "warn", data: { deadline_ms: 1_500 } },
+      expect.objectContaining({ type: "turn_end" }),
+    ]);
+    expect(turnEnd(entries)).toMatchObject({ finish_reason: "deadline", step_count: 2 });
+  }, 30_000);
+
+  it("closes on its deadline when the platform MCP never answers", async () => {
+    capture.bodies.length = 0;
+    let releaseHandshake!: () => void;
+    mcpConnectGate = new Promise<void>((resolve) => {
+      releaseHandshake = resolve;
+    });
+    try {
+      const turn = await runTurn(() => "never-minted", undefined, undefined, { deadlineMs: 50 });
+      expect(turn.released()).toBeGreaterThan(0);
+      expect(turn.entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
+        "deadline",
+        "turn_end",
+      ]);
+      expect(turn.outcome.finishReason).toBe("deadline");
+      expect(capture.bodies).toEqual([]);
+    } finally {
+      mcpConnectGate = null;
+      releaseHandshake();
+    }
+  }, 5_000);
+
   it("releases the slot when a WEDGED platform-MCP handshake is stopped", async () => {
     // The turn's whole CONSTRUCTION phase must observe a stop: a platform MCP that never
     // answers `server/discover` (a DB pool exhausted by concurrent runs, a module hook that
@@ -3064,7 +3116,7 @@ describe("runPiChat against a stub provider", () => {
       providerScript = (step, body) => {
         if (step === 1) return call(step, "search", { query: "rows" });
         if (step === 2) {
-          keptDuringTurn = chatLargeResultStore().bytesUsed();
+          keptDuringTurn = largeResults.bytesUsed();
           return call(step, "read_resource", { uri: body.match(LINK)![0], pattern: "NEEDLE-42" });
         }
         return undefined;
@@ -3083,7 +3135,7 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies[2]).toContain(NEEDLE);
       expect(keptDuringTurn).toBeGreaterThanOrEqual(LARGE.length);
       // The turn's links went with it.
-      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+      expect(largeResults.bytesUsed()).toBe(0);
     }, 30_000);
 
     it("follows the room the model's context has: a long turn, a full context, its summary", async () => {
@@ -3119,7 +3171,7 @@ describe("runPiChat against a stub provider", () => {
       let keptDuringTurn = 0;
       providerScript = (step) => {
         if (step === 1) return call(step, "search", { query: "rows" });
-        keptDuringTurn = chatLargeResultStore().bytesUsed();
+        keptDuringTurn = largeResults.bytesUsed();
         stop.abort();
         return undefined;
       };
@@ -3128,7 +3180,7 @@ describe("runPiChat against a stub provider", () => {
 
       expect(stop.signal.aborted).toBe(true);
       expect(keptDuringTurn).toBeGreaterThanOrEqual(LARGE.length);
-      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+      expect(largeResults.bytesUsed()).toBe(0);
     }, 30_000);
 
     it("cuts it with a note when the chat's pool is full, and the turn ends normally", async () => {
@@ -3239,11 +3291,11 @@ describe("runPiChat against a stub provider", () => {
       const outcome = await late;
       expect(outcome).toBeInstanceOf(Error);
       expect(String(outcome)).toContain("This chat turn has ended");
-      expect(chatLargeResultStore().bytesUsed()).toBe(0);
+      expect(largeResults.bytesUsed()).toBe(0);
     }, 30_000);
 
     it("releases a turn's links when its construction fails", async () => {
-      const store = chatLargeResultStore();
+      const store = largeResults;
       const opened = spyOn(store, "open");
       const disposed = spyOn(store, "dispose");
       try {

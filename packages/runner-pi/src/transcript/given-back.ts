@@ -12,7 +12,8 @@
 import type { ExtensionFactory, PiCodingAgentSdk } from "../pi-sdk.ts";
 import type { derivePiCompactionSettings } from "../pi-runner.ts";
 import { headBoundary } from "../large-result/tool-output-spill.ts";
-import { piSummaryTokens } from "./history.ts";
+import type { TranscriptEntry } from "@appstrate/core/transcript";
+import { piSummaryTokens, resolveSummaryCheckpoint, type SummaryCheckpoint } from "./history.ts";
 import { contentText } from "./timing.ts";
 
 const MAX_TOKENS = 25_000;
@@ -25,7 +26,7 @@ export interface GivenBack {
 type ContextMessages = ReadonlyArray<{ role: string; content?: unknown }>;
 
 /** Adds what `current` answers right after the summary of every request that carries one. */
-export function givenBackExtension(
+function givenBackExtension(
   current: (messages: ContextMessages) => GivenBack | undefined | Promise<GivenBack | undefined>,
 ): ExtensionFactory {
   return (pi) => {
@@ -92,6 +93,8 @@ export interface PromptReturn {
    * beside it when no text of `kept`, the user messages left after it, ends on it.
    */
   summarized(summary: { text: string; tokensAfter: number }, kept?: readonly string[]): number;
+  /** The tokens of the prompt as the newest summary has it given back. */
+  tokens(): number;
 }
 
 /** Gives an agent's `prompt` back after each summary, unless a user message left ends on it. */
@@ -124,6 +127,65 @@ export function createPromptReturn(
       const text = fits(whole) ? whole : start && `${LEAD_CUT}\n\n${start}`;
       given = text ? { text, tokens: tokensOf(text) } : undefined;
       return summaryTokens + (heldBy(kept) ? 0 : (given?.tokens ?? 0));
+    },
+    tokens: () => given?.tokens ?? 0,
+  };
+}
+
+/** What a host reads to choose what it gives back beside the newest summary. */
+export interface SummarizedConversation {
+  /** The conversation as stored, up to the summary's own step at least. */
+  entries: readonly TranscriptEntry[];
+  checkpoint: SummaryCheckpoint;
+  /** The tokens left before the next summary ({@link givenBackBudget} is its share of them). */
+  room: number;
+  estimateTokens: PiCodingAgentSdk["estimateTokens"];
+}
+
+export type GiveBack = (conversation: SummarizedConversation) => GivenBack | undefined;
+
+export interface ConversationReturn {
+  extension: ExtensionFactory;
+  /** The loop opens on the newest summary of `entries`, if any: the tokens given back beside it. */
+  opened(): number;
+  /**
+   * The loop made a summary, on `entries` once `stored` settles, before the next request. The
+   * tokens given back beside it; none when it was not stored.
+   */
+  summarized(stored: Promise<unknown>): Promise<number>;
+}
+
+/** Gives back what `giveBack` answers after each summary of `entries`, which its owner adds to. */
+export function createConversationReturn(
+  entries: readonly TranscriptEntry[],
+  giveBack: GiveBack,
+  pi: Pick<PiCodingAgentSdk, "convertToLlm" | "estimateTokens">,
+  context: Parameters<typeof roomAfterSummary>[2],
+  /** The tokens another return takes beside the same summary. */
+  taken: () => number,
+): ConversationReturn {
+  let given: Promise<GivenBack | undefined> = Promise.resolve(undefined);
+  const newest = (): GivenBack | undefined => {
+    const checkpoint = resolveSummaryCheckpoint(entries);
+    if (!checkpoint) return undefined;
+    const { room } = roomAfterSummary(pi, checkpoint, context);
+    return giveBack({
+      entries,
+      checkpoint,
+      room: room - taken(),
+      estimateTokens: pi.estimateTokens,
+    });
+  };
+  return {
+    extension: givenBackExtension(() => given),
+    opened() {
+      const opening = newest();
+      given = Promise.resolve(opening);
+      return opening?.tokens ?? 0;
+    },
+    async summarized(stored) {
+      given = stored.then(newest, () => undefined);
+      return (await given)?.tokens ?? 0;
     },
   };
 }

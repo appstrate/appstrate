@@ -34,7 +34,8 @@ import {
   type AgentInput,
   type FileNotSent,
 } from "./agent-input.ts";
-import { toPiToolResult, withTurnBudgetNote, type PiTurnBudget } from "./tool-result.ts";
+import { toPiToolResult, withTurnBudgetNote } from "@appstrate/runner-pi/platform-result";
+import type { PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
 
 export const START_RUN_TOOL = "start_run";

@@ -17,7 +17,12 @@ export {
   runCallGate,
   withBufferedBody,
 } from "./bounded-body.ts";
-export { createLargeResultStore, type LargeResultOwner } from "./store.ts";
+export {
+  createLargeResultStore,
+  largeResults,
+  type LargeResultOwner,
+  type LargeResultStore,
+} from "./store.ts";
 export {
   CHUNK_REQUEST_PROPERTIES,
   ChunkRequestError,

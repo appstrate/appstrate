@@ -26,14 +26,14 @@ export const MAX_CONCURRENT_LARGE_BODIES = 4;
  * not wait behind the runs (the chat) holds its own.
  */
 export function largeBodyGate(max = MAX_CONCURRENT_LARGE_BODIES) {
-  return createConcurrencyGate({ mode: "queue", max: () => max });
+  return createConcurrencyGate({ max: () => max });
 }
 
 const largeBodies = largeBodyGate();
 
 /** A run's gate on its calls in flight: `acquire` queues past the ceiling, its signal unqueues. */
 export function runCallGate(max = API_CALLS_IN_FLIGHT_PER_RUN) {
-  return createConcurrencyGate({ mode: "queue", max: () => max });
+  return createConcurrencyGate({ max: () => max });
 }
 
 /**

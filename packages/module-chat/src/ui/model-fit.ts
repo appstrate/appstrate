@@ -13,7 +13,7 @@ import {
   deriveResponseReserveTokens,
 } from "@appstrate/core/token-budget";
 import { isRasterImageMime } from "@appstrate/core/mime";
-import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES } from "../attachment-limits.ts";
+import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES } from "@appstrate/runner-pi/file-input";
 import { contextReading, type ConversationContext } from "./turn-context.ts";
 
 /**

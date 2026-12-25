@@ -86,8 +86,8 @@ inachevé.
 
 ### Protections côté modèle
 
-- **Redaction des liens de connexion** : dans le forwarder Pi
-  (`src/pi-chat/mcp-tools.ts`), les deux canaux de payload sont redactés — le
+- **Redaction des liens de connexion** : dans la finition des
+  résultats de la plateforme (`packages/runner-pi/src/platform-result.ts`), les deux canaux de payload sont redactés — le
   canal `content` (seul sérialisé vers le modèle par pi-ai) comme `details`
   (vue JSON de l'UI, jamais persistée : `chatToolResponse`,
   `src/pi-chat/tool-response.ts`, ne garde que le contenu du modèle). L'URL vivante ne survit qu'à un seul

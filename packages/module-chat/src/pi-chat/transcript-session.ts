@@ -10,21 +10,15 @@
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { isImageMime } from "@appstrate/core/mime";
-import {
-  buildTranscriptHistory,
-  type HistoryModel,
-  type TranscriptHistory,
-  type TranscriptHistoryOptions,
-  type TranscriptHost,
-} from "@appstrate/runner-pi";
-import type { FileDelivery } from "../file-input.ts";
+import type { SummaryCheckpoint, TranscriptHost } from "@appstrate/runner-pi";
+import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import { offerScopeOf, splitJsonText } from "@appstrate/core/connect-offer";
 import { readableDirectives } from "../directives.ts";
 import { formatBytes } from "@appstrate/core/format";
 import { UNNAMED_FILE } from "../ui/run-events.ts";
 import { parseTurnEnd } from "../ui/turn-end.ts";
 import { runNoticeModelText } from "../run-notice.ts";
-import type { AttachmentImages } from "./attachment-inputs.ts";
+import type { AttachmentImages } from "@appstrate/runner-pi/attachment-inputs";
 import { AGENT_LAUNCH_REPLAY_BUDGET_CHARS, droppedLaunchText } from "../agent-launch.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
@@ -91,8 +85,10 @@ export function userModelText(
   });
 }
 
-export interface BuildHistoryOptions extends Omit<TranscriptHistoryOptions, "host"> {
+export interface ConversationHostOptions {
   userText: Omit<UserTextContext, "pdfReceipts">;
+  /** The summary the turn opens on: what it replaced takes none of the launches' budget. */
+  checkpoint?: Pick<SummaryCheckpoint, "startIndex">;
   /**
    * The model now running, as earlier turns recorded it. A message is handed back as the
    * session's own model (Pi then keeps its reasoning) only when both match: the preset alone
@@ -173,34 +169,27 @@ const withoutOffers: NonNullable<TranscriptHost["toolResponse"]> = (call, respon
   };
 };
 
-/**
- * The Pi messages of the stored entries (the turn's own user entry excluded: it is the prompt),
- * from the checkpoint's kept history on.
- */
-export function buildConversationHistory(
+/** How the loop reads the stored `entries` (the turn's own user entry excluded: it is the prompt). */
+export function conversationHost(
   entries: readonly TranscriptEntry[],
-  model: HistoryModel,
-  { userText, running, ...options }: BuildHistoryOptions,
-): TranscriptHistory {
-  const launchTexts = droppedLaunches(entries.slice(options.checkpoint?.startIndex ?? 0));
+  { userText, running, checkpoint }: ConversationHostOptions,
+): TranscriptHost {
+  const launchTexts = droppedLaunches(entries.slice(checkpoint?.startIndex ?? 0));
   const presets = running ? turnPresets(entries) : undefined;
-  return buildTranscriptHistory(entries, model, {
-    ...options,
-    host: {
-      byRunningModel: (entry) =>
-        running !== undefined &&
-        entry.model === running.model &&
-        presets?.get(entry.id) === running.presetId,
-      userContent: (entry) => ({
-        texts: userModelText(entry, userText, launchTexts.get(entry.id)),
-        images: [...(userText.sent.get(entry.id)?.values() ?? [])],
-      }),
-      // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
-      ownWords: (step) => {
-        const notice = step.type === "turn_end" ? parseTurnEnd(step.data).runNotice : undefined;
-        return notice && runNoticeModelText(notice);
-      },
-      toolResponse: withoutOffers,
+  return {
+    byRunningModel: (entry) =>
+      running !== undefined &&
+      entry.model === running.model &&
+      presets?.get(entry.id) === running.presetId,
+    userContent: (entry) => ({
+      texts: userModelText(entry, userText, launchTexts.get(entry.id)),
+      images: [...(userText.sent.get(entry.id)?.values() ?? [])],
+    }),
+    // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
+    ownWords: (step) => {
+      const notice = step.type === "turn_end" ? parseTurnEnd(step.data).runNotice : undefined;
+      return notice && runNoticeModelText(notice);
     },
-  });
+    toolResponse: withoutOffers,
+  };
 }

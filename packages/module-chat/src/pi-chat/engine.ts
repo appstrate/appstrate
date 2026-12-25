@@ -1,38 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One chat turn on Pi. The conversation's transcript is rebuilt into a disposable Pi session
- * (`transcript-session.ts`), and the shared driver (`createTranscriptDriver`, the subscriber a run
- * uses too) records what the turn produces as transcript entries of the conversation, streaming
- * the message in progress to its live channel. The chat adds what is its own: the step cap and its
- * tool-free final step (a `reprompt` step of the same turn), the turn deadline, and the closing
- * `turn_end` step a reader draws the turn's footer from.
+ * One chat turn: the shared loop (`PiRunner`) with a conversation's options. This file reads what
+ * the turn is made of (the platform's tools, the attached files, the conversation's projection),
+ * stores the loop's entries in the conversation as they settle, streams the message in progress
+ * to its live channel, and says how the turn ended in its `turn_end` step.
  */
 
 import {
   createAbortRace,
-  createEntryAnchors,
   createModelRequestMeter,
-  createPiSession,
-  createTranscriptDriver,
-  derivePiCompactionSettings,
-  givenBackExtension,
   loadPiCodingAgentSdk,
   piSessionId,
+  PiRunner,
   PLATFORM_MODEL_TRANSPORT,
-  prepareRequestedThinkingLevel,
-  reconstructPiSession,
   resolveSummaryCheckpoint,
-  roomAfterSummary,
-  routeModelRequests,
   settledWithin,
-  type GivenBack,
+  type ExtensionFactory,
+  type LoopEnding,
   type PiCodingAgentSdk,
-  type PiSdkUsage,
-  type TranscriptDriver,
 } from "@appstrate/runner-pi";
 import {
-  CHAT_FINAL_STEP_SYSTEM_PROMPT,
+  CHAT_MAX_STEPS,
   CHAT_TOOL_STEP_BUDGET,
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
@@ -44,35 +33,28 @@ import {
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
-import {
-  DEFAULT_MODEL_REASONING_LEVEL,
-  type ModelGenerationSettings,
-} from "@appstrate/core/model-generation";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import {
   inlineUsageRecordOf,
   type ResolvedPiChatModelBinding,
 } from "@appstrate/runner-pi/model-binding";
+import {
+  loadAttachmentImages,
+  readPromptPdfs,
+  type AttachmentImages,
+  type ReadAttachment,
+} from "@appstrate/runner-pi/attachment-inputs";
+import { fileDelivery } from "@appstrate/runner-pi/file-input";
+import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { logger } from "../logger.ts";
 import { classifyClientTurnError, turnErrorLogIds, type ClientTurnError } from "../turn-error.ts";
-import { fileDelivery } from "../file-input.ts";
 import { buildPlatformMcpTools } from "./mcp-tools.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 import type { PiChatSlot } from "./concurrency.ts";
-import { createStepCapController, type PiChatSession } from "./turn-control.ts";
-import {
-  ChatTurnDeadlineError,
-  isChatTurnDeadline,
-  resolveTurnClosure,
-  type ChatTurnFinishReason,
-} from "./pi-turn-closure.ts";
-import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
-import { createFileRefusal } from "./file-refusal.ts";
 import { createEntryAppender } from "./entry-appender.ts";
-import { createTurnPdfInput } from "./native-pdf.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
-import { buildConversationHistory, userModelText } from "./transcript-session.ts";
-import { PI_CHAT_AGENT_DIR, PI_CHAT_CWD } from "./resource-loader.ts";
+import { conversationHost, userModelText } from "./transcript-session.ts";
 import { openTurnLargeResults } from "./large-results.ts";
 import { summarizedSkills } from "./summarized-skills.ts";
 
@@ -150,11 +132,13 @@ export interface PiChatInput {
   buildMcpTools?: typeof buildPlatformMcpTools;
   /** Grace given to the session's and the MCP client's wind-down. Default 5 s. */
   windDownGraceMs?: number;
+  /** Test seam: the turn's time limit. Default `CHAT_TURN_DEADLINE_MS`. */
+  deadlineMs?: number;
 }
 
 /** How a turn ended, for the route's follow-ups (the title, the log). */
 export interface ChatTurnOutcome {
-  finishReason: ChatTurnFinishReason;
+  finishReason: LoopEnding["finishReason"];
   /**
    * The text of the turn's last assistant message, or the agents' answers shown as they are when
    * the model wrote none, for a first turn's title.
@@ -174,6 +158,10 @@ interface TurnConstructionTimings {
   firstDeltaMs: number | null;
 }
 
+type RunnerSink = Parameters<PiRunner["run"]>[0]["eventSink"];
+type Usage = Parameters<typeof inlineUsageRecordOf>[2];
+type RunFailure = NonNullable<LoopEnding["error"]>;
+
 function timed<T>(work: Promise<T>, record: (ms: number) => void): Promise<T> {
   const t0 = Date.now();
   return work.finally(() => record(Date.now() - t0));
@@ -186,18 +174,15 @@ function timed<T>(work: Promise<T>, record: (ms: number) => void): Promise<T> {
  */
 const SESSION_ABORT_GRACE_MS = 5_000;
 
-interface PiMessageLike {
-  role?: string;
-  content?: unknown;
-  stopReason?: string;
-  usage?: PiSdkUsage;
-}
+const FILES = { hint: "Use an inline run to inspect the file.", log: logger };
 
 /** Run one admitted chat turn to its end. Never rejects: a failure is recorded as entries. */
 export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   const startedAt = Date.now();
+  const deadlineMs = input.deadlineMs ?? CHAT_TURN_DEADLINE_MS;
+  const deadlineAt = startedAt + deadlineMs;
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
-  const { modelBinding, platformMcp, abortSignal, sink, prompt } = input;
+  const { modelBinding, platformMcp, abortSignal, sink, prompt, chatSessionId } = input;
   const model = modelBinding.model;
   const largeResults = openTurnLargeResults({ orgId: input.orgId, userId: input.userId });
   const timings: TurnConstructionTimings = {
@@ -210,72 +195,202 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     constructionMs: null,
     firstDeltaMs: null,
   };
-  const fileRefusal = createFileRefusal(model.api);
-
-  // The conversation as the next turn reads it, this turn's entries added as they are stored.
-  const transcript: TranscriptEntry[] = [...input.history, prompt];
   // The entries are stored one after the other, in the order the turn hands them.
-  const append = createEntryAppender(async (entry, endedRunId) => {
-    const position = await sink.append(entry, endedRunId);
-    transcript.push({ ...entry, id: String(position), turn_id: input.turnId });
-    return position;
-  });
-  const recordStep = (
-    type: Extract<TranscriptEntryBody, { kind: "step" }>["type"],
-    level: Extract<TranscriptEntryBody, { kind: "step" }>["level"],
-    data: Record<string, unknown>,
-  ): Promise<number> => append({ kind: "step", type, level, data });
+  const append = createEntryAppender(sink.append);
 
-  // Deadline and explicit stop make one abort; the deadline tags its reason (`resolveTurnClosure`).
+  // What the turn is made of is read under its stop and its deadline too.
   const turnAbort = new AbortController();
+  const signal = turnAbort.signal;
   const forwardAbort = (): void => turnAbort.abort(abortSignal.reason);
-  if (abortSignal.aborted) turnAbort.abort(abortSignal.reason);
+  if (abortSignal.aborted) forwardAbort();
   else abortSignal.addEventListener("abort", forwardAbort, { once: true });
-  const turnDeadlineAt = startedAt + CHAT_TURN_DEADLINE_MS;
   const deadline = setTimeout(
-    () => turnAbort.abort(new ChatTurnDeadlineError(CHAT_TURN_DEADLINE_MS)),
-    Math.max(0, turnDeadlineAt - Date.now()),
+    () => turnAbort.abort(new Error("chat turn deadline")),
+    deadlineAt - Date.now(),
   );
-  // Armed before construction: a wedged handshake or SDK import still observes the stop.
-  const abortRace = createAbortRace(turnAbort.signal, () => new Error("chat turn aborted"));
+  const abortRace = createAbortRace(signal, () => new Error("chat turn aborted"));
 
   let mcpTools: Awaited<ReturnType<typeof buildPlatformMcpTools>> | undefined;
   // Every model request of the turn, summaries and cache warms included: what the turn pays.
   const requests = createModelRequestMeter();
-  let piSession: PiChatSession | undefined;
-  let driver: TranscriptDriver | undefined;
-  let stepCap: ReturnType<typeof createStepCapController> | undefined;
-  // Set once the turn closes: a Pi event arriving later records nothing after `turn_end`.
-  let closed = false;
-  let contextMeasure:
-    | { window: number; compactAt: number; windowAssumed?: true; tokens: (u: PiSdkUsage) => number }
-    | undefined;
-  let lastSettledUsage: PiSdkUsage | undefined;
-  let afterCompaction: number | undefined;
+  let usage: Usage | undefined;
+  let modelCalls = 0;
   let answerText = "";
   /** The agents' answers shown as they are, by the call that returned each. */
   const shownAnswers = new Map<string, string>();
-  let failure: { error: unknown } | undefined;
+  /** The run whose end a call returned, by the call. */
+  const endedRuns = new Map<string, string>();
+  let failure: ClientTurnError | undefined;
+  let finishReason: ChatTurnOutcome["finishReason"] | undefined;
+
+  /** The failure of a turn that threw; the provider's own words stay in the server log. */
+  const describeFailure = (error: unknown): RunFailure => {
+    failure = classifyClientTurnError(error, input.requestId);
+    logger.error("Pi chat turn failed", {
+      err: String(error),
+      chatSessionId,
+      ...turnErrorLogIds(input.requestId, failure),
+      category: failure.category,
+    });
+    return {
+      message: String(error),
+      context: {
+        error_category: failure.category,
+        retryable: failure.retryable,
+        ...(failure.reason ? { reason: failure.reason } : {}),
+        ...(failure.requestId ? { request_id: failure.requestId } : {}),
+      },
+    };
+  };
+  const turnEnd = (ending: LoopEnding): Record<string, unknown> => {
+    finishReason = ending.finishReason;
+    if (ending.error && !failure) {
+      failure = classifyClientTurnError(ending.error.message, input.requestId);
+      logger.warn("chat turn failed on a model error", {
+        ...turnErrorLogIds(input.requestId, failure),
+        orgId: input.orgId,
+        presetId: input.presetId,
+        chatSessionId,
+        category: failure.category,
+        err: ending.error.message,
+      });
+    }
+    if (finishReason === "deadline") {
+      logger.warn("chat turn deadline reached", { chatSessionId, deadlineMs });
+    }
+    return {
+      finish_reason: finishReason,
+      model_id: input.presetId,
+      model_label: input.modelLabel,
+      ...(input.connectionLabel ? { connection_label: input.connectionLabel } : {}),
+      step_count: ending.modelCalls,
+      tool_step_budget: CHAT_TOOL_STEP_BUDGET,
+      tool_step_budget_reached: ending.callLimitReached,
+      ...(failure
+        ? {
+            error_category: failure.category,
+            error_retryable: failure.retryable,
+            ...(failure.reason ? { error_reason: failure.reason } : {}),
+            ...(failure.requestId ? { request_id: failure.requestId } : {}),
+          }
+        : {}),
+      ...(ending.context ? { context: ending.context } : {}),
+    };
+  };
+
+  /** Every entry handed is stored before the turn ends: its end frees the conversation. */
+  const endTurn = async (): Promise<void> => {
+    await append.settled();
+    // The turn's links go with it, and a tool still finishing past this point is refused one.
+    largeResults.release();
+    clearTimeout(deadline);
+    abortSignal.removeEventListener("abort", forwardAbort);
+    await sink.live?.close().catch(() => {});
+  };
+
+  /** Stores one entry of the loop, as the conversation shows it. */
+  const store = async (entry: TranscriptEntryBody): Promise<number> => {
+    if (entry.kind === "message" && entry.role === "assistant") {
+      const text = entry.parts.flatMap((part) =>
+        part.type === "text" && part.content ? [part.content] : [],
+      );
+      if (text.length) answerText = text.join("\n\n");
+      // The stored message carries the key its pieces streamed under: it replaces them.
+      const key = sink.live?.endMessage();
+      const keyed = key ? { ...entry, message: key } : entry;
+      try {
+        // A promise until the platform says how its calls are shown: the message keeps its place.
+        return await append(mcpTools ? presentedCalls(keyed, mcpTools.callPresentations) : keyed);
+      } finally {
+        // Stored or not: a failed write must not keep a bubble no entry will replace.
+        if (key) sink.live?.settled(key);
+      }
+    }
+    if (entry.kind === "message" && entry.role === "tool") {
+      const callId = entry.parts[0]?.id;
+      return append(entry, callId && endedRuns.get(callId));
+    }
+    if (entry.kind !== "step") return append(entry);
+    switch (entry.type) {
+      case "error": {
+        const { message: _message, ...verdict } = entry.data;
+        return append({ ...entry, data: verdict });
+      }
+      case "deadline":
+        return append({ ...entry, data: { deadline_ms: deadlineMs } });
+      case "reprompt":
+        logger.info("chat turn step cap reached", {
+          chatSessionId,
+          stepCount: modelCalls,
+          toolStepBudget: CHAT_TOOL_STEP_BUDGET,
+        });
+        return append(entry);
+      case "turn_end":
+        try {
+          return await append(entry);
+        } catch (err) {
+          logger.warn("chat turn closing step failed", { err: String(err) });
+          throw err;
+        } finally {
+          await endTurn();
+        }
+      default:
+        return append(entry);
+    }
+  };
+
+  const loopReady = (data: Record<string, unknown>): void => {
+    const history = data.history as Record<string, unknown>;
+    timings.projectionMs = (timings.projectionMs ?? 0) + Number(history.ms);
+    timings.runtimeMs = Number(data.model_runtime_ms);
+    timings.loaderMs = Number(data.resource_loader_ms);
+    timings.sessionMs = Number(data.create_session_ms);
+    timings.constructionMs = Date.now() - startedAt;
+    logger.info("Pi chat session reconstructed", {
+      chatSessionId,
+      modelId: model.id,
+      sourceEntryCount: history.entries,
+      toolCallCount: history.tool_calls,
+      toolResultCount: history.tool_results,
+      contextTokens: history.context_tokens,
+      summarized: history.summarized,
+    });
+  };
+
+  const eventSink: RunnerSink = {
+    async handle(event) {
+      if (event.type === "appstrate.metric") {
+        usage = event.usage as Usage;
+        return;
+      }
+      const entry = event.entry as TranscriptEntryBody;
+      // The conversation keeps neither: its instructions are each turn's, the timings are logged.
+      if (entry.kind === "message" && entry.role === "system") return;
+      if (entry.kind === "step" && entry.type === "runtime_ready") return loopReady(entry.data);
+      return { entryId: String(await store(entry)) };
+    },
+    async finalize(result) {
+      usage = result.usage;
+    },
+  };
 
   try {
-    const buildMcpTools = input.buildMcpTools ?? buildPlatformMcpTools;
     const delivery = fileDelivery(model);
-    const pdfInput = createTurnPdfInput(model, delivery);
-    let modelCalls = (): number => 0;
+    const pdfInput = createTurnPdfInput(model, delivery, FILES);
     // `allSettled`: an SDK import failure must not strand a handshake still in flight.
     const construction = Promise.allSettled([
       timed(
-        buildMcpTools({
+        (input.buildMcpTools ?? buildPlatformMcpTools)({
           ...platformMcp,
           ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
           largeResults,
-          signal: turnAbort.signal,
+          signal,
           turnBudget: {
-            deadlineAt: turnDeadlineAt,
-            stepCount: () => modelCalls(),
-            turn: { chatSessionId: input.chatSessionId, turnId: input.turnId },
+            deadlineAt,
+            stepCount: () => modelCalls,
+            turn: { chatSessionId, turnId: input.turnId },
           },
         }),
         (ms) => (timings.mcpHandshakeMs = ms),
@@ -295,254 +410,112 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       throw err;
     }
     const [toolsResult, sdkResult] = settled;
-    if (toolsResult.status === "fulfilled") mcpTools = toolsResult.value;
     if (toolsResult.status === "rejected") throw toolsResult.reason;
+    const tools = (mcpTools = toolsResult.value);
     if (sdkResult.status === "rejected") throw sdkResult.reason;
-    const sdk = sdkResult.value;
-    const tools = toolsResult.value;
-    const { estimateTokens, SessionManager } = sdk;
-
-    const sizing = derivePiCompactionSettings(model);
-    contextMeasure = {
-      window: sizing.contextWindow,
-      compactAt: sizing.contextWindow - sizing.compaction.reserveTokens,
-      tokens: sdk.calculateContextTokens,
-      ...(modelBinding.windowAssumed ? { windowAssumed: true as const } : {}),
-    };
-    const {
-      model: sessionModel,
-      thinkingLevel,
-      thinkingBudgets,
-    } = prepareRequestedThinkingLevel(
-      model,
-      input.generation.reasoning_level ?? DEFAULT_MODEL_REASONING_LEVEL,
-    );
 
     // The index policy applies to the MCP instructions alone: `input.system` carries org text an
     // agent named after the heading would otherwise truncate.
-    const mcpInstructions = tools.instructions
-      ? applyOperationIndexPolicy(tools.instructions, model.api)
-      : undefined;
-    const system = mcpInstructions ? `${input.system}\n\n${mcpInstructions}` : input.system;
+    const system = [
+      input.system,
+      ...(tools.instructions ? [applyOperationIndexPolicy(tools.instructions, model.api)] : []),
+    ].join("\n\n");
 
     const projectionStartedAt = Date.now();
+    const checkpoint = resolveSummaryCheckpoint(input.history, (entryId) =>
+      logger.warn("chat summary ignored: its kept history is not before it", { entryId }),
+    );
+    const kept = input.history.slice(checkpoint?.startIndex ?? 0);
     const read = input.readAttachment;
-    const signal = turnAbort.signal;
-    const baseTokens = estimateTokens({
-      role: "user",
-      content: [{ type: "text", text: system }],
-      timestamp: 0,
-    });
-    // The newest summary on the transcript, and the skills given back beside it.
-    const summarized = () => {
-      const found = resolveSummaryCheckpoint(transcript, (entryId) =>
-        logger.warn("chat summary ignored: its kept history is not before it", { entryId }),
-      );
-      if (!found) return undefined;
-      const { summaryTokens, room } = roomAfterSummary(sdk, found, { baseTokens, sizing });
-      const skills = input.readsSkills
-        ? summarizedSkills(transcript, found, {
-            shown: input.systemSkills,
-            room,
-            estimateTokens,
-          })
-        : undefined;
-      return {
-        checkpoint: { ...found, summaryTokens: summaryTokens + (skills?.tokens ?? 0) },
-        skills,
-      };
-    };
-    const replayed = summarized();
-    const checkpoint = replayed?.checkpoint;
-    let givenBack: Promise<GivenBack | undefined> = Promise.resolve(replayed?.skills);
-    const userEntries = [
-      ...input.history
-        .slice(checkpoint?.startIndex ?? 0)
-        .filter((entry): entry is UserEntry => entry.kind === "message" && entry.role === "user"),
-      ...(prompt.kind === "message" ? [prompt] : []),
-    ];
-    const images =
+    const images: AttachmentImages =
       delivery.image && read
         ? await abortRace.race(
             loadAttachmentImages(
-              userEntries,
+              [...kept, prompt].filter(
+                (entry): entry is UserEntry => entry.kind === "message" && entry.role === "user",
+              ),
               (uri, maxBytes) => read(uri, { kind: "image", maxBytes, signal }),
               signal,
+              logger,
             ),
           )
         : new Map();
     const pdfReceipts = await abortRace.race(
-      readPromptPdfs(prompt.kind === "message" ? prompt.parts : [], pdfInput, read, signal),
+      readPromptPdfs(prompt.kind === "message" ? prompt.parts : [], pdfInput, read, signal, FILES),
     );
-    const historyModel = {
-      api: sessionModel.api,
-      provider: sessionModel.provider,
-      model: sessionModel.id,
-    };
-    const projected = buildConversationHistory(input.history, historyModel, {
-      estimateTokens,
-      baseTokens,
-      userText: { fileDelivery: delivery, sent: images },
-      ...(checkpoint ? { checkpoint } : {}),
-      // An alias's earlier messages are read as the unknown model they are (see `BuildHistoryOptions`).
-      ...(input.aliased ? {} : { running: { presetId: input.presetId, model: input.modelName } }),
-    });
-    const promptText =
-      prompt.kind === "message"
-        ? userModelText(prompt, { fileDelivery: delivery, sent: images, pdfReceipts }).join("\n\n")
-        : String(prompt.data.text);
-    const promptImages = [...(images.get(prompt.id)?.values() ?? [])];
-    const reconstruction = reconstructPiSession(SessionManager, projected, {
-      cwd: PI_CHAT_CWD,
-      id: piSessionId(input.orgId, input.chatSessionId),
-    });
-    const sessionManager = reconstruction.session;
-    const anchors = createEntryAnchors(sessionManager, reconstruction.origins, turnAbort.signal);
-    anchors.stored(promptText, prompt.id);
+    const userText = { fileDelivery: delivery, sent: images };
     timings.projectionMs = Date.now() - projectionStartedAt;
-    logger.info("Pi chat session reconstructed", {
-      chatSessionId: input.chatSessionId,
-      modelId: sessionModel.id,
-      sourceEntryCount: projected.sourceEntryCount,
-      toolCallCount: projected.toolCallCount,
-      toolResultCount: projected.toolResultCount,
-      contextTokens: projected.contextTokens,
-      summarized: projected.summary !== undefined,
-    });
 
-    const runtimeStartedAt = Date.now();
-    const session = await createPiSession({
-      sdk,
-      cwd: PI_CHAT_CWD,
-      agentDir: PI_CHAT_AGENT_DIR,
-      model: sessionModel,
-      thinkingLevel,
-      thinkingBudgets,
+    const countCalls: ExtensionFactory = (pi) => {
+      pi.on("message_start", ({ message }) => {
+        if (message.role === "assistant") modelCalls += 1;
+      });
+    };
+    const { reasoning_level: thinkingLevel, temperature } = input.generation;
+    const runner = new PiRunner({
+      noWorkspace: true,
+      model,
+      modelName: input.modelName,
+      ...(modelBinding.runtimeApiKey ? { apiKey: modelBinding.runtimeApiKey } : {}),
       systemPrompt: system,
-      credentials: "memory",
-      apiKey: modelBinding.runtimeApiKey,
+      piPromptSections: true,
+      task:
+        prompt.kind === "message"
+          ? userModelText(prompt, { ...userText, pdfReceipts }).join("\n\n")
+          : String(prompt.data.text),
+      taskEntryId: prompt.id,
+      attachments: { images: [...(images.get(prompt.id)?.values() ?? [])] },
+      history: {
+        entries: input.history,
+        host: conversationHost(input.history, {
+          userText,
+          ...(checkpoint ? { checkpoint } : {}),
+          // An alias's earlier messages are read as the unknown model they are.
+          ...(input.aliased
+            ? {}
+            : { running: { presetId: input.presetId, model: input.modelName } }),
+        }),
+      },
+      ...(input.readsSkills
+        ? {
+            giveBack: ({ entries, checkpoint: found, ...room }) =>
+              summarizedSkills(entries, found, { shown: input.systemSkills, ...room }),
+          }
+        : {}),
+      sessionId: piSessionId(input.orgId, chatSessionId),
       extensionFactories: [
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
-        givenBackExtension(() => givenBack),
-        anchors.extension,
+        countCalls,
       ],
+      wireExtensionFactories: [pdfInput.extension],
       toolBudget: largeResults.tokenBudget,
-      ...(input.generation.temperature != null
-        ? { temperature: input.generation.temperature }
-        : {}),
-      // Last: the file refusal judges and edits the payload exactly as it goes on the wire.
-      wireExtensionFactories: [pdfInput.extension, fileRefusal.extension],
-      sessionManager,
-      compaction: sizing.compaction,
-      // One retry: a person watches the wait; a failure that repeats should surface fast.
-      retry: { enabled: true, maxRetries: 1 },
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(temperature != null ? { temperature } : {}),
+      ...(modelBinding.windowAssumed ? { contextWindowAssumed: true as const } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
-      autoResizeImages: false,
-      builtinTools: false,
-      onModelRuntime: (modelRuntime) => {
-        if (modelBinding.authMode === "oauth2") {
-          routeModelRequests(modelRuntime, modelBinding.requests);
-        } else if (modelBinding.dispatch) {
-          routeModelRequests(modelRuntime, { fetch: modelBinding.dispatch });
-        }
-      },
+      ...(modelBinding.authMode === "oauth2"
+        ? { modelRequests: modelBinding.requests }
+        : modelBinding.dispatch
+          ? { modelRequests: { fetch: modelBinding.dispatch } }
+          : {}),
       requestMeter: requests,
-      step: async (step, work) => {
-        const stepStartedAt = Date.now();
-        const done = await abortRace.race(
-          step === "resourceLoader" ? timed(work, (ms) => (timings.loaderMs = ms)) : work,
-        );
-        if (step === "credential") timings.runtimeMs = Date.now() - runtimeStartedAt;
-        if (step === "session") timings.sessionMs = Date.now() - stepStartedAt;
-        return done;
-      },
-      createAgentSession: input.createSession,
-    });
-    const typedSession = session as unknown as PiChatSession;
-    piSession = typedSession;
-
-    const lookupTools = mcpTools?.lookupTools;
-    const callPresentations = mcpTools?.callPresentations;
-    const endedRuns = new Map<string, string>();
-    driver = createTranscriptDriver(typedSession, {
-      // A proxied turn requests the platform's model entry by its id: the entries name the model.
-      model: input.modelName,
-      contextWindow: {
-        tokens: sizing.contextWindow,
-        ...(modelBinding.windowAssumed ? { assumed: true } : {}),
-      },
+      resizeToolImages: false,
+      // One retry: a person watches the wait; a failure that repeats should surface fast.
+      maxModelRetries: 1,
+      maxModelCalls: CHAT_MAX_STEPS,
+      onDeadline: "answer",
+      stopGraceMs: windDownGraceMs,
       // The chat stores what the model received, up to the entry's own limit: a tool result over it
       // keeps the head of its text (`chatToolResponse`), which the next turns replay.
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
-      onEntry: async (entry, source) => {
-        if (closed) return;
-        let body: TranscriptEntryBody | Promise<TranscriptEntryBody> = entry;
-        let key: string | undefined;
-        if (entry.kind === "step" && entry.type === "error") {
-          // The provider's own words stay in the server log: the reader gets the verdict.
-          const { message: _message, ...verdict } = entry.data;
-          body = { ...entry, data: verdict };
-        }
-        if (entry.kind === "step" && entry.type === "compaction") {
-          // Before the await: a call settling meanwhile supersedes this estimate.
-          afterCompaction =
-            typeof entry.data.tokens_after === "number" && entry.data.tokens_after > 0
-              ? entry.data.tokens_after
-              : undefined;
-          const keptFrom = anchors.keptFrom(entry.data.first_kept_entry_id) ?? prompt.id;
-          body = { ...entry, data: { ...entry.data, kept_from_entry_id: keptFrom } };
-        }
-        const message = source as PiMessageLike | undefined;
-        if (entry.kind === "message" && entry.role === "assistant" && message) {
-          if (message.stopReason !== "error" && message.stopReason !== "aborted") {
-            lastSettledUsage = message.usage;
-            afterCompaction = undefined;
-          }
-          const text = entry.parts.flatMap((part) =>
-            part.type === "text" && part.content ? [part.content] : [],
-          );
-          if (text.length) answerText = text.join("\n\n");
-        }
-        if (entry.kind === "message" && entry.role === "assistant") {
-          // The stored message carries the key its pieces streamed under: it replaces them.
-          key = sink.live?.endMessage();
-          const keyed = key ? { ...entry, message: key } : entry;
-          // A promise until the platform says how its calls are shown: the message keeps its place.
-          body = callPresentations ? presentedCalls(keyed, callPresentations) : keyed;
-        }
-        const callId =
-          entry.kind === "message" && entry.role === "tool" ? entry.parts[0]?.id : undefined;
-        const stored = append(body, callId && endedRuns.get(callId));
-        // A failed store is reported where its entry is appended.
-        if (source) anchors.stored(source, stored.then(String));
-        if (entry.kind === "step" && entry.type === "compaction") {
-          // Set before Pi's next request, which waits for it; a failed store is thrown below.
-          givenBack = stored.then(
-            () => summarized()?.skills,
-            () => undefined,
-          );
-          const skills = await givenBack;
-          // Pi's estimate reads its session, where they are not.
-          if (skills && afterCompaction !== undefined) afterCompaction += skills.tokens;
-        }
-        try {
-          await stored;
-        } finally {
-          // The message leaves the live channel stored or not: a failed write must not keep a
-          // bubble no entry will replace.
-          if (key) sink.live?.settled(key);
-        }
-      },
       onDelta: (delta) => {
-        if (closed) return;
         timings.firstDeltaMs ??= Date.now() - startedAt;
         sink.live?.delta(delta);
       },
-      stopRequested: () => turnAbort.signal.aborted,
-      toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
+      toolCallStamp: (toolName) => (tools.lookupTools.has(toolName) ? { lookup: true } : undefined),
       toolResponse: (toolName, result, isError, toolCallId) => {
-        callPresentations?.ended(toolCallId);
+        tools.callPresentations.ended(toolCallId);
         const { endedRunId, shownAnswer, ...record } = chatToolResponse(toolName, result, isError);
         // Some models reuse a call's id: each response replaces what the previous one told.
         if (endedRunId) endedRuns.set(toolCallId, endedRunId);
@@ -551,202 +524,91 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         else shownAnswers.delete(toolCallId);
         return record;
       },
-      requests,
-      ...(modelBinding.metering.kind === "inline" ? { cost: modelBinding.metering.cost } : {}),
+      // A call the loop left unended is announced by nobody: its message is stored as it stands.
+      onLoopEnd: () => tools.callPresentations.close(),
+      onFilesWithheld: (withheld) =>
+        logger.warn("chat turn withheld files after a provider refusal", {
+          orgId: input.orgId,
+          presetId: input.presetId,
+          chatSessionId,
+          api: model.api,
+          withheld,
+        }),
+      turnEnd,
+      describeFailure,
+      ...(input.createSession
+        ? { createAgentSession: input.createSession as PiCodingAgentSdk["createAgentSession"] }
+        : {}),
     });
-    modelCalls = driver.modelCalls;
-    const turnDriver = driver;
-
-    // Reserve the last model call for a tool-free answer.
-    stepCap = createStepCapController({
-      modelCallCount: () => turnDriver.modelCalls(),
-      asksToEnd: (toolCallId) => shownAnswers.has(toolCallId),
+    await runner.run({
+      context: {
+        runId: input.turnId,
+        input: {},
+        timeoutSeconds: Math.max(1, deadlineAt - Date.now()) / 1000,
+      },
+      eventSink,
+      signal: abortSignal,
     });
-    stepCap.attach(typedSession);
-
-    timings.constructionMs = Date.now() - startedAt;
-    try {
-      // A message starting with "/" is prose, never a Pi command.
-      await abortRace.race(
-        typedSession.prompt(promptText, {
-          expandPromptTemplates: false,
-          ...(promptImages.length > 0 ? { images: promptImages } : {}),
+  } catch (err) {
+    // A turn the loop closed was stopped; one it never ran is closed here, the same way.
+    if (finishReason === undefined) {
+      const ending = abortSignal.aborted ? "cancelled" : signal.aborted ? "deadline" : "error";
+      const error = ending === "error" ? describeFailure(err) : undefined;
+      const step = (type: "error" | "deadline" | "turn_end", data: Record<string, unknown> = {}) =>
+        store({
+          kind: "step",
+          type,
+          level: type === "turn_end" ? "info" : type === "deadline" ? "warn" : "error",
+          data,
+        }).catch(() => {});
+      if (ending === "error") await step("error", error?.context);
+      if (ending === "deadline") await step("deadline");
+      await step(
+        "turn_end",
+        turnEnd({
+          finishReason: ending,
+          ...(error ? { error } : {}),
+          modelCalls: 0,
+          callLimitReached: false,
         }),
       );
-      if (stepCap.fired()) {
-        logger.info("chat turn step cap reached", {
-          chatSessionId: input.chatSessionId,
-          stepCount: turnDriver.modelCalls(),
-          toolStepBudget: CHAT_TOOL_STEP_BUDGET,
-        });
-        anchors.stored(
-          CHAT_FINAL_STEP_SYSTEM_PROMPT,
-          recordStep("reprompt", "info", {
-            text: CHAT_FINAL_STEP_SYSTEM_PROMPT,
-            reason: "tool_step_budget",
-          }).then(String),
-        );
-        await abortRace.race(stepCap.runFinalStep(typedSession));
-      }
-    } catch (err) {
-      // Bounded: `AgentSession.abort()` waits for idle with no timeout of its own, and a call
-      // that never observes the abort would otherwise hold the slot forever.
-      const winding = typedSession.abort?.();
-      if (winding && !(await settledWithin(winding, windDownGraceMs))) {
-        logger.warn("Pi chat session abort did not settle — tearing the turn down anyway", {
-          chatSessionId: input.chatSessionId,
-          graceMs: windDownGraceMs,
-        });
-      }
-      if (!turnAbort.signal.aborted) throw err;
     }
-  } catch (err) {
-    if (!turnAbort.signal.aborted) failure = { error: err };
   }
 
-  // Closing: what the driver recorded is settled first, then the turn's own closing steps.
-  let finishReason: ChatTurnFinishReason;
-  try {
-    // A call the loop left unended is announced by nobody: its message is stored as it stands.
-    mcpTools?.callPresentations.close();
-    await driver?.settle();
-    closed = true;
-    // The session is never reused: a cache warm it would send later is a call no record covers.
-    piSession?.dispose?.();
-    const aborted = turnAbort.signal.aborted;
-    const terminal = driver?.terminalError();
-    finishReason = failure || terminal ? "error" : "stop";
-    let clientError: ClientTurnError | undefined;
-    if (failure) {
-      clientError = classifyClientTurnError(failure.error, input.requestId);
-      logger.error("Pi chat turn failed", {
-        err: String(failure.error),
-        chatSessionId: input.chatSessionId,
-        ...turnErrorLogIds(input.requestId, clientError),
-        category: clientError.category,
-      });
-      await recordStep("error", "error", {
-        error_category: clientError.category,
-        retryable: clientError.retryable,
-        ...(clientError.reason ? { reason: clientError.reason } : {}),
-        ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
-      }).catch(() => {});
-    } else if (terminal) {
-      // A replay refused the same way leaves the first failure as the turn's error.
-      const cause = fileRefusal.originalError() ?? terminal.message;
-      clientError = classifyClientTurnError(cause, input.requestId);
-      logger.warn("chat turn failed on a model error", {
-        ...turnErrorLogIds(input.requestId, clientError),
+  const meterTurn = (): void => {
+    if (!usage) return;
+    const record = inlineUsageRecordOf(
+      modelBinding,
+      {
         orgId: input.orgId,
+        userId: input.userId,
+        chatSessionId,
         presetId: input.presetId,
-        chatSessionId: input.chatSessionId,
-        category: clientError.category,
-        err: cause,
-      });
-    }
-    const closure = resolveTurnClosure({
-      aborted,
-      abortReason: turnAbort.signal.reason,
-      finishReason,
-    });
-    // The turn's `turn_end` and its outcome say the same: a stop is `cancelled`, not the step's
-    // reason. The deadline is no stop: a turn it cuts closes as the closure says, on its error
-    // when it had one.
-    finishReason =
-      aborted && !isChatTurnDeadline(turnAbort.signal.reason) ? "cancelled" : closure.finishReason;
-    if (closure.deadlineReached) {
-      logger.warn("chat turn deadline reached", {
-        chatSessionId: input.chatSessionId,
-        deadlineMs: CHAT_TURN_DEADLINE_MS,
-      });
-      await recordStep("deadline", "warn", {
-        deadline_ms: CHAT_TURN_DEADLINE_MS,
-      }).catch(() => {});
-    }
-    const contextTokens =
-      contextMeasure &&
-      (afterCompaction ?? (lastSettledUsage ? contextMeasure.tokens(lastSettledUsage) : 0));
-    await recordStep("turn_end", "info", {
-      finish_reason: finishReason,
-      model_id: input.presetId,
-      model_label: input.modelLabel,
-      ...(input.connectionLabel ? { connection_label: input.connectionLabel } : {}),
-      step_count: driver?.modelCalls() ?? 0,
-      tool_step_budget: CHAT_TOOL_STEP_BUDGET,
-      tool_step_budget_reached: stepCap?.fired() ?? false,
-      ...(clientError
-        ? {
-            error_category: clientError.category,
-            error_retryable: clientError.retryable,
-            ...(clientError.reason ? { error_reason: clientError.reason } : {}),
-            ...(clientError.requestId ? { request_id: clientError.requestId } : {}),
-          }
-        : {}),
-      ...(contextMeasure && contextTokens
-        ? {
-            context: {
-              tokens: contextTokens,
-              window: contextMeasure.window,
-              compact_at: contextMeasure.compactAt,
-              ...(contextMeasure.windowAssumed ? { window_assumed: true } : {}),
-            },
-          }
-        : {}),
-    }).catch((err: unknown) => {
-      logger.warn("chat turn closing step failed", { err: String(err) });
-    });
-  } finally {
-    // Every entry handed is stored before the turn ends, a closing that threw included: its end
-    // frees the conversation, and the next turn would read a history without them.
-    await append.settled();
-    // The turn is over: its links go, and a tool still finishing past this point is refused one.
-    largeResults.release();
-    clearTimeout(deadline);
-    abortSignal.removeEventListener("abort", forwardAbort);
-    await sink.live?.close().catch(() => {});
-  }
-  if (driver) {
-    const metered = driver;
-    const meterTurn = (): void => {
-      const record = inlineUsageRecordOf(
-        modelBinding,
-        {
-          orgId: input.orgId,
-          userId: input.userId,
-          chatSessionId: input.chatSessionId,
-          presetId: input.presetId,
-        },
-        metered.usage(),
-        Date.now() - startedAt,
-      );
-      if (record) input.recordUsage(record);
-    };
-    // A stopped turn can close before its last request settles: only the record waits for it.
-    if (await settledWithin(requests.settled(), windDownGraceMs)) meterTurn();
-    else void requests.settled().then(meterTurn);
-  }
-  const withheld = fileRefusal.withheldKinds();
-  if (withheld.length) {
-    logger.warn("chat turn withheld files after a provider refusal", {
-      orgId: input.orgId,
-      presetId: input.presetId,
-      chatSessionId: input.chatSessionId,
-      api: model.api,
-      withheld,
-    });
-  }
+      },
+      usage,
+      Date.now() - startedAt,
+    );
+    if (record) input.recordUsage(record);
+  };
+  // A stopped turn can close before its last request settles, which reports the usage it adds:
+  // only the record waits for it. The loop has given it its grace already.
+  if (await settledWithin(requests.settled(), 0)) meterTurn();
+  else void requests.settled().then(meterTurn);
   logger.info("chat turn construction", {
-    chatSessionId: input.chatSessionId,
+    chatSessionId,
     mcpSurfaceCached: mcpTools?.surfaceCached ?? null,
     ...timings,
   });
   const closing = mcpTools?.close();
   if (closing && !(await settledWithin(closing, windDownGraceMs))) {
     logger.warn("Pi chat MCP close did not settle — tearing the turn down anyway", {
-      chatSessionId: input.chatSessionId,
+      chatSessionId,
       graceMs: windDownGraceMs,
     });
   }
   input.slot.release();
-  return { finishReason, answerText: answerText || [...shownAnswers.values()].join("\n\n") };
+  return {
+    finishReason: finishReason ?? "error",
+    answerText: answerText || [...shownAnswers.values()].join("\n\n"),
+  };
 }

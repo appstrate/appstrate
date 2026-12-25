@@ -10,7 +10,7 @@ import {
   isRetryableAssistantError,
   type ExtensionFactory,
   type Message,
-} from "@appstrate/runner-pi";
+} from "./pi-sdk.ts";
 import {
   classifyModelError,
   describeModelFailure,
@@ -24,7 +24,7 @@ import {
   type FileKind,
   type GeminiToolResult,
   type WireParts,
-} from "../file-input.ts";
+} from "./file-input.ts";
 
 /** Names the kind, so the model does not doubt the files of the other kind it did receive. */
 const WITHHELD: Record<FileKind, string> = {

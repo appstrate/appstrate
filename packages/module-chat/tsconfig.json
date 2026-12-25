@@ -26,7 +26,6 @@
     "test/list-models.test.ts",
     "test/notice-single-writer.test.ts",
     "test/operation-index-policy.test.ts",
-    "test/pi-chat-file-refusal.test.ts",
     "test/pi-chat-file-spaces-live.test.ts",
     "test/pi-chat-mcp-surface-key.test.ts",
     "test/prompt-lead-run.test.ts",

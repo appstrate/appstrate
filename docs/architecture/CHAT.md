@@ -10,7 +10,6 @@ A conversation and a run stay two objects. They share the entry format, the driv
 - **Reasoning is visible** to whoever may read the run or the conversation, with no permission of its own.
 - **Live deltas are never stored.** A subscriber gets the stored entries after the last id it holds, then the message in progress, then the deltas. The host of a turn sends nothing of a message before the previous one is settled (stored, or lost), so no subscriber sees them out of order (`services/transcript-live.ts`). A run executed by the CLI sends settled entries only, so it is followed message by message.
 - **Every step follows one rule in the thread**, in the chat and in the Journal. Per-turn token counts stay out of the thread.
-- **The step cap is the chat's alone**: a run is bounded by its deadline and its cost.
 - **A tool call's arguments go back to the model in the key order it wrote them**, in the running turn as in the replayed ones, in a conversation as in a run. A provider's prompt cache matches the exact prefix, and some providers also cache what the model wrote: any other order would pay again for the call, and for everything after it. That is why `transcript_entries.entry` is `json`: `jsonb` reorders an object's keys.
 - **A turn starts from the previous turn's last request, byte for byte.** The rebuild (`buildTranscriptHistory`, `packages/runner-pi/src/transcript/history.ts`) gives each message back as the model received or wrote it, so the provider reads the shared part from its prompt cache. What an entry stores is therefore what the model was given: the text of a file read, a note added to a result, the order of parallel calls, the effort of each answer.
 - **What the replay changes is bounded on purpose.**
@@ -24,6 +23,18 @@ A conversation and a run stay two objects. They share the entry format, the driv
   - Each tool result is cut in its longest texts, its other fields kept (`boundToolResult`): what is left still reads as a result, and a thread draws its cards from the fields.
   - In a conversation, a result is within 64 KiB. In a run, each call's arguments and response are cut at 2 KiB; reading one call by its id gives them whole to a reader who is given the run's messages (`runTranscriptWithheld`).
 - **A message the loop slips to the model is recorded when Pi delivers it**, not when it is queued: a deadline nudge or a child's end stands in the transcript where the model read it, and one never delivered is not recorded.
+
+## One engine
+
+`PiRunner` (`packages/runner-pi/src/pi-runner.ts`) runs every loop: a run the platform hosts, `appstrate run`, and a chat turn, whose engine (`src/pi-chat/engine.ts`) only builds its options and stores its entries. What a surface asks for beyond a run's defaults is an option, so an ordinary run can be given it too.
+
+- **A limit on model calls** (`maxModelCalls`). The tools stop one call before it, and the last call answers with none, or with `output` alone when the run owes one: the loop closes on what it found. A chat turn has 30; an ordinary run has none, and is bounded by its deadline and its cost.
+- **What the deadline makes of the loop** (`onDeadline`). `timeout`, the default, is a failure. `answer` keeps what was written as a normal end, after a `deadline` step: a turn's reader has already read it. The model is then not told of the time it has left.
+- **Both are launch options of the platform's own code** (`loopLimits` of a run launch), not fields of the public API.
+- **The closing step** (`turnEnd`): a conversation reads how a turn ended from its `turn_end` step. A run says it on its row, and has none.
+- **Files** go natively to the model on both surfaces, with one refusal rule: `FILES.md`, "What a loop sends its model".
+- **What a platform tool returns** is finished in one place (`platform-result.ts`): the connect links come out first, before the budget step keeps a large text aside, so no store and no later read holds one; then images and files, the note on what a text left out, and the loop's budget. Connect cards and the outcome of a text kept aside are for a surface with a screen, which asks for them. A run that acts in Appstrate has its results finished there too (`RUN_TREES.md`).
+- **Shares, never one pool.** Each surface has its own share of the large-result store (`largeResults`: 256 MiB for the turns, 512 MiB for the runs) and its own gate (`createConcurrencyGate`). A full chat gate refuses, since a person is waiting and can send again; a full run gate queues. A turn the platform opened leaves the last chat seat free.
 
 ## A run in a transcript
 

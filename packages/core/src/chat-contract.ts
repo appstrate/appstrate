@@ -262,7 +262,7 @@ export const CHAT_LOOPBACK_AUTH_METHOD = "chat-loopback";
 
 /**
  * The `_meta` key of an MCP tool result under which the platform states, in one sentence for the
- * model, what its text left out (a body cut at a byte limit). The chat keeps that sentence beside
+ * model, what its text left out (a body cut at a byte limit). A loop keeps that sentence beside
  * the link when the text itself is kept out of the model's context.
  */
 export const RESULT_NOTE_META_KEY = "dev.appstrate/result-note";

@@ -484,7 +484,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   }
 
   if (status === "success") {
-    if (runHadZeroTokens(validatedUsage)) {
+    if (runHadZeroTokens(validatedUsage) && !result.cutAtDeadline) {
       status = "failed";
       errorMessage = LLM_UNREACHABLE_MESSAGE;
     }

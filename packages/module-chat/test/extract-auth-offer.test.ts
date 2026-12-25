@@ -11,7 +11,7 @@ import {
   resumeMessage,
 } from "../src/ui/auth-offer.ts";
 import { startRunSteps } from "@appstrate/core/start-run-client";
-import { toPiToolResult } from "../src/pi-chat/tool-result.ts";
+import { toPiToolResult } from "@appstrate/runner-pi/platform-result";
 import { splitConnectPayload } from "@appstrate/core/connect-offer";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 

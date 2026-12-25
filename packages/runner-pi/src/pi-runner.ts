@@ -49,7 +49,6 @@ import type { TokenBudget } from "./large-result/token-budget.ts";
 import { presentationOf } from "./tool-integration.ts";
 import {
   createTranscriptDriver,
-  modelResult,
   renameModel,
   type DrivableSession,
   type TranscriptDriver,
@@ -63,24 +62,39 @@ import {
   scheduleDeadlineNudges,
   settledWithin,
 } from "./transcript/timing.ts";
-import { createModelRequestMeter } from "./transcript/usage.ts";
+import { createModelRequestMeter, type ModelRequestMeter } from "./transcript/usage.ts";
 import {
   buildTranscriptHistory,
   givenText,
   piSummaryTokens,
   resolveSummaryCheckpoint,
+  type TranscriptHistory,
   type TranscriptHost,
 } from "./transcript/history.ts";
 import { reconstructPiSession } from "./transcript/session.ts";
 import { createEntryAnchors, type EntryAnchors } from "./transcript/anchors.ts";
-import { createPromptReturn, type PromptReturn } from "./transcript/given-back.ts";
+import {
+  createConversationReturn,
+  createPromptReturn,
+  type ConversationReturn,
+  type GiveBack,
+  type PromptReturn,
+} from "./transcript/given-back.ts";
+import {
+  createContextGauge,
+  type ContextGauge,
+  type ContextMeasure,
+} from "./transcript/context-gauge.ts";
+import { lastCallText, limitModelCalls, type CallLimit } from "./call-limit.ts";
+import { createFileRefusal } from "./file-refusal.ts";
+import type { FileKind } from "./file-input.ts";
+import type { PiImageContent } from "./attachment-inputs.ts";
 import {
   createChildRunNotices,
   openRunsRefusal,
   type ChildRunNotices,
   type ChildRunPort,
 } from "./child-runs.ts";
-import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
@@ -92,13 +106,18 @@ import {
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import { classifyModelError } from "@appstrate/core/model-error";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
-import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
+import {
+  fitTranscriptEntry,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import {
   buildMetric,
   emptyRunResult,
   finalizeThrownFailure,
+  type RunError,
   type RunOptions,
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
@@ -218,6 +237,22 @@ export function prepareRequestedThinkingLevel(
   };
 }
 
+/** How a loop ended, for its closing `turn_end` step ({@link PiRunnerOptions.turnEnd}). */
+export interface LoopEnding {
+  /**
+   * `cancelled`: its caller stopped it. `deadline`: its time ran out, with no failure of its model.
+   * `error`: it failed. `stop`: it settled on its own.
+   */
+  finishReason: "stop" | "error" | "cancelled" | "deadline";
+  /** The failure it ends on, which a cancel may have cut short. */
+  error?: RunError;
+  modelCalls: number;
+  /** {@link PiRunnerOptions.maxModelCalls} stopped it before its last call. */
+  callLimitReached: boolean;
+  /** What the conversation's next request carries. Absent: no call told it. */
+  context?: ContextMeasure;
+}
+
 export interface PiRunnerOptions {
   /** LLM model configuration passed to the Pi SDK. Required. */
   model: PiModelConfig;
@@ -239,6 +274,11 @@ export interface PiRunnerOptions {
    */
   systemPrompt: string;
   /**
+   * Keeps the sections Pi adds to the prompt (the model's name, the working directory), which a
+   * loop hosted without a workspace leaves out by default.
+   */
+  piPromptSections?: true;
+  /**
    * The run's task: the first user message, which opens the run's one turn.
    * In Appstrate, the `task` of `renderPlatformPrompt` (the run's data, then
    * the agent's prompt). Minimal consumers can pass
@@ -247,6 +287,16 @@ export interface PiRunnerOptions {
    * for each.
    */
   task: string | readonly string[];
+  /**
+   * {@link task} is on the transcript already, under this id: it is recorded by no entry, and a
+   * summary whose first kept entry is not known keeps its history from it.
+   */
+  taskEntryId?: string;
+  /**
+   * Files given with {@link task}: `images` as they are, and `texts`, what the model reads of the
+   * others, before the task. For this session's requests alone: neither is on the transcript.
+   */
+  attachments?: { images?: readonly PiImageContent[]; texts?: readonly string[] };
   /**
    * The transcripts of the runs this one goes on from, oldest first, up to its own task: the
    * conversation the session opens on. `host` says which model wrote each message.
@@ -257,6 +307,11 @@ export interface PiRunnerOptions {
    * message it was in, it is given back beside the summary. Omitted: nothing is.
    */
   agentPrompt?: string;
+  /**
+   * What the host gives back beside a summary, besides {@link agentPrompt}: asked when the session
+   * opens on one, then after each summary the loop makes, before the next request.
+   */
+  giveBack?: GiveBack;
   /** Working directory for the Pi session. Defaults to `process.cwd()`. */
   cwd?: string;
   /** Directory Pi SDK uses for per-session scratch. Defaults to `/tmp/pi-agent`. */
@@ -269,6 +324,8 @@ export interface PiRunnerOptions {
    * (no extensions).
    */
   extensionFactories?: ExtensionFactory[];
+  /** Extensions that edit each request's payload as it leaves, after every other one. */
+  wireExtensionFactories?: ExtensionFactory[];
   /**
    * The budget the results of {@link extensionFactories}' tools go through (`largeResultFinisher`):
    * the session reports to it the room its context has. `null`: no result is budgeted.
@@ -322,12 +379,27 @@ export interface PiRunnerOptions {
   sessionId?: string;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
+  /** How many times {@link modelRetry} asks again. Default {@link MODEL_RETRIES}. */
+  maxModelRetries?: number;
+  /**
+   * Most model calls of the loop, at least 2. Its tools stop one call before, and the last one
+   * answers with none (with `output` alone, when the run owes it). Default: no limit.
+   */
+  maxModelCalls?: number;
+  /**
+   * What the end of `context.timeoutSeconds` makes of the run. `timeout` (the default): its
+   * failure. `answer`: a normal end, with what was written, recorded by a `deadline` step; the
+   * model is then not told of the time it has left.
+   */
+  onDeadline?: "timeout" | "answer";
   /**
    * How each model request leaves a loop with no sidecar: its transport, and for a subscription
    * the credential of the moment and the stream bounds the sidecar would apply. Absent: the
    * session's key, as registered, over the global `fetch`.
    */
   modelRequests?: ModelRequestRoute;
+  /** Sees every model request of the session. Default: the runner's own. */
+  requestMeter?: ModelRequestMeter;
   /** Pi SDK context compaction. Default `true`; see {@link derivePiCompactionSettings}. */
   modelCompaction?: boolean;
   /**
@@ -352,8 +424,27 @@ export interface PiRunnerOptions {
    * message is a transcript entry). For a host that shows the message live.
    */
   onDelta?: (delta: TranscriptDelta) => void;
-  /** How the answered call `toolCallId` is shown, when its result says more than its arguments. */
-  responsePresentation?: (toolCallId: string) => ToolPresentation | undefined;
+  /** What the transcript records of a call, in place of what its tool's definition says. */
+  toolCallStamp?: TranscriptDriverOptions["toolCallStamp"];
+  /** What the transcript records of a response. Default: what the model reads of it. */
+  toolResponse?: TranscriptDriverOptions["toolResponse"];
+  /**
+   * The data of the `turn_end` step that closes the transcript, however the loop ends; stored
+   * before the wait for the requests a stopped loop left in flight. Omitted: no such step.
+   */
+  turnEnd?: (ending: LoopEnding) => Record<string, unknown>;
+  /** The error of a loop that threw. Default: its message and its stack. */
+  describeFailure?: (error: unknown) => RunError;
+  /** The loop makes no call any more; the entries it handed over may still be stored. */
+  onLoopEnd?: () => void;
+  /** The provider refused the files of these kinds: the loop went on without them. */
+  onFilesWithheld?: (kinds: readonly FileKind[]) => void;
+  /** How long a stopped session, then its last requests, may take. Default 10 s. */
+  stopGraceMs?: number;
+  /** `false`: a tool's images reach the model as they are, never decoded nor resized. */
+  resizeToolImages?: false;
+  /** Builds the session in place of the SDK's `createAgentSession`. */
+  createAgentSession?: PiCodingAgentSdk["createAgentSession"];
   /**
    * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
    * bash, edit, write, grep, find, ls), and credentials held in memory for
@@ -382,8 +473,8 @@ export interface PiRunnerOptions {
  * Nothing is written there: such a session has no file tool and keeps its
  * credentials and session in memory.
  */
-export const HOSTED_SESSION_CWD = "/tmp";
-export const HOSTED_SESSION_AGENT_DIR = "/tmp/pi-hosted";
+const HOSTED_SESSION_CWD = "/tmp";
+const HOSTED_SESSION_AGENT_DIR = "/tmp/pi-hosted";
 
 /**
  * Floor on `keepRecentTokens`. Below ~20k the agent loses meaningful
@@ -491,6 +582,47 @@ function summarizeUpstreamMessage(message: string): string {
   return message.replace(/\s+/g, " ").trim().slice(0, UPSTREAM_SUMMARY_MAX_CHARS).trimEnd();
 }
 
+/**
+ * The error of a run its time budget ended. The watchdog knows only that the budget ran out; the
+ * driver knows why the run was making no headway: the last failed model turn. Deliberately not
+ * `terminalError()`, the verdict on the FINAL turn, which returns undefined for exactly the shape
+ * seen here: a run cut off mid-retry-loop, whose last turn never settled into a terminal error.
+ */
+function timeoutError(timeoutSeconds: number, driver: TranscriptDriver | undefined): RunError {
+  const upstream = driver?.lastUpstreamError();
+  // The cause travels the HUMAN channel too: `RunError.message` is what reaches `runs.error`. The
+  // sentence stays the PREFIX, verbatim, so a run with no upstream cause keeps the same message.
+  const cause = upstream
+    ? ` — the model provider returned an error during the run: ${summarizeUpstreamMessage(upstream.message)}`
+    : "";
+  return {
+    // `timeout` is the stable branch key sinks and webhooks match on.
+    code: "timeout",
+    message: `Run timed out after ${timeoutSeconds}s${cause}`,
+    // Omitted ENTIRELY when no turn ever errored: an empty `context` would read as "we looked
+    // upstream and it was fine". Its keys are snake_case: this is data on the wire (the finalize
+    // body and the `error` step's data).
+    ...(upstream
+      ? {
+          context: {
+            error_category: classifyModelError({ message: upstream.message }).category,
+            upstream: {
+              stop_reason: upstream.stopReason,
+              message: upstream.message.slice(0, UPSTREAM_MESSAGE_MAX_CHARS),
+            },
+          },
+        }
+      : {}),
+  };
+}
+
+/** What `run` reads of an open loop besides its driver, however it ends. */
+export interface LoopParts {
+  limit?: CallLimit;
+  gauge?: ContextGauge;
+  files?: Pick<ReturnType<typeof createFileRefusal>, "withheldKinds" | "originalError">;
+}
+
 // Compile error if appstrate ever declares an apiShape Pi does not know.
 type _ApiShapeSubsetOfPi = ModelApiShape extends KnownApi ? true : never;
 const _assertApiShapeSubsetOfPi: _ApiShapeSubsetOfPi = true;
@@ -502,7 +634,7 @@ export class PiRunner {
   protected readonly opts: PiRunnerOptions;
 
   /** How long a model request still in flight when the loop stops may take to be counted. */
-  protected readonly requestSettleGraceMs: number = SESSION_STOP_GRACE_MS;
+  protected readonly requestSettleGraceMs: number;
 
   constructor(opts: PiRunnerOptions) {
     if (opts.workspace && (opts.noWorkspace || opts.cwd !== undefined)) {
@@ -511,10 +643,15 @@ export class PiRunner {
     if (opts.noWorkspace && opts.fileUploader?.path) {
       throw new Error("PiRunner: a loop with no workspace has no workspace file to publish");
     }
+    if (opts.maxModelCalls !== undefined && opts.maxModelCalls < 2) {
+      throw new Error("PiRunner: `maxModelCalls` is at least 2, the last one without tools");
+    }
     this.opts = opts;
+    this.requestSettleGraceMs = opts.stopGraceMs ?? SESSION_STOP_GRACE_MS;
   }
 
-  async run(options: RunOptions): Promise<void> {
+  /** The bundle is not read: its prompts and tools are the constructor's. */
+  async run(options: Omit<RunOptions, "bundle"> & Partial<RunOptions>): Promise<void> {
     const { context, eventSink, signal } = options;
     signal?.throwIfAborted();
 
@@ -533,9 +670,11 @@ export class PiRunner {
 
     // Captured by callback, not by return value, so a throw out of the session still finds the
     // driver's usage and verdict for the failure finalize.
-    const driverRef: { current: TranscriptDriver | null } = { current: null };
-    const captureDriver = (driver: TranscriptDriver): void => {
-      driverRef.current = driver;
+    let driver: TranscriptDriver | undefined;
+    let parts: LoopParts = {};
+    const captureLoop = (opened: TranscriptDriver, itsParts: LoopParts = {}): void => {
+      driver = opened;
+      parts = itsParts;
     };
     const zeroUsage = { input_tokens: 0, output_tokens: 0 };
 
@@ -543,10 +682,9 @@ export class PiRunner {
     // `signal` (cancellation, forwarded below) OR this run's wall-clock budget,
     // measured from `runStart` (boot/cold-start already excluded — the platform
     // arms a longer safety net that folds it in). `executeSession` races the
-    // prompt against THIS combined signal, but `finalizeThrownFailure` still
-    // inspects the ORIGINAL `signal`: a real cancel (signal.aborted) takes the
-    // abort-rethrow arm; a timeout (signal.aborted === false) finalizes a
-    // first-class `timeout` terminal in the catch below. The combined signal
+    // prompt against THIS combined signal; how the run ends reads the ORIGINAL
+    // `signal`: a real cancel (signal.aborted) is rethrown, a timeout
+    // (signal.aborted === false) is a terminal of its own. The combined signal
     // is also the driver's requested stop: the aborted turn either stop leaves
     // behind is no model failure.
     const runStart = Date.now();
@@ -573,128 +711,132 @@ export class PiRunner {
       if (signal) signal.removeEventListener("abort", forwardAbort);
     };
 
+    let thrown: { error: unknown } | undefined;
     try {
-      await this.executeSession(context, internalSink, runController.signal, captureDriver);
-    } catch (err) {
-      clearRunTimeout();
-      const driver = driverRef.current;
-      // A request still running (a compaction, a cache warm) is paid: it gets the grace to be
-      // counted before the usage below is read or a cancel is rethrown.
-      if (driver) await settledWithin(driver.settleRequests(), this.requestSettleGraceMs);
+      await this.executeSession(context, internalSink, runController.signal, captureLoop);
+    } catch (error) {
+      thrown = { error };
+    }
+    clearRunTimeout();
+    const cancelled = signal?.aborted === true;
+    const outOfTime = timedOut && !cancelled;
+    // Its time ran out and that is no failure: what it wrote stands, whatever the stop threw.
+    const answered = outOfTime && this.opts.onDeadline === "answer";
+    if (answered) thrown = undefined;
 
-      // Runner-enforced timeout: a first-class `timeout` terminal (explicit
-      // status + `Run timed out after Ns` message + an execution-window
-      // duration), distinct from the generic failure epilogue below. Gated on
-      // `!signal.aborted` so a real cancellation racing the watchdog still
-      // takes `finalizeThrownFailure`'s abort-rethrow arm.
-      if (timedOut && !signal?.aborted) {
-        await finalizeThrownFailure({
-          output,
-          err,
-          signal,
-          runId,
-          now: Date.now,
-          emit,
-          settlePending: () => driver?.settle() ?? Promise.resolve(),
-          eventSink,
-          usage: driver?.usage() ?? zeroUsage,
-          terminalStatus: "timeout",
-          buildError: () => {
-            // The watchdog knows only that the budget ran out; the DRIVER
-            // knows why the run was making no headway. Ask it for the last
-            // failed model turn so a run that spent its whole budget on
-            // provider 503s stops finalizing as a bare `timeout` with no
-            // cause the user can act on. Deliberately NOT `terminalError()`:
-            // that is the verdict on the FINAL turn and returns undefined for
-            // exactly the shape seen here — a run cut off mid-retry-loop,
-            // whose last turn never settled into a terminal error.
-            const upstream = driver?.lastUpstreamError();
-            // The cause travels the HUMAN channel too: `RunError.message` is
-            // what reaches `runs.error`. The existing sentence stays the PREFIX,
-            // verbatim, so a run with no upstream cause keeps the same message.
-            const cause = upstream
-              ? ` — the model provider returned an error during the run: ${summarizeUpstreamMessage(upstream.message)}`
-              : "";
-            return {
-              // `timeout` is the stable branch key sinks and webhooks match on.
-              code: "timeout",
-              message: `Run timed out after ${timeoutSeconds}s${cause}`,
-              // Omitted ENTIRELY when no turn ever errored — an empty
-              // `context` would read as "we looked upstream and it was fine".
-              // Keys are snake_case: this is data on the wire (the finalize
-              // body and the `error` step's data).
-              ...(upstream
-                ? {
-                    context: {
-                      error_category: classifyModelError({ message: upstream.message }).category,
-                      upstream: {
-                        stop_reason: upstream.stopReason,
-                        message: upstream.message.slice(0, UPSTREAM_MESSAGE_MAX_CHARS),
-                      },
-                    },
-                  }
-                : {}),
-            };
-          },
-          stamp: (result) => {
-            if (driver) result.cost = driver.cost();
-            result.durationMs = Date.now() - runStart;
-          },
-        });
-        return;
-      }
-      // Shared thrown-failure epilogue (abort-rethrow → `error` step → best-effort
-      // settle → stamp status/usage/cost → finalize). A very early throw stamps
-      // explicit zero usage.
-      const { model, modelName } = this.opts;
+    const { model, modelName, onLoopEnd, onFilesWithheld, turnEnd } = this.opts;
+    const loop = driver as TranscriptDriver | undefined;
+    onLoopEnd?.();
+    const withheld = parts.files?.withheldKinds() ?? [];
+    if (withheld.length > 0) onFilesWithheld?.(withheld);
+
+    /**
+     * A request still running (a stopped one, a compaction, a cache warm) is paid: it gets the
+     * grace to be counted before the usage is read or a cancel is rethrown.
+     */
+    const settleRequests = async (): Promise<void> => {
+      if (loop) await settledWithin(loop.settleRequests(), this.requestSettleGraceMs);
+    };
+    /** Records a closing step after every entry the loop handed over. */
+    const closingStep = async (...step: Parameters<typeof transcriptStep>): Promise<void> => {
+      await loop?.settle();
+      const { entry } = fitTranscriptEntry(transcriptStep(...step));
+      await emit(transcriptEntryEvent(runId, entry)).catch(() => {});
+    };
+    const endTurn = async (
+      finishReason: LoopEnding["finishReason"],
+      error: RunError | undefined,
+    ): Promise<void> => {
+      if (!turnEnd) return;
+      // Settled first: the tokens given back beside a last summary are known once it is stored.
+      await loop?.settle();
+      const context = parts.gauge?.measure();
+      const data = turnEnd({
+        finishReason,
+        ...(error ? { error } : {}),
+        modelCalls: loop?.modelCalls() ?? 0,
+        callLimitReached: parts.limit?.reached ?? false,
+        ...(context ? { context } : {}),
+      });
+      await closingStep("turn_end", "info", data);
+    };
+    const terminalError = (): RunError | undefined => {
+      const error = loop?.terminalError();
+      // A replay without its files refused in turn leaves the first refusal as the loop's error.
+      const refusal = error && parts.files?.originalError();
+      return refusal ? { ...error, message: renameModel(refusal, model.id, modelName) } : error;
+    };
+
+    if (thrown && cancelled) {
+      await endTurn("cancelled", terminalError());
+      await settleRequests();
+      throw thrown.error;
+    }
+    if (thrown) {
+      // The shared epilogue: `error` step, `turn_end`, then usage and cost once the last requests
+      // are counted, and the finalize. A very early throw stamps an explicit zero usage.
+      let failure: RunError | undefined;
       await finalizeThrownFailure({
         output,
-        err,
+        err: thrown.error,
         signal,
         runId,
         now: Date.now,
         emit,
-        settlePending: () => driver?.settle() ?? Promise.resolve(),
+        settlePending: async () => {
+          await endTurn(outOfTime ? "deadline" : "error", failure);
+          await settleRequests();
+          await loop?.settle();
+        },
         eventSink,
-        usage: driver?.usage() ?? zeroUsage,
-        buildError: (message, thrown) => ({
-          message: renameModel(message, model.id, modelName),
-          stack: renameModel(
-            thrown instanceof Error ? thrown.stack : undefined,
-            model.id,
-            modelName,
-          ),
-        }),
+        usage: zeroUsage,
+        // A runner-enforced timeout is a terminal of its own, distinct from a generic failure.
+        ...(outOfTime ? { terminalStatus: "timeout" as const } : {}),
+        buildError: (message, error) =>
+          (failure = outOfTime
+            ? timeoutError(timeoutSeconds, loop)
+            : (this.opts.describeFailure?.(error) ?? {
+                message: renameModel(message, model.id, modelName),
+                stack: renameModel(
+                  error instanceof Error ? error.stack : undefined,
+                  model.id,
+                  modelName,
+                ),
+              })),
         stamp: (result) => {
-          if (driver) result.cost = driver.cost();
+          if (loop) Object.assign(result, { usage: loop.usage(), cost: loop.cost() });
+          if (outOfTime) result.durationMs = Date.now() - runStart;
         },
       });
       return;
     }
-    // Session ran to completion — stand the timeout watchdog down.
-    clearRunTimeout();
 
     // Authoritative terminal verdict, latched by the driver from the event
     // stream (never read from `session.state.messages`, where trailing
     // toolResults or compaction summaries would mask the final assistant turn).
-    const driver = driverRef.current;
-    // A request still running when the loop returned is paid: it gets the grace to be counted
-    // before the usage below is read.
-    if (driver) await settledWithin(driver.settleRequests(), this.requestSettleGraceMs);
-    const terminalError = driver?.terminalError();
+    const error = terminalError();
+    if (answered && !error) {
+      await closingStep("deadline", "warn", { deadline_ms: Math.round(timeoutSeconds * 1000) });
+    }
+    await endTurn(
+      cancelled ? "cancelled" : error ? "error" : answered ? "deadline" : "stop",
+      error,
+    );
+    await settleRequests();
     const result: TerminalRunResult = {
       ...output,
-      status: terminalError ? "failed" : "success",
-      ...(terminalError ? { error: terminalError } : {}),
-      ...(driver?.handedOver && !terminalError ? { handedOver: true } : {}),
+      status: error ? "failed" : "success",
+      ...(error ? { error } : {}),
+      ...(loop?.handedOver && !error ? { handedOver: true } : {}),
+      ...(answered && !error ? { cutAtDeadline: true } : {}),
       // Authoritative usage + cost travel with the finalize body, so the platform
       // does not depend on the side-channel `appstrate.metric` having landed.
-      usage: driver?.usage() ?? zeroUsage,
-      ...(driver ? { cost: driver.cost() } : {}),
+      usage: loop?.usage() ?? zeroUsage,
+      ...(loop ? { cost: loop.cost() } : {}),
     };
     // Drain the driver's writes BEFORE finalize: finalize closes the sink, and a write landing
     // after it is refused.
-    await driver?.settle();
+    await loop?.settle();
     await eventSink.finalize(result);
   }
 
@@ -709,10 +851,14 @@ export class PiRunner {
     context: ExecutionContext,
     internalSink: InternalSink,
     signal: AbortSignal | undefined,
-    onDriverReady?: (driver: TranscriptDriver) => void,
+    onLoopReady?: (driver: TranscriptDriver, parts?: LoopParts) => void,
   ): Promise<void> {
-    const { model, apiKey, systemPrompt, history, agentPrompt } = this.opts;
+    const { model, apiKey, systemPrompt, history, agentPrompt, taskEntryId, attachments } =
+      this.opts;
     const taskParts = typeof this.opts.task === "string" ? [this.opts.task] : this.opts.task;
+    // The task last: a summary that keeps the message is known by the agent's prompt it ends on.
+    const promptText = [...(attachments?.texts ?? []), ...taskParts].join("\n\n");
+    const stopGraceMs = this.opts.stopGraceMs ?? SESSION_STOP_GRACE_MS;
     // Session construction sits between "runtime ready" and the first model
     // call, where nothing else is measured. The marks below split it by step.
     const setupStart = performance.now();
@@ -767,12 +913,42 @@ export class PiRunner {
     const promptReturn = agentPrompt
       ? createPromptReturn(agentPrompt, sdk, { baseTokens, sizing: budget })
       : undefined;
-    const { session: sessionManager, origins } = reconstructPiSession(
-      sdk.SessionManager,
-      openingHistory(history, sessionModel, { sdk, baseTokens, promptReturn }),
-      { cwd, ...(this.opts.sessionId ? { id: this.opts.sessionId } : {}) },
-    );
+    const { giveBack } = this.opts;
+    // The conversation as a later turn reads it, this loop's entries added as they are stored.
+    const conversation: TranscriptEntry[] = giveBack ? [...(history?.entries ?? [])] : [];
+    const keepEntry = (id: string, entry: TranscriptEntryBody): void => {
+      if (giveBack) conversation.push({ ...entry, id, turn_id: context.runId });
+    };
+    const conversationReturn = giveBack
+      ? createConversationReturn(
+          conversation,
+          giveBack,
+          sdk,
+          { baseTokens, sizing: budget },
+          () => promptReturn?.tokens() ?? 0,
+        )
+      : undefined;
+    const opening = openingHistory(history, sessionModel, {
+      sdk,
+      baseTokens,
+      promptReturn,
+      conversationReturn,
+    });
+    const { session: sessionManager, origins } = reconstructPiSession(sdk.SessionManager, opening, {
+      cwd,
+      ...(this.opts.sessionId ? { id: this.opts.sessionId } : {}),
+    });
     const anchors = createEntryAnchors(sessionManager, origins, signal);
+    const taskEntry: TranscriptEntryBody = {
+      kind: "message",
+      role: "user",
+      parts: taskParts.map((content) => ({ type: "text", content })),
+    };
+    if (taskEntryId !== undefined) {
+      anchors.stored(promptText, taskEntryId);
+      keepEntry(taskEntryId, taskEntry);
+    }
+    markSetup("historyMs");
 
     // The driver exists before any prompt, so before any harness tool runs. An
     // accepted `output` is folded into the run's result unbounded: the step the
@@ -782,13 +958,7 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const {
-      outputSchema,
-      fileUploader,
-      childRuns,
-      clientTools = [],
-      responsePresentation,
-    } = this.opts;
+    const { outputSchema, fileUploader, childRuns, clientTools = [] } = this.opts;
     const clientToolNames = new Set(clientTools.map(({ name }) => name));
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
@@ -818,11 +988,13 @@ export class PiRunner {
             ),
           ]
         : []),
-      ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
+      ...(hosted && !this.opts.piPromptSections ? [workspacelessPrompt(systemPrompt)] : []),
       ...(promptReturn ? [promptReturn.extension] : []),
+      ...(conversationReturn ? [conversationReturn.extension] : []),
       anchors.extension,
     ];
-    const requests = createModelRequestMeter();
+    const requests = this.opts.requestMeter ?? createModelRequestMeter();
+    const files = createFileRefusal(sessionModel.api);
     const session = await createPiSession({
       sdk,
       cwd,
@@ -838,6 +1010,8 @@ export class PiRunner {
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
       toolBudget: this.opts.toolBudget,
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
+      // Last: the file refusal judges and edits the payload exactly as it goes on the wire.
+      wireExtensionFactories: [...(this.opts.wireExtensionFactories ?? []), files.extension],
       sessionManager,
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
@@ -847,7 +1021,11 @@ export class PiRunner {
       // no `Retry-After`: it rides out a blip. A subscription's exhausted quota
       // lasts hours: waiting longer would only hold the run's slot.
       // Opt-out: {@link PiRunnerOptions.modelRetry}.
-      retry: this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
+      retry:
+        this.opts.modelRetry === false
+          ? { enabled: false }
+          : { enabled: true, maxRetries: this.opts.maxModelRetries ?? MODEL_RETRIES },
+      ...(this.opts.resizeToolImages === false ? { autoResizeImages: false as const } : {}),
       builtinTools: !hosted,
       ...(this.opts.modelRequests
         ? {
@@ -862,6 +1040,7 @@ export class PiRunner {
         if (step === "resourceLoader") markSetup("resourceLoaderMs");
         return done;
       },
+      ...(this.opts.createAgentSession ? { createAgentSession: this.opts.createAgentSession } : {}),
     });
 
     // The run's abort stops the session, not only the wait on it: `session.abort()` aborts the
@@ -883,6 +1062,11 @@ export class PiRunner {
         session.setActiveToolsByName([...session.getActiveToolNames(), ...clientToolNames]);
       }
 
+      const gauge = createContextGauge({
+        sizing: budget,
+        ...(this.opts.contextWindowAssumed ? { assumed: true } : {}),
+        tokensOf: sdk.calculateContextTokens,
+      });
       driver = driveRunTranscript(session, internalSink, context.runId, {
         requests,
         ...(this.opts.modelName !== undefined ? { model: this.opts.modelName } : {}),
@@ -897,24 +1081,26 @@ export class PiRunner {
           ? { toolResultByteLimit: this.opts.toolResultByteLimit }
           : {}),
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
-        ...(responsePresentation
-          ? {
-              toolResponse: (_toolName, result, _isError, toolCallId) => {
-                const presentation = responsePresentation(toolCallId);
-                return { response: modelResult(result), ...(presentation ? { presentation } : {}) };
-              },
-            }
-          : {}),
-        toolCallStamp: (toolName, args) => {
-          const presentation = presentationOf(session.getToolDefinition(toolName), args);
-          return {
-            ...(presentation ? { presentation } : {}),
-            ...(clientToolNames.has(toolName) ? { client: true } : {}),
-          };
-        },
+        toolCallStamp:
+          this.opts.toolCallStamp ??
+          ((toolName, args) => {
+            const presentation = presentationOf(session.getToolDefinition(toolName), args);
+            return {
+              ...(presentation ? { presentation } : {}),
+              ...(clientToolNames.has(toolName) ? { client: true } : {}),
+            };
+          }),
+        ...(this.opts.toolResponse ? { toolResponse: this.opts.toolResponse } : {}),
         ...(signal ? { stopSignal: signal } : {}),
         anchors,
-        ...(promptReturn ? { onSummary: (summary) => void promptReturn.summarized(summary) } : {}),
+        taskText: promptText,
+        ...(taskEntryId !== undefined ? { taskEntryId } : {}),
+        gauge,
+        onStored: keepEntry,
+        onSummary: async (summary, stored) => {
+          promptReturn?.summarized(summary);
+          return (await conversationReturn?.summarized(stored)) ?? 0;
+        },
         // Abort the SDK loop at the end of the turn that settled the run (`output` delivered or
         // refused too often, a call handed over). `session.abort()` resolves once the agent
         // is idle; detached because the driver callback is synchronous. What is queued is
@@ -924,7 +1110,13 @@ export class PiRunner {
           void session.abort().catch(() => {});
         },
       });
-      onDriverReady?.(driver);
+      const loopDriver = driver;
+      const { maxModelCalls } = this.opts;
+      const limit =
+        maxModelCalls === undefined
+          ? undefined
+          : limitModelCalls(session, { max: maxModelCalls, calls: () => loopDriver.modelCalls() });
+      onLoopReady?.(driver, { gauge, files, ...(limit ? { limit } : {}) });
 
       if (signal?.aborted) stopSession();
       else signal?.addEventListener("abort", stopSession, { once: true });
@@ -942,9 +1134,16 @@ export class PiRunner {
        * Starts a prompt on a live signal only, and races it against the signal so the caller's
        * abort bubbles up at once.
        */
-      const prompt = (text: string): Promise<unknown> => {
+      const prompt = (text: string, images: readonly PiImageContent[] = []): Promise<unknown> => {
         if (signal?.aborted) return Promise.reject(abortRace.reason());
-        const started = session.prompt(text);
+        if (images.length > 0 && this.opts.resizeToolImages !== false) {
+          sendPromptImagesAsGiven(session);
+        }
+        // A text starting with "/" is prose, never a Pi command.
+        const started = session.prompt(text, {
+          expandPromptTemplates: false,
+          ...(images.length > 0 ? { images: [...images] } : {}),
+        });
         prompts.push(started);
         return abortRace.race(started);
       };
@@ -957,14 +1156,16 @@ export class PiRunner {
       // run waits for its child runs reaches no model: the next wake-up turn states the time left.
       const timeoutSeconds = context.timeoutSeconds ?? 0;
       const budgetStart = Date.now();
+      const answersOnDeadline = this.opts.onDeadline === "answer";
       const cancelDeadlineNudges = scheduleDeadlineNudges({
-        timeoutSeconds,
+        timeoutSeconds: answersOnDeadline ? 0 : timeoutSeconds,
         session,
         emitStep: (step) => driver!.emitEntry(step),
       });
       const timeLeft = (): string | undefined => {
         const elapsed = (Date.now() - budgetStart) / 1000;
-        if (timeoutSeconds <= 0 || elapsed < timeoutSeconds * DEADLINE_NUDGE_FRACTIONS[0]) return;
+        if (answersOnDeadline || timeoutSeconds <= 0) return;
+        if (elapsed < timeoutSeconds * DEADLINE_NUDGE_FRACTIONS[0]) return;
         const left = Math.max(0, Math.round(timeoutSeconds - elapsed));
         return `Time check: about ${left} seconds remain of your ${timeoutSeconds}-second budget.`;
       };
@@ -987,11 +1188,7 @@ export class PiRunner {
           parts: [{ type: "text", content: systemPrompt }],
         });
       }
-      void driver.emitEntry({
-        kind: "message",
-        role: "user",
-        parts: taskParts.map((content) => ({ type: "text", content })),
-      });
+      if (taskEntryId === undefined) void driver.emitEntry(taskEntry);
       void driver.emitStep("runtime_ready", "info", {
         ...(this.opts.launch
           ? {
@@ -1003,17 +1200,37 @@ export class PiRunner {
         model_runtime_ms: setupTimings.modelRuntimeMs,
         resource_loader_ms: setupTimings.resourceLoaderMs,
         create_session_ms: setupTimings.createSessionMs,
+        ...(history
+          ? {
+              history: {
+                ms: setupTimings.historyMs,
+                entries: opening.sourceEntryCount,
+                tool_calls: opening.toolCallCount,
+                tool_results: opening.toolResultCount,
+                context_tokens: opening.contextTokens,
+                summarized: opening.summary !== undefined,
+              },
+            }
+          : {}),
       });
       try {
-        await prompt(taskParts.join("\n\n"));
+        await prompt(promptText, attachments?.images);
+        // Once the last call alone is left, the ends of child runs wait for it.
+        const held: string[] = [];
         if (notices) {
           await abortRace.race(
             notices.settle({
-              prompt,
+              prompt: async (text) => {
+                if (limit?.spent()) held.push(text);
+                else await prompt(text);
+              },
               signal,
               time: timeLeft,
             }),
           );
+        }
+        if (limit && (limit.reached || held.length > 0)) {
+          await makeLastCall({ driver, limit, outputRequired, held, prompt });
         }
       } finally {
         // Stand the nudges down the moment the loop settles — before the
@@ -1029,7 +1246,7 @@ export class PiRunner {
       await maybeRepromptForOutput({
         session,
         driver,
-        outputRequired,
+        outputRequired: outputRequired && !limit?.spent(),
         signal,
         prompt,
         ...(hosted ? { readTool: this.opts.workspace?.readToolName ?? null } : {}),
@@ -1053,12 +1270,12 @@ export class PiRunner {
       if (signal?.aborted) {
         const released = await settledWithin(
           Promise.allSettled([stopping, ...prompts]),
-          SESSION_STOP_GRACE_MS,
+          stopGraceMs,
         );
         if (!released) {
           process.stderr.write(
             formatLogLine("warn", "[pi-runner] stopped session still busy — released anyway", {
-              graceMs: SESSION_STOP_GRACE_MS,
+              graceMs: stopGraceMs,
             }),
           );
         }
@@ -1066,6 +1283,29 @@ export class PiRunner {
       session.dispose();
     }
   }
+}
+
+// ─── Last call of a limited loop ───────────────────────────────────
+
+/** The call a {@link CallLimit} kept, after the news of child runs `held` for it. */
+async function makeLastCall({
+  driver,
+  limit,
+  outputRequired,
+  held,
+  prompt,
+}: {
+  driver: TranscriptDriver;
+  limit: CallLimit;
+  outputRequired: boolean;
+  held: readonly string[];
+  prompt: (text: string) => Promise<unknown>;
+}): Promise<void> {
+  if (driver.completed || driver.terminalError() !== undefined) return;
+  const text = lastCallText(outputRequired);
+  void driver.emitStep("reprompt", "info", { text, reason: "tool_step_budget" });
+  limit.openLastCall(outputRequired ? [OUTPUT_TOOL_NAME] : []);
+  await prompt([...held, text].join("\n\n"));
 }
 
 // ─── Missing-`output` re-prompt ────────────────────────────────────
@@ -1316,6 +1556,26 @@ function workspacelessPrompt(systemPrompt: string): ExtensionFactory {
   };
 }
 
+/**
+ * Pi decodes, shrinks and annotates the images of a prompt under the setting it applies to those a
+ * tool returns. A run's files go as they are, like a later turn's history carries them; the setting
+ * is back before the loop's first tool.
+ */
+function sendPromptImagesAsGiven(session: {
+  settingsManager: { setImageAutoResize(enabled: boolean): void };
+  subscribe(listener: (event: { type: string }) => void): () => void;
+}): void {
+  session.settingsManager.setImageAutoResize(false);
+  const detach = session.subscribe(({ type }) => {
+    if (type !== "agent_start") return;
+    session.settingsManager.setImageAutoResize(true);
+    detach();
+  });
+}
+
+/** How many times Pi asks a provider again after a transient failure. */
+const MODEL_RETRIES = 4;
+
 /** How long a stopped session may take to go idle before it is released anyway. */
 const SESSION_STOP_GRACE_MS = 10_000;
 
@@ -1376,14 +1636,15 @@ function openingHistory(
     sdk,
     baseTokens,
     promptReturn,
+    conversationReturn,
   }: {
     sdk: Pick<PiCodingAgentSdk, "estimateTokens" | "convertToLlm">;
     baseTokens: number;
     promptReturn: PromptReturn | undefined;
+    conversationReturn: ConversationReturn | undefined;
   },
-) {
-  if (!history) return { history: [], origins: [] };
-  const { entries, host } = history;
+): TranscriptHistory {
+  const { entries, host } = history ?? { entries: [], host: { byRunningModel: () => false } };
   const found = resolveSummaryCheckpoint(entries);
   const kept = found
     ? entries.slice(found.startIndex).flatMap((entry) => givenText(entry) ?? [])
@@ -1400,7 +1661,8 @@ function openingHistory(
             checkpoint: {
               ...found,
               summaryTokens:
-                promptReturn?.summarized(found, kept) ?? piSummaryTokens(sdk, found.text),
+                (promptReturn?.summarized(found, kept) ?? piSummaryTokens(sdk, found.text)) +
+                (conversationReturn?.opened() ?? 0),
             },
           }
         : {}),
@@ -1410,20 +1672,25 @@ function openingHistory(
 
 /**
  * A compaction step's `first_kept_entry_id` is an id of Pi's in-memory session, which no reader
- * resolves: the step names the transcript entry behind it instead. Without one, a later run that
- * reads the step skips it and starts from the whole history.
+ * resolves: the step names the transcript entry behind it instead, `fallback` when none is known.
+ * Without one, a later run that reads the step skips it and starts from the whole history.
  */
-function anchoredStep(entry: TranscriptEntryBody, anchors?: EntryAnchors): TranscriptEntryBody {
+function anchoredStep(
+  entry: TranscriptEntryBody,
+  anchors: EntryAnchors | undefined,
+  fallback: string | undefined,
+): TranscriptEntryBody {
   if (entry.kind !== "step" || entry.type !== "compaction") return entry;
   const { first_kept_entry_id: piEntryId, ...data } = entry.data;
-  const keptFrom = anchors?.keptFrom(piEntryId);
+  const keptFrom = anchors?.keptFrom(piEntryId) ?? fallback;
   return { ...entry, data: { ...data, ...(keptFrom ? { kept_from_entry_id: keptFrom } : {}) } };
 }
 
 /**
  * The transcript driver of a run: each entry goes to the sink as an `appstrate.transcript.entry`,
  * the usage as an `appstrate.metric`, and the run's `stopSignal` is its requested stop. `anchors`
- * is told the id the sink stored each entry under, `onSummary` each summary before the next request.
+ * is told the id the sink stored each entry under, `onStored` the entry with it. `onSummary` is
+ * waited for before the next request: it answers the tokens given back beside the summary.
  *
  * @internal
  */
@@ -1434,27 +1701,54 @@ export function driveRunTranscript(
   options: Omit<TranscriptDriverOptions, "onEntry" | "onUsage" | "stopRequested"> & {
     stopSignal?: AbortSignal;
     anchors?: EntryAnchors;
-    onSummary?: (summary: { text: string; tokensAfter: number }) => void;
+    /** What the model reads of the task's entry. Default: its texts. */
+    taskText?: string;
+    /** The entry of a task recorded before the loop. */
+    taskEntryId?: string;
+    gauge?: ContextGauge;
+    onStored?: (id: string, entry: TranscriptEntryBody) => void;
+    onSummary?: (
+      summary: { text: string; tokensAfter: number },
+      stored: Promise<unknown>,
+    ) => Promise<number>;
   } = {},
 ): TranscriptDriver {
-  const { stopSignal, anchors, onSummary, ...driverOptions } = options;
+  const {
+    stopSignal,
+    anchors,
+    taskText,
+    taskEntryId,
+    gauge,
+    onStored,
+    onSummary,
+    ...driverOptions
+  } = options;
   return createTranscriptDriver(session, {
     ...driverOptions,
     stopRequested: () => stopSignal?.aborted === true,
     onEntry: async (entry, source) => {
-      if (entry.kind === "step" && entry.type === "compaction") {
-        const { summary, tokens_after: tokensAfter } = entry.data;
-        onSummary?.({ text: String(summary), tokensAfter: Number(tokensAfter ?? 0) });
-      }
-      const receipt = sink.emit(transcriptEntryEvent(runId, anchoredStep(entry, anchors)));
-      const message = source ?? givenText(entry);
-      if (message !== undefined) {
-        anchors?.stored(
-          message,
-          receipt.then((stored) => stored?.entryId),
+      const anchored = anchoredStep(entry, anchors, taskEntryId);
+      const summary = entry.kind === "step" && entry.type === "compaction" ? entry.data : undefined;
+      // Before any wait: a call settled meanwhile measures the context anew.
+      if (summary) gauge?.summarized(summary.tokens_after);
+      if (source) gauge?.settled(source);
+      const receipt = sink.emit(transcriptEntryEvent(runId, anchored));
+      const stored = receipt.then((answer) => {
+        if (answer?.entryId !== undefined) onStored?.(answer.entryId, anchored);
+        return answer?.entryId;
+      });
+      const isTask = entry.kind === "message" && entry.role === "user";
+      const message = source ?? (isTask ? taskText : undefined) ?? givenText(entry);
+      if (message !== undefined) anchors?.stored(message, stored);
+      if (summary && onSummary) {
+        const { summary: text, tokens_after: tokensAfter } = summary;
+        const tokens = await onSummary(
+          { text: String(text), tokensAfter: Number(tokensAfter ?? 0) },
+          stored,
         );
+        gauge?.givenBack(tokens);
       }
-      await receipt;
+      await stored;
     },
     onUsage: async ({ usage, cost }) => {
       await sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost));

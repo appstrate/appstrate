@@ -66,6 +66,8 @@ The model form (**Settings › Organization settings › Models**) has no temper
 - Some models cannot combine a custom temperature with reasoning. A temperature is then not kept alongside a level other than `off`.
 - When you switch model in a form, a value the new model refuses is cleared.
 
+Whether a model reads images decides what it gets of a run's input files: see [What the model sees](/features/files#what-the-model-sees) (Preview).
+
 The capabilities come from the model catalog and follow its updates. A model the catalog has no record of, such as one behind a custom endpoint, has unknown temperature support, so temperature stays available.
 
 A Claude 4.7 or later behind an Anthropic-compatible endpoint is recognized when its model id contains Anthropic's own, as in `ca.anthropic.claude-sonnet-5-5` or `anthropic/claude-sonnet-5.5`. It then has the reasoning levels and the temperature support it has at Anthropic. Under an id that does not name it, such as an alias set in the gateway, it refuses every request while its **Reasoning** capability is ticked. Untick it: the model then reasons at its own default.

@@ -3,7 +3,7 @@
 /**
  * Turn-budget propagation (A1) and budget visibility (A5).
  *
- * Companion to `pi-chat-turn-control.test.ts`: that file covers what ENDS a turn,
+ * Companion to `packages/runner-pi/test/call-limit.test.ts`: that file covers what ENDS a turn,
  * this one covers how long a run launched inside one is waited for, and the budget
  * the model is shown on every step.
  */
@@ -17,8 +17,8 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import type { StartRunStep } from "@appstrate/core/start-run-client";
 import { startRunStepsWithinTurnBudget } from "../src/run-budget.ts";
-import { withTurnBudgetNote } from "../src/pi-chat/tool-result.ts";
-import { TURN, blockText } from "./turn-fixture.ts";
+import { withTurnBudgetNote } from "@appstrate/runner-pi/platform-result";
+import { blockText } from "./turn-fixture.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -118,7 +118,7 @@ describe("turn budget shown to the model (A5)", () => {
   it("appends to the model channel of a Pi tool result, leaving `details` as-is", () => {
     const result = withTurnBudgetNote(
       { content: [{ type: "text", text: '{"id":"run_1"}' }], details: { id: "run_1" } },
-      { deadlineAt: NOW + 90_000, stepCount: () => 5, turn: TURN, now: () => NOW },
+      { deadlineAt: NOW + 90_000, stepCount: () => 5, now: () => NOW },
     );
 
     // The original model-visible payload is preserved; the note is appended.

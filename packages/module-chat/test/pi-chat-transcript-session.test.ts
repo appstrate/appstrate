@@ -10,7 +10,7 @@
 import { describe, it, expect } from "bun:test";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import type { HistoryModel } from "@appstrate/runner-pi";
-import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
+import { buildConversationHistory } from "./conversation-history.ts";
 
 const MODEL: HistoryModel = {
   api: "anthropic-messages",

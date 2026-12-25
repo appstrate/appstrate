@@ -25,3 +25,15 @@ export function stubPlatformMcp(
     fetch: handlerFetch(handler),
   };
 }
+
+/** The slice of a Pi session a loop drives, for a session that misbehaves on demand. */
+export interface StubPiSession {
+  agent: {
+    finishTurn?: (turn: { toolResults: readonly { toolCallId: string }[] }) => unknown;
+  };
+  setActiveToolsByName(toolNames: string[]): void;
+  prompt(message: string): Promise<unknown>;
+  subscribe(listener: (event: unknown) => void): () => void;
+  abort(): Promise<void>;
+  dispose(): void;
+}

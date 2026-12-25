@@ -56,9 +56,11 @@ import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
 } from "@appstrate/runner-pi/model-binding";
-import { createLargeResultStore, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
+import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
+import { finishPlatformResult } from "@appstrate/runner-pi/platform-result";
 import {
   largeResultFinisher,
+  largeResultStep,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
 import { bounded } from "../../lib/bounded.ts";
@@ -82,6 +84,7 @@ import {
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
+import { loadRunAttachments, runFileInput } from "../run-loop/run-attachments.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
@@ -107,18 +110,6 @@ import type { AppstrateRunPlan } from "./types.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
-
-/**
- * Bytes of large tool results this process keeps: per run or chat, and for all of them. A
- * result past either bound is cut instead of kept (`spillTextIfOverBudget`).
- */
-const LARGE_RESULT_MAX_BYTES_PER_OWNER = 64 * 1024 * 1024;
-const LARGE_RESULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
-
-const largeResults = createLargeResultStore({
-  maxBytesPerOwner: LARGE_RESULT_MAX_BYTES_PER_OWNER,
-  maxTotalBytes: LARGE_RESULT_MAX_TOTAL_BYTES,
-});
 
 /**
  * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
@@ -624,6 +615,15 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ? { as: "sharer" as const, published: shared.published }
       : owned && { as: "owner" as const, published: owned.published };
     publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace, sharing);
+    // Bound first: how a tool's result reaches the model depends on what the model reads.
+    const bound = await bindModel(input, deps, fail);
+    const fileInput = runFileInput({
+      runId,
+      model: bound.model,
+      hasWorkspace: workspace !== null,
+    });
+    const kept = workspace ? { workspace: { port: workspace, root: placementRoot } } : {};
+    const link = largeResultStep(budget, kept);
     const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
@@ -637,10 +637,14 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             ...(plan.servedWithoutConnection
               ? { servedWithoutConnection: plan.servedWithoutConnection }
               : {}),
-            finishResult: largeResultFinisher(
-              budget,
-              workspace ? { workspace: { port: workspace, root: placementRoot } } : {},
-            ),
+            finishResult: largeResultFinisher(budget, kept),
+            finishAppstrateResult: (result, call) =>
+              finishPlatformResult(result, call, {
+                link,
+                linksFiles: workspace ? "all" : "text",
+                images: fileInput.delivery.image,
+                pdfInput: fileInput.pdfInput,
+              }),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
             // A source ended by the loop's own abort (a stop, the timeout) did not fail.
@@ -716,7 +720,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : null;
     const sourcesMs = Date.now() - sourcesStart;
     sources = openedSources ?? undefined;
-    // Stopped while its tool sources opened: no prompt is built, no model bound.
+    // Stopped while its tool sources opened: no prompt is built.
     if (loop.signal.aborted) return ended();
 
     // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
@@ -755,7 +759,17 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           }
         : {}),
     });
-    const bound = await bindModel(input, deps, fail);
+    const attached = await loadRunAttachments({
+      runId,
+      files: plan.files ?? [],
+      history: conversation?.history,
+      input: fileInput,
+      signal: loop.signal,
+    }).catch((err) => {
+      if (loop.signal.aborted) return null;
+      throw err;
+    });
+    if (!attached) return ended();
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
       model: bound.model,
@@ -765,7 +779,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
       task: taskParts,
-      ...(conversation ? { history: conversation.history } : {}),
+      ...attached,
       agentPrompt,
       sessionId: piSessionId(orgId, input.continuation?.conversationId ?? runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
@@ -795,10 +809,18 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : {}),
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
+      ...(plan.maxModelCalls !== undefined ? { maxModelCalls: plan.maxModelCalls } : {}),
+      ...(plan.onDeadline ? { onDeadline: plan.onDeadline } : {}),
+      onFilesWithheld: (withheld) =>
+        logger.warn("run withheld files after a provider refusal", {
+          runId,
+          orgId,
+          api: bound.model.api,
+          withheld,
+        }),
       // What the model reads is stored whole: a later turn starts from it.
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,
-      ...(openedSources ? { responsePresentation: openedSources.responsePresentation } : {}),
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
     // The runner ends its loop by then itself, with the usage and the cause it alone knows.

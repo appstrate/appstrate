@@ -20,6 +20,7 @@ import { actorFromIds } from "../../../src/lib/actor.ts";
 import { getMcpOrgResourceUri } from "../../../src/lib/audiences.ts";
 import {
   openRunToolSources,
+  type OpenRunToolSourcesInput,
   type RunToolHost,
 } from "../../../src/services/run-loop/tool-sources/index.ts";
 import { readRunContext } from "../../../src/services/run-context.ts";
@@ -79,6 +80,15 @@ beforeAll(() => {
 afterAll(() => {
   void elsewhere.stop(true);
   restoreEgress();
+});
+
+/** The texts of a result, whatever tool answered it. */
+const textOnly: OpenRunToolSourcesInput["finishResult"] = async (result) => ({
+  content: result.content.map((c) => ({
+    type: "text" as const,
+    text: (c as { text?: string }).text ?? "",
+  })),
+  details: undefined,
 });
 
 describe("a run calling the platform's own MCP endpoint", () => {
@@ -196,13 +206,8 @@ describe("a run calling the platform's own MCP endpoint", () => {
         }
       },
       connectDeadlineMs: 10_000,
-      finishResult: async (result) => ({
-        content: result.content.map((c) => ({
-          type: "text" as const,
-          text: (c as { text?: string }).text ?? "",
-        })),
-        details: undefined,
-      }),
+      finishResult: textOnly,
+      finishAppstrateResult: textOnly,
       onRequiredFailure: () => {},
     });
     const tools = new Map<string, Registered>();

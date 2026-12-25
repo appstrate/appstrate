@@ -951,11 +951,9 @@ function gatewayWorkspacePort(
 ): WorkspacePort {
   const query = (path: string) => `?path=${encodeURIComponent(path)}`;
   const transfers = createConcurrencyGate({
-    mode: "queue",
     max: () => WORKSPACE_GATEWAY_LIMITS.transfersMax,
   });
   const listings = createConcurrencyGate({
-    mode: "queue",
     max: () => WORKSPACE_GATEWAY_LIMITS.listsMax,
   });
   /** `send`'s answer, holding a slot of `gate` the caller releases. */

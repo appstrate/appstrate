@@ -10,8 +10,8 @@
  * "zero hops" cannot pass by going around the seam.
  */
 
-import type { FileDelivery } from "../src/file-input.ts";
-import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import type { FileDelivery } from "@appstrate/runner-pi/file-input";
+import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 import { describe, expect, it } from "bun:test";
 import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
@@ -681,7 +681,11 @@ describe("inline images from remote integration tools", () => {
 
 describe("temporary connector files", () => {
   it("hands the PDF to the current tool call, records a pointer, and ignores relayed resource blocks", async () => {
-    const pdf = createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true });
+    const pdf = createTurnPdfInput(
+      { api: "openai-responses" },
+      { image: true, pdf: true },
+      { hint: "", log: { warn() {} } },
+    );
     const added: string[] = [];
     const turn = await buildTurn(mcpStub(), "file-reader", undefined, undefined, {
       ...pdf,

@@ -8,7 +8,7 @@
  * auth, and everything else. Without a ceiling a burst of concurrent chats would
  * spin up an unbounded number of Pi sessions (each holding an upstream inference
  * connection + MCP client) and exhaust memory/CPU for the whole instance. This
- * is the shared counting gate (`createConcurrencyGate`) in its refusing mode; when saturated
+ * is the chat's share of the shared counting gate (`createConcurrencyGate`); when saturated
  * `acquirePiChatSlot()` returns `null` so the engine can 429
  * (see {@link chatCapacityError}) and the client backs off instead of piling
  * on more sessions.
@@ -32,7 +32,6 @@ export const piChatMaxConcurrency = (): number =>
   getChatEnv().piMaxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
 
 const gate = createConcurrencyGate({
-  mode: "refuse",
   max: piChatMaxConcurrency,
   onPeak: (peak) => logger.info("chat concurrency peak", peak),
 });
@@ -49,8 +48,7 @@ export const resetPiChatConcurrencyStats = (): void => gate.resetStats();
  * for, which leaves the last free slot to one who sends (unless the cap is that one slot).
  */
 export function acquirePiChatSlot({ woken = false } = {}): PiChatSlot | null {
-  const { active, max } = gate.stats();
-  return woken && active > 0 && active >= max - 1 ? null : gate.tryAcquire();
+  return gate.tryAcquire({ leaveFree: woken ? 1 : 0 });
 }
 
 /**

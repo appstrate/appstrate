@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The engine's real converters and encoders are driven in `pi-chat-engine-live.test.ts`; these
+// Pi's real converters and the encoders are driven in module-chat's
+// `pi-chat-engine-live.test.ts`; these
 // payloads pin the walk itself: where a file can sit, and what is never rewritten.
 
 import { describe, expect, it } from "bun:test";
 import { payloadTooLarge } from "@appstrate/core/api-errors";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
+import type { ExtensionAPI } from "../src/pi-sdk.ts";
 import { fileDelivery } from "../src/file-input.ts";
-import { createFileRefusal } from "../src/pi-chat/file-refusal.ts";
-import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import { createFileRefusal } from "../src/file-refusal.ts";
+import { createTurnPdfInput } from "../src/pdf-input.ts";
 import {
   GEMINI_4,
   GEMINI_API,
@@ -94,6 +95,8 @@ const REPLAY = {
   entries: [{ type: "context_edit", targetId: "e2", replacement: null }],
   continue: true,
 };
+
+const SILENT_FILES = { hint: "", log: { warn() {} } };
 
 describe("which failures are replayed", () => {
   it("replays an invalid request that carried a file, a non-file 4xx included", () => {
@@ -451,7 +454,7 @@ describe("on Gemini", () => {
   /** A chat turn on `model`: Pi's requests through the turn's two hooks, in the engine's order. */
   function turnOn(model: string, content: (pdfReference: string) => ReadCall["content"]) {
     const delivery = fileDelivery({ api: GEMINI_API, input: ["text", "image"] });
-    const pdfs = createTurnPdfInput({ api: GEMINI_API }, delivery);
+    const pdfs = createTurnPdfInput({ api: GEMINI_API }, delivery, SILENT_FILES);
     const receipt = pdfs.add({ name: "a.pdf", data: PDF_DATA }, "call_a");
     const turn = harness(GEMINI_API);
     // A tool call's arguments that look like a file.

@@ -22,10 +22,9 @@ import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
-import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { stubPlatformMcp } from "./pi-turn.ts";
+import { stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
 
 const ORGANIZATION = inertTurnSpaces();
 
@@ -87,7 +86,7 @@ function orgModel(): OrgModel {
 
 interface StubSession {
   /** The session handed to the engine. */
-  session: PiChatSession;
+  session: StubPiSession;
   /** Resolves once the engine has asked for the session (construction done). */
   built: Promise<void>;
   /** How many times the engine disposed the session, which drops its event listeners. */
@@ -132,7 +131,7 @@ function stubSession(abortSettles: boolean): StubSession {
       didAbort = true;
       return abortSettles ? Promise.resolve() : new Promise<void>(() => {});
     },
-  } as unknown as PiChatSession;
+  } as unknown as StubPiSession;
 
   return {
     session,
@@ -280,29 +279,30 @@ describe("pi chat turn teardown", () => {
       // stored by then or the next turn reads a history without it.
       const transport = mcpTransport();
       const order: string[] = [];
-      let listener: (event: unknown) => void = () => {};
+      const listeners: Array<(event: unknown) => void> = [];
       let prompts = 0;
       const session = {
-        agent: {} as PiChatSession["agent"],
+        agent: {} as StubPiSession["agent"],
         setActiveToolsByName: () => {},
         prompt: async () => {
           prompts += 1;
           if (prompts > 1) throw new Error("final step failed");
           // The budget's model calls, the last one asking for a tool again: the cap fires.
           for (let call = 0; call < CHAT_TOOL_STEP_BUDGET; call += 1) {
-            listener({ type: "message_start", message: { role: "assistant" } });
+            const event = { type: "message_start", message: { role: "assistant" } };
+            for (const listen of listeners) listen(event);
           }
           await session.agent.finishTurn?.({ toolResults: [{ toolCallId: "call_1" }] });
         },
         subscribe: (fn: (event: unknown) => void) => {
-          listener = fn;
+          listeners.push(fn);
           return () => {};
         },
         dispose: () => {
           throw new Error("dispose failed");
         },
         abort: () => Promise.resolve(),
-      } satisfies PiChatSession;
+      } satisfies StubPiSession;
 
       const turn = runPiChat({
         slot: { release() {} },
@@ -358,11 +358,9 @@ describe("pi chat turn teardown", () => {
         windDownGraceMs: WIND_DOWN_GRACE_MS,
       });
 
-      // The closing's own error reaches the caller, the drain notwithstanding.
-      expect(await turn.then(() => undefined).catch((err: Error) => err.message)).toBe(
-        "dispose failed",
-      );
-      expect(order).toEqual(["stored:reprompt", "close"]);
+      // The turn still closes on its failure, after what it handed over.
+      expect((await turn).finishReason).toBe("error");
+      expect(order).toEqual(["stored:reprompt", "stored:error", "stored:turn_end", "close"]);
     },
     TURN_TIMEOUT_MS,
   );

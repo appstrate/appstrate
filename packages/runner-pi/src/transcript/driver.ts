@@ -35,6 +35,7 @@ import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { AssistantMessage, PiSdkAgentSessionEvent } from "../pi-sdk.ts";
 import { OUTPUT_TOOL_NAME } from "../harness-tools.ts";
+import type { PlatformToolResult } from "../platform-result.ts";
 import {
   createTurnVerdict,
   failedTurnStepData,
@@ -109,7 +110,7 @@ export interface TranscriptDriverOptions {
   stopRequested?: () => boolean;
   /** What a call of `toolName` with `args` is known to be when made; stamped on its `tool_call` part. */
   toolCallStamp?: (toolName: string, args: unknown) => ToolCallStamp | undefined;
-  /** What the response to call `toolCallId` records of Pi's `result`. Default: what its model reads. */
+  /** What the response to call `toolCallId` records of Pi's `result`. Default: {@link recordedResult}. */
   toolResponse?: (
     toolName: string,
     result: unknown,
@@ -297,9 +298,20 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
     : [];
 }
 
-/** What the model reads of Pi's `result`: its content, never the `details` Pi keeps beside it. */
-export function modelResult(result: unknown): unknown {
-  return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
+/**
+ * What the transcript keeps of Pi's `result`: what its model reads, never the `details` beside it,
+ * a pointer standing for the bytes the loop alone holds, and how the platform says it is shown.
+ */
+function recordedResult(result: unknown): ToolResponseRecord {
+  if (!isRecord(result) || !Array.isArray(result.content)) return { response: result };
+  const { content, persistedContent, presentation } = result as Pick<
+    PlatformToolResult,
+    "content" | "persistedContent" | "presentation"
+  >;
+  return {
+    response: { content: persistedContent ?? content },
+    ...(presentation ? { presentation } : {}),
+  };
 }
 
 /** `text` with the model id `from`, whole, named `to`: Pi names the model it requests in its errors. */
@@ -530,12 +542,9 @@ export function createTranscriptDriver(
         handedOver = true;
         return; // Its response is the application's to give.
       }
-      const kept = options.toolResponse?.(
-        event.toolName ?? "",
-        event.result,
-        isError,
-        event.toolCallId,
-      ) ?? { response: modelResult(event.result) };
+      const kept =
+        options.toolResponse?.(event.toolName ?? "", event.result, isError, event.toolCallId) ??
+        recordedResult(event.result);
       void emitEntry({
         kind: "message",
         role: "tool",

@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which files the chat hands a model: the one rule the engine applies before it sends a file and
- * the composer applies before it warns that one will not be read. Block only what is declared
- * impossible; otherwise send, and the provider decides. A field that is not known never blocks.
+ * Which files a loop hands its model, and how many: the one rule the loop's host applies before it
+ * sends a file and the chat's composer applies before it warns that one will not be read. Block
+ * only what is declared impossible; otherwise send, and the provider decides. A field that is not
+ * known never blocks. Pure and browser-safe: the composer imports it.
  */
 
-import { UNKNOWN_INPUT_MODALITIES } from "@appstrate/runner-pi/model-input";
+import { UNKNOWN_INPUT_MODALITIES } from "./model-input.ts";
+
+/** Images, and PDFs, one user message sends the model; the others are only named in its text. */
+export const FILES_PER_KIND_PER_MESSAGE = 4;
+
+/**
+ * Raw PDF bytes one turn sends the model, in all. Holds one PDF at the resource read cap
+ * (`RESOURCE_BLOB_MAX_BYTES`), the most a single PDF read returns.
+ */
+export const TURN_PDF_MAX_BYTES = 700 * 1024;
 
 export type FileKind = "image" | "pdf";
 
@@ -22,7 +32,7 @@ export interface WireParts {
   textOf(part: WirePart): string | undefined;
   fileKindOf(part: WirePart): FileKind | undefined;
   writeText(text: string): WirePart;
-  /** Absent: the chat has no PDF wire format for this API. */
+  /** Absent: Appstrate has no PDF wire format for this API. */
   writePdf?(file: PdfFile): WirePart;
 }
 export type PdfWireParts = Required<WireParts>;
@@ -49,7 +59,7 @@ const RESPONSES_PARTS = {
 
 /**
  * The content part types each API's payload carries: pi-ai's converters write the text and the
- * images, `pi-chat/native-pdf.ts` the PDFs. Appstrate's Mistral Conversations adapter has no PDF
+ * images, `pdf-input.ts` the PDFs. Appstrate's Mistral Conversations adapter has no PDF
  * encoder, so PDFs are not sent to it. An API missing here is sent no PDF, and none of its parts is
  * recognised as a file.
  */

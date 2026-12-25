@@ -7,10 +7,10 @@ import {
   REQUEST_BINARY_BUDGET_BYTES,
   loadAttachmentImages,
   readPromptPdfs,
-} from "../src/pi-chat/attachment-inputs.ts";
-import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+} from "../src/attachment-inputs.ts";
+import { createTurnPdfInput, type FileInputHost } from "../src/pdf-input.ts";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
-import { INLINE_IMAGE_BUDGET_BYTES } from "@appstrate/runner-pi";
+import { INLINE_IMAGE_BUDGET_BYTES } from "../src/inline-image-budget.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 
@@ -31,6 +31,7 @@ function user(id: string, ...uris: string[]): UserEntry {
   };
 }
 
+const HOST: FileInputHost = { hint: "Read it with a tool.", log: { warn() {} } };
 const signal = new AbortController().signal;
 const pixel = { mime: "image/png", bytes: new Uint8Array([1, 2, 3]) };
 
@@ -48,6 +49,7 @@ describe("loadAttachmentImages", () => {
         return pixel;
       },
       signal,
+      HOST.log,
     );
     expect(reads).toEqual(["appfile://file_4", "appfile://file_3", "appfile://file_2"]);
     expect(result.get("4")?.get(reads[0]!)).toEqual({
@@ -66,8 +68,10 @@ describe("loadAttachmentImages", () => {
       reads.push(uri);
       return pixel;
     };
-    expect((await loadAttachmentImages(messages, read, signal)).has(image.id)).toBe(true);
-    expect((await loadAttachmentImages([...messages, user("text3")], read, signal)).size).toBe(0);
+    expect((await loadAttachmentImages(messages, read, signal, HOST.log)).has(image.id)).toBe(true);
+    expect(
+      (await loadAttachmentImages([...messages, user("text3")], read, signal, HOST.log)).size,
+    ).toBe(0);
     expect(reads).toEqual(["appfile://file_chart"]);
   });
 
@@ -79,12 +83,14 @@ describe("loadAttachmentImages", () => {
       messages,
       async () => ({ ...pixel, bytes: new Uint8Array(1024) }),
       signal,
+      HOST.log,
     );
     expect(small.get("4")?.size).toBe(4);
     const result = await loadAttachmentImages(
       messages,
       async (_uri, maxBytes) => ({ ...pixel, bytes: new Uint8Array(maxBytes) }),
       signal,
+      HOST.log,
     );
     const total = [...result.values()].reduce(
       (sum, images) => sum + [...images.values()].reduce((n, image) => n + image.data.length, 0),
@@ -112,6 +118,7 @@ describe("loadAttachmentImages", () => {
         return uri === "denied" ? null : pixel;
       },
       signal,
+      HOST.log,
     );
     expect([...result.get("1")!.keys()]).toEqual(["ok"]);
   });
@@ -123,19 +130,24 @@ describe("readPromptPdfs", () => {
     const read: string[] = [];
     const receipts = await readPromptPdfs(
       user("current", ...uris).parts,
-      createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true }),
+      createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true }, HOST),
       async (uri) => {
         read.push(uri);
         return { mime: "application/pdf", bytes: new TextEncoder().encode("%PDF-1.7") };
       },
       signal,
+      HOST,
     );
     expect(read).toEqual(["0.pdf", "1.pdf", "2.pdf", "3.pdf"]);
     expect(receipts.get("4.pdf")).toContain("at most 4 per message");
   });
 
   it("reads no PDF when the turn sends none, and tells the model why", async () => {
-    const turn = createTurnPdfInput({ api: "openai-responses" }, { image: false, pdf: false });
+    const turn = createTurnPdfInput(
+      { api: "openai-responses" },
+      { image: false, pdf: false },
+      HOST,
+    );
     const receipts = await readPromptPdfs(
       user("current", "0.pdf").parts,
       turn,
@@ -143,6 +155,7 @@ describe("readPromptPdfs", () => {
         throw new Error("must not read");
       },
       signal,
+      HOST,
     );
     expect(receipts.get("0.pdf")).toBe(turn.unsupported!);
   });

@@ -9,7 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_LAUNCH_REPLAY_BUDGET_CHARS, resolveAgentLaunch } from "../src/agent-launch.ts";
-import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
+import { buildConversationHistory } from "./conversation-history.ts";
 
 const launchEntry = (
   id: string,

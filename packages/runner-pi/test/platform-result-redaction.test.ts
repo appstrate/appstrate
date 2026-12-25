@@ -10,10 +10,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mcpResultToPi } from "../src/pi-chat/mcp-tools.ts";
-import { toPiToolResult } from "../src/pi-chat/tool-result.ts";
+import { mcpResultToPi, toPiToolResult } from "../src/platform-result.ts";
 import { offerScopeOf, splitConnectPayload } from "@appstrate/core/connect-offer";
-import { blockText } from "./turn-fixture.ts";
+import { blockText } from "./helpers.ts";
 
 const OFFER = {
   status: "auth_required",

@@ -7,9 +7,9 @@ import {
   type ExtensionAPI,
   type ExtensionFactory,
   type Message,
-} from "@appstrate/runner-pi";
-import { piChatModelRuntimeOptions } from "@appstrate/runner-pi/model-binding";
-import { getPiModel, listPiModels } from "@appstrate/runner-pi/pi-model";
+} from "../src/pi-sdk.ts";
+import { piChatModelRuntimeOptions } from "../src/model-binding.ts";
+import { getPiModel, listPiModels } from "../src/pi-model.ts";
 
 export const GEMINI_API = "google-generative-ai";
 /** Files nest in this one's tool results; the other takes them in a user turn. */

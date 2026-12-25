@@ -70,7 +70,7 @@ import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
-import type { FileReference } from "./run-launcher/types.ts";
+import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
 import type { RunContinuation } from "./run-continuation.ts";
 import {
   APPSTRATE_TOOLS_NOT_GIVEN,
@@ -159,6 +159,8 @@ export interface RunPipelineParams {
   launchedBy?: RunLauncher | undefined;
   /** The calling application's tools, for this run alone: no child run is given them. */
   clientTools?: readonly ClientTool[] | undefined;
+  /** How far its loop goes, for a door inside the platform: no public API field sets it. */
+  loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
   /** What the run's transcript opens on: the application's results of the calls handed over to it. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /**
@@ -736,6 +738,7 @@ export async function prepareAndExecuteRun(
     context,
     plan: {
       ...plan,
+      ...params.loopLimits,
       ...(params.launchedBy ? { launchedBy: params.launchedBy } : {}),
       ...(params.clientTools?.length ? { clientTools: params.clientTools } : {}),
     },

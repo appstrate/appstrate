@@ -346,7 +346,6 @@
         "@lexical/react": "^0.54.0",
         "@lexical/utils": "^0.54.0",
         "drizzle-orm": "^0.45.4",
-        "file-type": "^22.4.0",
         "lexical": "^0.54.0",
         "mdast-util-from-markdown": "2.1.0",
         "react-markdown": "^10.1.0",
@@ -410,6 +409,7 @@
         "@appstrate/afps-runtime": "workspace:*",
         "@appstrate/core": "workspace:*",
         "@appstrate/mcp-transport": "workspace:*",
+        "file-type": "^22.4.0",
       },
       "devDependencies": {
         "@appstrate/afps-shared": "workspace:*",

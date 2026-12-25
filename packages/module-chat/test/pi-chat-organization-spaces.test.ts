@@ -28,7 +28,7 @@ import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
-import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
+import { buildConversationHistory } from "./conversation-history.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { TURN, requestOf } from "./turn-fixture.ts";
 

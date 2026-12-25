@@ -82,7 +82,7 @@ What an inline run was asked and did is kept 30 days by default. A conversation 
 
 The agent starts with the whole conversation: every message, every tool call and every tool result of the runs it continues, from the first one, or from the last summary when the conversation was summarized to fit the model's context window. Three things are not given back:
 
-- **Images** that a tool returned. The platform does not store them; the agent knows their type and size.
+- **Images** that a tool returned. The platform does not store them; the agent knows their type and size. Images given as input are sent again for the three most recent messages (Preview): see [What the model sees](/features/files#what-the-model-sees).
 - **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
 - **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
 
@@ -96,7 +96,9 @@ A run launched by an application can end on a call to one of [the application's 
 
 ## The prompt cache
 
-The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed. An image returned by a tool ends the reuse at the point where it appeared.
+The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed.
+
+An image returned by a tool, or a PDF given as input, ends the reuse at the point where it appeared. So does an image given as input once it is no longer among the three most recent messages.
 
 ## Following the conversation
 

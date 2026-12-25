@@ -11,7 +11,7 @@ import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi"
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
-import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
+import { buildConversationHistory } from "./conversation-history.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { chatToolResponse } from "../src/pi-chat/tool-response.ts";

@@ -10,23 +10,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
-import {
-  offerScopeOf,
-  redactMcpResult,
-  RUN_REDACTED_CONNECT_LINK,
-} from "@appstrate/core/connect-offer";
 import { isAppstrateToolName } from "@appstrate/core/integration";
-import { readToolPresentation, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { disclosedSpaces } from "@appstrate/core/mcp-spaces";
-import { isRasterImageMime } from "@appstrate/core/mime";
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import {
-  createMcpHttpClient,
-  isRelayedResult,
-  type AppstrateMcpClient,
-  type CallToolResult,
-  type Tool,
-} from "@appstrate/mcp-transport";
+import { createMcpHttpClient, type AppstrateMcpClient, type Tool } from "@appstrate/mcp-transport";
 import { untilAborted, type ToolSource } from "@appstrate/runner-pi";
 import { getMcpOrgResourceUri } from "../../../lib/audiences.ts";
 import { openRunBearer } from "../../../lib/run-bearer.ts";
@@ -50,8 +37,6 @@ export interface AppstrateToolSource {
   instructions: string | undefined;
   /** The selected tools the person's rights, or the space, leave out. */
   unavailable: { name: string; reason: UnavailableToolReason }[];
-  /** How an answered call is shown in the transcript. */
-  presentationOf(toolCallId: string): ToolPresentation | undefined;
   close(): Promise<void>;
 }
 
@@ -63,6 +48,8 @@ export async function openAppstrateToolSource(input: {
   ceiling: RunPlatformCeiling;
   signal: AbortSignal;
   connectDeadlineMs: number;
+  /** Shapes a result for the run's model, called under the server's own name of the tool. */
+  finishResult: NonNullable<ToolSource["finishResult"]>;
 }): Promise<AppstrateToolSource> {
   const { spec, run, ceiling } = input;
   const opening = AbortSignal.any([input.signal, AbortSignal.timeout(input.connectDeadlineMs)]);
@@ -98,20 +85,21 @@ export async function openAppstrateToolSource(input: {
   const exposure = exposeSpecTools(spec, [...served.values()].map(upstreamTool), {
     from: "platform",
   });
-  const presentations = new Map<string, ToolPresentation>();
+  const servedName = (exposedName: string) => exposure.upstreamNames.get(exposedName) ?? "";
 
   return {
     instructions: mcp.getInstructions(),
     unavailable: exposure.unavailable,
-    presentationOf: (toolCallId) => presentations.get(toolCallId),
     close,
     source: {
       integrationId: spec.integrationId,
       required: false,
       announced: exposure.definitions,
       ready: Promise.resolve(exposure.definitions),
+      finishResult: (result, call) =>
+        input.finishResult(result, { ...call, toolName: servedName(call.toolName) }),
       call: async (exposedName, args, callSignal, toolCallId) => {
-        const tool = served.get(exposure.upstreamNames.get(exposedName) ?? "");
+        const tool = served.get(servedName(exposedName));
         if (!tool) throw new Error(`Tool '${exposedName}' is not served by this run`);
         const signal = callSignal ? AbortSignal.any([callSignal, input.signal]) : input.signal;
         // A run no longer in flight calls nothing, as on every run door.
@@ -129,32 +117,8 @@ export async function openAppstrateToolSource(input: {
         if (ceiling.chatSessionId && Array.isArray(disclosed)) {
           await touchLaunchingSessionSpaces(run.orgId, ceiling.chatSessionId, disclosed);
         }
-        const presentation = readToolPresentation(received._meta);
-        if (toolCallId && presentation) presentations.set(toolCallId, presentation);
-        const scope = offerScopeOf(tool.name, {
-          arguments: args,
-          relayed: isRelayedResult(received),
-        });
-        const { result, structured } = redactMcpResult(received, scope, RUN_REDACTED_CONNECT_LINK);
-        return {
-          ...result,
-          ...(structured
-            ? { structuredContent: structured.redacted as CallToolResult["structuredContent"] }
-            : {}),
-          content: result.content.map(imageOfResource),
-        };
+        return received;
       },
     },
   };
-}
-
-/** An image read as a file, as the image a loop shows its model. */
-function imageOfResource(
-  block: CallToolResult["content"][number],
-): CallToolResult["content"][number] {
-  if (block.type !== "resource" || !("blob" in block.resource)) return block;
-  const { blob, mimeType } = block.resource;
-  return typeof blob === "string" && mimeType && isRasterImageMime(mimeType)
-    ? { type: "image", data: blob, mimeType }
-    : block;
 }

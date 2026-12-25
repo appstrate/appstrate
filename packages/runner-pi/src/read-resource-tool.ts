@@ -4,8 +4,8 @@
 /**
  * `read_resource`, the one read tool of a loop with no file system, and the form
  * a large tool result takes in a loop outside its workspace: a link read with
- * `read_resource` when there is no workspace, a file of the workspace otherwise. The caller plugs what a URI
- * resolves to (`skill://`, an integration's docs, `appfile://`, a large-result
+ * `read_resource` when there is no workspace, a file of the workspace otherwise.
+ * The caller plugs what a URI resolves to (`skill://`, an integration's docs, `appfile://`, a large-result
  * link); the tool serves the text by range or by pattern through the shared
  * reader (`./large-result/reader.ts`).
  */
@@ -143,34 +143,42 @@ export type LargeResultFinish = (
   ctx: { toolCallId: string; integrationId: string; servesApiCalls?: true },
 ) => Promise<PiToolResult>;
 
-/** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
+/** A tool result through a loop's large-result step, still an MCP result. */
+export interface KeptToolResult {
+  /** The result as the model reads it, a notice in place of the text the step kept. */
+  result: CallToolResult;
+  /** The store's links to the texts kept; empty when it kept none. */
+  links: readonly string[];
+}
+
+/** The workspace a loop reaches through a port, as {@link largeResultStep} writes to it. */
 interface FinisherWorkspace {
   port: WorkspacePort;
   root?: string;
 }
 
 /**
- * Finish a tool result for a loop outside its workspace. Text over the budget
+ * The large-result step of a loop outside its workspace. Text over the budget
  * is kept in `budget`'s store first; then
  *
  * - with a `workspace`, everything kept and every embedded resource or image is
  *   copied into the workspace under `resources/<file>` and the model is given
  *   its path (`spillResourcesToWorkspace`);
- * - without one, {@link linkLargeToolResult}.
- *
- * Images keep the inline-image policy. A result of the platform's `api_call` then gets its status
- * line ({@link withApiCallStatusLine}); a third-party server's never does, whatever its `_meta`.
+ * - without one, {@link linkLargeToolResult}, a text file that stays inline being shown as text.
  */
-export function largeResultFinisher(
+export function largeResultStep(
   budget: ToolOutputBudgetDeps,
   opts: { workspace?: FinisherWorkspace } = {},
-): LargeResultFinish {
+): (result: CallToolResult, source: string, toolCallId: string) => Promise<KeptToolResult> {
   const { workspace } = opts;
-  return async (result, { toolCallId, integrationId, servesApiCalls }) => {
-    const toPi = (finished: CallToolResult) =>
-      callToolResultToPi(servesApiCalls ? withApiCallStatusLine(finished) : finished);
-    if (!workspace) return toPi(linkLargeToolResult(result, budget, integrationId));
-    const budgeted = budgetMcpToolResult(result, budget, integrationId);
+  return async (result, source, toolCallId) => {
+    if (!workspace) {
+      const { result: linked, links } = linkLargeToolResult(result, budget, source);
+      return { result: { ...linked, content: linked.content.map(textOfResource) }, links };
+    }
+    const { value: budgeted, links } = keeping(budget, () =>
+      budgetMcpToolResult(result, budget, source),
+    );
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
       ...(workspace.root ? { root: workspace.root } : {}),
@@ -190,8 +198,31 @@ export function largeResultFinisher(
         };
       },
     });
-    return toPi(spilled);
+    return { result: spilled, links };
   };
+}
+
+/**
+ * Finish a tool result for the model of a loop outside its workspace: {@link largeResultStep}, then
+ * the inline-image policy. A result of the platform's `api_call` gets its status line
+ * ({@link withApiCallStatusLine}); a third-party server's never does, whatever its `_meta`.
+ */
+export function largeResultFinisher(
+  budget: ToolOutputBudgetDeps,
+  opts: { workspace?: FinisherWorkspace } = {},
+): LargeResultFinish {
+  const step = largeResultStep(budget, opts);
+  return async (received, { toolCallId, integrationId, servesApiCalls }) => {
+    const { result } = await step(received, integrationId, toolCallId);
+    return callToolResultToPi(servesApiCalls ? withApiCallStatusLine(result) : result);
+  };
+}
+
+/** What `keep` returned, and the links it added to the store. */
+function keeping<T>({ blobStore }: ToolOutputBudgetDeps, keep: () => T) {
+  const held = new Set(blobStore.list().map((blob) => blob.uri));
+  const value = keep();
+  return { value, links: blobStore.list().flatMap(({ uri }) => (held.has(uri) ? [] : [uri])) };
 }
 
 /**
@@ -203,6 +234,15 @@ export function largeResultFinisher(
  * its own image and resource policy.
  */
 export function linkLargeToolResult(
+  result: CallToolResult,
+  budget: ToolOutputBudgetDeps,
+  source: string,
+): KeptToolResult {
+  const { value, links } = keeping(budget, () => linkedResult(result, budget, source));
+  return { result: value, links };
+}
+
+function linkedResult(
   result: CallToolResult,
   budget: ToolOutputBudgetDeps,
   source: string,

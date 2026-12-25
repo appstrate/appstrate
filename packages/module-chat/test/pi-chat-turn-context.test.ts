@@ -13,13 +13,12 @@
 import { describe, it, expect } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
-import type { ReadAttachment } from "../src/pi-chat/attachment-inputs.ts";
+import type { ReadAttachment } from "@appstrate/runner-pi/attachment-inputs";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import { runPiChat } from "../src/pi-chat/engine.ts";
-import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { stubPlatformMcp } from "./pi-turn.ts";
+import { stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
 
 const PLATFORM_MCP = stubPlatformMcp([]);
 
@@ -38,13 +37,14 @@ function replaySession(
   usages: Usage[],
   sessionManager: { getBranch(): Array<{ id: string }> },
   { compacts, keep, fails }: Replay,
-): PiChatSession {
-  let listener: (event: unknown) => void = () => {};
+): StubPiSession {
+  const listeners: Array<(event: unknown) => void> = [];
+  const listener = (event: unknown) => listeners.forEach((listen) => listen(event));
   return {
     agent: {},
     setActiveToolsByName: () => {},
     subscribe: (cb) => {
-      listener = cb;
+      listeners.push(cb);
       return () => {};
     },
     prompt: async () => {
@@ -81,6 +81,7 @@ function replaySession(
       if (compacts === "after") listener(compaction);
     },
     abort: async () => {},
+    dispose: () => {},
   };
 }
 

@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
-import { INLINE_RUN_HINT, type TurnPdfInput } from "./native-pdf.ts";
-import type { ChatAttachmentRead, ChatAttachmentContent } from "@appstrate/core/chat-contract";
+import type { FileInputHost, TurnPdfInput } from "./pdf-input.ts";
 import { isRasterImageMime } from "@appstrate/core/mime";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
-import { INLINE_IMAGE_BUDGET_BYTES, type Message } from "@appstrate/runner-pi";
-import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES } from "../attachment-limits.ts";
-import { logger } from "../logger.ts";
+import { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
+import type { Message } from "./pi-sdk.ts";
+import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES, type FileKind } from "./file-input.ts";
 
 type UserContent = Extract<Message, { role: "user" }>["content"];
-type PiImageContent = Extract<Exclude<UserContent, string>[number], { type: "image" }>;
+export type PiImageContent = Extract<Exclude<UserContent, string>[number], { type: "image" }>;
 export type AttachmentImages = ReadonlyMap<string, ReadonlyMap<string, PiImageContent>>;
 
 /**
- * Base64 bytes of binary input one chat request may carry, in all: under the llm-proxy's default
+ * Base64 bytes of binary input one model request may carry, in all: under the llm-proxy's default
  * request cap (`LLM_PROXY_LIMITS.max_request_bytes`, 10 MiB) with room left for the text of the
  * conversation. The three kinds of binary share it, each bounded on its own path:
  * - tool-result images: {@link INLINE_IMAGE_BUDGET_BYTES}, by the runner's `inlineImageBudgetExtension`;
@@ -33,14 +32,21 @@ export const ATTACHMENT_IMAGE_BUDGET_BYTES =
 /** Images are eligible in the newest three user messages, including the current prompt. */
 const RECENT_USER_MESSAGES = 3;
 
-/** Rebuild recent image inputs from their ACL-checked files, newest turn first. */
+/** A file as its owner hands it over: what the caller may read, within the bytes it may cost. */
+export interface AttachmentContent {
+  mime: string;
+  bytes: Uint8Array;
+}
+
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 type FilePart = Extract<UserEntry["parts"][number], { type: "file" }>;
 
+/** Rebuild recent image inputs from their files, newest turn first. */
 export async function loadAttachmentImages(
   messages: readonly Pick<UserEntry, "id" | "parts" | "kind" | "role">[],
-  read: (uri: string, maxBytes: number) => Promise<ChatAttachmentContent | null>,
+  read: (uri: string, maxBytes: number) => Promise<AttachmentContent | null>,
   signal: AbortSignal,
+  log: FileInputHost["log"],
 ): Promise<AttachmentImages> {
   const result = new Map<string, Map<string, PiImageContent>>();
   let remaining = ATTACHMENT_IMAGE_BUDGET_BYTES;
@@ -71,7 +77,7 @@ export async function loadAttachmentImages(
         images.set(uri, { type: "image", data, mimeType: file.mime });
       } catch (error) {
         signal.throwIfAborted();
-        logger.warn("chat image attachment skipped", {
+        log.warn("image attachment skipped", {
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -83,18 +89,20 @@ export async function loadAttachmentImages(
 
 export type ReadAttachment = (
   uri: string,
-  options: Pick<ChatAttachmentRead, "kind" | "maxBytes"> & { signal: AbortSignal },
-) => Promise<ChatAttachmentContent | null>;
+  /** A file over `maxBytes` is refused before its bytes are read. */
+  options: { kind: FileKind; maxBytes: number; signal: AbortSignal },
+) => Promise<AttachmentContent | null>;
 
 /**
- * Only a PDF explicitly attached to this prompt is sent. Later turns may use read
- * with the durable pointer, which checks the caller's current permissions again.
+ * Only a PDF explicitly attached to this prompt is sent. A later turn reads it again with a tool,
+ * which checks the caller's current permissions.
  */
 export async function readPromptPdfs(
   parts: readonly UserEntry["parts"][number][],
   pdfInput: TurnPdfInput,
   read: ReadAttachment | undefined,
   signal: AbortSignal,
+  { hint, log }: FileInputHost,
 ): Promise<Map<string, string>> {
   const receipts = new Map<string, string>();
   const pdfs = parts.filter(
@@ -103,12 +111,12 @@ export async function readPromptPdfs(
   for (const part of pdfs) {
     if (receipts.has(part.uri)) continue;
     signal.throwIfAborted();
-    let note = `PDF content unavailable (unreadable or over the inline limit). ${INLINE_RUN_HINT}`;
+    let note = `PDF content unavailable (unreadable or over the inline limit). ${hint}`;
     // A model that reads no PDF says so for every one; the per-message cap applies only when it does.
     if (pdfInput.unsupported) {
       note = pdfInput.unsupported;
     } else if (receipts.size >= FILES_PER_KIND_PER_MESSAGE) {
-      note = `PDF omitted: at most ${FILES_PER_KIND_PER_MESSAGE} per message. ${INLINE_RUN_HINT}`;
+      note = `PDF omitted: at most ${FILES_PER_KIND_PER_MESSAGE} per message. ${hint}`;
     } else if (read) {
       try {
         const file = await read(part.uri, {
@@ -125,7 +133,7 @@ export async function readPromptPdfs(
         }
       } catch (error) {
         signal.throwIfAborted();
-        logger.warn("chat PDF attachment skipped", {
+        log.warn("PDF attachment skipped", {
           error: error instanceof Error ? error.message : String(error),
         });
       }

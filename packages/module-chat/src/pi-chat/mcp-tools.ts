@@ -27,30 +27,19 @@ import {
   spaceIdRefusal,
 } from "@appstrate/core/mcp-spaces";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import {
-  isLookupTool,
-  readToolPresentation,
-  TOOL_PRESENTATION_META_KEY,
-} from "@appstrate/core/mcp-presentation";
+import { isLookupTool, TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
-import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
-import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import {
   createMcpHttpClient,
-  RESOURCE_BLOB_MAX_BYTES,
-  RESOURCE_OVERSIZED_NOTE,
-  RESOURCE_TEXT_MAX_BYTES,
   isRelayedResult,
   type AppstrateMcpClient,
   type CallToolResult,
   type Tool,
 } from "@appstrate/mcp-transport";
 import {
-  mcpContentToPi,
   toolSourceFactories,
   untilAborted,
-  type ExtensionAPI,
   type ExtensionFactory,
   type ToolSource,
   type ToolSourceFinishContext,
@@ -59,146 +48,29 @@ import {
   READ_RESOURCE_TOOL,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
-import { fileTypeFromBuffer } from "file-type";
 import { stripMcpToolPrefix } from "./tool-response.ts";
+import { offerScopeOf, type OfferScope } from "@appstrate/core/connect-offer";
 import {
-  offerScopeOf,
-  redactMcpResult,
-  type OfferScope,
-  type RedactedMcpResult,
-} from "@appstrate/core/connect-offer";
+  finishPlatformResult,
+  mcpResultToPi,
+  readableResources,
+  toPiToolResult,
+  withTurnBudgetNote,
+  withTurnBudgetNotes,
+} from "@appstrate/runner-pi/platform-result";
 import { logger } from "../logger.ts";
-import { FILE_NAME_META_KEY, isFileUri } from "@appstrate/core/file-uri";
-import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
-import type { FileDelivery } from "../file-input.ts";
+import { isFileUri } from "@appstrate/core/file-uri";
+import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import type { UserEntryBody } from "../user-entry.ts";
-import type { TurnPdfInput } from "./native-pdf.ts";
+import type { TurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
 import type { TurnLargeResults } from "./large-results.ts";
 import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
-import {
-  toPiToolResult,
-  withTurnBudgetNote,
-  type PiToolResult,
-  type PiTurnBudget,
-  type TextBlock,
-} from "./tool-result.ts";
+import type { PiToolResult, PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
-import {
-  LINKED_SUMMARY_FIELD,
-  linkedResultSummary,
-  type LinkedResultSummary,
-} from "@appstrate/ui/transcript/tool-result";
+import { LINKED_SUMMARY_FIELD, linkedResultSummary } from "@appstrate/ui/transcript/tool-result";
 
 const SEARCH_TOOL = "search";
-
-/**
- * Adapt an MCP `CallToolResult` to Pi's `AgentToolResult` (every block as text). `scope` says
- * which part of the payload may carry a connect offer ({@link offerScopeOf}); a result the
- * platform marked relayed keeps the mark ({@link PiToolResult.relayed}).
- */
-export function mcpResultToPi(
-  result: {
-    content: Array<Record<string, unknown>>;
-    structuredContent?: unknown;
-    isError?: boolean;
-    _meta?: unknown;
-  },
-  scope: OfferScope,
-): PiToolResult {
-  const redacted = redactMcpResult(result as RemoteToolResult, scope);
-  return projectedToPi(redacted, redacted.result, piContentOf(redacted.result.content));
-}
-
-type RemoteToolResult = Awaited<ReturnType<AppstrateMcpClient["callTool"]>>;
-type RedactedResult = RedactedMcpResult<RemoteToolResult>;
-
-/**
- * Pi tool results the LLM reads are text/image; the chat renders every other block as text so
- * the model still sees it, and an image as a pointer.
- */
-function piContentOf(content: RemoteToolResult["content"]): PiToolResult["content"] {
-  return mcpContentToPi(content, { images: "pointer", resources: "payload" });
-}
-
-/**
- * The Pi result of a redacted tool result whose `delivered` form (`redacted.result`, or what the
- * budget step made of it) the model reads as `content`. `linkedSummary`: the outcome of a linked
- * text ({@link Delivery}).
- */
-function projectedToPi(
-  redacted: RedactedResult,
-  delivered: RemoteToolResult,
-  content: PiToolResult["content"],
-  linkedSummary?: LinkedResultSummary,
-): PiToolResult {
-  const { result, offers, structured } = redacted;
-  const presentation = readToolPresentation(result._meta);
-  return {
-    content,
-    // `details` is Pi's in-memory UI channel (never serialized to the model,
-    // stripped before persistence) — redacted all the same, so the live URLs
-    // exist only in the typed `connectOffers` field the connect cards read.
-    details: structured ? structured.redacted : { ...delivered, content },
-    // Pi keeps a returned `isError` with the rest of the result (`executePreparedToolCall`).
-    ...(result.isError === true ? { isError: true as const } : {}),
-    ...(offers.length > 0 ? { connectOffers: offers } : {}),
-    ...(isRelayedResult(result) ? { relayed: true as const } : {}),
-    ...(presentation && { presentation }),
-    ...(linkedSummary && { [LINKED_SUMMARY_FIELD]: linkedSummary }),
-  };
-}
-
-async function liveRelayedImage(
-  block: Extract<RemoteToolResult["content"][number], { type: "image" }>,
-  sendsImages: boolean,
-): Promise<PiToolResult["content"][number]> {
-  const mimeType = normalizeMime(block.mimeType);
-  if (!isRasterImageMime(mimeType)) return { type: "text", text: "Unsupported image format." };
-  if (!sendsImages) return { type: "text", text: "The current model cannot read images." };
-  if (Buffer.byteLength(block.data, "base64") > RESOURCE_BLOB_MAX_BYTES) {
-    return { type: "text", text: RESOURCE_OVERSIZED_NOTE };
-  }
-  // MCP validates base64. The integration supplies the MIME type, so verify it against the bytes.
-  const detected = await fileTypeFromBuffer(Buffer.from(block.data, "base64")).catch(
-    () => undefined,
-  );
-  if (detected?.mime !== mimeType) {
-    return {
-      type: "text",
-      text: "Invalid image data or image format does not match its declared MIME type.",
-    };
-  }
-  return { type: "image", mimeType, data: block.data };
-}
-
-/**
- * A relayed result as delivered (`delivered`: after the budget step): only the inline image data
- * reaches the model. A remote URI never triggers a read.
- */
-async function relayedToolResult(
-  redacted: RedactedResult,
-  { delivered, linkedSummary }: Delivery,
-  sendsImages: boolean,
-): Promise<PiToolResult> {
-  const blocks = delivered.content;
-  const projected = projectedToPi(redacted, delivered, piContentOf(blocks), linkedSummary);
-  if (!blocks.some((block) => block.type === "image")) return projected;
-  const content = [...projected.content];
-  for (const [index, block] of blocks.entries()) {
-    if (block.type === "image") content[index] = await liveRelayedImage(block, sendsImages);
-  }
-  const persistedContent = content.map((block) =>
-    block.type === "text" ? block : unstoredBlock("image", block.mimeType, block.data),
-  );
-  return { ...projected, content, persistedContent };
-}
-
-/** What stands on the transcript for a block of base64 `data` the model was given this turn. */
-function unstoredBlock(kind: "image" | "file", mimeType: string, data: string): TextBlock {
-  const bytes = Buffer.byteLength(data, "base64");
-  return { type: "text", text: `[${kind} ${mimeType}, ${bytes} bytes, read for this turn]` };
-}
 
 interface PlatformMcpTools {
   extensionFactories: ExtensionFactory[];
@@ -409,7 +281,7 @@ async function enterNamedSpace(
  */
 function refusalToolResult(
   refusal: Record<string, unknown>,
-  received: RemoteToolResult,
+  received: CallToolResult,
   scope: OfferScope,
   turnBudget: PiTurnBudget,
 ) {
@@ -511,7 +383,7 @@ function platformToolFactories(
     // Never asked: the announced definitions are the served ones. Closed all the same.
     verdict: async () => "pending",
     finishResult: (visible, ctx) =>
-      finishPlatformResult(
+      finishChatResult(
         { visible, received: received(ctx.args) ?? visible },
         ctx,
         schemas.get(ctx.toolName)?.inputSchema,
@@ -529,22 +401,18 @@ function platformToolFactories(
 }
 
 /**
- * Finish a platform tool result for the model, in this order: the spaces it names or read are
- * checked and recorded (a refusal withholds it); its connect links become typed offers; then the
- * budget step keeps what does not fit in the turn's store, so neither the model nor a later
- * chunked read ever sees a link the redaction took out; then the chat's image and file policy.
- * A failed result is RETURNED (`isError`), never thrown, so its offers and details survive.
- *
- * `visible` is the result as the model may read it, `received` as the server sent it: the spaces
- * and the platform's own `_meta` are read from `received`, everything the model reads from
- * `visible`.
+ * Finish a platform tool result for the model: the spaces it names or read are checked and recorded
+ * first (a refusal withholds it), then the platform's own finisher shapes it, with the connect
+ * cards and the linked outcomes the chat's screen shows. The spaces are read from `received`, the
+ * result as the server sent it.
  */
-async function finishPlatformResult(
+async function finishChatResult(
   { visible, received }: { visible: CallToolResult; received: CallToolResult },
-  { toolName, args, toolCallId }: ToolSourceFinishContext,
+  call: ToolSourceFinishContext,
   inputSchema: unknown,
   opts: BuildPlatformMcpToolsOptions,
 ): Promise<PiToolResult> {
+  const { toolName, args } = call;
   const { turnBudget, organization, largeResults } = opts;
   const scope = offerScopeOf(toolName, { arguments: args, relayed: isRelayedResult(received) });
   // The platform records each operation's resolved execution space before dispatch,
@@ -575,59 +443,28 @@ async function finishPlatformResult(
     disclosedSpaces({ name: toolName, inputSchema }, args, received),
   );
   if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);
-  const acted = actedSpaceIds && { actedSpaceIds };
-  const link = (result: CallToolResult) =>
-    linkedDelivery(redactMcpResult(result, scope), received, largeResults, {
-      toolName,
-      args,
-    });
-  if (toolName === "call_integration_tool" && isRelayedResult(received)) {
-    const { redacted, delivery } = link(visible);
-    return withTurnBudgetNote(
-      {
-        ...(await relayedToolResult(redacted, delivery, opts.fileDelivery.image)),
-        ...acted,
-      },
-      turnBudget,
-    );
-  }
-  // Only platform file reads may interpret embedded resources as governed files.
-  const arg = args.arguments;
-  const resources =
-    toolName === "read" ||
-    (toolName === "call_integration_tool" &&
-      arg &&
-      typeof arg === "object" &&
-      "read_as_file" in arg &&
-      arg.read_as_file === true)
-      ? visible.content.flatMap((block) => (block.type === "resource" ? [block.resource] : []))
-      : [];
-  if (resources.length) {
-    const meta = linkedToPi(
-      link({ ...visible, content: visible.content.filter((block) => block.type !== "resource") }),
-    );
-    const file = await liveResources(resources, opts, toolCallId);
-    return withTurnBudgetNote(
-      {
-        ...meta,
-        ...acted,
-        content: [...meta.content, ...file.content],
-        ...(file.persistedContent && {
-          persistedContent: [
-            ...meta.content.filter((block) => block.type === "text"),
-            ...file.persistedContent,
-          ],
-        }),
-      },
-      turnBudget,
-    );
-  }
+  const finished = await finishPlatformResult(visible, call, {
+    link: largeResults.link,
+    images: opts.fileDelivery.image,
+    pdfInput: opts.pdfInput,
+    budget: turnBudget,
+    screen: CHAT_SCREEN,
+  });
   const endedRunId = toolName === "invoke_operation" ? endedRunOf(received) : undefined;
-  return withTurnBudgetNote(
-    { ...linkedToPi(link(visible)), ...acted, ...(endedRunId && { endedRunId }) },
-    turnBudget,
-  );
+  return {
+    ...finished,
+    ...(actedSpaceIds && { actedSpaceIds }),
+    ...(endedRunId && { endedRunId }),
+  };
 }
+
+/** What the chat's screen reads of the outcome of a text kept behind a link. */
+const CHAT_SCREEN = {
+  linkedSummary: (payload: unknown) => {
+    const summary = linkedResultSummary(payload);
+    return summary && { [LINKED_SUMMARY_FIELD]: summary };
+  },
+};
 
 /**
  * The head of a run as the API serves it, up to its status: no nested value comes before it. Read
@@ -640,77 +477,6 @@ function endedRunOf(received: CallToolResult): string | undefined {
   const body = asRecordOrNull(received.structuredContent)?.body;
   const run = typeof body === "string" ? RUN_HEAD.exec(body)?.groups : asRecordOrNull(body);
   return typeof run?.id === "string" && isStartRunTerminalStatus(run.status) ? run.id : undefined;
-}
-
-/** A redacted result as the model reads it, after the turn's budget step. */
-function linkedToPi({ redacted, delivery }: ReturnType<typeof linkedDelivery>): PiToolResult {
-  const { delivered, linkedSummary } = delivery;
-  return projectedToPi(redacted, delivered, piContentOf(delivered.content), linkedSummary);
-}
-
-/** What the budget step delivers of a result. */
-interface Delivery {
-  /** The result the model reads. */
-  delivered: RemoteToolResult;
-  /** What the UI reads of the outcome in place of a text kept behind a link. */
-  linkedSummary?: LinkedResultSummary;
-}
-
-/** The longest {@link RESULT_NOTE_META_KEY} sentence the model is shown, in UTF-16 units. */
-const RESULT_NOTE_MAX_CHARS = 500;
-
-/**
- * The platform's sentence on what a result's text left out, bounded; `undefined` without one.
- * Honoured only on a result the platform authored, never on a relayed one (`isRelayedResult`):
- * the sentence is shown to the model beside the link notice, outside the text a remote server
- * wrote, so a remote server's `_meta` must never be able to speak there as the platform.
- */
-function resultNoteOf(received: CallToolResult): string | undefined {
-  if (isRelayedResult(received)) return undefined;
-  const note = received._meta?.[RESULT_NOTE_META_KEY];
-  if (typeof note !== "string" || note.trim() === "") return undefined;
-  if (note.length <= RESULT_NOTE_MAX_CHARS) return note;
-  const cut = note.slice(0, RESULT_NOTE_MAX_CHARS);
-  // Never end on the high half of a surrogate pair.
-  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
-}
-
-/**
- * A redacted result through the turn's budget step. When the step kept text behind a link, the
- * model reads the link notice in its place: the platform's sentence on what that text left out
- * (`received`'s {@link RESULT_NOTE_META_KEY}, already in the text when it stays inline) follows
- * the notice, and the outcome the UI reads of it is summarized from the text first. A
- * `call_integration_tool` result is kept under the integration tool's name, for the store's logs.
- */
-function linkedDelivery(
-  redacted: RedactedResult,
-  received: CallToolResult,
-  largeResults: TurnLargeResults,
-  call: { toolName: string; args: Record<string, unknown> },
-): { redacted: RedactedResult; delivery: Delivery } {
-  const source =
-    call.toolName === "call_integration_tool" && typeof call.args.tool === "string"
-      ? call.args.tool
-      : call.toolName;
-  const { result, links } = largeResults.link(redacted.result, source);
-  if (links.length === 0) return { redacted, delivery: { delivered: result } };
-  const note = resultNoteOf(received);
-  const at = result.content.findIndex(
-    (block) => block.type === "text" && links.some((uri) => block.text.includes(uri)),
-  );
-  const content =
-    note === undefined || at < 0
-      ? result.content
-      : [
-          ...result.content.slice(0, at + 1),
-          { type: "text" as const, text: note },
-          ...result.content.slice(at + 1),
-        ];
-  const linkedSummary = linkedResultSummary(unwrapMcpResult(redacted.result));
-  return {
-    redacted,
-    delivery: { delivered: { ...result, content }, ...(linkedSummary && { linkedSummary }) },
-  };
 }
 
 /**
@@ -752,81 +518,15 @@ function makeReadResourceExtension(
       if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
         await organization.touch(fileSpace);
       }
-      return { ...(await liveResources(result.contents, opts, toolCallId)), details: { uri } };
+      return {
+        ...readableResources(
+          result.contents,
+          { images: opts.fileDelivery.image, pdfInput: opts.pdfInput },
+          toolCallId,
+        ),
+        details: { uri },
+      };
     },
   });
   return withTurnBudgetNotes(readResource, turnBudget);
-}
-
-/**
- * `factory` with every result of the tools it registers ending with the turn-budget note
- * ({@link withTurnBudgetNote}): a factory of runner-pi builds results the chat does not assemble.
- */
-function withTurnBudgetNotes(factory: ExtensionFactory, budget: PiTurnBudget): ExtensionFactory {
-  type Registered = Parameters<ExtensionAPI["registerTool"]>[0];
-  return (pi) =>
-    factory(
-      Object.create(pi, {
-        registerTool: {
-          value: (tool: Registered) =>
-            pi.registerTool({
-              ...tool,
-              async execute(...call: Parameters<Registered["execute"]>) {
-                const result = (await tool.execute(...call)) as PiToolResult;
-                return withTurnBudgetNote(result, budget) as Awaited<
-                  ReturnType<Registered["execute"]>
-                >;
-              },
-            }),
-        },
-      }) as ExtensionAPI,
-    );
-}
-
-/** One projection for both MCP resource reads and embedded resources from governed tool calls. */
-async function liveResources(
-  resources: Awaited<ReturnType<AppstrateMcpClient["readResource"]>>["contents"],
-  opts: Pick<BuildPlatformMcpToolsOptions, "fileDelivery" | "pdfInput">,
-  toolCallId: string,
-): Promise<Pick<PiToolResult, "content" | "persistedContent">> {
-  const content: PiToolResult["content"] = [];
-  const stored: TextBlock[] = [];
-  const both = (block: TextBlock) => {
-    content.push(block);
-    stored.push(block);
-  };
-  let unstored = false;
-  for (const resource of resources) {
-    const mimeType = normalizeMime(resource.mimeType) || "application/octet-stream";
-    const text = "text" in resource ? resource.text : undefined;
-    const blob = "blob" in resource ? resource.blob : "";
-    const size = text !== undefined ? Buffer.byteLength(text) : Buffer.byteLength(blob, "base64");
-    let note = "File read for this turn.";
-    if (size > (text !== undefined ? RESOURCE_TEXT_MAX_BYTES : RESOURCE_BLOB_MAX_BYTES)) {
-      note = RESOURCE_OVERSIZED_NOTE;
-    } else if (text !== undefined) {
-      both({ type: "text", text });
-    } else if (mimeType === "application/pdf" && opts.pdfInput) {
-      const name = resource._meta?.[FILE_NAME_META_KEY];
-      const pdf = opts.pdfInput.add(
-        { name: typeof name === "string" && name ? name : "document.pdf", data: blob },
-        toolCallId,
-      );
-      if ("reference" in pdf) {
-        content.push({ type: "text", text: pdf.reference });
-        stored.push(unstoredBlock("file", mimeType, blob));
-        unstored = true;
-      } else note = pdf.note;
-    } else if (isRasterImageMime(mimeType) && opts.fileDelivery.image) {
-      content.push({ type: "image", mimeType, data: blob });
-      stored.push(unstoredBlock("image", mimeType, blob));
-      unstored = true;
-    } else {
-      note = "This file format cannot be read by the current model.";
-    }
-    if (text === undefined || note === RESOURCE_OVERSIZED_NOTE) {
-      both({ type: "text", text: JSON.stringify({ uri: resource.uri, mimeType, size, note }) });
-    }
-  }
-  return { content, ...(unstored && { persistedContent: stored }) };
 }

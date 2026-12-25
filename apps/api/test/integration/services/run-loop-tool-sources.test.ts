@@ -204,6 +204,15 @@ const remoteSpec = (overrides: Partial<IntegrationSpawnSpec> = {}): IntegrationS
   ...overrides,
 });
 
+/** The texts of a result, whatever tool answered it. */
+const textOnly: OpenRunToolSourcesInput["finishResult"] = async (result) => ({
+  content: result.content.map((c) => ({
+    type: "text" as const,
+    text: (c as { text?: string }).text ?? "",
+  })),
+  details: undefined,
+});
+
 /** Opens the sources and registers their tools; returns them with what the caller was told. */
 async function open(
   specs: IntegrationSpawnSpec[],
@@ -231,13 +240,8 @@ async function open(
       }
     },
     connectDeadlineMs: 5_000,
-    finishResult: async (result) => ({
-      content: result.content.map((c) => ({
-        type: "text" as const,
-        text: (c as { text?: string }).text ?? "",
-      })),
-      details: undefined,
-    }),
+    finishResult: textOnly,
+    finishAppstrateResult: textOnly,
     onRequiredFailure: (integrationId, error) => {
       requiredFailures.push({ integrationId, error });
       notStarted.push({ integrationId, error: String(error) });

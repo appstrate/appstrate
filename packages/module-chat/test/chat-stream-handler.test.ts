@@ -25,7 +25,7 @@ import { drainTurns } from "../src/inflight.ts";
 import { mintSessionId } from "../src/session-id.ts";
 import { logger } from "../src/logger.ts";
 import { acquirePiChatSlot, piChatConcurrencyStats } from "../src/pi-chat/concurrency.ts";
-import { loadAttachmentImages } from "../src/pi-chat/attachment-inputs.ts";
+import { loadAttachmentImages } from "@appstrate/runner-pi/attachment-inputs";
 import { buildSystemPrompt } from "../src/prompt.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
@@ -434,6 +434,7 @@ describe("handleChatStream", () => {
       userEntriesOf([...input.history, input.prompt]),
       (url, maxBytes) => input.readAttachment!(url, { kind: "image", maxBytes, signal }),
       signal,
+      logger,
     );
     // The earlier turn's image rides, keyed by its stored entry; the new message holds none.
     expect([...images.keys()]).toEqual([input.history[0]!.id]);
@@ -542,6 +543,7 @@ describe("handleChatStream", () => {
       userEntriesOf([...input.history, input.prompt]),
       (url, maxBytes) => input.readAttachment!(url, { kind: "image", maxBytes, signal }),
       signal,
+      logger,
     );
     expect([...images.keys()].sort()).toEqual([input.history[0]!.id, input.prompt.id].sort());
 

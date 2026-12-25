@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { sanitizeFilename } from "@appstrate/core/naming";
-import { TURN_PDF_MAX_BYTES } from "../attachment-limits.ts";
-import type { ExtensionFactory } from "@appstrate/runner-pi";
+import type { ExtensionFactory } from "./pi-sdk.ts";
 import {
   toolResultText,
+  TURN_PDF_MAX_BYTES,
   WIRE_PARTS,
   withToolResultText,
   type FileDelivery,
@@ -12,20 +12,25 @@ import {
   type PdfFile,
   type PdfWireApi,
   type PdfWireParts,
-} from "../file-input.ts";
-import { logger } from "../logger.ts";
+} from "./file-input.ts";
+import type { ToolSourceLog } from "./tool-source.ts";
 
 /** A one-turn reference to a PDF, swapped for the file itself at serialization. */
 const REFERENCE_PREFIX = "[pdf:";
 const REFERENCE = new RegExp(`\\${REFERENCE_PREFIX}[0-9a-f-]{36}\\]`, "g");
 
-/** What the model is told to do with a file it is not sent. */
-export const INLINE_RUN_HINT = "Use an inline run to inspect the file.";
 /** Why a turn sends no PDF: one sentence per cause, shared by every PDF it withholds. */
 const PDF_NOT_SENT = {
-  format: `This model's chat adapter has no PDF input format. ${INLINE_RUN_HINT}`,
-  textOnly: `This model is declared without image input, so it reads no PDF. ${INLINE_RUN_HINT}`,
+  format: "This model's chat adapter has no PDF input format.",
+  textOnly: "This model is declared without image input, so it reads no PDF.",
 };
+
+/** What the host of a loop gives the file inputs of a turn. */
+export interface FileInputHost {
+  /** The sentence that ends each note on a file the model is not sent: what to do instead. */
+  hint: string;
+  log: ToolSourceLog;
+}
 
 /**
  * A delivered PDF gets only a reference, placed in the in-memory Pi message and swapped at
@@ -286,6 +291,7 @@ const ENCODERS = {
 export function createTurnPdfInput(
   model: { api: string; compat?: unknown },
   delivery: FileDelivery,
+  { hint, log }: FileInputHost,
 ): TurnPdfInput {
   // `pdf` holds only for an API with a PDF wire format.
   const api = delivery.pdf ? (model.api as PdfWireApi) : undefined;
@@ -293,9 +299,7 @@ export function createTurnPdfInput(
   const parts: PdfWireParts | undefined = api && WIRE_PARTS[api];
   const unsupported = api
     ? undefined
-    : delivery.image
-      ? PDF_NOT_SENT.format
-      : PDF_NOT_SENT.textOnly;
+    : `${delivery.image ? PDF_NOT_SENT.format : PDF_NOT_SENT.textOnly} ${hint}`;
   const files: StoredFile[] = [];
   let remainingBytes = TURN_PDF_MAX_BYTES;
   let warned = false;
@@ -334,7 +338,7 @@ export function createTurnPdfInput(
       if (duplicate) return duplicate.receipt;
       if (size > remainingBytes) {
         return {
-          note: `PDF omitted: the turn's inline file size limit was reached. ${INLINE_RUN_HINT}`,
+          note: `PDF omitted: the turn's inline file size limit was reached. ${hint}`,
         };
       }
       remainingBytes -= size;
@@ -354,7 +358,7 @@ export function createTurnPdfInput(
           // Pi would send the payload unchanged on a throw: never a reference as text.
           if (!warned) {
             warned = true;
-            logger.warn("chat PDF encoding failed; the request is sent without its PDFs", {
+            log.warn("PDF encoding failed; the request is sent without its PDFs", {
               api: model.api,
               error: error instanceof Error ? error.message : String(error),
             });

@@ -508,3 +508,11 @@ export function holdTimers() {
     },
   };
 }
+
+/** The text of a tool result's block; throws on any other kind of block. */
+export function blockText(
+  block: { type: "text"; text: string } | { type: "image"; data: string } | undefined,
+): string {
+  if (block?.type !== "text") throw new Error(`expected a text block, got ${block?.type}`);
+  return block.text;
+}

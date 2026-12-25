@@ -54,7 +54,7 @@ interface ChatReplay {
     toolResultCount: number;
   };
 }
-const REPLAY_MODULE = "../../packages/module-chat/src/pi-chat/transcript-session.ts";
+const REPLAY_MODULE = "../../packages/module-chat/test/conversation-history.ts";
 const { buildConversationHistory } = (await import(`${REPLAY_MODULE}`)) as ChatReplay;
 
 const ENTRY = PENDING_DATA_SCRIPTS.find(

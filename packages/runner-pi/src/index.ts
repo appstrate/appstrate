@@ -7,10 +7,8 @@
 // barrel line with no reader fails the gate.
 export {
   PiRunner,
-  HOSTED_SESSION_AGENT_DIR,
-  HOSTED_SESSION_CWD,
   derivePiCompactionSettings,
-  prepareRequestedThinkingLevel,
+  type LoopEnding,
   type PiRunnerOptions,
   type PiModelConfig,
 } from "./pi-runner.ts";
@@ -47,28 +45,18 @@ export {
 // in-package use: no consumer imports them from this barrel. A line belongs
 // here only when something outside the package imports it.
 export {
-  isContextOverflow,
   isRetryableAssistantError,
   unsafeSchema,
   loadPiCodingAgentSdk,
   type PiCodingAgentSdk,
 } from "./pi-sdk.ts";
 export type { Api, Model, Message, ExtensionAPI, ExtensionFactory } from "./pi-sdk.ts";
-export type { PiSdkUsage } from "./pi-sdk.ts";
 
 export { completeText, type CompleteTextInput } from "./one-shot.ts";
 
 export { prepareBundleForPi } from "./bundle-extensions.ts";
 
-export { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
-
-export { createPiSession } from "./pi-session.ts";
-
-export {
-  PLATFORM_MODEL_TRANSPORT,
-  routeModelRequests,
-  tokenRequestAuth,
-} from "./model-requests.ts";
+export { PLATFORM_MODEL_TRANSPORT, tokenRequestAuth } from "./model-requests.ts";
 
 export { buildApiCallExtensionFactory } from "./api-call-bridge.ts";
 
@@ -77,11 +65,7 @@ export { pickOperatorSidecarEnv, SIDECAR_OPERATOR_ENV_KEYS } from "./sidecar-ope
 // (`apps/api/src/lib/unread-env-keys.ts`), which needs every key the platform consumes.
 
 // The one Pi session subscriber, whatever the surface (a run here, a chat turn).
-export {
-  createTranscriptDriver,
-  type ToolResponseRecord,
-  type TranscriptDriver,
-} from "./transcript/driver.ts";
+export { createTranscriptDriver, type ToolResponseRecord } from "./transcript/driver.ts";
 // A transcript read back into a Pi session: the next turn of a conversation, or of a chain of runs.
 export {
   buildTranscriptHistory,
@@ -92,21 +76,14 @@ export {
   type TranscriptHistoryOptions,
   type TranscriptHost,
 } from "./transcript/history.ts";
-export { piSessionId, reconstructPiSession } from "./transcript/session.ts";
-export { createEntryAnchors } from "./transcript/anchors.ts";
-export {
-  givenBackBudget,
-  givenBackExtension,
-  roomAfterSummary,
-  startThatFits,
-  type GivenBack,
-} from "./transcript/given-back.ts";
+export { piSessionId } from "./transcript/session.ts";
+export { givenBackBudget, startThatFits, type GivenBack } from "./transcript/given-back.ts";
 export { createAbortRace, settledWithin } from "./transcript/timing.ts";
 export { createModelRequestMeter } from "./transcript/usage.ts";
 
 export { startSinkHeartbeat, type SinkHeartbeatHandle } from "./sink-heartbeat.ts";
 
-export { mcpContentToPi, mcpToolForwardFactory } from "./mcp-forward.ts";
+export { mcpToolForwardFactory } from "./mcp-forward.ts";
 
 export { integrationOf } from "./tool-integration.ts";
 

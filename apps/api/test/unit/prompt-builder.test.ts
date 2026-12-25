@@ -544,7 +544,7 @@ describe("buildEnrichedPrompt — the form a plan gets", () => {
     expect(prompt).toContain("## Deliverables");
     expect(prompt).toContain("read one with the `read_resource` tool, by its URI:");
     expect(prompt).toContain("→ `appstrate://run-input/data.csv`");
-    expect(prompt).toMatch(/scan\.pdf.*not readable without a sandbox/);
+    expect(prompt).toMatch(/scan\.pdf.*no tool reads it without a sandbox/);
     expect(prompt).not.toContain("./files/");
   });
 

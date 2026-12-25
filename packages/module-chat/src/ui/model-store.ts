@@ -33,7 +33,7 @@ import {
   jsonCodec,
   scalarCodec,
 } from "@appstrate/ui/local-storage";
-import { fileDelivery, type FileDelivery } from "../file-input.ts";
+import { fileDelivery, type FileDelivery } from "@appstrate/runner-pi/file-input";
 
 const pickStore = createLocalStore<string | null>(
   LOCAL_STORAGE_KEYS.chatModelPick,

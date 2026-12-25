@@ -1291,7 +1291,7 @@ describe("the run's input files", () => {
     const system = JSON.stringify(model.requests[0]!.body);
     expect(system).toContain("appstrate://run-input/notes.txt");
     expect(system).toContain("photo.png");
-    expect(system).toContain("not readable without a sandbox");
+    expect(system).toContain("no tool reads it without a sandbox");
     expect(system).not.toContain("appstrate://run-input/photo.png");
     expect(JSON.stringify(model.requests[1]!.body)).toContain(text);
     const declared = (

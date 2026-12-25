@@ -30,7 +30,6 @@ import {
 } from "@appstrate/runner-pi";
 import { logger } from "../../../lib/logger.ts";
 import { isAppstrateToolName, type IntegrationManifest } from "@appstrate/core/integration";
-import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import {
   loadToolPolicy,
@@ -78,6 +77,8 @@ export interface OpenRunToolSourcesInput {
   /** Bounds a remote server's connection and first listing, and a call's wait for its source. */
   connectDeadlineMs: number;
   finishResult: ToolSourceHostOptions["finishResult"];
+  /** The same, of the Appstrate tools' results. */
+  finishAppstrateResult: ToolSourceHostOptions["finishResult"];
   /** A required integration failed to start: the caller stops the run with a dedicated error. */
   onRequiredFailure: (integrationId: string, error: unknown) => void;
   /**
@@ -101,8 +102,6 @@ export interface RunToolSources {
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
   /** What the system prompt says of the Appstrate tools; absent when the run has none. */
   appstrateManual?: { namespace: string; instructions: string };
-  /** How the answered call `toolCallId` is shown, when its result says more than its arguments. */
-  responsePresentation(toolCallId: string): ToolPresentation | undefined;
   /**
    * The one promise every tool of the loop and the run's close wait on: it resolves once every
    * required source has settled, `null` when all became ready, else the first (in source order)
@@ -199,6 +198,7 @@ async function openSources(
           ceiling,
           signal: input.signal,
           connectDeadlineMs: input.connectDeadlineMs,
+          finishResult: input.finishAppstrateResult,
         });
         sessions.push(opened);
         appstrate = { ...opened, namespace: spec.namespace };
@@ -415,7 +415,6 @@ async function openSources(
           },
         }
       : {}),
-    responsePresentation: (toolCallId) => appstrate?.presentationOf(toolCallId),
     required,
     close: () =>
       (closed ??= Promise.all(sessions.map((s) => s.close())).then(() => cookies.clear())),

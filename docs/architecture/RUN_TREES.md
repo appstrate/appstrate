@@ -116,6 +116,8 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
+The images and PDFs given as input add two ends of the shared start: a PDF goes to its own turn only,
+and an image to the three most recent messages (`FILES.md`, "What a loop sends its model").
 `run-continued-context.test.ts` holds the rule on the Anthropic, OpenAI (both), Mistral and Gemini wire
 formats.
 
@@ -314,13 +316,19 @@ does not take it.
 
 **The calls** (`run-loop/tool-sources/appstrate-source.ts`) go to `/api/mcp/o/{orgId}` in process,
 through one client opened beside the run's other tool sources, one listing for all the tools. The calls
-of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run is checked to be still in flight. The server knows the caller for a run
-(`issuingRun`): it offers no `start_run`, since the run has its own whose children join its tree, never
-closes the list of spaces in a schema the run reads once, and records a space on the conversation
-before the act. Connect links are redacted from results: nobody would click them. With the module
-absent, or its listing failed, the run goes on without the tools, with one
-`appstrate_tools_unavailable` step. The server's instructions become a section of the system prompt
+of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run is checked
+to be still in flight. The server knows the caller for a run (`issuingRun`): it offers no `start_run`,
+since the run has its own whose children join its tree, never closes the list of spaces in a schema
+the run reads once, and records a space on the conversation before the act. With the module absent, or
+its listing failed, the run goes on without the tools, with one `appstrate_tools_unavailable` step. The server's instructions become a section of the system prompt
 that holds nothing of the run, so it stays the same bytes while the person's rights and spaces do.
+
+**The results** go through the finisher the chat uses (`finishPlatformResult`,
+`packages/runner-pi/src/platform-result.ts`; `CHAT.md`, "One engine"), with a run's options. No screen:
+connect links are taken out and nobody is shown one, so the model is told to ask for the connection in
+its answer. The run's own large-result step: a link read with `read_resource`, or a file of its
+workspace, a text file it reads included. The images and PDFs it reads reach its model natively, a
+pointer standing for them in the transcript.
 
 A run launched by an operation called with these tools is no member of the tree: it names the run it
 comes from (`origin_run_id`) and, when it qualifies, holds the same ceiling.
@@ -527,7 +535,7 @@ A waiting parent gives its run-gate slot back (`RunSeat.whileWaiting`,
 `services/run-loop/run-gate.ts`): inside a waiting `start_run` call, and settled between turns until
 an end or an alert is ready, or nothing is left to wait for. When the last of its concurrent waits ends it takes
 a slot back through `RunGate.reacquire`, a priority acquire of the same gate
-(`createConcurrencyGate`'s `priority`), queued ahead of every run not yet started, before its next
+(the `priority` of `ConcurrencyGate.acquire`), queued ahead of every run not yet started, before its next
 model request. The loops reading a model stream never exceed `RUN_LOOP_MAX_CONCURRENCY`, and a gate
 full of waiting parents still starts their children. Each wait is given an abort signal: once it
 aborts, the wait ends without a slot, however full the gate is.

@@ -3,10 +3,9 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { CHAT_FINAL_STEP_SYSTEM_PROMPT } from "@appstrate/core/chat-turn-metadata";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
-import type { ExtensionAPI, Message } from "@appstrate/runner-pi";
+import type { ExtensionAPI, Message } from "../src/pi-sdk.ts";
 import { fileDelivery } from "../src/file-input.ts";
-import { logger } from "../src/logger.ts";
-import { createTurnPdfInput, type TurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import { createTurnPdfInput, type TurnPdfInput } from "../src/pdf-input.ts";
 import {
   GEMINI_4,
   GEMINI_API,
@@ -20,6 +19,8 @@ import {
   userMessage,
   type GeminiPart,
 } from "./gemini-request.ts";
+
+const HOST = { hint: "Use an inline run to inspect the file.", log: { warn() {} } };
 
 type Payload = Record<string, unknown[]>;
 
@@ -46,7 +47,7 @@ interface TestModel {
 /** The turn the engine builds for a model. */
 const turnFor = (model: TestModel) => {
   const delivery = fileDelivery(model);
-  const turn = createTurnPdfInput(model, delivery);
+  const turn = createTurnPdfInput(model, delivery, HOST);
   expect(turn.unsupported === undefined).toBe(delivery.pdf);
   return turn;
 };
@@ -155,7 +156,7 @@ it("reports a PDF the turn does not deliver, with its cause, without exposing it
     expect(turn.unsupported).toContain(cause);
     const note = noteOf(turn.add(pdf))!;
     expect(note).toBe(turn.unsupported!);
-    expect(note).toEndWith("Use an inline run to inspect the file.");
+    expect(note).toEndWith(HOST.hint);
     expect(note).not.toContain(pdf.data);
     const input = [{ role: "user", content: note }];
     expect(transform(turn, input)).toEqual(input);
@@ -240,7 +241,7 @@ describe("anthropic-messages", () => {
       role: "user",
       content: [null, { ...text(`Inspect ${ref(mine)}`), cache_control: CACHE }],
     };
-    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    const warn = spyOn(HOST.log, "warn").mockImplementation(() => {});
     try {
       // Every request of the turn runs the hook again; the turn warns once.
       const serializeTwice = () => [messages(turn, [prompt]), messages(turn, [prompt])];
@@ -506,7 +507,7 @@ describe("google-generative-ai", () => {
     const turn = turnFor(GEMINI);
     const config = { abortSignal: new AbortController().signal };
     const contents = [null, user({ text: `Read ${ref(turn.add(pdf))}` })];
-    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    const warn = spyOn(HOST.log, "warn").mockImplementation(() => {});
     try {
       const sent = requestHook(turn.extension)({ contents, config }) as { config: unknown };
       expect<unknown>(sent).toEqual({ contents: [null, user({ text: "Read " })], config });
