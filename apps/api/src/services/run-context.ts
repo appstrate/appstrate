@@ -70,7 +70,7 @@ function selectRunContext(scope: SpaceScope, runId: string) {
         conversationId: runs.conversationId,
       },
       member: { id: user.id, name: user.name, email: user.email },
-      displayName: profiles.displayName,
+      profileName: profiles.displayName,
       language: profiles.language,
       role: organizationMembers.role,
       endUser: {
@@ -128,9 +128,9 @@ function actorIsNotServed(row: RunContextRow): boolean {
 
 function personOf(row: RunContextRow): RunContext["person"] {
   if (actorIsNotServed(row)) return null;
-  const { member, displayName, language, role, endUser } = row;
+  const { member, profileName, language, role, endUser } = row;
   if (endUser) return { type: "end_user", ...endUser };
-  return member && { type: "user", ...member, name: displayName ?? member.name, language, role };
+  return member && { type: "user", ...member, name: profileName ?? member.name, language, role };
 }
 
 /** The context of a run, read from its row as it stands now. */
