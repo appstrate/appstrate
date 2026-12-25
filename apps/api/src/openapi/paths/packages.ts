@@ -560,7 +560,7 @@ export const packagesPaths = {
                     type: "array",
                     items: { type: "string" },
                     description:
-                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails, a retired AFPS 1.x `dependencies` key, or an agent `timeout` above this deployment's ceiling — and, when `root_active` and the root is an agent, one per integration it declares that is not active in this space, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Empty when nothing is degraded.",
+                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails, a retired AFPS 1.x `dependencies` key, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, when `root_active` and the root is an agent, one per integration it declares that is not active in this space, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Empty when nothing is degraded.",
                   },
                 },
               },
@@ -656,7 +656,7 @@ export const packagesPaths = {
                     type: "array",
                     items: { type: "string" },
                     description:
-                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails or an agent `timeout` above this deployment's ceiling — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted.",
+                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted.",
                   },
                 },
               },
@@ -747,7 +747,7 @@ export const packagesPaths = {
                     type: "array",
                     items: { type: "string" },
                     description:
-                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails or an agent `timeout` above this deployment's ceiling — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted.",
+                      "Non-blocking import-time warnings — e.g. `_meta` soft-fails, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted.",
                   },
                 },
               },
@@ -2524,7 +2524,7 @@ export const packagesPaths = {
       summary: "Fork a package to your organization",
       description:
         "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.\n\n" +
-        "The copy is made from the source's latest published version: its manifest, content and files. The copy's first version is published at once. A source with no published version is a `400`.\n\n" +
+        "The copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.\n\n" +
         "**Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.\n\n" +
         "To copy from another organization, the caller must use their own sign-in (not an API key or a third-party application's token) and be a member of that organization who may read the package. A credential bound to one space cannot, and a published version alone does not make a package visible.",
       parameters: [

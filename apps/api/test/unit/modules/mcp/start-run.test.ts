@@ -24,8 +24,6 @@ import {
   START_RUN_LOG_PROGRESS_INTERVAL_MS,
   START_RUN_LONG_POLL_RESUME,
   START_RUN_PROGRESS_INTERVAL_MS,
-  START_RUN_DEFAULT_WAIT_SECONDS,
-  START_RUN_MAX_WAIT_SECONDS,
   type Dispatch,
   type McpToolContext,
   type McpToolEvent,
@@ -41,8 +39,12 @@ import {
 } from "@appstrate/core/integration";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
+import {
+  START_RUN_DEFAULT_WAIT_SECONDS,
+  START_RUN_MAX_WAIT_SECONDS,
+} from "../../../../src/services/start-run-tool.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
-import { chatCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
+import { loopCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
 import { instructionsFor, toolsFor } from "./helpers.ts";
 
 // Both `buildMcpTools` (what this caller is shown) and the appended operation
@@ -169,7 +171,9 @@ function makeStartRun(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
-    ...(opts.chat ? { chatCaller: chatCallerKey("chat_1", { type: "user", id: "user_1" }) } : {}),
+    ...(opts.chat
+      ? { loopCaller: loopCallerKey({ chatSessionId: "chat_1" }, { type: "user", id: "user_1" }) }
+      : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],

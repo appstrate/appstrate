@@ -45,11 +45,11 @@ export interface DispatchContext {
   authHeaders: Headers;
   dispatch: Dispatch;
   /**
-   * Set when the request authenticated with the chat's loopback bearer (`CHAT_LOOPBACK_AUTH_METHOD`):
-   * the chat caller its large calls are counted for (its conversation, else its user). Its results
-   * are bounded by the chat's limits (`result-bounds.ts`). Absent, an external client.
+   * Set when the request authenticated with the bearer of a loop of this process (a chat turn, a
+   * run): the caller its large calls are counted for (`loopCallerKey`). Its results are bounded by
+   * the loops' limits (`result-bounds.ts`). Absent, an external client.
    */
-  chatCaller?: string;
+  loopCaller?: string;
 }
 
 /** What an integration tool's call comes back with, unless it refuses its arguments. */

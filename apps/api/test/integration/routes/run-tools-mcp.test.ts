@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { encrypt } from "@appstrate/connect";
+import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
@@ -161,7 +162,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.3.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };
@@ -181,9 +182,10 @@ describe("run MCP server", () => {
         "run_context",
         "notify",
       ]);
-      // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has.
+      // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has;
+      // it alone gives the tools that act in Appstrate too.
       expect(Object.keys(manifest.tools_policy).sort()).toEqual(
-        [...names, "start_run", "cancel_run"].sort(),
+        [...names, "start_run", "cancel_run", ...APPSTRATE_TOOL_NAMES].sort(),
       );
       // `notify` reaches people and `run_context` returns personal data: an agent receives them by
       // selecting them, never by default.

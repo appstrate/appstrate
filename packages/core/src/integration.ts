@@ -212,6 +212,28 @@ export function platformToolName(tool: string): string {
 }
 
 /**
+ * The tools of {@link PLATFORM_INTEGRATION_ID} that act in Appstrate with the rights of the person
+ * a run serves, in the order the agent editor lists them. A selection holds one only by its name:
+ * neither the default selection nor {@link TOOLS_WILDCARD} does.
+ */
+export const APPSTRATE_TOOL_NAMES = [
+  "get_me",
+  "search",
+  "describe",
+  "invoke_operation",
+  "call_integration_tool",
+  "list_files",
+  "read",
+  "validate_package_file",
+  "import_package_file",
+] as const;
+export type AppstrateToolName = (typeof APPSTRATE_TOOL_NAMES)[number];
+
+export function isAppstrateToolName(name: string): name is AppstrateToolName {
+  return (APPSTRATE_TOOL_NAMES as readonly string[]).includes(name);
+}
+
+/**
  * The integration tool a run's tool call reached, as stamped by the host on the descriptor it
  * exposes (`_meta["dev.appstrate/integration"]`).
  */

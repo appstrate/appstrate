@@ -14,7 +14,7 @@ import {
   type ChatTurnChoices,
 } from "@appstrate/db/schema";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 
 /**
  * Null every `chat_sessions.active_stream_id` and return how many were set. At boot with no Redis

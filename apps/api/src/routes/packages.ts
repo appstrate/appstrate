@@ -22,6 +22,10 @@ import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { postInstallPackage } from "../services/post-install-package.ts";
+import {
+  archiveWithoutAppstrateTools,
+  droppedToolsWarning,
+} from "../services/appstrate-tools-import.ts";
 import { bundleImportAuditRecords, handleImportBundle } from "../services/bundle-import.ts";
 import { assertImportedType, readExpectedImportType } from "../lib/import-type.ts";
 import {
@@ -2293,20 +2297,44 @@ export function createPackagesRouter() {
   }
 
   /**
-   * Persist a parsed import. `artifact` is the {@link ParsedImport} buffer, not
+   * An import without Appstrate's tools (`appstrate-tools-import.ts`), unless these very bytes are
+   * already the package's published version: then nothing is brought from elsewhere.
+   */
+  async function withoutForeignAppstrateTools(
+    given: ParsedImport,
+  ): Promise<ParsedImport & { warnings: string[] }> {
+    const stripped = archiveWithoutAppstrateTools(given.parsed.files);
+    if (!stripped) return { ...given, warnings: [] };
+    const { version } = asRecord(given.parsed.manifest);
+    const published =
+      typeof version === "string"
+        ? await getVersionForDownload(given.parsed.packageId, version)
+        : null;
+    if (published?.integrity === computeIntegrity(new Uint8Array(given.artifact))) {
+      return { ...given, warnings: [] };
+    }
+    return {
+      parsed: parsePackageZip(stripped.value, { retiredDependencyKeys: "reject" }),
+      artifact: Buffer.from(stripped.value),
+      warnings: [droppedToolsWarning(stripped.dropped)],
+    };
+  }
+
+  /**
+   * Persist a parsed import, without Appstrate's tools. `artifact` is the {@link ParsedImport} buffer, not
    * the raw upload: it is both what gets stored and what every integrity
    * comparison below is made against, so the two cannot disagree about which
    * bytes this version is.
    */
   async function handleImport(
     c: Context<AppEnv>,
-    parsed: ReturnType<typeof parsePackageZip>,
-    artifact: Buffer,
+    given: ParsedImport,
     force: boolean,
     source: "zip" | "github",
   ) {
     const user = c.get("user");
     const orgId = c.get("orgId");
+    const { parsed, artifact, warnings } = await withoutForeignAppstrateTools(given);
     const { manifest, content, files, type: packageType, packageId } = parsed;
     const manifestVersion = asRecord(manifest).version;
     const importedVersion = typeof manifestVersion === "string" ? manifestVersion : undefined;
@@ -2461,6 +2489,7 @@ export function createPackagesRouter() {
     // outright, so such a manifest is a 400 long before this line.
     // And, for an agent now on here, each declared integration not active in the space.
     const importWarnings = [
+      ...warnings,
       ...collectAgentImportWarnings(manifest),
       ...collectLoginCriteriaWarnings(manifest),
       ...(activated
@@ -2546,10 +2575,10 @@ export function createPackagesRouter() {
 
     const upload = Buffer.from(await file.arrayBuffer());
 
-    const { parsed, artifact } = await parseZipWithSkillFallback(upload, c.get("orgSlug"));
-    assertImportedType(parsed.type, expectedType);
+    const given = await parseZipWithSkillFallback(upload, c.get("orgSlug"));
+    assertImportedType(given.parsed.type, expectedType);
 
-    return handleImport(c, parsed, artifact, c.req.query("force") === "true", "zip");
+    return handleImport(c, given, c.req.query("force") === "true", "zip");
   });
 
   // POST /api/packages/import-github — import a package from a GitHub URL
@@ -2572,13 +2601,10 @@ export function createPackagesRouter() {
       throw err;
     }
 
-    const { parsed, artifact } = await parseZipWithSkillFallback(
-      Buffer.from(zipBytes),
-      c.get("orgSlug"),
-    );
-    assertImportedType(parsed.type, expectedType);
+    const given = await parseZipWithSkillFallback(Buffer.from(zipBytes), c.get("orgSlug"));
+    assertImportedType(given.parsed.type, expectedType);
 
-    return handleImport(c, parsed, artifact, false, "github");
+    return handleImport(c, given, false, "github");
   });
 
   // --- File explorer (read-only) ---

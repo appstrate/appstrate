@@ -11,6 +11,8 @@
     "./worst-pricing-status": "./src/worst-pricing-status.ts",
     "./client": "./src/client.ts",
     "./conversation-runs": "./src/conversation-runs.ts",
+    "./conversation-signal": "./src/conversation-signal.ts",
+    "./conversation-spaces": "./src/conversation-spaces.ts",
     "./core-migrations": "./src/core-migrations.ts",
     "./advisory-lock": "./src/advisory-lock.ts",
     "./auth": "./src/auth.ts",

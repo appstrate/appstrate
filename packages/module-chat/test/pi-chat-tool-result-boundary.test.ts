@@ -24,7 +24,7 @@ import {
   withTurnBudgetNote,
   type PiTurnBudget,
 } from "../src/pi-chat/tool-result.ts";
-import { splitConnectPayload } from "../src/connect-offer.ts";
+import { splitConnectPayload } from "@appstrate/core/connect-offer";
 import { toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";

@@ -30,7 +30,8 @@ import {
   seedSpaceMember,
 } from "../../../apps/api/test/helpers/seed.ts";
 import { deleteOrganization } from "../../../apps/api/src/services/organizations.ts";
-import { ensureSession, touchSessionSpaces, writingOriginSpace } from "../src/persistence.ts";
+import { touchSessionSpaces } from "@appstrate/db/conversation-spaces";
+import { ensureSession, writingOriginSpace } from "../src/persistence.ts";
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { orgPermissions } from "../../../apps/api/src/lib/permissions.ts";
 import { installPermissionAuditLogger } from "../../../apps/api/src/lib/permission-audit.ts";

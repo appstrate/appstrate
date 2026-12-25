@@ -8,12 +8,14 @@
 import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
+import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
 import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
+import { canComposeInline, packagePermission } from "@appstrate/core/permissions";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import {
@@ -27,7 +29,13 @@ import {
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
-import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
+import {
+  effectivePermissions,
+  orgPermissions,
+  toScopeCeiling,
+  type SpaceGrant,
+} from "../lib/permissions.ts";
+import { ceilingReach } from "../lib/run-bearer.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
@@ -50,6 +58,7 @@ import {
 } from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
 import { listOrgModels, loadModel } from "./org-models.ts";
+import { readPlatformCeiling } from "./platform-ceiling.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
@@ -75,20 +84,35 @@ export type ChildWorkspace = "shared" | "separate";
 
 /** A child run to launch, as `shapeStartRun` checked it. */
 export type ChildRunRequest = StartRunRequest & {
-  /** Absent: `shared`. */
+  /** Absent: `shared`, or `separate` in another space. */
   workspace?: ChildWorkspace;
+  /** Another space than its parent's to run in, which only a run holding Appstrate's tools names. */
+  spaceId?: string;
 };
 
 /** One launch under way: who launches, for which call, and the call's signal. */
 interface LaunchContext {
   caller: RunTreeCaller;
   parent: Awaited<ReturnType<typeof loadParent>>;
+  place: ChildPlace;
   connectionOverrides: ConnectionOverrides | undefined;
   signal: AbortSignal;
 }
 
-/** A child launched, and what its launch warned of, as the run routes answer it. */
-type LaunchedChild = Awaited<ReturnType<typeof launchRun>>;
+/** Where a child runs, and what its parent's actor holds there now, `agents:run` included. */
+interface ChildPlace {
+  spaceId: string;
+  held: ReadonlySet<string>;
+  /**
+   * Set in another space than its parent's, to what the actor holds in each space it reaches. Such
+   * a child is one the actor could launch there itself: nothing of its parent's scope bounds it, and
+   * nothing is given to it either.
+   */
+  reach?: readonly SpaceGrant[];
+}
+
+/** A child launched, where, and what its launch warned of, as the run routes answer it. */
+type LaunchedChild = Awaited<ReturnType<typeof launchRun>> & { spaceId: string };
 
 /** The parent of a launch: its row as the child needs it, and the scope its loop holds. */
 async function loadParent(caller: RunTreeCaller) {
@@ -106,6 +130,7 @@ async function loadParent(caller: RunTreeCaller) {
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
       dependencyOverrides: runs.dependencyOverrides,
+      platformCeiling: runs.platformCeiling,
     })
     .from(runs)
     .where(and(eq(runs.id, caller.runId), eq(runs.orgId, caller.orgId)))
@@ -123,7 +148,7 @@ async function loadParent(caller: RunTreeCaller) {
       detail: "This run acts for nobody, so it has nobody to launch a child run for.",
     });
   }
-  return { ...row, actor, hosted };
+  return { ...row, platformCeiling: readPlatformCeiling(row.platformCeiling), actor, hosted };
 }
 
 type ParentActor = Pick<Awaited<ReturnType<typeof loadParent>>, "spaceId" | "actor" | "apiKeyId">;
@@ -177,19 +202,37 @@ async function runnerPermissions(
   );
 }
 
+/** The place of a child in `spaceId`, another space than its parent's, under the parent's ceiling. */
+async function otherSpace(
+  { orgId }: RunTreeCaller,
+  { actor, platformCeiling: ceiling }: Awaited<ReturnType<typeof loadParent>>,
+  spaceId: string,
+): Promise<ChildPlace> {
+  const reach = ceiling ? await ceilingReach(orgId, actor.id, ceiling) : [];
+  const held = reach.find((grant) => grant.spaceId === spaceId)?.permissions;
+  if (!ceiling || !held?.has("agents:run")) {
+    throw forbidden(`The person of this run may not launch a run in space '${spaceId}' from it.`);
+  }
+  // Before anything runs there: the conversation is then shown only to who still reaches that space.
+  if (ceiling.chatSessionId) {
+    await touchLaunchingSessionSpaces(orgId, ceiling.chatSessionId, [spaceId]);
+  }
+  return { spaceId, held, reach };
+}
+
 /**
- * The files the parent's actor may give the child: those it reads in the run's space, and, whatever
- * `held` says of files, those the parent run itself received or published and those its descendants
- * published. One it received may live in another space (a chat upload lives in its author's personal
- * one). The container ACL applies to both.
+ * The files the parent's actor may give the child: those it reads in the child's space, or in any it
+ * reaches for a child of another space than its parent's; and, whatever that says of files, those the
+ * parent run itself received or published and those its descendants published. One it received may
+ * live in another space (a chat upload lives in its author's personal one). The container ACL
+ * applies to all.
  */
 function childInputCaller(
   caller: RunTreeCaller,
-  parent: { spaceId: string; actor: Actor },
-  held: ReadonlySet<string>,
+  actor: Actor,
+  { spaceId, held, reach = [{ spaceId, permissions: held }] }: ChildPlace,
 ): RunInputCaller {
   const { orgId } = caller;
-  const { spaceId, actor } = parent;
   return {
     orgId,
     spaceId,
@@ -223,12 +266,15 @@ function childInputCaller(
           orgId,
           actor,
           ids.filter((id) => !ownIds.has(id)),
-          { grants: [{ spaceId, permissions: held }] },
+          { grants: reach },
         ),
         resolveFilesAcrossSpaces(orgId, actor, [...ownIds], {
           grants: own.map((file) => ({
             spaceId: file.spaceId,
-            permissions: new Set([FILE_CONTENT_GRANT, ...(file.spaceId === spaceId ? held : [])]),
+            permissions: new Set([
+              FILE_CONTENT_GRANT,
+              ...(reach.find((grant) => grant.spaceId === file.spaceId)?.permissions ?? []),
+            ]),
           })),
         }),
       ]);
@@ -261,16 +307,22 @@ async function assertChildModel(
 
 /** What the pipeline judges the child on. */
 function treeLaunch(
-  { caller, parent: { hosted } }: LaunchContext,
+  { caller, parent: { hosted }, place }: LaunchContext,
   request: ChildRunRequest,
   parentScope: RunTreeScope | null,
 ): RunTreeLaunch {
+  if (place.reach && request.workspace === "shared") {
+    throw invalidRequest(
+      "A child run in another space has a workspace of its own: omit `workspace`.",
+      "workspace",
+    );
+  }
   return {
     origin: { runId: caller.runId, toolCallId: caller.toolCallId },
     parentDeadlineAt: hosted.deadlineAt,
     parentScope,
     workspace:
-      request.workspace === "separate"
+      place.reach || request.workspace === "separate"
         ? { mode: "separate" }
         : { mode: "shared", sandbox: hosted.sandbox ?? null },
   };
@@ -278,21 +330,21 @@ function treeLaunch(
 
 /** A child launches as its parent's actor, on its parent's payer and key. */
 function childDoor(
-  { caller, parent, signal }: LaunchContext,
-  held: ReadonlySet<string>,
+  { caller, parent, place, signal }: LaunchContext,
   runTree: RunTreeLaunch,
 ): RunLaunchDoor {
   const by = {
     orgId: caller.orgId,
-    spaceId: parent.spaceId,
+    spaceId: place.spaceId,
     actorType: parent.actor.type,
     actorId: parent.actor.id,
   };
   return {
-    caller: childInputCaller(caller, parent, held),
+    caller: childInputCaller(caller, parent.actor, place),
     payerUserId: parent.hosted.payerUserId,
     apiKeyId: parent.apiKeyId ?? undefined,
     runTree,
+    launchedFrom: { kind: "run", ceiling: parent.platformCeiling },
     audit: (events) => recordAudit(events.map((event) => ({ ...by, ...event }))),
     signal,
   };
@@ -351,14 +403,13 @@ function imposeApiAccess(
 
 /** The conversation a child joins, of `saved` or, without it, of an inline run. */
 async function childContinuation(
-  { caller, parent }: LaunchContext,
-  held: Awaited<ReturnType<typeof runnerPermissions>>,
+  { caller, parent, place: { spaceId, held } }: LaunchContext,
   { previousResponseId }: ChildRunRequest,
   saved?: SavedAgentLaunch,
 ): Promise<RunContinuation | undefined> {
   if (previousResponseId === undefined) return undefined;
   return resolveRunContinuation(
-    { orgId: caller.orgId, spaceId: parent.spaceId },
+    { orgId: caller.orgId, spaceId },
     {
       saved,
       previousRunId: previousResponseId,
@@ -369,15 +420,26 @@ async function childContinuation(
   );
 }
 
+async function launchChild(
+  launch: LaunchContext,
+  runTree: RunTreeLaunch,
+  definition: Parameters<typeof launchRun>[1],
+  request: Parameters<typeof launchRun>[2],
+): Promise<LaunchedChild> {
+  const launched = await launchRun(childDoor(launch, runTree), definition, request);
+  return { ...launched, spaceId: launch.place.spaceId };
+}
+
 async function launchNamedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
 ): Promise<LaunchedChild> {
-  const { caller, parent, connectionOverrides } = launch;
+  const { caller, parent, place, connectionOverrides } = launch;
   const { orgId } = caller;
-  const { spaceId, actor } = parent;
-  const held = await runnerPermissions(caller, parent);
-  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, held);
+  const { actor } = parent;
+  const { spaceId } = place;
+  const where = place.reach ? `space '${spaceId}'` : "this run's space";
+  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, place.held);
 
   const agent = await getPlacedPackage(request.packageId, orgId, spaceId);
   const block = agent ? await agentExecutionBlock({ orgId, spaceId }, agent.id) : "not_placed";
@@ -386,7 +448,7 @@ async function launchNamedChild(
       status: 404,
       code: "agent_not_found",
       title: "Agent Not Found",
-      detail: `Agent '${request.packageId}' not found in this run's space`,
+      detail: `Agent '${request.packageId}' not found in ${where}`,
     });
   }
   if (block) {
@@ -394,7 +456,7 @@ async function launchNamedChild(
       status: 404,
       code: "agent_not_active_in_space",
       title: "Agent Not Active",
-      detail: `Agent '${agent.id}' is placed in this run's space but not active there.`,
+      detail: `Agent '${agent.id}' is placed in ${where} but not active there.`,
     });
   }
   // A working copy is opted into by a caller who can write the agent; a run proves no such thing.
@@ -408,7 +470,7 @@ async function launchNamedChild(
     agent,
     request.version,
   );
-  const continuation = await childContinuation(launch, held, request, {
+  const continuation = await childContinuation(launch, request, {
     agent: effective,
     overrideVersionLabel,
   });
@@ -424,23 +486,17 @@ async function launchNamedChild(
     spaceId,
     actor,
   });
-  return launchRun(childDoor(launch, held, treeLaunch(launch, request, null)), definition, {
+  return launchChild(launch, treeLaunch(launch, request, null), definition, {
     input: request.input,
     continuation,
   });
 }
 
-async function launchInlineChild(
-  launch: LaunchContext,
-  request: Extract<ChildRunRequest, { kind: "inline" }>,
-): Promise<LaunchedChild> {
-  const { caller, parent, connectionOverrides } = launch;
-  const { orgId } = caller;
-  const { spaceId, actor } = parent;
-  const held = await runnerPermissions(caller, parent);
-  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, held);
-  const continuation = await childContinuation(launch, held, request);
-
+/** What an inline child of its parent's space holds, judged and imposed from what its parent does. */
+function inheritedScope(
+  { parent, connectionOverrides }: LaunchContext,
+  written: Record<string, unknown>,
+) {
   const parentScope: RunTreeScope = {
     integrationVersions: parent.resolvedIntegrationVersions ?? {},
     tools: parent.hosted.tools,
@@ -452,7 +508,7 @@ async function launchInlineChild(
     ([, version]) => version === VERSION_SELECTOR_DRAFT,
   );
   const completed = inheritDependencies(
-    request.manifest,
+    written,
     {
       ...parentScope,
       configuration: parent.hosted.configuration,
@@ -462,12 +518,70 @@ async function launchInlineChild(
   );
   // What the child inherits of its parent's working copies, it runs as its parent does.
   const inherited = (["integrations", "skills"] as const).flatMap((kind) => {
-    const named = dependencyIds(request.manifest, kind);
+    const named = dependencyIds(written, kind);
     return dependencyIds(completed, kind).filter((id) => !named.includes(id));
   });
-  const dependencyOverrides = presentOrUndefined(
-    Object.fromEntries(drafts.filter(([id]) => inherited.includes(id))),
-  );
+  return {
+    parentScope,
+    manifest: imposeApiAccess(completed, parentScope),
+    connectionOverrides: imposedConnections(completed, parentScope, connectionOverrides),
+    dependencyOverrides: presentOrUndefined(
+      Object.fromEntries(drafts.filter(([id]) => inherited.includes(id))),
+    ),
+    // What the parent holds, the child may depend on: the rest is refused before readiness.
+    authorizeDependencies: async (manifest: unknown) => {
+      const refusal = undeclaredByParent(
+        parentScope,
+        dependencyIds(manifest, "integrations"),
+        dependencyIds(manifest, "skills"),
+      );
+      if (refusal) throw refusal;
+    },
+  };
+}
+
+/** What an inline child of another space holds: what its manifest declares, as the actor may there. */
+function ownScope(
+  { caller: { orgId }, place: { spaceId, held }, connectionOverrides }: LaunchContext,
+  written: Record<string, unknown>,
+) {
+  if (!canComposeInline((permission) => held.has(permission))) {
+    throw new ApiError({
+      status: 403,
+      code: "inline_run_not_allowed_in_space",
+      title: "Inline Run Not Allowed",
+      detail: `The role of this run's person in space '${spaceId}' does not allow composing an inline run.`,
+    });
+  }
+  return {
+    parentScope: null,
+    manifest: written,
+    connectionOverrides,
+    dependencyOverrides: undefined,
+    authorizeDependencies: async (manifest: unknown) => {
+      for (const [kind, type] of [
+        ["integrations", "integration"],
+        ["skills", "skill"],
+      ] as const) {
+        for (const id of dependencyIds(manifest, kind)) {
+          const readable = held.has(packagePermission(type, "read"));
+          if (readable && (await getPlacedPackage(id, orgId, spaceId))) continue;
+          throw notFound(`The ${type} '${id}' is not in space '${spaceId}'.`);
+        }
+      }
+    },
+  };
+}
+
+async function launchInlineChild(
+  launch: LaunchContext,
+  request: Extract<ChildRunRequest, { kind: "inline" }>,
+): Promise<LaunchedChild> {
+  const { caller, parent, place } = launch;
+  const { orgId } = caller;
+  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, place.held);
+  const continuation = await childContinuation(launch, request);
+  const scope = (place.reach ? ownScope : inheritedScope)(launch, request.manifest);
   const body: InlineRunBody = {
     manifest: {
       // A child that states no `timeout` has all the time its parent has left to give.
@@ -475,30 +589,22 @@ async function launchInlineChild(
         getPlatformRunLimits().timeout_ceiling_seconds,
         childDeadline(parent.hosted.deadlineAt),
       ),
-      ...imposeApiAccess(completed, parentScope),
+      ...scope.manifest,
     },
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
     context_files: request.contextFiles,
-    connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),
+    connection_overrides: scope.connectionOverrides,
     modelId: request.modelId ?? parent.modelId,
   };
   const definition = await inlineDefinition(
     {
       body,
-      dependencyOverrides,
+      dependencyOverrides: scope.dependencyOverrides,
       orgId,
-      spaceId,
-      actor,
-      // What the parent holds, the child may depend on: the rest is refused before readiness.
-      authorizeDependencies: async (manifest) => {
-        const refusal = undeclaredByParent(
-          parentScope,
-          dependencyIds(manifest, "integrations"),
-          dependencyIds(manifest, "skills"),
-        );
-        if (refusal) throw refusal;
-      },
+      spaceId: place.spaceId,
+      actor: parent.actor,
+      authorizeDependencies: scope.authorizeDependencies,
     },
     {
       modelIds: [body.modelId].filter((id) => id != null),
@@ -507,7 +613,7 @@ async function launchInlineChild(
       runSize: parent.runSize,
     },
   );
-  return launchRun(childDoor(launch, held, treeLaunch(launch, request, parentScope)), definition, {
+  return launchChild(launch, treeLaunch(launch, request, scope.parentScope), definition, {
     input: request.input,
     continuation,
   });
@@ -538,7 +644,12 @@ export async function launchChildRun(
     z.object({ connection_overrides: connectionOverridesSchema.optional() }),
     { connection_overrides: request.connectionOverrides },
   );
-  const launch: LaunchContext = { caller, parent, connectionOverrides, signal };
+  const { spaceId } = parent;
+  const place =
+    request.spaceId === undefined || request.spaceId === spaceId
+      ? { spaceId, held: await runnerPermissions(caller, parent) }
+      : await otherSpace(caller, parent, request.spaceId);
+  const launch: LaunchContext = { caller, parent, place, connectionOverrides, signal };
   return request.kind === "agent"
     ? launchNamedChild(launch, request)
     : launchInlineChild(launch, request);

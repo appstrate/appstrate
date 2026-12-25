@@ -9,14 +9,14 @@
  * of polling, and read-state syncs across devices instantly.
  *
  * Signal-only payload (owner identity for fan-out filtering, no session data):
- * consumers refetch the list, keeping the DTO single-sourced in routes.ts.
+ * consumers refetch the list, keeping the DTO single-sourced in the chat module.
  * Fire-and-forget: a lost signal only delays freshness until the UI's slow
  * safety-net refetch, so a notify failure must never fail the mutation that
  * triggered it.
  */
 
 import { sql } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { db } from "./client.ts";
 import { logger } from "./logger.ts";
 
 /**

@@ -365,7 +365,7 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 
 #### Carve-out 4o — Chat resume metadata and connect offers (`metadata.appstrate.resume`, `connectOffers`)
 
-**Files**: `packages/core/src/chat-turn-metadata.ts` (`appstrateResumeSchema`, read by `submittedChatMessageSchema` in `packages/core/src/chat-message.ts`) and `packages/module-chat/src/connect-offer.ts` (`ConnectOffer`). Two Appstrate-owned TS contracts shared by the chat engine and the chat UI, both **camelCase**:
+**Files**: `packages/core/src/chat-turn-metadata.ts` (`appstrateResumeSchema`, read by `submittedChatMessageSchema` in `packages/core/src/chat-message.ts`) and `packages/core/src/connect-offer.ts` (`ConnectOffer`). Two Appstrate-owned TS contracts shared by the chat engine and the chat UI, both **camelCase**:
 
 - `metadata.appstrate.resume` on the user message a person sends to a conversation (`POST /api/orgs/{orgId}/chat`): `packageId`, `name`, `icon` — the integration whose connection the message resumes the conversation after. The server accepts nothing else under `metadata.appstrate`. It is stored as the user entry's `integration_resumed` part (4g, `transcript_entries.entry`).
 - `connectOffers` in a connect tool's output, stored in its `tool_call_response` part: `state`, `expiresAt`, `packageId`, `offeredAt`, beside the connect route's own snake_case `connect_url`, carried as is.

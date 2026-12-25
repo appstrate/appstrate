@@ -83,6 +83,7 @@ import {
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
@@ -254,6 +255,7 @@ interface RunHostRow {
   originChatSessionId: string | null;
   resolvedConnections: RunToolHost["resolvedConnections"];
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
+  platformCeiling: unknown;
 }
 
 /** `host`: what the run's integrations act for, null without a package. */
@@ -277,6 +279,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
       originChatSessionId: runs.originChatSessionId,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
+      platformCeiling: runs.platformCeiling,
     })
     .from(runs)
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
@@ -297,6 +300,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     runOrigin: row.runOrigin,
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
+    platformCeiling: readPlatformCeiling(row.platformCeiling),
   };
   return { host, startedAt: row.startedAt, runSize, launchedBy };
 }
@@ -514,7 +518,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (loop.signal.aborted) return ended();
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
-    children = watchRunTree({ id: runId, orgId, spaceId }, seat);
+    children = watchRunTree({ id: runId, orgId }, seat);
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -741,6 +745,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
+      ...(openedSources?.appstrateManual ? { appstrateManual: openedSources.appstrateManual } : {}),
       ...(conversation
         ? {
             continues: {
@@ -793,6 +798,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       // What the model reads is stored whole: a later turn starts from it.
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,
+      ...(openedSources ? { responsePresentation: openedSources.responsePresentation } : {}),
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
     // The runner ends its loop by then itself, with the usage and the cause it alone knows.

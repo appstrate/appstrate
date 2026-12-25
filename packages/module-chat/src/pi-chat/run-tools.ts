@@ -22,7 +22,7 @@ import {
 import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
-import { offerScopeOf } from "../connect-offer.ts";
+import { offerScopeOf } from "@appstrate/core/connect-offer";
 import { withChatToolCall } from "../launch-origin.ts";
 import { sentText } from "../message-text.ts";
 import { startRunStepsWithinTurnBudget } from "../run-budget.ts";
@@ -94,14 +94,6 @@ const ANSWER_TO_PARAMETER = {
   enum: ANSWER_TO_VALUES,
   description: ANSWER_TO_DESCRIPTION,
 };
-
-/** `previous_response_id` in the chat, where following up on a run is `continue_run`'s to do. */
-const PREVIOUS_RUN_DESCRIPTION =
-  "The `id` of a finished run to continue, when `continue_run` cannot: its refusal gives the `id`, " +
-  "the run is not of this conversation, or an inline run needs another `manifest`. A saved agent " +
-  "continues its own runs, an inline run other inline runs. The new run knows that run's whole " +
-  "exchange, and the files of the earlier runs come back by themselves, so `input`, or an inline " +
-  "run's `prompt`, says only what is new.";
 
 const CONTINUE_RUN_PARAMETERS = {
   type: "object",
@@ -493,7 +485,6 @@ function chatStartRunSchema(schema: {
     ...schema,
     properties: {
       ...schema.properties,
-      previous_response_id: { type: "string", description: PREVIOUS_RUN_DESCRIPTION },
       answer_to: ANSWER_TO_PARAMETER,
     },
     required: [...(schema.required ?? []), "answer_to"],

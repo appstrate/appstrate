@@ -318,7 +318,7 @@ function handleConnectionUpdate(payload: string): void {
 }
 
 // `chat_session_update` is a space-emitted change SIGNAL from the
-// chat module (packages/module-chat/src/realtime.ts): the payload carries
+// chat module (packages/db/src/conversation-signal.ts): the payload carries
 // only the owner identity, and the client refetches the session list.
 // Chat sessions are strictly user-owned (org+user scoped, no space
 // dimension), so fan-out gates on org + exact user match. End-user

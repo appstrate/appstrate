@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A run that acts in Appstrate as the person it serves (#2863): which launches give an agent
+ * Appstrate's own tools, and what they may do. Every loop runs in this process against a scripted
+ * model, which is judged by the tools it is offered; every call goes through the MCP endpoint.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { and, eq, ne } from "drizzle-orm";
+import {
+  APPSTRATE_TOOL_NAMES,
+  PLATFORM_INTEGRATION_ID as PLATFORM,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
+import {
+  connectionCalls,
+  organizationMembers,
+  runs,
+  spaceMembers,
+  spaces,
+  type RunPlatformCeiling,
+} from "@appstrate/db/schema";
+import * as platformApp from "../../../src/lib/platform-app.ts";
+import { openRunBearer, type RunBearer } from "../../../src/lib/run-bearer.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
+import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
+import { seedActingAgent, serveScripts, type Turn } from "../../helpers/acting-agent.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
+import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import {
+  hang,
+  launchInlineRun,
+  runEnded,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
+import { seedPackageShare, seedSchedule, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
+import { warningSteps } from "../../helpers/transcript.ts";
+
+const app = getTestApp();
+await registerTestPlatformApp();
+
+const MANUAL = "## Tools of the Appstrate platform";
+
+describe("Appstrate's tools in a run", () => {
+  let owner: TestContext;
+  /** An administrator of the organization, whose personal space holds the agent. */
+  let person: TestContext;
+  let personal: string;
+  let team: string;
+  let restoreSystemPackages: () => void;
+  let transport: ReturnType<typeof inProcessRunTransport>;
+  let turns: Record<string, Turn[]>;
+
+  beforeEach(async () => {
+    await truncateAll();
+    restoreSystemPackages = await installRuntimeBoundSystemPackages();
+    owner = await createTestContext({ orgSlug: "acting" });
+    await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
+    person = await memberContext(owner, "admin");
+    personal = (await ensurePersonalSpaceFor(owner.orgId, person.user.id)).id;
+    team = owner.defaultSpaceId;
+    transport = inProcessRunTransport();
+    turns = {};
+  });
+
+  afterEach(async () => {
+    await waitForRunPipelineSettled();
+    setInProcessRunTransport(transport);
+    restoreSystemPackages();
+  });
+
+  function serve(scripts: Parameters<typeof serveScripts>[0]) {
+    turns = serveScripts(scripts);
+  }
+
+  const seedAssistant = (
+    name: string,
+    {
+      home = personal,
+      by = person,
+      ...tools
+    }: { home?: string; by?: TestContext; tools?: string[] | "*" } = {},
+  ) =>
+    seedActingAgent({
+      id: `@acting/${name}`,
+      orgId: owner.orgId,
+      homeSpaceId: home,
+      createdBy: by.user.id,
+      ...tools,
+    });
+
+  function post(ctx: TestContext, space: string, path: string, body: unknown = {}) {
+    return app.request(path, {
+      method: "POST",
+      headers: {
+        ...authHeaders({ ...ctx, defaultSpaceId: space }),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function launch(
+    agentId: string,
+    { by = person, space = personal, body = {} as Record<string, unknown> } = {},
+  ): Promise<string> {
+    const res = await post(by, space, `/api/agents/${agentId}/run`, body);
+    const launched = (await res.json()) as { id: string };
+    expect({ status: res.status, launched }).toMatchObject({ status: 201 });
+    return launched.id;
+  }
+
+  const journal = () => db.select().from(connectionCalls);
+  const rowOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
+  const actingTools = (turn: Turn) =>
+    turn.offered.filter((name) => (APPSTRATE_TOOL_NAMES as readonly string[]).includes(name));
+
+  async function expectGiven(runId: string, name = "alice") {
+    expect((await runEnded(runId)).status).toBe("success");
+    expect(actingTools(turns[name]!.at(-1)!).sort()).toEqual([...APPSTRATE_TOOL_NAMES].sort());
+    expect(turns[name]!.at(-1)!.body).toContain(MANUAL);
+    expect(await warningSteps(runId, "appstrate_tools_not_given")).toEqual([]);
+  }
+
+  /** Without them, a run is told nothing of them: only its journal says so, once. */
+  async function expectNotGiven(runId: string, { name = "alice", warned = 1 } = {}) {
+    expect((await runEnded(runId)).status).toBe("success");
+    const seen = turns[name]!.at(-1)!;
+    expect(actingTools(seen)).toEqual([]);
+    expect(seen.body).not.toContain(MANUAL);
+    expect(await warningSteps(runId, "appstrate_tools_not_given")).toHaveLength(warned);
+    expect((await rowOf(runId)).platformCeiling).toBeNull();
+  }
+
+  describe("which launches give them", () => {
+    it("the person's own agent, launched by them in their personal space, a replay and a follow-up too", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const agent = await seedAssistant("alice");
+      const first = await launch(agent);
+      await expectGiven(first);
+      expect((await rowOf(first)).platformCeiling).toEqual({
+        permissions: null,
+        spaceIds: null,
+        chatSessionId: null,
+      });
+      await expectGiven(await launch(agent, { body: { rerun_from: first } }));
+      await expectGiven(await launch(agent, { body: { previous_response_id: first } }));
+    });
+
+    it("not that agent in a team space it is shared with, whoever launches it there", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const agent = await seedAssistant("alice");
+      await seedPackageShare(team, agent);
+      await activatePackage({ orgId: owner.orgId, spaceId: team }, agent);
+      await expectNotGiven(await launch(agent, { space: team }));
+      await expectNotGiven(await launch(agent, { by: owner, space: team }));
+    });
+
+    it("not someone else's agent shared into the personal space, nor a team's agent", async () => {
+      serve({ alice: [() => "Bonjour."], bob: [() => "Bonjour."] });
+      const shared = await seedAssistant("bob", { home: team, by: owner });
+      await seedPackageShare(personal, shared);
+      await activatePackage({ orgId: owner.orgId, spaceId: personal }, shared);
+      await expectNotGiven(await launch(shared), { name: "bob" });
+      const own = await seedAssistant("alice", { home: team });
+      await expectNotGiven(await launch(own, { space: team }));
+    });
+
+    it("not an inline run, in the personal space all the same", async () => {
+      serve({ "Do it now": [() => "Fait."] });
+      const id = await launchInlineRun({ ...person, defaultSpaceId: personal }, "Do it now", {
+        dependencies: { integrations: { [PLATFORM]: "^1.0.0" } },
+        integrations_configuration: { [PLATFORM]: { tools: ["log", "get_me"] } },
+      });
+      await expectNotGiven(id, { name: "Do it now" });
+    });
+
+    it("not a schedule, whose run says it once", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const schedule = await seedSchedule({
+        packageId: await seedAssistant("alice"),
+        orgId: owner.orgId,
+        spaceId: personal,
+        userId: person.user.id,
+        input: {},
+      });
+      await triggerScheduledRun(schedule.id);
+      const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+      await expectNotGiven(run!.id);
+    });
+
+    it("not an MCP client the person connected, nor their role preview", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const agent = await seedAssistant("alice");
+      const token = await mintMcpInstanceToken(app, person);
+      const { envelope } = await mcpRpc(app)(
+        { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "start_run",
+            arguments: {
+              kind: "agent",
+              scope: "@acting",
+              name: "alice",
+              wait: 0,
+              space_id: personal,
+            },
+          },
+        },
+      );
+      const { id } = envelope.result!.structuredContent as { id: string };
+      await expectNotGiven(id);
+
+      const previewed = await app.request(`/api/agents/${agent}/run`, {
+        method: "POST",
+        headers: {
+          ...authHeaders({ ...person, defaultSpaceId: personal }),
+          "Content-Type": "application/json",
+          "X-View-As": "org_role=admin",
+        },
+        body: "{}",
+      });
+      expect(previewed.status).toBeGreaterThanOrEqual(400);
+      expect(previewed.status).toBeLessThan(500);
+    });
+
+    it("an agent that selects none is told nothing, `*` selecting none", async () => {
+      serve({ alice: [() => "Bonjour."], bob: [() => "Bonjour."] });
+      await expectNotGiven(await launch(await seedAssistant("alice", { tools: "*" })), {
+        warned: 0,
+      });
+      await expectNotGiven(await launch(await seedAssistant("bob", { tools: ["start_run"] })), {
+        name: "bob",
+        warned: 0,
+      });
+      expect(turns.bob!.at(-1)!.body).not.toContain("space_id");
+    });
+
+    it("goes on without them, and says so, when their server does not answer", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const agent = await seedAssistant("alice");
+      const down = spyOn(platformApp, "dispatchInProcess").mockImplementation(async () =>
+        Response.json({ code: "not_found" }, { status: 404 }),
+      );
+      try {
+        const id = await launch(agent);
+        expect((await runEnded(id)).status).toBe("success");
+        expect(actingTools(turns.alice!.at(-1)!)).toEqual([]);
+        expect(turns.alice!.at(-1)!.offered).toContain("log");
+        expect(await warningSteps(id, "appstrate_tools_unavailable")).toHaveLength(1);
+        expect(await warningSteps(id, "appstrate_tools_not_given")).toEqual([]);
+      } finally {
+        down.mockRestore();
+      }
+    });
+  });
+
+  it("offers only the ones selected, its manual the same from one run to the next", async () => {
+    serve({ alice: [() => "Bonjour."] });
+    const agent = await seedAssistant("alice", { tools: ["get_me", "search"] });
+    await runEnded(await launch(agent));
+    await runEnded(await launch(agent));
+    const [first, second] = turns.alice!;
+    expect(actingTools(first!).sort()).toEqual(["get_me", "search"]);
+    expect(first!.offered).not.toContain("log");
+    const manualOf = ({ body }: Turn) => {
+      const [system] = (JSON.parse(body) as { messages: { content: unknown }[] }).messages;
+      const text = JSON.stringify(system);
+      return text.slice(text.indexOf(MANUAL), text.indexOf("\\n## ", text.indexOf(MANUAL) + 20));
+    };
+    expect(manualOf(first!)).toBe(manualOf(second!));
+    expect(manualOf(first!)).not.toContain(personal);
+  });
+
+  it("creates a space, then acts in it, as the person", async () => {
+    let created = "";
+    serve({
+      alice: [
+        () => ({
+          name: "invoke_operation",
+          arguments: { operation_id: "createSpace", body: { name: "Compta" } },
+        }),
+        ({ results }) => {
+          created = (JSON.parse(results[0]!) as { body: { id: string } }).body.id;
+          return {
+            name: "invoke_operation",
+            arguments: { operation_id: "listAgents", space_id: created },
+          };
+        },
+        () => "C'est fait.",
+      ],
+    });
+    const id = await launch(await seedAssistant("alice"));
+    expect((await runEnded(id)).status).toBe("success");
+    const [space] = await db.select().from(spaces).where(eq(spaces.id, created));
+    expect(space).toMatchObject({ name: "Compta", orgId: owner.orgId, ownerUserId: null });
+    expect(JSON.parse(turns.alice!.at(-1)!.results[1]!)).toMatchObject({ status: 200 });
+  });
+
+  it("calls an integration of the person's own, journaled as a call of the run", async () => {
+    const home = { ...person, defaultSpaceId: personal };
+    await seedProxyIntegration(home, {
+      ...localIntegrationManifest({
+        name: "@acting/crm",
+        auths: { api: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+      }),
+      _meta: { "dev.appstrate/api": { auths: { api: {} } } },
+    } as IntegrationManifest);
+    const connection = await seedProxyConnection(home, "@acting/crm", "api", { token: "tok-1" });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(input instanceof Request ? input.url : input).startsWith("https://1.1.1.1/")
+        ? Promise.resolve(Response.json({ contacts: 3 }))
+        : realFetch(input, init)) as typeof fetch;
+    try {
+      serve({
+        alice: [
+          () => ({
+            name: "call_integration_tool",
+            arguments: {
+              tool: "acting_crm__api_call",
+              arguments: {
+                requests: [{ method: "GET", target: "https://1.1.1.1/contacts" }],
+              },
+              space_id: personal,
+            },
+          }),
+          () => "Trois contacts.",
+        ],
+      });
+      const id = await launch(await seedAssistant("alice"));
+      expect((await runEnded(id)).status).toBe("success");
+      expect(turns.alice![1]!.results[0]).toContain('"contacts":3');
+      await waitUntil("the call journaled", async () => (await journal()).length > 0);
+      const journaled = await journal();
+      expect(journaled).toHaveLength(1);
+      expect(journaled[0]).toMatchObject({
+        connectionId: connection,
+        runId: id,
+        chatSessionId: null,
+        authMethod: "run-tools",
+        toolCallId: expect.any(String),
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  describe("the person's rights, read at each call", () => {
+    const createSpace = {
+      name: "invoke_operation",
+      arguments: { operation_id: "createSpace", body: { name: "Compta" } },
+    };
+    const teamSpaces = () =>
+      db
+        .select()
+        .from(spaces)
+        .where(and(eq(spaces.orgId, owner.orgId), eq(spaces.name, "Compta")));
+
+    it("a role lowered during the run is what the next call holds", async () => {
+      serve({
+        alice: [
+          async () => {
+            await db
+              .update(organizationMembers)
+              .set({ role: "member" })
+              .where(eq(organizationMembers.userId, person.user.id));
+            return createSpace;
+          },
+          () => "Refusé.",
+        ],
+      });
+      const id = await launch(await seedAssistant("alice"));
+      expect((await runEnded(id)).status).toBe("success");
+      expect(turns.alice![1]!.results[0]).toMatch(/not_granted|unknown_operation|permission/i);
+      expect(await teamSpaces()).toEqual([]);
+    });
+
+    it("a member removed during the run reaches nothing more", async () => {
+      serve({
+        alice: [
+          async () => {
+            await db
+              .delete(organizationMembers)
+              .where(eq(organizationMembers.userId, person.user.id));
+            return createSpace;
+          },
+          () => "Refusé.",
+        ],
+      });
+      await runEnded(await launch(await seedAssistant("alice")));
+      expect(await teamSpaces()).toEqual([]);
+    });
+  });
+
+  describe("the runs it launches", () => {
+    const callBob = (args: Record<string, unknown> = {}) => ({
+      name: "start_run",
+      arguments: { kind: "agent", scope: "@acting", name: "bob", ...args },
+    });
+    const withStart = { tools: ["start_run", "cancel_run", ...APPSTRATE_TOOL_NAMES] };
+    const childOf = async (id: string) =>
+      (await db.select().from(runs).where(eq(runs.originRunId, id)))[0]!;
+
+    it("hand their ceiling down to the person's own agents, and to no inline child", async () => {
+      serve({
+        alice: [() => callBob(), () => "Fini."],
+        bob: [
+          () => ({
+            name: "start_run",
+            arguments: { kind: "inline", manifest: { display_name: "Tri" }, prompt: "Sort them" },
+          }),
+          () => "Fini.",
+        ],
+        "Sort them": [() => "Trié."],
+      });
+      await seedAssistant("bob", withStart);
+      const root = await launch(await seedAssistant("alice", withStart));
+      expect((await runEnded(root)).status).toBe("success");
+      const child = await childOf(root);
+      expect(child.platformCeiling).toEqual((await rowOf(root)).platformCeiling);
+      expect(actingTools(turns.bob![0]!)).toHaveLength(APPSTRATE_TOOL_NAMES.length);
+      expect((await childOf(child.id)).platformCeiling).toBeNull();
+      expect(actingTools(turns["Sort them"]![0]!)).toEqual([]);
+    });
+
+    it("run in the space `space_id` names, on that space's agent, in the same tree", async () => {
+      const agent = await seedAssistant("bob", { home: team, by: owner });
+      serve({
+        alice: [() => callBob({ space_id: team }), () => "Fini."],
+        bob: [() => "Bonjour de l'équipe."],
+      });
+      const root = await launch(await seedAssistant("alice", withStart));
+      expect((await runEnded(root)).status).toBe("success");
+      const child = await childOf(root);
+      expect(child).toMatchObject({
+        spaceId: team,
+        packageId: agent,
+        userId: person.user.id,
+        rootRunId: root,
+        status: "success",
+        platformCeiling: null,
+      });
+      expect(JSON.parse(turns.alice![1]!.results[0]!)).toMatchObject({
+        id: child.id,
+        done: true,
+        result: { message: "Bonjour de l'équipe." },
+      });
+    });
+
+    it("compose an inline child there with what its manifest declares, nothing inherited", async () => {
+      serve({
+        alice: [
+          () => ({
+            name: "start_run",
+            arguments: {
+              kind: "inline",
+              space_id: team,
+              manifest: { display_name: "Tri" },
+              prompt: "Sort them",
+            },
+          }),
+          () => "Fini.",
+        ],
+        "Sort them": [() => "Trié."],
+      });
+      const root = await launch(await seedAssistant("alice", withStart));
+      await runEnded(root);
+      const child = await childOf(root);
+      expect(child).toMatchObject({ spaceId: team, rootRunId: root, status: "success" });
+      const { offered } = turns["Sort them"]![0]!;
+      expect(offered.sort()).toEqual(["log", "publish_file", "read_resource"]);
+    });
+
+    it("wait for a child elsewhere, and cancel it", async () => {
+      await seedAssistant("bob", { home: team, by: owner });
+      serve({
+        alice: [
+          () => callBob({ space_id: team, wait: false }),
+          async ({ results }) => {
+            await waitUntil("the child's turn", () => turns.bob !== undefined);
+            const { id } = JSON.parse(results[0]!) as { id: string };
+            return { name: "cancel_run", arguments: { run_id: id } };
+          },
+          () => "Fini.",
+        ],
+        bob: [({ signal }) => hang(signal)],
+      });
+      const root = await launch(await seedAssistant("alice", withStart));
+      expect((await runEnded(root)).status).toBe("success");
+      expect(await runEnded((await childOf(root)).id)).toMatchObject({
+        status: "cancelled",
+        spaceId: team,
+      });
+    });
+
+    it("are refused in a space out of the person's reach, one refusal for all", async () => {
+      const closed = await seedSpace({ orgId: owner.orgId, name: "Closed", visibility: "private" });
+      const watched = await seedSpace({ orgId: owner.orgId, name: "Seen", visibility: "closed" });
+      const member = await memberContext(owner, "member");
+      const home = (await ensurePersonalSpaceFor(owner.orgId, member.user.id)).id;
+      await seedSpaceMember({
+        spaceId: watched.id,
+        userId: member.user.id,
+        presetRole: "viewer",
+      });
+      const asked = [closed.id, watched.id, "spc_unknown"];
+      serve({ alice: [() => asked.map((space_id) => callBob({ space_id })), () => "Fini."] });
+      const agent = await seedAssistant("alice", { ...withStart, home, by: member });
+      const root = await launch(agent, { by: member, space: home });
+      expect((await runEnded(root)).status).toBe("success");
+      const refusals = turns.alice![1]!.results.map((text, i) =>
+        text.replaceAll(asked[i]!, "<space>"),
+      );
+      expect(refusals).toHaveLength(3);
+      expect(new Set(refusals).size).toBe(1);
+      expect(refusals[0]).toContain("forbidden");
+      expect(await db.select().from(runs).where(ne(runs.id, root))).toEqual([]);
+    });
+
+    it("launched through an operation, hold the same ceiling and name the run they come from", async () => {
+      const bob = await seedAssistant("bob");
+      serve({
+        alice: [
+          () => ({
+            name: "invoke_operation",
+            arguments: {
+              operation_id: "runAgent",
+              path_params: { scope: "@acting", name: "bob" },
+              body: {},
+              space_id: personal,
+            },
+          }),
+          () => "Fini.",
+        ],
+        bob: [() => "Bonjour."],
+      });
+      const root = await launch(await seedAssistant("alice"));
+      await runEnded(root);
+      const launched = await childOf(root);
+      expect(launched).toMatchObject({ packageId: bob, rootRunId: null, spaceId: personal });
+      await expectGiven(launched.id, "bob");
+    });
+  });
+
+  describe("the credential of its calls", () => {
+    const UNLIMITED: RunPlatformCeiling = {
+      permissions: null,
+      spaceIds: null,
+      chatSessionId: null,
+    };
+    let bearer: RunBearer;
+
+    const open = async (ceiling: Partial<RunPlatformCeiling> = {}) =>
+      (bearer = await openRunBearer({
+        run: { id: "run_test", ceiling: { ...UNLIMITED, ...ceiling } },
+        orgId: owner.orgId,
+        spaceId: personal,
+        userId: person.user.id,
+      }));
+    afterEach(() => bearer.close());
+
+    const request = (
+      path: string,
+      {
+        space,
+        orgId = owner.orgId,
+        ...init
+      }: RequestInit & { space?: string; orgId?: string } = {},
+    ) =>
+      app.request(path, {
+        ...init,
+        headers: {
+          Authorization: bearer.authorization,
+          "X-Org-Id": orgId,
+          "Content-Type": "application/json",
+          ...(space ? { "X-Space-Id": space } : {}),
+        },
+      });
+
+    it("reads as the person, until it is closed", async () => {
+      await open();
+      expect((await request("/api/agents", { space: team })).status).toBe(200);
+      bearer.close();
+      expect((await request("/api/agents", { space: team })).status).toBe(401);
+    });
+
+    it("does not leave its organization, whatever others the person belongs to", async () => {
+      const elsewhere = await createTestContext({ orgSlug: "other" });
+      await db
+        .insert(organizationMembers)
+        .values({ orgId: elsewhere.orgId, userId: person.user.id, role: "owner" });
+      await open();
+      const res = await request("/api/agents", {
+        orgId: elsewhere.orgId,
+        space: elsewhere.defaultSpaceId,
+      });
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(res.status).toBeLessThan(500);
+      const mcp = await request(`/api/mcp/o/${elsewhere.orgId}`, { method: "POST", body: "{}" });
+      expect(mcp.status).toBeGreaterThanOrEqual(400);
+      expect(mcp.status).toBeLessThan(500);
+    });
+
+    it("is refused by a door of the dashboard alone, and by the inference proxy", async () => {
+      await open();
+      expect((await request("/api/me/invitations")).status).toBe(403);
+      const inference = await request("/api/llm-proxy/openai-completions/v1/chat/completions", {
+        method: "POST",
+        space: personal,
+        body: JSON.stringify({ model: "x", messages: [] }),
+      });
+      expect([401, 403]).toContain(inference.status);
+    });
+
+    it("stays under its ceiling: its spaces, and its permissions", async () => {
+      await open({ spaceIds: [personal], permissions: ["agents:read"] });
+      expect((await request("/api/agents", { space: personal })).status).toBe(200);
+      expect((await request("/api/agents", { space: team })).status).toBe(404);
+      const created = await request("/api/spaces", {
+        method: "POST",
+        body: JSON.stringify({ name: "Compta" }),
+      });
+      expect(created.status).toBe(403);
+    });
+
+    it("loses a space with the role held there", async () => {
+      const side = await seedSpace({ orgId: owner.orgId, name: "Side", visibility: "private" });
+      const member = await memberContext(owner, "member");
+      const home = (await ensurePersonalSpaceFor(owner.orgId, member.user.id)).id;
+      await seedSpaceMember({ spaceId: side.id, userId: member.user.id, presetRole: "admin" });
+      bearer = await openRunBearer({
+        run: { id: "run_test", ceiling: UNLIMITED },
+        orgId: owner.orgId,
+        spaceId: home,
+        userId: member.user.id,
+      });
+      expect((await request("/api/agents", { space: side.id })).status).toBe(200);
+      await db.delete(spaceMembers).where(eq(spaceMembers.spaceId, side.id));
+      expect((await request("/api/agents", { space: side.id })).status).toBe(404);
+    });
+  });
+});

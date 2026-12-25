@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError } from "../lib/errors.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
+
+/** The dashboard's own cookie session, used by the dashboard itself. */
+export function isDashboardSession(c: Context<AppEnv>): boolean {
+  return c.get("authMethod") === "session" && !isInternalDispatch(c.req.raw.headers);
+}
 
 /**
  * Refuses every credential but the dashboard's own cookie session, used by the dashboard itself.
@@ -14,7 +19,7 @@ import { isInternalDispatch } from "../lib/internal-dispatch.ts";
  * refused too (the routes are also kept out of the MCP catalog).
  */
 export const requireDashboardSession: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (c.get("authMethod") !== "session" || isInternalDispatch(c.req.raw.headers)) {
+  if (!isDashboardSession(c)) {
     throw new ApiError({
       status: 403,
       code: "dashboard_session_required",

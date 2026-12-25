@@ -155,7 +155,7 @@ type GlobalRunKind = (typeof GLOBAL_RUN_KINDS)[number];
 const SPACE_KINDS = ["team", "personal"] as const;
 type SpaceKind = (typeof SPACE_KINDS)[number];
 
-/** `?level=`: the runs with no `root_run_id`, or the members of a run tree. */
+/** `?level=`: the runs where a tree starts for the caller, or those below one it reads. */
 const RUN_LEVELS = ["root", "sub"] as const;
 type RunLevel = (typeof RUN_LEVELS)[number];
 

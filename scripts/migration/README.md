@@ -740,7 +740,7 @@ running.** The MCP tool `run_and_wait` is now `start_run`, with no
 alias, and every reader keys on the new name: the run card of a call (`isRunLaunchCall`,
 `@appstrate/ui/transcript/run-call`), its presentation, its connect-offer breakout and the redaction
 of its connect offers when the conversation is replayed to the model (`OFFER_SOURCES`,
-`packages/module-chat/src/connect-offer.ts`). Without `0077`, a call stored before the release
+`packages/core/src/connect-offer.ts`). Without `0077`, a call stored before the release
 shows as an unknown tool, its run card and connect offers gone, and is replayed to the model under a
 name it no longer offers. Nothing is refused, nothing is lost.
 

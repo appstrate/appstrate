@@ -14,6 +14,8 @@ import {
   mergeConnectOffers,
   offerScopeOf,
   REDACTED_CONNECT_LINK,
+  redactMcpResult,
+  RUN_REDACTED_CONNECT_LINK,
   splitConnectPayload,
   splitJsonText,
 } from "../src/connect-offer.ts";
@@ -311,5 +313,30 @@ describe("mergeConnectOffers", () => {
         [{ connect_url: "https://a.example/one", state: "st-2" }, { connect_url: URL_ }],
       ]),
     ).toEqual([{ connect_url: "https://a.example/one", state: "st-1" }, { connect_url: URL_ }]);
+  });
+});
+
+describe("redactMcpResult", () => {
+  const body = { connect_url: URL_, packageId: "@acme/crm" };
+  const result = {
+    content: [{ type: "text", text: JSON.stringify(body) }],
+    structuredContent: body,
+  };
+
+  it("hides every link of a run's result behind words that send it to its own answer", () => {
+    const { result: told, structured } = redactMcpResult(
+      result,
+      splitConnectPayload,
+      RUN_REDACTED_CONNECT_LINK,
+    );
+    expect(JSON.stringify([told.content, structured])).not.toContain("SECRET");
+    expect(told.content[0]!.text).toContain(RUN_REDACTED_CONNECT_LINK);
+    expect(structured!.redacted).toMatchObject({ connect_url: RUN_REDACTED_CONNECT_LINK });
+  });
+
+  it("gives the chat the offer a card is drawn from", () => {
+    const { result: told, offers } = redactMcpResult(result, splitConnectPayload);
+    expect(told.content[0]!.text).toContain(REDACTED_CONNECT_LINK);
+    expect(offers.map((offer) => offer.connect_url)).toEqual([URL_]);
   });
 });

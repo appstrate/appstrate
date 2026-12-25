@@ -6445,7 +6445,7 @@ export interface paths {
          * Fork a package to your organization
          * @description Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.
          *
-         *     The copy is made from the source's latest published version: its manifest, content and files. The copy's first version is published at once. A source with no published version is a `400`.
+         *     The copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.
          *
          *     **Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.
          *
@@ -34662,7 +34662,7 @@ export interface operations {
                 context_chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
-                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;
@@ -34745,7 +34745,7 @@ export interface operations {
                 context_chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
-                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;
@@ -35741,7 +35741,7 @@ export interface operations {
                         type: string;
                         /** @description Imported manifest version (semver). Omitted when the manifest carries no version field. */
                         version?: string;
-                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails or an agent `timeout` above this deployment's ceiling — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted. */
+                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted. */
                         warnings?: string[];
                     };
                 };
@@ -35845,7 +35845,7 @@ export interface operations {
                          * @enum {string}
                          */
                         root_type: "agent" | "skill" | "integration";
-                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails, a retired AFPS 1.x `dependencies` key, or an agent `timeout` above this deployment's ceiling — and, when `root_active` and the root is an agent, one per integration it declares that is not active in this space, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Empty when nothing is degraded. */
+                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails, a retired AFPS 1.x `dependencies` key, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, when `root_active` and the root is an agent, one per integration it declares that is not active in this space, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Empty when nothing is degraded. */
                         warnings: string[];
                     };
                 };
@@ -35913,7 +35913,7 @@ export interface operations {
                         type: string;
                         /** @description Imported manifest version (semver). Omitted when the manifest carries no version field. */
                         version?: string;
-                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails or an agent `timeout` above this deployment's ceiling — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted. */
+                        /** @description Non-blocking import-time warnings — e.g. `_meta` soft-fails, an agent `timeout` above this deployment's ceiling, or the tools that act in Appstrate, which an imported agent loses from its selection — and, for an agent switched on in this space, one per integration it declares that is not active there, in the `integration_not_active` wording of `POST /api/spaces/{id}/packages`' `warnings[]` (a launch here is refused until a required one is activated). Present only when warnings were emitted. */
                         warnings?: string[];
                     };
                 };
@@ -39121,7 +39121,7 @@ export interface operations {
                 context_chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
-                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;

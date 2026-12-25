@@ -25,11 +25,10 @@ import {
 } from "@appstrate/mcp-transport";
 import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/core/mcp-result";
 import { listResponse } from "@appstrate/core/list-query";
-import { CHILD_RUN_CALL, continueRunRule } from "@appstrate/core/start-run-client";
-import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   isRuntimeBoundIntegration,
+  type AppstrateToolName,
   type IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
 import { ApiError } from "../lib/errors.ts";
@@ -40,7 +39,6 @@ import {
   RUN_HISTORY_FIELDS,
   RUN_HISTORY_LIMIT_DEFAULT,
   RUN_HISTORY_LIMIT_MAX,
-  RUN_TREE_MAX_LIVING_DESCENDANTS,
   setRunCheckpoint,
 } from "./state/runs.ts";
 import { appendTranscriptEntry } from "./state/transcript.ts";
@@ -64,9 +62,9 @@ import { resolveRunRecipients } from "./state/run-reads.ts";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunSinkContext } from "../types/run-sink.ts";
-import { START_RUN_WARNINGS_PHRASE } from "../lib/launch-warnings-text.ts";
 import { readRunContext, runContextOutputSchema } from "./run-context.ts";
 import { cancelDescendantRun, startChildRun } from "./run-tree-tools.ts";
+import { startRunTool } from "./start-run-tool.ts";
 
 /** Server identity returned by `initialize`. */
 const RUN_TOOLS_SERVER_INFO = { name: "appstrate-platform", version: "1.0.0" } as const;
@@ -82,6 +80,14 @@ interface ToolContext {
   /** The run actor's bucket, the default persistence scope. */
   actorScope: PersistenceScope;
   scopeFor: (scope: "actor" | "shared" | undefined) => PersistenceScope;
+  namedSpaces: boolean;
+}
+
+export interface RunToolsOptions {
+  /** The platform executes the run: it is served the tools only such a run has. */
+  hosted: boolean;
+  /** Its children may run in another space: it holds Appstrate's tools (`runs.platform_ceiling`). */
+  namedSpaces?: boolean;
 }
 
 /** One call of a tool: its cancellation, and its id in the calling loop's transcript. */
@@ -115,6 +121,8 @@ function errorResult(text: string): CallToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
+type ToolText = Pick<AppstrateToolDefinition["descriptor"], "description" | "inputSchema">;
+
 /**
  * One tool: its descriptor (the `inputSchema` derived from `args`, without the
  * `$schema` key) and a handler that parses the arguments, then runs `run`.
@@ -124,18 +132,27 @@ function errorResult(text: string): CallToolResult {
  * mid-run) is logged and reaches the model as a generic error, never with the
  * driver's message.
  */
-function defineTool<S extends z.ZodObject>(spec: {
-  name: string;
-  /** The display name a person reads (MCP `title`); the run journal names the call by it. */
-  title: string;
-  description: string;
-  args: S;
-  output?: z.ZodObject;
-  hostedOnly?: true;
-  run: (args: z.output<S>, ctx: ToolContext, call: ToolCall) => Promise<CallToolResult>;
-}): RunTool {
-  const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(spec.args);
-  const descriptor = {
+function defineTool<S extends z.ZodObject>(
+  spec: {
+    name: string;
+    /** The display name a person reads (MCP `title`); the run journal names the call by it. */
+    title: string;
+    args: S;
+    output?: z.ZodObject;
+    hostedOnly?: true;
+    run: (args: z.output<S>, ctx: ToolContext, call: ToolCall) => Promise<CallToolResult>;
+  } & (
+    | { description: string }
+    /** For a tool told otherwise from one run to the next, with a schema wider than `args`. */
+    | { describe: (options: Pick<ToolContext, "namedSpaces">) => ToolText }
+  ),
+): RunTool {
+  const text = (options: Pick<ToolContext, "namedSpaces">): ToolText => {
+    if ("describe" in spec) return spec.describe(options);
+    const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(spec.args);
+    return { description: spec.description, inputSchema: inputSchema as ToolText["inputSchema"] };
+  };
+  const describe = (options: Pick<ToolContext, "namedSpaces">) => ({
     name: spec.name,
     title: spec.title,
     ...(spec.output
@@ -145,11 +162,11 @@ function defineTool<S extends z.ZodObject>(spec: {
           ) as AppstrateToolDefinition["descriptor"]["outputSchema"],
         }
       : {}),
-    description: spec.description,
-    inputSchema: inputSchema as AppstrateToolDefinition["descriptor"]["inputSchema"],
-  };
+    ...text(options),
+  });
+  const descriptor = describe({ namedSpaces: false });
   const bind: RunTool["bind"] = (ctx) => ({
-    descriptor,
+    descriptor: ctx.namedSpaces ? describe(ctx) : descriptor,
     handler: async (raw, extra) => {
       const parsed = spec.args.safeParse(raw ?? {});
       if (!parsed.success) {
@@ -449,92 +466,18 @@ const RUN_TOOLS: RunTool[] = [
     name: "start_run",
     title: "Start a child run",
     hostedOnly: true,
-    description:
-      "Launch a child run of this run and get its result. " +
-      `\`${CHILD_RUN_CALL}\` is enough: the child ` +
-      "can do what this run can, except launch runs, with the same tools, skills, connections, model, " +
-      'reasoning level and workspace. `kind: "agent"` launches an agent of this space (`scope` + ' +
-      "`name`) with its own. A child knows only what this call gives it and receives nothing more once " +
-      "launched: launch one that needs another's result after that result has come, and give it that " +
-      "result or its files.\n\n" +
-      "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
-      "result (its `output`, or else its last message) and the files it published. " +
-      `${START_RUN_WARNINGS_PHRASE}. Say so with the child's result. With ` +
-      "`wait: false` it returns once the child is launched: end your turn with one short sentence " +
-      "and no tool call, and a message brings you that result when the child ends. Launch a failed " +
-      "child again only with what made it fail changed; otherwise go on without it and say that it " +
-      "failed. This run does not end while a child is running: cancel with `cancel_run` one you no " +
-      `longer need. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once.\n\n` +
-      "In the shared workspace nothing is locked: give children running side by side paths of their " +
-      'own, or `workspace: "separate"`. What they write under `./outputs/` is published when the run ' +
-      "that owns the workspace ends.\n\n" +
-      "An inline child has the time this run has left, unless `manifest.timeout` (in seconds) gives " +
-      "it less, and always has `publish_file`, which no manifest declares.\n\n" +
-      "To give an inline child less, name what it holds of this run's in `manifest.dependencies`, " +
-      'as objects: `{"integrations": {"@scope/name": "^1.0.0"}, "skills": {}}`. It then holds those ' +
-      "only, with this run's tools of each. " +
-      '`manifest.integrations_configuration["@scope/name"].tools` narrows them to those it lists, ' +
-      "without the prefix your own tool names carry; a child launches runs only when " +
-      "`start_run` is listed there. For a structured result, set `manifest.output.schema`: it gives " +
-      "the child its `output` tool and makes it return that shape. Without it the child has no " +
-      "`output` tool, and its last message is its result.",
+    describe: ({ namedSpaces }) => startRunTool({ audience: "run", namedSpaces }),
+    // Its own arguments; `shapeStartRun` checks those every `start_run` takes.
     args: z.looseObject({
-      kind: z.enum(["agent", "inline"]).describe("What to launch"),
-      scope: z.string().optional().describe('Required for kind "agent": its scope, e.g. "@acme"'),
-      name: z.string().optional().describe('Required for kind "agent": its name'),
-      version: z
-        .string()
-        .optional()
-        .describe('kind "agent": a published version; omitted, the latest'),
-      input: z
-        .record(z.string(), z.unknown())
-        .overwrite(toPgSafe)
-        .optional()
-        .describe("The child run's input"),
-      previous_response_id: z.string().optional().describe(continueRunRule(true)),
-      manifest: z
-        .record(z.string(), z.unknown())
-        .overwrite(toPgSafe)
-        .optional()
-        .describe('Required for kind "inline": the partial AFPS manifest'),
-      prompt: z
-        .string()
-        .overwrite(toPgSafe)
-        .optional()
-        .describe('Required for kind "inline": the task, as a top-level argument'),
-      context_files: z
-        .array(z.string())
-        .optional()
-        .describe('kind "inline": appfile:// URIs of files to give the child'),
-      connection_overrides: z
-        .record(z.string(), z.array(z.string()))
-        .optional()
-        .describe("Connection ids per integration; an inline child takes only this run's"),
-      modelId: z
-        .string()
-        .optional()
-        .describe(
-          "The id of the model the child runs on, when the task names one or needs another; an " +
-            "unknown one is refused with those you may name",
-        ),
-      reasoning_level: modelReasoningLevelSchema
-        .optional()
-        .describe(
-          "How far the child goes, in thinking and in tool calls. This run's own when omitted, " +
-            'which is right for most; "high" for an audit or a complete review',
-        ),
-      workspace: z
-        .enum(["shared", "separate"])
-        .optional()
-        .describe('Run in this run\'s workspace ("shared", the default) or in one of its own'),
-      wait: z.boolean().optional().describe("Wait for the child to end (default true)"),
+      workspace: z.enum(["shared", "separate"]).optional(),
+      wait: z.boolean().optional(),
     }),
-    run: async (args, { run }, call) => {
+    run: async (args, { run, namedSpaces }, call) => {
       if (!call.toolCallId) return errorResult("start_run: this call has no tool call id");
       const { payload, isError } = await startChildRun(
         { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, toolCallId: call.toolCallId },
-        args,
-        call.signal,
+        toPgSafe(args),
+        { namedSpaces, signal: call.signal },
       );
       return { ...structuredResult(payload), ...(isError ? { isError } : {}) };
     },
@@ -551,15 +494,33 @@ const RUN_TOOLS: RunTool[] = [
     }),
     run: async ({ run_id }, { run }) => {
       const actor = actorFromIds(run.userId, run.endUserId);
-      const caller = { runId: run.id, orgId: run.orgId, spaceId: run.spaceId, actor };
+      const caller = { runId: run.id, orgId: run.orgId, actor };
       return structuredResult(await cancelDescendantRun(caller, run_id));
     },
   }),
 ];
 
-const RUN_TOOL_DESCRIPTIONS = new Map(
-  RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description]),
-);
+/**
+ * The Appstrate tools, for who chooses an agent's tools: a run that holds them is given those of
+ * the platform's MCP server, under its own descriptions (`tool-sources/appstrate-source.ts`).
+ */
+const APPSTRATE_TOOL_DESCRIPTIONS: Record<AppstrateToolName, string> = {
+  get_me: "Read who the run acts for: their role, their spaces and their connections.",
+  search: "Find an agent, a skill, an integration tool or an operation of Appstrate.",
+  describe: "Read how to use what `search` found; an operation is described before it is invoked.",
+  invoke_operation: "Perform an operation of the Appstrate API that the person may perform.",
+  call_integration_tool:
+    "Call a tool of the person's connected integrations, the agent's own dependencies or not.",
+  list_files: "List the files the person can see, those that runs produced included.",
+  read: "Read one of these files, or a file of a skill.",
+  validate_package_file: "Check the archive of an agent, a skill or an integration.",
+  import_package_file: "Import an agent, a skill or an integration from its archive.",
+};
+
+const RUN_TOOL_DESCRIPTIONS = new Map([
+  ...RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description] as const),
+  ...Object.entries(APPSTRATE_TOOL_DESCRIPTIONS),
+]);
 
 /**
  * An integration resource with each tool of the runtime-bound integration described: its server
@@ -578,21 +539,19 @@ export function withRunToolDescriptions<
   };
 }
 
-/**
- * The tools bound to `run`. The run's actor decides the default persistence scope. A run executed
- * elsewhere (`hosted: false`) is not served the tools only a hosted run has.
- */
+/** The tools bound to `run`, whose actor decides the default persistence scope. */
 export function buildRunTools(
   run: RunToolsRun,
-  opts: { hosted: boolean },
+  { hosted, namedSpaces = false }: RunToolsOptions,
 ): AppstrateToolDefinition[] {
   const actorScope = scopeFromActor(actorFromIds(run.userId, run.endUserId));
   const ctx: ToolContext = {
     run,
     actorScope,
     scopeFor: (scope) => (scope === "shared" ? { type: "shared" } : actorScope),
+    namedSpaces,
   };
-  return RUN_TOOLS.filter((tool) => opts.hosted || !tool.hostedOnly).map((tool) => tool.bind(ctx));
+  return RUN_TOOLS.filter((tool) => hosted || !tool.hostedOnly).map((tool) => tool.bind(ctx));
 }
 
 /**

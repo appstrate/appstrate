@@ -72,6 +72,12 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import type { RunContinuation } from "./run-continuation.ts";
+import {
+  APPSTRATE_TOOLS_NOT_GIVEN,
+  launchPlatformCeiling,
+  selectedAppstrateTools,
+  type LaunchedFrom,
+} from "./platform-ceiling.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
 import { bundledSkillsFillContextWarnings, hostedLaunchWarnings } from "./skill-launch-warnings.ts";
 import type { RunSize } from "@appstrate/db/schema";
@@ -139,6 +145,8 @@ export interface RunPipelineParams {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
+  /** What launched the run, for whether it holds Appstrate's own tools; absent: `other`. */
+  launchedFrom?: LaunchedFrom;
   /**
    * The run is a child its parent launched with `start_run` (`run-tree-launch.ts`): it joins the
    * parent's tree, ends before the parent's deadline and, for an inline child (`parentScope`), its
@@ -566,6 +574,19 @@ export async function prepareAndExecuteRun(
     deadlineAt = childDeadline(parentDeadlineAt);
   }
 
+  const appstrateTools = selectedAppstrateTools(plan.integrations ?? []);
+  const platformCeiling =
+    appstrateTools.length > 0
+      ? await launchPlatformCeiling({
+          orgId,
+          spaceId,
+          packageId: agent.id,
+          actor,
+          selected: appstrateTools,
+          launchedFrom: params.launchedFrom ?? { kind: "other" },
+        })
+      : null;
+
   // --- Step 4: Create run record ---
   const agentDenorm = extractRunAgentDenorm(agent);
   // The serving connection and its label as they read now, pinned together. An alias hides its backing.
@@ -597,6 +618,7 @@ export async function prepareAndExecuteRun(
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
         launchOrigin: params.runTree?.origin ?? params.launchOrigin,
+        platformCeiling,
         treeParentRunId: params.runTree?.origin.runId,
         continuation: params.continuation,
         clientTools: params.clientTools,
@@ -686,9 +708,10 @@ export async function prepareAndExecuteRun(
 
   // Degradation markers — one `warning` step per integration the agent declared but the run
   // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
-  // model refuses, for a model pin that no longer loads, and for loaded skills that fill the
-  // context. Without them a degraded run is indistinguishable from a healthy one. The loop stores
-  // them right after the message that launches the run, so its transcript opens on that message.
+  // model refuses, for a model pin that no longer loads, for loaded skills that fill the context,
+  // and for the Appstrate tools an agent selects and this run does not hold. Without them a
+  // degraded run is indistinguishable from a healthy one. The loop stores them right after the
+  // message that launches the run, so its transcript opens on that message.
   const skillsWarnings = bundledSkillsFillContextWarnings(
     plan.bundle,
     plan.llmConfig.contextWindow,
@@ -698,6 +721,9 @@ export async function prepareAndExecuteRun(
     ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
     ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
     ...skillsWarnings.map(({ code, message }) => warningStep(code, message)),
+    ...(appstrateTools.length > 0 && !platformCeiling
+      ? [warningStep("appstrate_tools_not_given", APPSTRATE_TOOLS_NOT_GIVEN)]
+      : []),
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
 

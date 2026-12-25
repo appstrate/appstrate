@@ -416,6 +416,7 @@
   "transcript.externalTool.received": "Résultat reçu",
   "transcript.step.compaction": "Contexte résumé",
   "transcript.step.warning": "Avertissement",
+  "transcript.step.warning.appstrate_tools_not_given": "Cet agent n’a pas reçu ses outils pour agir dans Appstrate. Il ne les a que s’il appartient à « $t(settings:spaces.personal.title) », s’y exécute et que vous le lancez vous-même depuis le tableau de bord ou le chat.",
   "transcript.step.error": "Erreur",
   "transcript.step.retry": "Nouvelle tentative",
   "transcript.step.deadline": "Échéance proche",

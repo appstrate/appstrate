@@ -12,7 +12,7 @@ import {
 } from "../src/ui/auth-offer.ts";
 import { startRunSteps } from "@appstrate/core/start-run-client";
 import { toPiToolResult } from "../src/pi-chat/tool-result.ts";
-import { splitConnectPayload } from "../src/connect-offer.ts";
+import { splitConnectPayload } from "@appstrate/core/connect-offer";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 const BODY = { auth_url: "https://accounts.google.com/o/oauth2/v2/auth?x=1", state: "abc-123" };

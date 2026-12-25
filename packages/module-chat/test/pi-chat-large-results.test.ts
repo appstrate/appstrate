@@ -15,7 +15,7 @@ import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults, type TurnLargeResults } from "../src/pi-chat/large-results.ts";
-import { REDACTED_CONNECT_LINK } from "../src/connect-offer.ts";
+import { REDACTED_CONNECT_LINK } from "@appstrate/core/connect-offer";
 import {
   extractErrorMessage,
   httpStatusOf,

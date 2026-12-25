@@ -9,6 +9,7 @@ import { zipArtifact } from "@appstrate/core/zip";
 import { PACKAGE_CONTENT_ENTRY } from "@appstrate/core/package-files";
 import { getPackageById, createOrgItem } from "./package-items/crud.ts";
 import { uploadPackageFiles } from "./package-items/storage.ts";
+import { withoutAppstrateTools } from "./appstrate-tools-import.ts";
 import { withPackageDraftLock } from "./package-locks.ts";
 import {
   CONFIG_BY_TYPE,
@@ -119,7 +120,8 @@ async function forkWithConfig(
   // Build manifest from the published version snapshot, update name
   const versionManifest = asRecord(versionRow.manifest);
 
-  const updatedManifest = dropRetiredDependencyKeys({ ...versionManifest, name: targetId });
+  const renamed = dropRetiredDependencyKeys({ ...versionManifest, name: targetId });
+  const updatedManifest = withoutAppstrateTools(renamed)?.value ?? renamed;
 
   // Look, warn, NEVER reject. A source manifest invalid for any reason (missing `type` /
   // `schema_version`, a null/array jsonb column) would otherwise mint a fresh

@@ -298,7 +298,7 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
 }
 
 /** What the model reads of Pi's `result`: its content, never the `details` Pi keeps beside it. */
-function modelResult(result: unknown): unknown {
+export function modelResult(result: unknown): unknown {
   return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
 }
 

@@ -15,11 +15,16 @@ import { exposeSpecTools, upstreamTool, type SpecExposure } from "./exposure.ts"
 export function platformToolSource(input: {
   spec: IntegrationSpawnSpec;
   run: RunToolsRun;
+  /** `RunToolsOptions.namedSpaces`. */
+  namedSpaces: boolean;
   required: boolean;
   signal: AbortSignal;
 }): ToolSource & { exposure: SpecExposure } {
   const tools = new Map(
-    buildRunTools(input.run, { hosted: true }).map((t) => [t.descriptor.name, t]),
+    buildRunTools(input.run, { hosted: true, namedSpaces: input.namedSpaces }).map((t) => [
+      t.descriptor.name,
+      t,
+    ]),
   );
   const exposure = exposeSpecTools(
     input.spec,

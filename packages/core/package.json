@@ -109,6 +109,7 @@
     "./model-quota": "./src/model-quota.ts",
     "./bearer": "./src/bearer.ts",
     "./url": "./src/url.ts",
+    "./connect-offer": "./src/connect-offer.ts",
     "./start-run-client": "./src/start-run-client.ts",
     "./run-status": "./src/run-status.ts",
     "./sandbox-egress": "./src/sandbox-egress.ts",

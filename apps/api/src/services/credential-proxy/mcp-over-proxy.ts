@@ -66,7 +66,8 @@ interface McpOperationInput {
   actor: Actor | null;
   integrationId: string;
   /** Who issued the exchanges: a platform request's caller, or a run's (no request). */
-  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId">;
+  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId"> &
+    Partial<Pick<ConnectionCall, "runId" | "toolCallId">>;
   deadline: AbortSignal;
   /**
    * The run a session open for its whole length belongs to: each of its operation exchanges is
@@ -255,8 +256,8 @@ function operationJournal(input: McpOperationInput, failed: AbortSignal) {
         spaceId: input.scope.spaceId,
         integrationId: input.integrationId,
         actor,
-        runId: runId ?? null,
-        toolCallId,
+        runId: runId ?? input.caller.runId ?? null,
+        toolCallId: toolCallId ?? input.caller.toolCallId ?? null,
       },
     ]);
   };

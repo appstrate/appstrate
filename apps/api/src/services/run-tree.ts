@@ -21,6 +21,7 @@ import {
 import { describeApiAccess, type ApiAccess } from "@appstrate/core/api-access";
 import {
   API_META_KEY,
+  APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
   type ResolvedConnectionMap,
 } from "@appstrate/core/integration";
@@ -216,13 +217,20 @@ function namesNoDependency(dependencies: unknown): boolean {
   );
 }
 
-/** The platform tools a child holds only when its manifest selects them. */
-const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
+/**
+ * The platform tools a child holds only when its manifest selects them; an inline run never holds
+ * those that act in Appstrate (`platformCeilingFor`).
+ */
+const SELECTED_ONLY: ReadonlySet<string> = new Set([
+  "start_run",
+  "cancel_run",
+  ...APPSTRATE_TOOL_NAMES,
+]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
  * their tools, the skills it is told of); one that names any holds those only. Either way it uses
- * an integration as its parent does: it takes its tools, except `start_run` and `cancel_run`, and
+ * an integration as its parent does: it takes its tools, except those of {@link SELECTED_ONLY}, and
  * the rest of its `integrations_configuration` (`scopes`, not `required`: what the parent cannot
  * run without, its child may), where a field its own sets wins: such a child selects `start_run`
  * there. A skill it inherits that its parent does not load whole is `on_demand`, unless its own

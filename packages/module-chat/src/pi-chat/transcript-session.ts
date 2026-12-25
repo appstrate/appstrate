@@ -18,7 +18,7 @@ import {
   type TranscriptHost,
 } from "@appstrate/runner-pi";
 import type { FileDelivery } from "../file-input.ts";
-import { offerScopeOf, splitJsonText } from "../connect-offer.ts";
+import { offerScopeOf, splitJsonText } from "@appstrate/core/connect-offer";
 import { readableDirectives } from "../directives.ts";
 import { formatBytes } from "@appstrate/core/format";
 import { UNNAMED_FILE } from "../ui/run-events.ts";

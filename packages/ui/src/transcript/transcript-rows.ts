@@ -708,6 +708,11 @@ const ALERT_REASON_KEYS: Record<string, string> = {
   deadline: "transcript.step.child_run_alert.deadline",
 };
 
+/** The warnings worded here; any other says its stored message. */
+const WARNING_KEYS: Record<string, string> = {
+  appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
+};
+
 /** A run as a step names it: its name, else its agent's id, else its own. */
 function runName(run: Record<string, unknown>): string | undefined {
   return stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
@@ -729,8 +734,9 @@ function endedRunsText(
 
 /**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
- * warning's or an error's message, a published file's name); an error leads with its category, and
- * a step telling runs ended reads as those runs ({@link endedRunsText}).
+ * warning's or an error's message, a published file's name), but the warnings of
+ * {@link WARNING_KEYS}; an error leads with its category, and a step telling runs ended reads as
+ * those runs ({@link endedRunsText}).
  */
 export function stepText(
   step: StepEntry,
@@ -767,6 +773,11 @@ export function stepText(
       const reason = ALERT_REASON_KEYS[stringOf(data.reason) ?? ""];
       const parts = [runName(asRecordOrNull(data.run) ?? {}), reason && t(reason)];
       detail = parts.filter(Boolean).join(" · ") || undefined;
+      break;
+    }
+    case "warning": {
+      const key = WARNING_KEYS[stringOf(data.code) ?? ""];
+      detail = key ? t(key) : (stringOf(data.message) ?? stringOf(data.code));
       break;
     }
     case "compaction":

@@ -39,7 +39,7 @@ import { chatLoopbackStrategy } from "./loopback-auth.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
 import { drainTurns } from "./inflight.ts";
 import { sweepStaleActiveStreams } from "./turn-claim.ts";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { launchingSession } from "./run-reconcile.ts";
 import { startWakes, stopWakes, wakeConversation } from "./run-wake.ts";
 import { chatWakeStrategy } from "./wake-auth.ts";

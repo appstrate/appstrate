@@ -136,7 +136,7 @@ const runFilterQueryParameters = [
     in: "query",
     schema: { type: "string", enum: ["root", "sub"] },
     description:
-      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
   },
   {
     name: "root_run_id",

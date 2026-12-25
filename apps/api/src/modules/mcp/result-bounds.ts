@@ -3,30 +3,30 @@
 /**
  * How much of an integration tool's answer the MCP server hands back to one caller, and how many
  * such answers it holds at once. An external MCP client keeps the inline bounds its context can
- * hold. The in-process chat receives up to one chat limit, which its own loop turns into a link
- * read in chunks.
+ * hold. A loop of this process (a chat turn, a run holding the Appstrate tools) receives up to one
+ * loop limit, which it turns into a link read in chunks.
  *
- * What is bounded for the chat, per process: a chat call able to hold more than
+ * What is bounded for a loop, per process: a call able to hold more than
  * `RESOURCE_TEXT_MAX_BYTES` of bodies (an `api_call` whose bodies' caps add up past it, and every
- * remote tool call, whose exchange is read under 2 MiB) takes one of its chat caller's
- * {@link CHAT_LARGE_CALLS_PER_CALLER} slots before it dispatches anything, and keeps it until its
+ * remote tool call, whose exchange is read under 2 MiB) takes one of its caller's
+ * {@link LOOP_LARGE_CALLS_PER_CALLER} slots before it dispatches anything, and keeps it until its
  * result is assembled; a call waiting for one has sent nothing and holds no body. An `api_call`'s
- * bodies are capped so that together they never pass the chat limit (each one at its share of
- * it). A chat caller is a conversation (the signed claim of its loopback bearer), else the user
- * the bearer acts for ({@link chatCallerKey}); one only ever waits on its own calls, never on
- * another caller's slow server, and the slots are the chat's, never the runs'. A caller with a
- * call held or waiting belongs to a turn in flight, and the chat module caps those per process
- * (`CHAT_PI_MAX_CONCURRENCY`, 6 by default), so the large calls in flight hold at most
- * `CHAT_PI_MAX_CONCURRENCY` × {@link CHAT_LARGE_CALLS_PER_CALLER} × the chat limit of bodies
- * (48 MiB by default; with the copies their route, the MCP result and its serialization make of
- * them), and any other chat call at most `RESOURCE_TEXT_MAX_BYTES`. That bound rests on the chat
- * module's cap, not on anything here; how many smaller calls are in flight is bounded by the
- * chat's turns and their parallel tool calls. A caller's slots are dropped once it has no call
- * held or waiting.
+ * bodies are capped so that together they never pass the loop limit (each one at its share of
+ * it). A caller is a run, a conversation (the signed claim of its loopback bearer), else the user
+ * the bearer acts for ({@link loopCallerKey}); one only ever waits on its own calls, never on
+ * another caller's slow server. The calls of one turn run in parallel, a chat's and a run's alike,
+ * so the large ones of a caller hold at most {@link LOOP_LARGE_CALLS_PER_CALLER} × the loop limit
+ * of bodies (8 MiB; with the copies their route, the MCP result and its serialization make of
+ * them), and any other call at most `RESOURCE_TEXT_MAX_BYTES`. How many callers there are is not
+ * bounded here: the chat module caps its turns in flight per process (`CHAT_PI_MAX_CONCURRENCY`, 6
+ * by default, so 48 MiB), the run gate the runs that hold a seat (`RUN_LOOP_MAX_CONCURRENCY`, 100
+ * by default, so 800 MiB if every one holds the tools and fills its slots); a run waiting on a run
+ * it launched gives its seat back while its other calls go on. A caller's slots are dropped once it
+ * has no call held or waiting.
  *
- * The chat is told apart by the method its request authenticated with, its server-minted loopback
- * bearer ({@link DispatchContext.chatCaller}), never by a value a third-party client can send:
- * the chat limit is a memory lever. The texts and schemas a caller reads (`api_call`'s
+ * A loop is told apart by the method its request authenticated with, a bearer only this process
+ * mints ({@link DispatchContext.loopCaller}), never by a value a third-party client can send:
+ * the loop limit is a memory lever. The texts and schemas a caller reads (`api_call`'s
  * `max_response_bytes`, the usage of a remote tool) are built from its own bounds; the MCP
  * tools' own descriptors name no limit, so a tool surface cached for the chat is the chat's.
  */
@@ -48,28 +48,33 @@ const MAX_RESULT_BYTES = 256 * 1024;
 const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024;
 
 /**
- * What one result carries for the chat, `api_call` and remote tools alike: the bound a remote
+ * What one result carries for a loop, `api_call` and remote tools alike: the bound a remote
  * MCP exchange is read under already. Past it, the cut is announced as it is for any caller.
  */
-const CHAT_RESULT_MAX_BYTES = 2 * 1024 * 1024;
+const LOOP_RESULT_MAX_BYTES = 2 * 1024 * 1024;
 
-/** A chat caller's calls able to hold a large answer, at once: its own slots, never the runs'. */
-const CHAT_LARGE_CALLS_PER_CALLER = 4;
+/** A caller's calls able to hold a large answer, at once: its own slots, nobody else's. */
+const LOOP_LARGE_CALLS_PER_CALLER = 4;
 
-/** Each chat caller with a large call held or waiting: its slots, and how many calls use them. */
-const chatCallers = new Map<string, { gate: ReturnType<typeof largeBodyGate>; calls: number }>();
+/** Each caller with a large call held or waiting: its slots, and how many calls use them. */
+const loopCallers = new Map<string, { gate: ReturnType<typeof largeBodyGate>; calls: number }>();
 
 /**
- * The chat caller a loopback request counts its large calls for: its conversation when the bearer
- * carries one, else the user it acts for.
+ * The caller a loop's request counts its large calls for: the run or the conversation that issued
+ * it, else the user it acts for.
  */
-export function chatCallerKey(chatSessionId: string | null, actor: Actor): string {
+export function loopCallerKey(
+  issuer: { runId: string } | { chatSessionId: string | null },
+  actor: Actor,
+): string {
+  if ("runId" in issuer) return `run:${issuer.runId}`;
+  const { chatSessionId } = issuer;
   return chatSessionId !== null ? `session:${chatSessionId}` : `${actor.type}:${actor.id}`;
 }
 
-/** How many chat callers have a large call held or waiting. */
-export function chatCallersWithLargeCalls(): number {
-  return chatCallers.size;
+/** How many callers have a large call held or waiting. */
+export function loopCallersWithLargeCalls(): number {
+  return loopCallers.size;
 }
 
 /** Runs `call` on one of `caller`'s slots, its entry dropped once no call of it is held or waiting. */
@@ -78,10 +83,10 @@ async function onCallerSlot<T>(
   signal: AbortSignal | undefined,
   call: () => Promise<T>,
 ): Promise<T> {
-  let entry = chatCallers.get(caller);
+  let entry = loopCallers.get(caller);
   if (!entry) {
-    entry = { gate: largeBodyGate(CHAT_LARGE_CALLS_PER_CALLER), calls: 0 };
-    chatCallers.set(caller, entry);
+    entry = { gate: largeBodyGate(LOOP_LARGE_CALLS_PER_CALLER), calls: 0 };
+    loopCallers.set(caller, entry);
   }
   entry.calls += 1;
   try {
@@ -93,7 +98,7 @@ async function onCallerSlot<T>(
     }
   } finally {
     entry.calls -= 1;
-    if (entry.calls === 0) chatCallers.delete(caller);
+    if (entry.calls === 0) loopCallers.delete(caller);
   }
 }
 
@@ -126,17 +131,17 @@ const EXTERNAL_RESULT_BOUNDS: ResultBounds = {
   admit: (_held, _signal, call) => call(),
 };
 
-const chatResultBounds = (caller: string): ResultBounds => ({
-  resultBytes: CHAT_RESULT_MAX_BYTES,
-  maxBodyBytes: CHAT_RESULT_MAX_BYTES,
+const loopResultBounds = (caller: string): ResultBounds => ({
+  resultBytes: LOOP_RESULT_MAX_BYTES,
+  maxBodyBytes: LOOP_RESULT_MAX_BYTES,
   bodyCapDescription:
-    `Cap on each text body (default ${CHAT_RESULT_MAX_BYTES}). One result carries at most ` +
-    `${CHAT_RESULT_MAX_BYTES} bytes of bodies, all entries together: in a batch, each body is ` +
+    `Cap on each text body (default ${LOOP_RESULT_MAX_BYTES}). One result carries at most ` +
+    `${LOOP_RESULT_MAX_BYTES} bytes of bodies, all entries together: in a batch, each body is ` +
     "cut at its share of that at most.",
   // A batch's bodies share the result: 50 requests never hold 50 times the limit.
   bodyCap: (requests, asked) => {
-    const wanted = asked ?? CHAT_RESULT_MAX_BYTES;
-    const share = Math.floor(CHAT_RESULT_MAX_BYTES / Math.max(1, requests));
+    const wanted = asked ?? LOOP_RESULT_MAX_BYTES;
+    const share = Math.floor(LOOP_RESULT_MAX_BYTES / Math.max(1, requests));
     return { cap: Math.min(wanted, share), shared: share < wanted };
   },
   admit: (held, signal, call) =>
@@ -146,6 +151,6 @@ const chatResultBounds = (caller: string): ResultBounds => ({
 });
 
 /** The bounds of the caller `ctx` dispatches for. */
-export function resultBounds(ctx: Pick<DispatchContext, "chatCaller">): ResultBounds {
-  return ctx.chatCaller !== undefined ? chatResultBounds(ctx.chatCaller) : EXTERNAL_RESULT_BOUNDS;
+export function resultBounds(ctx: Pick<DispatchContext, "loopCaller">): ResultBounds {
+  return ctx.loopCaller !== undefined ? loopResultBounds(ctx.loopCaller) : EXTERNAL_RESULT_BOUNDS;
 }

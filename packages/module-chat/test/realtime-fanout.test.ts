@@ -23,7 +23,7 @@ import { seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { emitEvent } from "../../../apps/api/src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
-import { notifySessionUpdate } from "../src/realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { claimTurn } from "../src/chat-stream.ts";
 import { storeUserEntry } from "../src/persistence.ts";
 import { transcriptService } from "./transcript-service.ts";

@@ -45,7 +45,6 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
-import { continueRunRule } from "@appstrate/core/start-run-client";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
@@ -724,7 +723,7 @@ const START_RUN: StubSurface["tools"][number] = {
     properties: {
       kind: { type: "string" },
       space_id: { type: "string" },
-      previous_response_id: { type: "string", description: continueRunRule(true) },
+      previous_response_id: { type: "string" },
     },
     required: ["kind"],
   },
@@ -3601,10 +3600,6 @@ describe("the run tools of a turn", () => {
       "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits several agents called together too, and what must be explained (a failed run, a missing connection, a file the agent was not given) comes back to you all the same. `you`: the answer comes back to you and you go on. Never choose it only to present the answer: choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
     expect(declared()[2]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
     expect(declared()[1]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
-    // Every other client follows up with `start_run`; the chat does with `continue_run`.
-    const previous = declared()[1]!.parameters.properties.previous_response_id!.description;
-    expect(previous).toContain("when `continue_run` cannot");
-    expect(previous).not.toContain(continueRunRule(true));
 
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), named("read")] };

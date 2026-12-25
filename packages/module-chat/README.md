@@ -92,7 +92,7 @@ inachevé.
   (vue JSON de l'UI, jamais persistée : `chatToolResponse`,
   `src/pi-chat/tool-response.ts`, ne garde que le contenu du modèle). L'URL vivante ne survit qu'à un seul
   endroit : le champ typé `connectOffers`, que les cartes de connexion lisent
-  via `readConnectOffers` (`src/connect-offer.ts`, exposé à l'UI par
+  via `readConnectOffers` (`@appstrate/core/connect-offer`, exposé à l'UI par
   `extractAuthOffers` dans `src/ui/auth-offer.ts`) — jamais en scrapant le
   payload, qui ne contient plus que le placeholder. Un payload peut
   porter plusieurs liens — un 409 de lancement en liste un par intégration à
@@ -100,7 +100,7 @@ inachevé.
   aussi au replay du transcript
   (`src/pi-chat/transcript-session.ts`).
 - **Politique d'index d'opérations** : `applyOperationIndexPolicy`
-  (`src/operation-index.ts`), appliquée par le moteur au prompt système après
+  (`@appstrate/core/chat-contract`), appliquée par le moteur au prompt système après
   y avoir ajouté les instructions MCP. Elle discrimine par **apiShape**, pas par
   moteur : l'index est retiré pour les fournisseurs sans cache de prompt.
 

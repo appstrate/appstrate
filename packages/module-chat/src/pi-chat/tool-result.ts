@@ -8,7 +8,7 @@ import {
   LINKED_SUMMARY_FIELD,
   type LinkedResultSummary,
 } from "@appstrate/ui/transcript/tool-result";
-import type { ConnectOffer, OfferScope } from "../connect-offer.ts";
+import type { ConnectOffer, OfferScope } from "@appstrate/core/connect-offer";
 import type { ChatTurnRef } from "../launch-origin.ts";
 
 export type TextBlock = { type: "text"; text: string; annotations?: unknown; _meta?: unknown };

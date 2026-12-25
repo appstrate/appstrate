@@ -5,7 +5,7 @@
 import { boundToolResult } from "@appstrate/core/bounded-content";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import type { ToolResponseRecord } from "@appstrate/runner-pi";
-import { datedConnectOffers } from "../connect-offer.ts";
+import { datedConnectOffers } from "@appstrate/core/connect-offer";
 import type { PiToolResult } from "./tool-result.ts";
 
 /**
@@ -17,11 +17,6 @@ export function stripMcpToolPrefix(name: string): string {
   const parts = name.split("__");
   if (parts.length >= 3 && parts[0] === "mcp") return parts.slice(2).join("__");
   return name;
-}
-
-/** The space a platform tool call names (`space_id`), where it is dispatched; none when it names none. */
-export function dispatchSpace(args: Record<string, unknown>): string | undefined {
-  return typeof args.space_id === "string" ? args.space_id : undefined;
 }
 
 function isStringArray(value: unknown): value is string[] {

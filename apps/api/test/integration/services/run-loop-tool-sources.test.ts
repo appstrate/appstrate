@@ -187,6 +187,7 @@ async function seedRunFor(
     apiKeyId: null,
     resolvedConnections,
     resolvedIntegrationVersions: { [ID]: { source: "draft", version: null } },
+    platformCeiling: null,
   };
 }
 

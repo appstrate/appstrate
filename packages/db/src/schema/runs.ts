@@ -56,6 +56,19 @@ export type RunResultPayload = {
 };
 
 /**
+ * What bounds a run that acts on the platform as the person who launched it, on top of that
+ * person's live rights: it only narrows them.
+ */
+export type RunPlatformCeiling = {
+  /** `null`: no cut below the person's live rights. */
+  permissions: string[] | null;
+  /** `null`: every space the person acts in at call time, one created during the run included. */
+  spaceIds: string[] | null;
+  /** The conversation at the origin of the run, which records the spaces the run acts in. */
+  chatSessionId: string | null;
+};
+
+/**
  * Terminal summary of the run's end-of-run `outputs/` sweep, persisted on
  * `runs.artifacts` (nullable jsonb). Written by the finalize of a run the platform
  * hosts; a remote runner reports none. `status` is `"partial"` exactly when
@@ -258,6 +271,9 @@ export const runs = pgTable(
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
     clientTools: jsonb("client_tools").$type<ClientTool[]>(),
+    // The run holds Appstrate's own tools, under this ceiling, decided once at its launch
+    // (`platformCeilingFor`, apps/api). NULL: it does not hold them.
+    platformCeiling: jsonb("platform_ceiling").$type<RunPlatformCeiling>(),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
     // { "@scope/skill": "draft" | "<semver|dist-tag>" }. Run-scoped escape

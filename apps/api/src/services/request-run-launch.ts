@@ -30,6 +30,7 @@ import { openingResults, type ClientToolResult } from "./client-tool-results.ts"
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
+import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import {
   previousContextUnavailable,
   resolveRunContinuation,
@@ -173,7 +174,9 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     connectOffers: connectOfferPolicyFromRequest(c),
     launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
   });
-  return launchForRequest(c, definition, {
+  // An application is not the person at their screen, whatever it authenticates with.
+  const launchedFrom: LaunchedFrom = application ? { kind: "other" } : requestLaunchedFrom(c);
+  return launchForRequest(c, launchedFrom, definition, {
     input,
     replayed: replayed?.input,
     continuation,
@@ -202,7 +205,10 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
     },
     { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
   );
-  return launchForRequest(c, definition, { input: body.input, continuation });
+  return launchForRequest(c, requestLaunchedFrom(c), definition, {
+    input: body.input,
+    continuation,
+  });
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
@@ -220,6 +226,7 @@ async function launchOptions(c: Context<AppEnv>, body: RunRequestBody): Promise<
 
 async function launchForRequest(
   c: Context<AppEnv>,
+  launchedFrom: LaunchedFrom,
   definition: RunDefinition,
   request: Parameters<typeof launchRun>[2],
 ) {
@@ -230,6 +237,7 @@ async function launchForRequest(
       payerUserId: requestPayerUserId(c),
       apiKeyId: c.get("apiKeyId") ?? undefined,
       launchOrigin: dispatchOrigin(c),
+      launchedFrom,
       traceparent: runTraceparent(c),
       runnerName: runner.name,
       runnerKind: runner.kind,

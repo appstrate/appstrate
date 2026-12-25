@@ -49,6 +49,7 @@ import type { TokenBudget } from "./large-result/token-budget.ts";
 import { presentationOf } from "./tool-integration.ts";
 import {
   createTranscriptDriver,
+  modelResult,
   renameModel,
   type DrivableSession,
   type TranscriptDriver,
@@ -79,6 +80,7 @@ import {
   type ChildRunNotices,
   type ChildRunPort,
 } from "./child-runs.ts";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
@@ -350,6 +352,8 @@ export interface PiRunnerOptions {
    * message is a transcript entry). For a host that shows the message live.
    */
   onDelta?: (delta: TranscriptDelta) => void;
+  /** How the answered call `toolCallId` is shown, when its result says more than its arguments. */
+  responsePresentation?: (toolCallId: string) => ToolPresentation | undefined;
   /**
    * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
    * bash, edit, write, grep, find, ls), and credentials held in memory for
@@ -778,7 +782,13 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const { outputSchema, fileUploader, childRuns, clientTools = [] } = this.opts;
+    const {
+      outputSchema,
+      fileUploader,
+      childRuns,
+      clientTools = [],
+      responsePresentation,
+    } = this.opts;
     const clientToolNames = new Set(clientTools.map(({ name }) => name));
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
@@ -887,6 +897,14 @@ export class PiRunner {
           ? { toolResultByteLimit: this.opts.toolResultByteLimit }
           : {}),
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
+        ...(responsePresentation
+          ? {
+              toolResponse: (_toolName, result, _isError, toolCallId) => {
+                const presentation = responsePresentation(toolCallId);
+                return { response: modelResult(result), ...(presentation ? { presentation } : {}) };
+              },
+            }
+          : {}),
         toolCallStamp: (toolName, args) => {
           const presentation = presentationOf(session.getToolDefinition(toolName), args);
           return {

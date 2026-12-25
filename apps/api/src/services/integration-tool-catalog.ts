@@ -12,6 +12,8 @@ import { isToolsWildcard } from "@appstrate/core/dependencies";
 import {
   allowsUndeclaredTools,
   hiddenToolNames,
+  isAppstrateToolName,
+  isRuntimeBoundIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
   type IntegrationToolCatalogEntry,
@@ -272,7 +274,7 @@ export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
 /**
  * The tool names an agent's selection names. A wildcard on a closed remote catalog names what the
  * manifest declares plus what the organization approved and the space does not block, less the
- * platform's own tools; elsewhere none.
+ * platform's own tools; elsewhere none. Those that act in Appstrate are only ever named one by one.
  */
 export function namedToolSelection(
   manifest: IntegrationManifest,
@@ -284,8 +286,9 @@ export function namedToolSelection(
   const platformTools = syntheticToolNames(manifest);
   const declared = declaredToolNames(manifest);
   const approved = [...unblockedApprovedToolNames(policy)].filter((n) => !declared.includes(n));
+  const actsInAppstrate = isRuntimeBoundIntegration(manifest) ? isAppstrateToolName : () => false;
   return [...declared, ...approved.slice(0, OBSERVED_TOOLS_MAX_COUNT)].filter(
-    (name) => !platformTools.has(name),
+    (name) => !platformTools.has(name) && !actsInAppstrate(name),
   );
 }
 

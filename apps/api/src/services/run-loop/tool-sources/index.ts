@@ -29,7 +29,9 @@ import {
   type WorkspacePort,
 } from "@appstrate/runner-pi";
 import { logger } from "../../../lib/logger.ts";
-import type { IntegrationManifest } from "@appstrate/core/integration";
+import { isAppstrateToolName, type IntegrationManifest } from "@appstrate/core/integration";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
+import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import {
   loadToolPolicy,
   resolveEffectiveToolCatalog,
@@ -44,8 +46,9 @@ import {
 } from "../../integration-service.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "../../system-packages.ts";
 import { apiToolSource, runCookieJar, type ApiCallRun } from "./api-source.ts";
+import { openAppstrateToolSource, type AppstrateToolSource } from "./appstrate-source.ts";
 import { platformToolSource } from "./platform-source.ts";
-import { remoteMcpToolSource, type RemoteMcpToolSource } from "./remote-mcp-source.ts";
+import { remoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
 import { nativeUpstreamSpec, noToolExposedError, type StartRefusal } from "./exposure.ts";
 import { presentedSource, readIntegrationIdentities } from "./presentation.ts";
@@ -58,6 +61,8 @@ export interface RunToolHost extends ApiCallRun {
   endUserId: string | null;
   runOrigin: "platform" | "remote";
   resolvedIntegrationVersions: Record<string, ResolvedIntegrationVersion> | null;
+  /** What the run's Appstrate tools act under; `null`: it has none. */
+  platformCeiling: RunPlatformCeiling | null;
 }
 
 export interface OpenRunToolSourcesInput {
@@ -68,7 +73,7 @@ export interface OpenRunToolSourcesInput {
   requiredIntegrationIds: ReadonlySet<string>;
   /** The run's own: aborting it ends every call and the remote sessions. */
   signal: AbortSignal;
-  /** Receives the `integration_unavailable` warning of an optional integration that did not start. */
+  /** Receives the warning of an optional integration, or of the Appstrate tools, that did not start. */
   emit: RuntimeEventEmitter;
   /** Bounds a remote server's connection and first listing, and a call's wait for its source. */
   connectDeadlineMs: number;
@@ -94,6 +99,10 @@ export interface RunToolSources {
   toolNames: ReadonlySet<string>;
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
+  /** What the system prompt says of the Appstrate tools; absent when the run has none. */
+  appstrateManual?: { namespace: string; instructions: string };
+  /** How the answered call `toolCallId` is shown, when its result says more than its arguments. */
+  responsePresentation(toolCallId: string): ToolPresentation | undefined;
   /**
    * The one promise every tool of the loop and the run's close wait on: it resolves once every
    * required source has settled, `null` when all became ready, else the first (in source order)
@@ -103,7 +112,7 @@ export interface RunToolSources {
    * own timeout aborts what is left. Never rejects.
    */
   readonly required: Promise<RequiredSourceFailure | null>;
-  /** Closes the remote sessions and releases the run's cookie jars. Idempotent. */
+  /** Closes the sessions and releases the run's cookie jars. Idempotent. */
   close(): Promise<void>;
 }
 
@@ -117,15 +126,20 @@ export async function openRunToolSources(input: OpenRunToolSourcesInput): Promis
   if (local && !input.startSandbox) {
     throw new Error(`Integration '${local.integrationId}' is local and the run has no sandbox`);
   }
-  const remotes: RemoteMcpToolSource[] = [];
+  const sessions: Array<{ close(): Promise<void> }> = [];
   try {
-    return await openSources(input, remotes);
+    return await openSources(input, sessions);
   } catch (err) {
-    // Whatever failed partway, no remote session outlives the open.
-    await Promise.allSettled(remotes.map((remote) => remote.close()));
+    // Whatever failed partway, no session outlives the open.
+    await Promise.allSettled(sessions.map((session) => session.close()));
     throw err;
   }
 }
+
+/** The message of the `appstrate_tools_unavailable` warning. */
+const APPSTRATE_TOOLS_UNAVAILABLE =
+  "This agent's Appstrate tools could not be opened, so this run goes on without them. Launch it " +
+  "again; if it happens again, ask an administrator to check that this instance's MCP server is on.";
 
 /** One spec's sources, and its failure to start when it had one. */
 interface OpenedSpec {
@@ -135,7 +149,7 @@ interface OpenedSpec {
 
 async function openSources(
   input: OpenRunToolSourcesInput,
-  remotes: RemoteMcpToolSource[],
+  sessions: Array<{ close(): Promise<void> }>,
 ): Promise<RunToolSources> {
   const { host } = input;
   // One ceiling for the run, whichever integration a call goes through.
@@ -143,6 +157,7 @@ async function openSources(
   const cookies = runCookieJar();
   let sandbox: Promise<SandboxSession> | undefined;
   const apiSources = new WeakSet<ToolSource>();
+  let appstrate: (AppstrateToolSource & { namespace: string }) | undefined;
   const servedByApiCall = new Set(
     input.specs.filter((spec) => spec.apiCalls?.length).map((spec) => spec.integrationId),
   );
@@ -157,6 +172,48 @@ async function openSources(
       definitions.length > 0 || unavailable.length > 0 || servedByApiCall.has(spec.integrationId)
         ? null
         : noToolExposedError(spec);
+  const warn = (code: string, message: string, data?: Record<string, unknown>) => {
+    if (input.signal.aborted) return;
+    void Promise.resolve(
+      input.emit(transcriptEntryEvent(host.id, warningStep(code, message, data))),
+    ).catch(() => {});
+  };
+  // An optional integration that fails to start leaves the run going: its calls answer a tool
+  // error, and the run's log says it did not start.
+  const warnNotStarted = (integrationId: string, error: unknown) =>
+    warn(
+      "integration_unavailable",
+      `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
+      { integration_id: integrationId },
+    );
+  /** Opens the Appstrate tools `spec` selects; says which of them this run goes without. */
+  const openAppstrateTools = async (
+    spec: IntegrationSpawnSpec,
+  ): Promise<Pick<AppstrateToolSource, "unavailable">> => {
+    const { platformCeiling: ceiling, userId } = host;
+    if (ceiling && userId) {
+      try {
+        const opened = await openAppstrateToolSource({
+          spec,
+          run: { id: host.id, orgId: host.orgId, spaceId: host.spaceId, userId },
+          ceiling,
+          signal: input.signal,
+          connectDeadlineMs: input.connectDeadlineMs,
+        });
+        sessions.push(opened);
+        appstrate = { ...opened, namespace: spec.namespace };
+        return opened;
+      } catch (error) {
+        logger.warn("the Appstrate tools of a run could not be opened", {
+          runId: host.id,
+          error: getErrorMessage(error),
+        });
+        warn("appstrate_tools_unavailable", APPSTRATE_TOOLS_UNAVAILABLE);
+      }
+    }
+    const blocked = (spec.toolAllowlist ?? []).filter((name) => spec.blockedTools?.includes(name));
+    return { unavailable: blocked.map((name) => ({ name, reason: "blocked_in_space" as const })) };
+  };
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
     const required = input.requiredIntegrationIds.has(spec.integrationId);
     const common = { spec, required, signal: input.signal };
@@ -209,17 +266,32 @@ async function openSources(
       return error ? { ...opened, failed: { error } } : opened;
     }
     if (server?.platformEndpoint) {
-      const source = platformToolSource({ ...common, run: host });
+      const selected = spec.toolAllowlist?.filter(isAppstrateToolName) ?? [];
+      const runTools = spec.toolAllowlist && {
+        toolAllowlist: spec.toolAllowlist.filter((name) => !isAppstrateToolName(name)),
+      };
+      const source = platformToolSource({
+        ...common,
+        spec: { ...spec, ...runTools },
+        run: host,
+        namedSpaces: host.platformCeiling !== null,
+      });
+      const own =
+        selected.length > 0
+          ? await openAppstrateTools({ ...spec, toolAllowlist: selected })
+          : { unavailable: [] };
       // The selected tools the platform's own server cannot expose.
       await recordRunObservedTools({
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
         integrationId: spec.integrationId,
         connectionId: spec.connection?.id ?? null,
-        unavailable: source.exposure.unavailable,
+        unavailable: [...source.exposure.unavailable, ...own.unavailable],
       });
-      const error = refuseStart(source.exposure);
+      // Appstrate tools the run is not given leave it a warning, never a failed integration.
+      const error = selected.length > 0 ? null : refuseStart(source.exposure);
       if (error) opened.failed = { error };
       else opened.hosted.push({ spec, source });
+      if (appstrate) opened.hosted.push({ spec, source: appstrate.source });
       return opened;
     }
     const [snapshot] = await readToolSnapshots({
@@ -237,7 +309,7 @@ async function openSources(
       snapshot: snapshot ?? null,
       ...(served ? { servedWithoutConnection: served } : {}),
     });
-    remotes.push(source);
+    sessions.push(source);
     if (source.announcedBeforeStart !== null) {
       opened.hosted.push({ spec, source });
       return opened;
@@ -274,29 +346,12 @@ async function openSources(
   ]);
   const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (rejected) throw rejected.reason;
-  // An optional integration that fails to start leaves the run going: its calls answer a tool
-  // error, and the run's log says it did not start.
-  const warn = (integrationId: string, error: unknown) => {
-    if (input.signal.aborted) return;
-    void Promise.resolve(
-      input.emit(
-        transcriptEntryEvent(
-          host.id,
-          warningStep(
-            "integration_unavailable",
-            `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
-            { integration_id: integrationId },
-          ),
-        ),
-      ),
-    ).catch(() => {});
-  };
   /** A spec that did not start: a required one stops the run, another is warned of. */
   const failedToStart = (spec: IntegrationSpawnSpec, error: unknown) => {
     if (input.requiredIntegrationIds.has(spec.integrationId)) {
       input.onRequiredFailure(spec.integrationId, error);
     } else {
-      warn(spec.integrationId, error);
+      warnNotStarted(spec.integrationId, error);
     }
   };
   const hosted: Array<{ spec: IntegrationSpawnSpec; source: ToolSource }> = [];
@@ -316,7 +371,8 @@ async function openSources(
   dropConnectionParamConflicts(hosted, failedToStart);
 
   for (const { source } of hosted) {
-    if (!source.required) source.ready.catch((error: unknown) => warn(source.integrationId, error));
+    if (source.required) continue;
+    source.ready.catch((error: unknown) => warnNotStarted(source.integrationId, error));
   }
 
   const verdicts = new Map<
@@ -351,9 +407,18 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
+    ...(appstrate?.instructions && appstrate.source.announced.length > 0
+      ? {
+          appstrateManual: {
+            namespace: appstrate.namespace,
+            instructions: appstrate.instructions,
+          },
+        }
+      : {}),
+    responsePresentation: (toolCallId) => appstrate?.presentationOf(toolCallId),
     required,
     close: () =>
-      (closed ??= Promise.all(remotes.map((r) => r.close())).then(() => cookies.clear())),
+      (closed ??= Promise.all(sessions.map((s) => s.close())).then(() => cookies.clear())),
   };
 }
 

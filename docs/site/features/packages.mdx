@@ -85,6 +85,7 @@ curl -X POST https://your-instance/api/packages/import-github \
 - `POST /api/packages/import` answers `409` when the target has unpublished draft changes (`draft_overwrite`) or already holds that version with other content (`integrity_mismatch`). Resend with `?force=true` to overwrite. Both problems carry the `packageId`, and say what the import would overwrite: `active_version` on `draft_overwrite`, `version` on `integrity_mismatch`. A GitHub import has no force option: publish or discard the draft, or bump the version in the source manifest.
 - An import whose version is new but **lower than the highest published one** is refused before anything is written, with `409 version_not_higher`. Forcing does not help: raise the version in the manifest. A taken identifier (a system package, or one owned by another organization) is always `409 name_collision`.
 - A bundle registers every embedded package, reusing byte-identical ones. A conflict (same identity, different bytes) is `409 bundle_conflict`, and so is a package that another organization owns, even one created while the import was running. A bundle whose root version is lower than the highest published one is refused with `409 version_not_higher` before any package is written. A dependency in that situation is left as your organization has it, with a warning in the response. Integrations whose selection exposes no callable tool are refused.
+- An imported agent loses the [tools that act in Appstrate](/features/tools#tools-that-act-in-appstrate) from its selection (Preview).
 - A ZIP containing only a `SKILL.md` imports as a skill.
 - Imports are limited to 10 per minute. The signature policy of the instance (`AFPS_SIGNATURE_POLICY`) can require signed bundles.
 
@@ -108,7 +109,7 @@ Creating a package needs the type's `write` permission (`agents:write`, `skills:
 
 ## Forking
 
-`POST /api/packages/{scope}/{name}/fork` copies a package your organization does not own, for example a system package, under your scope. The copy is based on the latest published version, so the source needs one. Packages your organization already owns are edited in place and do not need forking.
+`POST /api/packages/{scope}/{name}/fork` copies a package your organization does not own, for example a system package, under your scope. The copy is based on the latest published version, so the source needs one. Packages your organization already owns are edited in place and do not need forking. A forked agent loses the same tools as an [imported one](#importing) (Preview).
 
 ## System packages
 

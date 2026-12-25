@@ -45,7 +45,8 @@ import { resolvePiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 import { logger } from "./logger.ts";
 import { orderDetailSpaces } from "./space-details.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { touchSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { citedSkills, userEntryTitleText } from "./message-text.ts";
 import { trackTurn } from "./inflight.ts";
 import { listModels, pickModel } from "./llm.ts";
@@ -77,7 +78,6 @@ import {
   storeTurnEntry,
   storeUserEntry,
   titleFromText,
-  touchSessionSpaces,
   type TurnConversation,
 } from "./persistence.ts";
 import { setActiveStream, clearActiveStream, type TurnScope } from "./turn-claim.ts";

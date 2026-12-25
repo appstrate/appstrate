@@ -6,6 +6,7 @@ import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/t
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
   eq,
+  exists,
   and,
   ne,
   gt,
@@ -15,6 +16,7 @@ import {
   desc,
   isNotNull,
   isNull,
+  not,
   inArray,
   count,
   gte,
@@ -24,6 +26,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   runListConditions,
   type GlobalRunFilters,
@@ -51,6 +54,7 @@ import {
   chatSessions,
   type PricingStatus,
   type InferenceRoute,
+  type RunPlatformCeiling,
   type RunSize,
 } from "@appstrate/db/schema";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
@@ -793,6 +797,8 @@ interface CreateRunParams {
   payerUserId?: string | null;
   /** What launched the run in-process: `runs.origin_*`. */
   launchOrigin?: LaunchOrigin | undefined;
+  /** The bounds under which it holds Appstrate's own tools (`platformCeilingFor`); none otherwise. */
+  platformCeiling?: RunPlatformCeiling | null;
   /** The run that launched this one with `start_run`: it joins its tree, under the tree's cap. */
   treeParentRunId?: string | undefined;
   /** The conversation the run joins by continuing its last turn (`resolveRunContinuation`). */
@@ -1087,6 +1093,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       sandboxEgress: params.sandboxEgress ?? null,
       payerUserId: params.payerUserId ?? null,
       ...launchOriginColumns(origin.stored),
+      platformCeiling: params.platformCeiling ?? null,
       rootRunId,
       previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
       conversationId: params.continuation?.conversationId ?? null,
@@ -2166,6 +2173,27 @@ export function listScheduleRuns(
   return listScopedRuns(scope, eq(runs.scheduleId, scheduleId), options);
 }
 
+const above = alias(runs, "above");
+
+/**
+ * Whether `grants` open the root or the parent of a listed run. A run may launch a child in another
+ * space: to whoever does not read what is above it, that child is where its tree starts.
+ */
+function readsAbove(orgId: string, grants: readonly SpaceGrant[], actor: Actor | null): SQL {
+  return exists(
+    db
+      .select({ id: above.id })
+      .from(above)
+      .where(
+        and(
+          or(eq(above.id, runs.rootRunId), eq(above.id, runs.originRunId)),
+          eq(above.orgId, orgId),
+          runReadCondition(grants, actor, false, above),
+        ),
+      ),
+  );
+}
+
 /**
  * The runs of `orgId` that `grants` open (`readable`: every run of a space where the caller reads
  * them all, its actor's own elsewhere, `runReadCondition`), and those of them `filters` keep. The
@@ -2206,7 +2234,10 @@ function globalRunConditions(
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
   if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
-  if (level) conditions.push(level === "root" ? isNull(runs.rootRunId) : isNotNull(runs.rootRunId));
+  if (level) {
+    const isSub = and(isNotNull(runs.rootRunId), readsAbove(orgId, grants, actor))!;
+    conditions.push(level === "root" ? not(isSub) : isSub);
+  }
   if (rootRunId) conditions.push(eq(runs.rootRunId, rootRunId));
   if (previousRunId) conditions.push(eq(runs.previousRunId, previousRunId));
   if (spaceKind) {

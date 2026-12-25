@@ -14,6 +14,28 @@ export const OPERATION_SPACES_META_KEY = "dev.appstrate/operation-space-ids";
 /** First-party result metadata: the spaces whose activation state the result disclosed. */
 export const ACTIVE_SPACES_META_KEY = "dev.appstrate/active-space-ids";
 
+/**
+ * The spaces a platform tool's result alone tells it read, for the conversation it is made for to
+ * record before the model reads it: those a search across spaces went through, those an
+ * `invoke_operation` refusal names. `undefined` when it discloses none; what the platform sent
+ * otherwise, not validated.
+ */
+export function disclosedSpaces(
+  tool: { name: string; inputSchema?: unknown },
+  args: Record<string, unknown>,
+  result: { isError?: boolean; structuredContent?: unknown; _meta?: unknown },
+): unknown {
+  if (tool.name === "invoke_operation" && result.isError) {
+    return asRecord(result._meta)[ACTIVE_SPACES_META_KEY];
+  }
+  const schema = asRecord(tool.inputSchema);
+  const omitsOptionalSpace =
+    args.space_id === undefined &&
+    asRecord(schema.properties).space_id !== undefined &&
+    !(Array.isArray(schema.required) && schema.required.includes("space_id"));
+  return omitsOptionalSpace ? asRecord(result.structuredContent).searched_spaces : undefined;
+}
+
 /** Optional final clause of an activation refusal, present while a listed space can be used. */
 export const ACTIVE_IN_SPACES_HINT = ", or use it in one of active_in_spaces.";
 

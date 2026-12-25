@@ -12,7 +12,7 @@
 import { describe, expect, it } from "bun:test";
 import { mcpResultToPi } from "../src/pi-chat/mcp-tools.ts";
 import { toPiToolResult } from "../src/pi-chat/tool-result.ts";
-import { offerScopeOf, splitConnectPayload } from "../src/connect-offer.ts";
+import { offerScopeOf, splitConnectPayload } from "@appstrate/core/connect-offer";
 import { blockText } from "./turn-fixture.ts";
 
 const OFFER = {

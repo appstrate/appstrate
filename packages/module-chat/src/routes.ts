@@ -57,7 +57,7 @@ import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { liveTurn, markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import { mintSessionId } from "./session-id.ts";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { livingRunCounts } from "./run-reconcile.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
 import {

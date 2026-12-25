@@ -82,7 +82,7 @@ export function ResourceSection({
   emptyLabel,
   selectedEntries,
   onChange,
-  toolPolicySpaceId,
+  homeSpaceId,
 }: {
   type: PackageType;
   title: string;
@@ -90,10 +90,10 @@ export function ResourceSection({
   selectedEntries: ResourceEntry[];
   onChange: (update: (prev: ResourceEntry[]) => ResourceEntry[]) => void;
   /**
-   * The agent's home space: its approvals and blocks are the ones a save judges against. Used
+   * The agent's home space: its approvals and blocks are the ones a save judges against, read
    * where the integration is placed there; elsewhere the row's own space reads it.
    */
-  toolPolicySpaceId: string | null;
+  homeSpaceId: string | null;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
   // The picker offers the index, what the working space runs (in « Tous les espaces », any space
@@ -137,8 +137,8 @@ export function ResourceSection({
   // row that proves it carries it.
   const toolsItem = toolsEntry ? byId.get(toolsEntry.id) : undefined;
   const toolsSpaceId = toolsEntry
-    ? toolPolicySpaceId && toolsItem?.space_ids?.includes(toolPolicySpaceId)
-      ? toolPolicySpaceId
+    ? homeSpaceId && toolsItem?.space_ids?.includes(homeSpaceId)
+      ? homeSpaceId
       : readSpace(toolsItem)
     : undefined;
 
@@ -419,6 +419,7 @@ export function ResourceSection({
           name={byId.get(toolsEntry.id)?.name || toolsEntry.id}
           entry={toolsEntry}
           spaceId={toolsSpaceId}
+          homeSpaceId={homeSpaceId}
           onClose={() => setToolsId(null)}
           onApply={(next) => {
             replaceEntry(toolsEntry.id, next);
@@ -463,12 +464,14 @@ function SkillsAtStartTotal({
 function ToolsModal({
   name,
   spaceId,
+  homeSpaceId,
   entry,
   onClose,
   onApply,
 }: {
   name: string;
   spaceId?: string;
+  homeSpaceId: string | null;
   entry: ResourceEntry;
   onClose: () => void;
   onApply: (entry: ResourceEntry) => void;
@@ -493,6 +496,7 @@ function ToolsModal({
       <div className="max-h-[60dvh] overflow-y-auto">
         <IntegrationToolPicker
           spaceId={spaceId}
+          homeSpaceId={homeSpaceId}
           packageId={entry.id}
           entry={draft}
           onChange={setDraft}

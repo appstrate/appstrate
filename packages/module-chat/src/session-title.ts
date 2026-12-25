@@ -18,7 +18,7 @@ import { completeText } from "@appstrate/runner-pi";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import { logger } from "./logger.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./persistence.ts";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import {
   inlineUsageRecord,
   type ResolvedPiChatModelBinding,

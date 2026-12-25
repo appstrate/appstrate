@@ -57,6 +57,8 @@ export interface OrgWideSpaces {
   ceiling?: ReadonlySet<string>;
   orgPermissions?: ReadonlySet<string>;
   originSpaceId?: string;
+  /** The caller reads the tools once and may create a space since: they list none as exhaustive. */
+  listedOnce?: boolean;
   beforeAct?: (spaceId: string) => Promise<void>;
 }
 

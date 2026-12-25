@@ -156,6 +156,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       apiKeyId: null,
       resolvedConnections,
       resolvedIntegrationVersions: null,
+      platformCeiling: null,
     };
     const spec: IntegrationSpawnSpec = {
       integrationId: ID,

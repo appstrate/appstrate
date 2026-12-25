@@ -25,7 +25,7 @@
  */
 
 import type { Context } from "hono";
-import { and, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, inArray, or, sql, type Column, type SQL } from "drizzle-orm";
 import type { Actor } from "@appstrate/connect";
 import { canReadRuns, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { runs } from "@appstrate/db/schema";
@@ -97,22 +97,25 @@ export function continuesRun(
  * "Mine" is one predicate whether it comes from the permission or from
  * `ownOnly`, so a caller holding `read-all` who asks for `user=me` reads
  * exactly the rows a plain `runs:read` caller reads.
+ *
+ * `run`: another alias of the table, in a query that reads a second run beside the listed one.
  */
 export function runReadCondition(
   grants: readonly SpaceGrant[],
   actor: Actor | null,
   ownOnly = false,
+  run: Record<"spaceId" | "userId" | "endUserId", Column> = runs,
 ): SQL {
   const readAll = (g: SpaceGrant) => !ownOnly && canReadEveryRun(g.permissions);
   const everyRun = grants.filter(readAll).map((g) => g.spaceId);
   const ownRuns = grants.filter((g) => !readAll(g)).map((g) => g.spaceId);
   const reach: SQL[] = [];
-  if (everyRun.length) reach.push(inArray(runs.spaceId, everyRun));
+  if (everyRun.length) reach.push(inArray(run.spaceId, everyRun));
   if (ownRuns.length && actor) {
     reach.push(
       and(
-        inArray(runs.spaceId, ownRuns),
-        actorFilter(actor, { userId: runs.userId, endUserId: runs.endUserId }),
+        inArray(run.spaceId, ownRuns),
+        actorFilter(actor, { userId: run.userId, endUserId: run.endUserId }),
       )!,
     );
   }

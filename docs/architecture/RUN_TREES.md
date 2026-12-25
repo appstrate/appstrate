@@ -29,7 +29,10 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 - **Level.** A run with no `root_run_id` is a root (a plain run, a tree's root, an MCP-launched run),
   every other run a sub-run. `level=root|sub` and `root_run_id=<root>` filter `GET /api/runs` and
   `GET /api/orgs/{orgId}/runs` on that (`lib/run-list-filters.ts`, `listGlobalRuns`), over what the
-  caller reaches. A tree has one actor and one space, so a reader of a run reads all of its tree.
+  caller reaches. A tree has one actor but may span several spaces (see "A child in another space"):
+  each row is read under the caller's grants in its own space, and a run whose root and parent the
+  caller does not read is a root to them (`runReadCondition` over the aliased row above it,
+  `readsAbove` in `services/state/runs.ts`).
 - **`sub_runs`.** Every run row carries what the runs below it add up to, at every depth and without
   itself: `total`, `active`, `failed`, `cost`, `cost_pricing_status`, `tool_call_count`; `null` when
   none is below. Below a root are the members naming it, so a run whose parent was deleted
@@ -183,8 +186,8 @@ agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the 
 run and records it. A launch refused as not ready has read no input file. A schedule's fire
 (`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
 
-The actor, space, payer and API key are the
-parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
+The actor, payer and API key are the
+parent's, and the space too unless the call names another; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
@@ -203,6 +206,8 @@ run, so a child of a run launched with one is judged on its actor's role alone.
 `startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
 (`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
 checks, the inline manifest's envelope and the result's shape are the MCP server's `start_run`'s.
+What a model is told of the tool comes from one module for its three doors (an MCP client, the chat,
+a run), `services/start-run-tool.ts`: one table of arguments, the differences being its options.
 The launch's `warnings` are part of that shape (`withLaunchWarnings`): on the launched child, on the
 end the call returns, and on the end the parent is told, for which the watch keeps them since the
 child's row does not. Both tools describe them in the same words (`lib/launch-warnings-text.ts`).
@@ -233,7 +238,8 @@ process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 ## Scope of an inline child
 
 An inline child whose manifest names no dependency holds what its parent holds (its integrations,
-their tools, the skills it is told of), except `start_run` and `cancel_run`; one that names any
+their tools, the skills it is told of), except `start_run`, `cancel_run` and the tools that act in
+Appstrate, which no inline run holds; one that names any
 holds those only, each integration with its parent's tools and configuration where its own sets none: the
 integration's `default_tools` may hold one its parent lacks, which would refuse the launch.
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
@@ -259,6 +265,69 @@ from the parent's resolved connections. So are `api_call` limits: `imposeApiAcce
 (`run-tree-launch.ts`) gives the child its parent's `methods` and `uris` where its manifest sets none,
 and a value it sets that the parent's list lacks is refused (`run_tree_api_access_not_held`). A
 named child runs with its own scope.
+
+## A child in another space
+
+A run that holds the Appstrate tools (below) may name a `space_id` in `start_run`; no other run is
+told of the argument, and it is refused to them as an unknown one. Without it the child runs in its
+parent's space. In another space (`otherSpace`, `services/run-tree-launch.ts`):
+
+- **The person's rights there, read now** under the run's ceiling (`ceilingReach`,
+  `lib/run-bearer.ts`). A space out of reach, one that does not exist and one whose role launches
+  nothing answer the same `forbidden`.
+- **Nothing is inherited but the model and generation settings**, the payer and the tree: the child
+  is no part of what its parent holds, so `childScopeRefusal`, the imposed connections and the
+  imposed `api_call` limits do not apply. Its connections come from the ordinary cascade in its
+  space, `connection_overrides` included. An inline child takes the right to compose one there, and
+  every package its manifest names must be placed there and readable by the person (`ownScope`).
+- **Its workspace is its own**: `workspace: "shared"` is refused, `separate` is the default.
+- **The space is recorded on the conversation** the run came from, if any, before the launch.
+- **Following, waiting for and cancelling a child** read each member in its own space
+  (`watchRunTree`, `cancelDescendantRun`). Admission, deadline, cascade and watchdog walk the parent
+  edge, which knows no space.
+
+## A run that acts in Appstrate
+
+The tools of `APPSTRATE_TOOL_NAMES` (`@appstrate/core/integration`) are the MCP server's own, offered
+in a run under `@appstrate/platform` when its agent selects them by name. `"*"` selects none.
+
+**Who holds them** is decided once per launch, by `platformCeilingFor`
+(`services/platform-ceiling.ts`), from `prepareAndExecuteRun`, which every launch reaches: a saved
+agent whose home is the personal space of the person launching it, launched in that space, by them,
+from the dashboard, from the chat, or from a run that holds them. An API key, a token, an MCP client,
+a schedule, the Responses API and a role preview give none, and neither does a launch that does not
+say what it comes from. The answer is stored as `runs.platform_ceiling`; `NULL` is no tools, and so is
+a value that does not parse. A replay and a continued run are judged anew. A run whose agent selects
+tools it is not given starts without them, with one `appstrate_tools_not_given` warning step.
+
+**The ceiling** (`permissions`, `spaceIds`, `chatSessionId`) only narrows. From the dashboard it is
+empty; from the chat it is the turn's; a child takes its parent's as it is, never a wider one.
+
+**The credential** (`lib/run-bearer.ts`). `openRunBearer` puts an entry in this process's memory under
+a random token, and closing the tool source deletes it: it is on no row, in no log, and no sandbox
+sees it. Its strategy proves the person and nothing more. Their membership, roles and permissions are
+read at each request, so a role lowered or a member removed during the run counts from the next call.
+A request carries the spaces reachable at that moment, even when the ceiling sets no limit: without a
+set, a person's credential would span their connections of every organization. It names one
+organization, is no dashboard session (`requireDashboardSession` refuses it), and the inference proxy
+does not take it.
+
+**The calls** (`run-loop/tool-sources/appstrate-source.ts`) go to `/api/mcp/o/{orgId}` in process,
+through one client opened beside the run's other tool sources, one listing for all the tools. The calls
+of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run is checked to be still in flight. The server knows the caller for a run
+(`issuingRun`): it offers no `start_run`, since the run has its own whose children join its tree, never
+closes the list of spaces in a schema the run reads once, and records a space on the conversation
+before the act. Connect links are redacted from results: nobody would click them. With the module
+absent, or its listing failed, the run goes on without the tools, with one
+`appstrate_tools_unavailable` step. The server's instructions become a section of the system prompt
+that holds nothing of the run, so it stays the same bytes while the person's rights and spaces do.
+
+A run launched by an operation called with these tools is no member of the tree: it names the run it
+comes from (`origin_run_id`) and, when it qualifies, holds the same ceiling.
+
+**A copy does not keep them.** A fork and an import, by any route, take the names out of an agent's
+selection (`services/appstrate-tools-import.ts`): someone else's agent would otherwise act as the
+person who took it in. An import says so in its `warnings`.
 
 ## Shared sandbox
 

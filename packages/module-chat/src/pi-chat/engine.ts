@@ -36,7 +36,7 @@ import {
   CHAT_TOOL_STEP_BUDGET,
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
-import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
+import { applyOperationIndexPolicy, type ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import type { ConversationLiveHost } from "@appstrate/core/module";
 import {
@@ -52,7 +52,6 @@ import {
   inlineUsageRecordOf,
   type ResolvedPiChatModelBinding,
 } from "@appstrate/runner-pi/model-binding";
-import { applyOperationIndexPolicy } from "../operation-index.ts";
 import { logger } from "../logger.ts";
 import { classifyClientTurnError, turnErrorLogIds, type ClientTurnError } from "../turn-error.ts";
 import { fileDelivery } from "../file-input.ts";

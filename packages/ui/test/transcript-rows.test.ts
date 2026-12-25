@@ -748,6 +748,15 @@ describe("filters, search, counts, text", () => {
     ).toEqual({ label: "transcript.step.compaction" });
   });
 
+  it("words the warning of Appstrate tools not given, whatever message it holds", () => {
+    const warning = (data: Record<string, unknown>) =>
+      stepText(step("9", "warning", "warn", data) as StepItem["step"], t).detail;
+    expect(warning({ code: "appstrate_tools_not_given", message: "m" })).toBe(
+      "transcript.step.warning.appstrate_tools_not_given",
+    );
+    expect(warning({ code: "another_warning", message: "m" })).toBe("m");
+  });
+
   it("keeps an error code it has no sentence for, and tells a deadline's nudge from its cut", () => {
     const step = (type: string, data: Record<string, unknown>, level = "warn") =>
       ({ id: "9", turn_id: "trn_1", kind: "step", type, level, data }) as never;

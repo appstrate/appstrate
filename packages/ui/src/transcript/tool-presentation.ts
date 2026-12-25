@@ -20,7 +20,11 @@ import {
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import {
+  APPSTRATE_TOOL_NAMES,
+  PLATFORM_INTEGRATION_ID,
+  platformToolName,
+} from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -47,6 +51,18 @@ export interface ShownCall {
 function stringField(input: unknown, key: string): string | undefined {
   const value = asRecordOrNull(input)?.[key];
   return typeof value === "string" && value ? value : undefined;
+}
+
+/** The tools of the platform's integration that the chat has too: a run's call reads as the chat's. */
+const CHAT_TOOLS: ReadonlySet<string> = new Set(["start_run", ...APPSTRATE_TOOL_NAMES]);
+
+const PLATFORM_TOOL_PREFIX = platformToolName("");
+
+/** The platform's own name of a tool, which a hosted run is given under its integration's namespace. */
+function platformOwnName(toolName: string): string {
+  return toolName.startsWith(PLATFORM_TOOL_PREFIX)
+    ? toolName.slice(PLATFORM_TOOL_PREFIX.length)
+    : toolName;
 }
 
 /** `call_integration_tool`'s tool, without its `{namespace}__` (no namespace holds `__`). */
@@ -190,9 +206,9 @@ function targetPath(request: unknown): string | undefined {
  * « Gmail · 3 requêtes » for a proxied request, « GitHub · Search issues » for a remote tool (a
  * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
  * identified by its command, pattern or path, and a command the model described reads as that
- * sentence: what the model says it does, so the command is always given with it. A run launching
- * another reads as the assistant launching one: by the run it names. An external tool
- * reads as its own name, whatever tool of the platform shares it.
+ * sentence: what the model says it does, so the command is always given with it. A run calling the
+ * platform's own tools reads as the chat calling them. An external tool reads as its own name,
+ * whatever tool of the platform shares it.
  */
 export function showCall(
   call: {
@@ -207,8 +223,9 @@ export function showCall(
   t: TranscriptTranslate,
 ): ShownCall {
   if (call.client) return { Icon: PlugIcon, label: call.toolName };
-  const own = ownTarget(call.toolName, call.args, call.packageId);
-  const ownLabel = t(`tool.name.${call.toolName}`, { defaultValue: call.toolName });
+  const ownName = platformOwnName(call.toolName);
+  const own = ownTarget(ownName, call.args, call.packageId);
+  const ownLabel = t(`tool.name.${ownName}`, { defaultValue: ownName });
   const p = call.presentation;
   const plain = (): ShownCall => ({
     Icon: own.Icon,
@@ -248,8 +265,8 @@ export function showCall(
       };
     }
     case "remote_tool": {
-      if (p.subject.id === PLATFORM_INTEGRATION_ID && call.toolName.endsWith("__start_run")) {
-        return { ...showCall({ toolName: "start_run", args: call.args }, t), subject: p.subject };
+      if (p.subject.id === PLATFORM_INTEGRATION_ID && CHAT_TOOLS.has(ownName)) {
+        return { ...plain(), subject: p.subject };
       }
       const sandbox = p.subject.id === SANDBOX_INTEGRATION_ID;
       const idText = sandbox ? workspaceTarget(call.args) : undefined;

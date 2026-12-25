@@ -6,11 +6,9 @@
  * in one of its spaces is recorded on the conversation, so the space shows among those it touched.
  */
 
+import { touchSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { createLoopbackStrategy } from "@appstrate/runner-pi/loopback-token";
 
 export const chatLoopbackStrategy = createLoopbackStrategy({
-  async onChatSpaceAct(session, spaceId) {
-    const { touchSessionSpaces } = await import("./persistence.ts");
-    await touchSessionSpaces(session, [spaceId]);
-  },
+  onChatSpaceAct: (session, spaceId) => touchSessionSpaces(session, [spaceId]),
 });

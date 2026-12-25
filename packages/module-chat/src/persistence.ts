@@ -25,7 +25,7 @@ import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { RunNotice } from "./run-notice.ts";
 import type { ChatPlatformDeps } from "./platform-services.ts";
-import { notifySessionUpdate } from "./realtime.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
 import type { ChatSkillSelection, PinnedSkill, SkillSettingsPatch } from "./skills.ts";
 
@@ -93,26 +93,6 @@ export async function touchedSpaceIds(
     touched.set(sessionId, [...(touched.get(sessionId) ?? []), spaceId]);
   }
   return touched;
-}
-
-/**
- * Record that a conversation acted in each of `spaceIds`, BEFORE the act is dispatched: it is then
- * listed and opened only while its author reaches those spaces too. Its origin space is touched
- * by definition and recorded nowhere else. One insert for all of them; the session list is told
- * once, when the record grew, so its space line refreshes.
- */
-export async function touchSessionSpaces(
-  session: { id: string; orgId: string; userId: string; originSpaceId: string | null },
-  spaceIds: readonly string[],
-): Promise<void> {
-  const ids = [...new Set(spaceIds)].filter((id) => id !== session.originSpaceId);
-  if (ids.length === 0) return;
-  const inserted = await db
-    .insert(chatSessionSpaces)
-    .values(ids.map((spaceId) => ({ sessionId: session.id, spaceId, orgId: session.orgId })))
-    .onConflictDoNothing()
-    .returning({ spaceId: chatSessionSpaces.spaceId });
-  if (inserted.length > 0) notifySessionUpdate(session.id, session.orgId, session.userId);
 }
 
 /**

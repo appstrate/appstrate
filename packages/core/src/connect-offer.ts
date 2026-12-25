@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Connect-offer redaction + extraction — the single walk the chat engine uses
- * on tool results that may carry a connect/authorize URL.
+ * Connect-offer redaction + extraction — the single walk a loop uses on the platform's own tool
+ * results that may carry a connect/authorize URL (a chat turn's, a run's).
  *
  * A connect URL exists in exactly one place per channel: never in the MODEL
  * channel (every `connect_url`/`auth_url` string is replaced by
@@ -15,14 +15,14 @@
  * unconnected integration — so the walk captures every one, in walk order,
  * deduped by normalized URL.
  *
- * `ui/auth-offer.ts` (bundled into the SPA) imports from here, so this module
+ * The chat's `ui/auth-offer.ts` (bundled into the SPA) imports from here, so this module
  * may only pull in client-safe leaf imports — never server-only ones (MCP
  * client, logger).
  */
 
 import { z } from "zod";
-import { normalizeHttpUrl } from "@appstrate/core/url";
-import { scopedNameRegex } from "@appstrate/core/validation";
+import { normalizeHttpUrl } from "./url.ts";
+import { scopedNameRegex } from "./validation.ts";
 
 /**
  * Placeholder that replaces a connect/authorize URL in the MODEL-visible tool
@@ -30,6 +30,10 @@ import { scopedNameRegex } from "@appstrate/core/validation";
  * native connect cards from the typed `connectOffers` field instead.
  */
 export const REDACTED_CONNECT_LINK = "[connect link hidden — the chat renders the connect card]";
+
+/** {@link REDACTED_CONNECT_LINK} for a run, which shows nobody a card. */
+export const RUN_REDACTED_CONNECT_LINK =
+  "[connect link hidden — a run cannot give it: name the integration to connect in your result]";
 
 /**
  * Field names carrying a connect/authorize URL. Exactly the two the platform
@@ -143,6 +147,7 @@ function splitValue(
   depth: number,
   sink: OfferSink,
   untrusted: Untrusted,
+  placeholder: string,
 ): SplitResult {
   if (reached(untrusted.verbatim)) return { value, changed: false };
   if (reached(untrusted.unoffered)) {
@@ -157,7 +162,7 @@ function splitValue(
     const items = under(untrusted, "*");
     let changed = false;
     const out = value.map((item) => {
-      const r = splitValue(item, depth + 1, sink, items);
+      const r = splitValue(item, depth + 1, sink, items, placeholder);
       if (r.changed) changed = true;
       return r.value;
     });
@@ -170,7 +175,7 @@ function splitValue(
   for (const [key, v] of Object.entries(obj)) {
     const child = under(untrusted, key);
     if (CONNECT_URL_KEYS.has(key) && typeof v === "string" && !reached(child.verbatim)) {
-      out[key] = REDACTED_CONNECT_LINK;
+      out[key] = placeholder;
       changed = true;
       // Capture only parsed absolute HTTP(S) URLs — an already-redacted
       // placeholder, malformed value or other scheme is scrubbed but never
@@ -181,7 +186,7 @@ function splitValue(
       }
       continue;
     }
-    const r = splitValue(v, depth + 1, sink, child);
+    const r = splitValue(v, depth + 1, sink, child, placeholder);
     if (r.changed) changed = true;
     out[key] = r.value;
   }
@@ -193,12 +198,16 @@ function splitValue(
  * is a platform-trusted surface: its link must come from a payload the platform wrote to carry
  * one, never from content it relays or stores ({@link offerScopeOf}).
  */
-export type OfferScope = (payload: unknown) => { redacted: unknown; offers: ConnectOffer[] };
+export type OfferScope = (
+  payload: unknown,
+  /** What stands for a link. Default: {@link REDACTED_CONNECT_LINK}. */
+  placeholder?: string,
+) => { redacted: unknown; offers: ConnectOffer[] };
 
 function scopeOf(untrusted: Untrusted): OfferScope {
-  return (payload) => {
+  return (payload, placeholder = REDACTED_CONNECT_LINK) => {
     const sink: ConnectOffer[] = [];
-    const r = splitValue(payload, 0, sink, untrusted);
+    const r = splitValue(payload, 0, sink, untrusted, placeholder);
     return { redacted: r.value, offers: mergeConnectOffers([sink]) };
   };
 }
@@ -217,6 +226,7 @@ export const splitConnectPayload: OfferScope = scopeOf(TRUSTED);
 export function splitJsonText(
   text: string,
   scope: OfferScope,
+  placeholder?: string,
 ): { text: string; offers: ConnectOffer[] } {
   let parsed: unknown;
   try {
@@ -224,7 +234,7 @@ export function splitJsonText(
   } catch {
     return { text, offers: [] };
   }
-  const split = scope(parsed);
+  const split = scope(parsed, placeholder);
   return {
     text: split.redacted === parsed ? text : JSON.stringify(split.redacted),
     offers: split.offers,
@@ -265,10 +275,10 @@ export function connectPackageIdOf(args: unknown): string | undefined {
 }
 
 /** `describe`: an item (the payload carries its `kind`) is what members and servers wrote, so none is offered; any other payload is a refusal. */
-const describeScope: OfferScope = (payload) =>
+const describeScope: OfferScope = (payload, placeholder) =>
   typeof payload === "object" && payload !== null && "kind" in payload
-    ? UNOFFERED(payload)
-    : splitConnectPayload(payload);
+    ? UNOFFERED(payload, placeholder)
+    : splitConnectPayload(payload, placeholder);
 
 /** A run tool: the launch's own refusal may carry an offer, never what the agent answered. */
 const runScope = scopeOf({ verbatim: [], unoffered: [["result"]] });
@@ -316,7 +326,7 @@ export function offerScopeOf(
 /**
  * Concatenate offer lists in order, keeping the first entry per normalized
  * `connect_url`. The ONE dedupe rule: a single walk's offers pass through here
- * too ({@link scopeOf}), and `redactMcpResult` (`pi-chat/mcp-tools.ts`) uses
+ * too ({@link scopeOf}), and {@link redactMcpResult} uses
  * it to merge across a result's text blocks.
  */
 export function mergeConnectOffers(lists: readonly ConnectOffer[][]): ConnectOffer[] {
@@ -330,6 +340,60 @@ export function mergeConnectOffers(lists: readonly ConnectOffer[][]): ConnectOff
     }
   }
   return out;
+}
+
+/** An MCP tool result, as {@link redactMcpResult} walks it. */
+interface McpResult {
+  content: ReadonlyArray<{ type: string }>;
+  structuredContent?: unknown;
+}
+
+/** A tool result with its connect links taken out of the model's channel ({@link redactMcpResult}). */
+export interface RedactedMcpResult<R extends McpResult> {
+  /** The result, connect links scrubbed from every block the model reads. */
+  result: R;
+  /** The scrubbed links, as the typed offers the connect cards read. */
+  offers: ConnectOffer[];
+  /** `structuredContent`, redacted, when the result has one: the UI channel's payload. */
+  structured?: { redacted: unknown };
+}
+
+/**
+ * Take the connect links out of a result before anything else reads it: the model, the
+ * large-result store, a chunked read of it later. A text block's JSON is redacted and
+ * re-stringified only when something changed (non-JSON text passes through byte-identical); any
+ * other block but an image is redacted as an object. The scrubbed URLs become the typed offers.
+ */
+export function redactMcpResult<R extends McpResult>(
+  result: R,
+  scope: OfferScope,
+  placeholder?: string,
+): RedactedMcpResult<R> {
+  // One list per text block, merged below — a result may split a readiness
+  // error across blocks, and each block's connect links must all reach the UI.
+  const blockOffers: ConnectOffer[][] = [];
+  const content = result.content.map((block) => {
+    if (block.type === "text") {
+      const text = "text" in block ? String(block.text ?? "") : "";
+      const split = splitJsonText(text, scope, placeholder);
+      blockOffers.push(split.offers);
+      return split.text === text ? block : { ...block, text: split.text };
+    }
+    if (block.type === "image") return block;
+    return scope(block, placeholder).redacted;
+  });
+  const redacted = { ...result, content } as R;
+  const offers = mergeConnectOffers(blockOffers);
+  if (result.structuredContent === undefined) return { result: redacted, offers };
+  const sc = scope(result.structuredContent, placeholder);
+  return {
+    result: redacted,
+    // structuredContent is the canonical payload — its offers replace the
+    // text-derived ones wholesale, rather than merging with a text block that
+    // may be a partial rendering of the same thing.
+    offers: sc.offers.length > 0 ? sc.offers : offers,
+    structured: { redacted: sc.redacted },
+  };
 }
 
 /**

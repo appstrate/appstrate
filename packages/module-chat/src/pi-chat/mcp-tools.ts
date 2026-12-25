@@ -22,7 +22,7 @@ import { createCallPresentations, type CallPresentations } from "./call-presenta
 import { isStartRunTerminalStatus, type InlineRunModel } from "@appstrate/core/start-run-client";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
-  ACTIVE_SPACES_META_KEY,
+  disclosedSpaces,
   OPERATION_SPACES_META_KEY,
   spaceIdRefusal,
 } from "@appstrate/core/mcp-spaces";
@@ -60,14 +60,13 @@ import {
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
 import { fileTypeFromBuffer } from "file-type";
-import { dispatchSpace, stripMcpToolPrefix } from "./tool-response.ts";
+import { stripMcpToolPrefix } from "./tool-response.ts";
 import {
-  mergeConnectOffers,
   offerScopeOf,
-  splitJsonText,
-  type ConnectOffer,
+  redactMcpResult,
   type OfferScope,
-} from "../connect-offer.ts";
+  type RedactedMcpResult,
+} from "@appstrate/core/connect-offer";
 import { logger } from "../logger.ts";
 import { FILE_NAME_META_KEY, isFileUri } from "@appstrate/core/file-uri";
 import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
@@ -112,45 +111,7 @@ export function mcpResultToPi(
 }
 
 type RemoteToolResult = Awaited<ReturnType<AppstrateMcpClient["callTool"]>>;
-
-/** A tool result with its connect links taken out of the model's channel ({@link redactMcpResult}). */
-interface RedactedMcpResult {
-  /** The result, connect links scrubbed from every block the model reads. */
-  result: RemoteToolResult;
-  /** The scrubbed links, as the typed offers the connect cards read. */
-  offers: ConnectOffer[];
-  /** `structuredContent`, redacted, when the result has one: the UI channel's payload. */
-  structured?: { redacted: unknown };
-}
-
-/**
- * Take the connect links out of a result before anything else reads it: the model, the
- * large-result store, a chunked read of it later. A text block's JSON is redacted and
- * re-stringified only when something changed (non-JSON text passes through byte-identical); any
- * other block but an image is redacted as an object. The scrubbed URLs become the typed offers.
- */
-function redactMcpResult(result: RemoteToolResult, scope: OfferScope): RedactedMcpResult {
-  // One list per text block, merged below — a result may split a readiness
-  // error across blocks, and each block's connect links must all reach the UI.
-  const blockOffers: ConnectOffer[][] = [];
-  const content = result.content.map((block): RemoteToolResult["content"][number] => {
-    if (block.type === "text") {
-      const split = splitJsonText(String(block.text ?? ""), scope);
-      blockOffers.push(split.offers);
-      return split.text === block.text ? block : { ...block, text: split.text };
-    }
-    if (block.type === "image") return block;
-    return scope(block).redacted as typeof block;
-  });
-  let offers = mergeConnectOffers(blockOffers);
-  if (result.structuredContent === undefined) return { result: { ...result, content }, offers };
-  const sc = scope(result.structuredContent);
-  // structuredContent is the canonical payload — its offers replace the
-  // text-derived ones wholesale, rather than merging with a text block that
-  // may be a partial rendering of the same thing.
-  if (sc.offers.length > 0) offers = sc.offers;
-  return { result: { ...result, content }, offers, structured: { redacted: sc.redacted } };
-}
+type RedactedResult = RedactedMcpResult<RemoteToolResult>;
 
 /**
  * Pi tool results the LLM reads are text/image; the chat renders every other block as text so
@@ -166,7 +127,7 @@ function piContentOf(content: RemoteToolResult["content"]): PiToolResult["conten
  * text ({@link Delivery}).
  */
 function projectedToPi(
-  redacted: RedactedMcpResult,
+  redacted: RedactedResult,
   delivered: RemoteToolResult,
   content: PiToolResult["content"],
   linkedSummary?: LinkedResultSummary,
@@ -216,7 +177,7 @@ async function liveRelayedImage(
  * reaches the model. A remote URI never triggers a read.
  */
 async function relayedToolResult(
-  redacted: RedactedMcpResult,
+  redacted: RedactedResult,
   { delivered, linkedSummary }: Delivery,
   sendsImages: boolean,
 ): Promise<PiToolResult> {
@@ -442,19 +403,6 @@ async function enterNamedSpace(
   return undefined;
 }
 
-/** Whether a tool declares a `space_id` it does not require, and the call omits it. */
-function omitsOptionalSpace(inputSchema: unknown, args: Record<string, unknown>): boolean {
-  const schema = (inputSchema ?? {}) as {
-    properties?: Record<string, unknown>;
-    required?: unknown;
-  };
-  return (
-    args.space_id === undefined &&
-    schema.properties?.space_id !== undefined &&
-    !(Array.isArray(schema.required) && schema.required.includes("space_id"))
-  );
-}
-
 /**
  * A refusal rendered as a tool result, as the platform renders its own (`refusalResult`): failed,
  * presented as the call `received` was.
@@ -598,7 +546,6 @@ async function finishPlatformResult(
   opts: BuildPlatformMcpToolsOptions,
 ): Promise<PiToolResult> {
   const { turnBudget, organization, largeResults } = opts;
-  const spaceId = dispatchSpace(args);
   const scope = offerScopeOf(toolName, { arguments: args, relayed: isRelayedResult(received) });
   // The platform records each operation's resolved execution space before dispatch,
   // through the signed bearer's beforeMcpSpaceAct callback. Other disclosed spaces (a
@@ -623,13 +570,10 @@ async function finishPlatformResult(
       turnBudget,
     );
   }
-  const readSpaces =
-    toolName === "invoke_operation" && received.isError
-      ? received._meta?.[ACTIVE_SPACES_META_KEY]
-      : spaceId === undefined && omitsOptionalSpace(inputSchema, args)
-        ? (received.structuredContent as { searched_spaces?: unknown } | undefined)?.searched_spaces
-        : undefined;
-  const unrecorded = await recordResultSpaces(organization, readSpaces);
+  const unrecorded = await recordResultSpaces(
+    organization,
+    disclosedSpaces({ name: toolName, inputSchema }, args, received),
+  );
   if (unrecorded) return refusalToolResult(unrecorded, received, scope, turnBudget);
   const acted = actedSpaceIds && { actedSpaceIds };
   const link = (result: CallToolResult) =>
@@ -739,11 +683,11 @@ function resultNoteOf(received: CallToolResult): string | undefined {
  * `call_integration_tool` result is kept under the integration tool's name, for the store's logs.
  */
 function linkedDelivery(
-  redacted: RedactedMcpResult,
+  redacted: RedactedResult,
   received: CallToolResult,
   largeResults: TurnLargeResults,
   call: { toolName: string; args: Record<string, unknown> },
-): { redacted: RedactedMcpResult; delivery: Delivery } {
+): { redacted: RedactedResult; delivery: Delivery } {
   const source =
     call.toolName === "call_integration_tool" && typeof call.args.tool === "string"
       ? call.args.tool

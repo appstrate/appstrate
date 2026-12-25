@@ -158,6 +158,7 @@ export interface RunLaunchDoor extends Pick<
   | "payerUserId"
   | "apiKeyId"
   | "launchOrigin"
+  | "launchedFrom"
   | "runTree"
   | "traceparent"
   | "runnerName"

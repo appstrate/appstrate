@@ -13,7 +13,7 @@ import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { orgOnlyHeaders } from "../../../apps/api/test/helpers/auth.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
-import { readConnectOffers } from "../src/connect-offer.ts";
+import { readConnectOffers } from "@appstrate/core/connect-offer";
 import { buildConversationHistory } from "../src/pi-chat/transcript-session.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { assistantText, scriptedEngine, useChatHarness, userText } from "./chat-stream-harness.ts";

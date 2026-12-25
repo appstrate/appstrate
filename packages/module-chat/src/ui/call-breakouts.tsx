@@ -21,7 +21,7 @@ import {
   packageCreatedByOperation,
   type CreatedPackage,
 } from "./package-created.ts";
-import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
+import { connectPackageIdOf, isConnectOperation } from "@appstrate/core/connect-offer";
 import { callPhase, callSpaceOf } from "./chat-call.ts";
 import { SkillReadBreakout } from "./skill-load.tsx";
 

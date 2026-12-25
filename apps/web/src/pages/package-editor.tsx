@@ -218,7 +218,7 @@ function AgentEditorInner({
           {...resourceTabs[resourceKey]}
           selectedEntries={getResourceEntries(state.manifest, resourceKey)}
           onChange={setResources(resourceKey)}
-          toolPolicySpaceId={homeSpaceId}
+          homeSpaceId={homeSpaceId}
         />
       )}
     </PackageEditorFrame>

@@ -118,6 +118,10 @@ describe("persona-sensitive call sites", () => {
         ],
         ["apps/api/src/lib/view-as.ts", "`orgHalfFor`, the one site that applies a persona to it"],
         [
+          "apps/api/src/lib/run-bearer.ts",
+          "the reach of a run's Appstrate tools: they act for its launcher's live role under the ceiling of the launch, and a preview launches none that holds them",
+        ],
+        [
           "apps/api/src/modules/oidc/auth/claims.ts",
           "mints a token's scope CEILING from the subject's role; a preview narrows per request, under it",
         ],
