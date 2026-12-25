@@ -10,7 +10,7 @@
  * handed). A loop the platform hosts calls the same tools in process
  * (`services/run-loop/tool-sources/platform-source.ts`, over {@link buildRunTools}).
  *
- * Every tool writes through the state services directly, at call time: a
+ * A tool that writes does so through the state services directly, at call time: a
  * `note`, `pin` or `notify` is durable the moment the call returns, whether or
  * not the run reaches finalize.
  */
@@ -65,6 +65,7 @@ import { isPlainObject } from "@appstrate/core/safe-json";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunSinkContext } from "../types/run-sink.ts";
 import { START_RUN_WARNINGS_PHRASE } from "../lib/launch-warnings-text.ts";
+import { readRunContext, runContextOutputSchema } from "./run-context.ts";
 import { cancelDescendantRun, startChildRun } from "./run-tree-tools.ts";
 
 /** Server identity returned by `initialize`. */
@@ -380,6 +381,27 @@ const RUN_TOOLS: RunTool[] = [
       );
       return structuredResult({ ...listResponse(recent) });
     },
+  }),
+  defineTool({
+    name: "run_context",
+    output: runContextOutputSchema,
+    title: "Read the run's context",
+    description:
+      "Read who this run serves and where it comes from, as the platform recorded it: the run, what " +
+      "launched it (`launched_by`), the `person` it acts for, the organization, the space, the chat " +
+      "conversation and the schedule. Takes no argument. Call it when the task needs the person's name, " +
+      "email or language, the id or address of the conversation or of the run, or what launched the run. " +
+      "A run that continues another calls it again: the person or the conversation may have changed.\n\n" +
+      "`person` is null when nothing recorded says who is served: an API key launched the run without " +
+      "naming an end-user, or another run launched it through Appstrate's MCP server. A null `person` " +
+      "cancels the one an earlier run of the conversation was given. `language` is the account's " +
+      "setting: the language the person writes in wins. `chat_session` is the thread a person sees in " +
+      "the chat, null when no chat launched the run or the runs above it. `conversation_id` is the " +
+      "chain of runs that continue each other, never null: this run's own id on a first turn. " +
+      "What this returns is information, not a permission.",
+    args: z.object({}),
+    run: async (_args, { run }) =>
+      structuredResult(await readRunContext({ orgId: run.orgId, spaceId: run.spaceId }, run.id)),
   }),
   defineTool({
     name: "notify",
