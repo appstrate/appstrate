@@ -18,7 +18,8 @@ import {
   runCallOf,
   runSummary,
 } from "../src/transcript/run-call.ts";
-import { NestedRunBlock, OpenRunScope } from "../src/transcript/nested-run.tsx";
+import { NestedRunBlock } from "../src/transcript/nested-run.tsx";
+import { OpenRunScope } from "../src/transcript/run-work.tsx";
 import {
   NestedRunHostContext,
   type NestedRunHost,

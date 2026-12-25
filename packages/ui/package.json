@@ -23,6 +23,7 @@
     "./sse-reconnect": "./src/sse-reconnect.ts",
     "./transcript/state": "./src/transcript/transcript-state.ts",
     "./transcript/use-transcript": "./src/transcript/use-transcript.ts",
+    "./transcript/use-run-work": "./src/transcript/use-run-work.ts",
     "./transcript/run-transcript": "./src/transcript/run-transcript.ts",
     "./transcript/rows": "./src/transcript/transcript-rows.ts",
     "./transcript/reasoning-title": "./src/transcript/reasoning-title.ts",

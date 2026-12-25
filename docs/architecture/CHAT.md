@@ -35,6 +35,7 @@ A call that launched a run is drawn as that run (`nested-run.tsx`), in the threa
 - **The chat reads a row again only when it can have changed** (`useRunStatus`): when a line starts showing it, each time the organization's stream opens (what moved while it was closed was missed), once the run ended, and two seconds after the first frame naming it as the root of a run that moved. The frames carry no count; those that come within the two seconds share one read.
 - **The rows asked for together are one read of the organization's run list** (`id=run_a,run_b`), and the files of the runs that ended one read of its file list (`runId=run_a,run_b`), up to 100 runs each (`run-reads.ts`): a thread that shows forty runs does not open with eighty requests. A run the reader does not read is missing from the answer, and nothing is said of it.
 - **An open run's sub-runs are one read of its tree**, whatever their number and depth. A folded one costs its own row alone.
+- **An open run known to be over is read from what is stored, with no stream** (`runTranscriptSource`): a run's entries commit before its terminal status, and a browser holds few connections. One whose status is unknown, or not terminal, keeps its stream until the server ends it.
 - **The page names the runs a transcript launched** (`TranscriptText.runsAs`): agents and sub-agents in a conversation, runs and sub-runs on a run's page, as its tree does.
 
 ## An agent that answers the person

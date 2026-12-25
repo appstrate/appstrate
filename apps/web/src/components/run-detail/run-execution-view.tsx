@@ -33,7 +33,7 @@ import {
 import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
-import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
+import { OpenRunScope } from "@appstrate/ui/transcript/run-work";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useActionCalls } from "../../hooks/use-integration-usage";
