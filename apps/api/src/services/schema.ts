@@ -125,20 +125,6 @@ function runValidate(
 
   // 3. Compile (cached) + validate
   //
-  // Drop the author's `$schema` first. The shared instance is an Ajv2020 bound
-  // to one dialect, so a manifest declaring a different one — draft-07, which
-  // most JSON Schema tooling still emits — makes `ajv.compile` THROW
-  // ("no schema with key or ref …/draft-07/schema") instead of returning a
-  // validator: a 500 where the whole contract of this function is a 400 with
-  // per-field errors. The input branch above is a SPREAD of the author's
-  // schema, so it forwards the key (the old rebuild-three-keys version dropped
-  // it by accident); the output branch always forwarded it. `$schema` declares
-  // the document's dialect, it asserts nothing about the value, so removing it
-  // cannot change a verdict for any keyword these manifests use.
-  const { $schema: _declaredDialect, ...dialectFreeSchema } =
-    effectiveSchema as JSONSchemaObject & {
-      $schema?: unknown;
-    };
   // A schema Ajv cannot compile (`allOf: []`, `enum: []`, a `$ref` to nowhere)
   // is a defect in the MANIFEST, so it belongs in this function's 400, not in a
   // 500 from an uncaught throw. `compileCached` is deliberately the throwing
@@ -146,7 +132,7 @@ function runValidate(
   // catch belongs here, at the boundary that owns the status code.
   let validate: ReturnType<typeof compileCached>;
   try {
-    validate = compileCached(dialectFreeSchema as JSONSchemaObject);
+    validate = compileCached(effectiveSchema);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (kind === "output") return { valid: false, errors: [message] };

@@ -60,7 +60,7 @@ import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { withEnv } from "../../helpers/env.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { bindAllConnections } from "../../helpers/bound-connections.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
@@ -2598,7 +2598,11 @@ describe("exposed tool names", () => {
     });
 
   /** Seeds the integrations and their connections; returns the run's specs from the real resolver. */
-  async function resolvedSpecs(opts: { apis: string[]; extraApiConnection?: boolean }) {
+  async function resolvedSpecs(opts: {
+    apis: string[];
+    extraApiConnection?: boolean;
+    platformTools?: string[];
+  }) {
     restoreSystem = await installRuntimeBoundSystemPackages();
     const bindings: ResolvedConnectionMap = {};
     const bind = (id: string, connection: string, label: string) => {
@@ -2642,7 +2646,7 @@ describe("exposed tool names", () => {
         integrations_configuration: {
           ...Object.fromEntries(opts.apis.map((id) => [id, { tools: ["api_call"] }])),
           [NOTES]: { tools: ["search", "gros"] },
-          [PLATFORM]: { tools: PLATFORM_SELECTION },
+          [PLATFORM]: { tools: opts.platformTools ?? PLATFORM_SELECTION },
         },
       },
       resolvedConnections: bindings,
@@ -2677,6 +2681,31 @@ describe("exposed tool names", () => {
       "recette_r3_notes_mcp__gros",
       "recette_r3_notes_mcp__search",
     ]);
+  });
+
+  it("answers `run_context` from the run's row at each call, not from the loop's copy", async () => {
+    const specs = await resolvedSpecs({ apis: [], platformTools: ["run_context"] });
+    const other = await memberContext(ctx, "member");
+    const { sources, tools } = await open(specs);
+    const context = async () => {
+      const result = (await tools.get("appstrate_platform__run_context")!.execute("c1", {})) as {
+        content: { text: string }[];
+      };
+      return JSON.parse(result.content[0]!.text) as { person: unknown; conversation_id: string };
+    };
+    expect(await context()).toMatchObject({
+      person: { type: "user", id: ctx.user.id, role: "owner" },
+      conversation_id: host.id,
+    });
+    await db
+      .update(runs)
+      .set({ userId: other.user.id, conversationId: "run_opener" })
+      .where(eq(runs.id, host.id));
+    expect(await context()).toMatchObject({
+      person: { type: "user", id: other.user.id, role: "member" },
+      conversation_id: "run_opener",
+    });
+    await sources.close();
   });
 
   it("gives two ids that normalise alike distinct namespaces, stable across opens", async () => {

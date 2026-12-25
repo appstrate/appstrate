@@ -448,6 +448,8 @@ response = client.responses.create(
 )
 ```
 
+An agent that selects the [`run_context`](/features/tools#run-context) tool gets the end-user's `externalId`, `name` and `email`, never their `metadata` (Preview).
+
 The `user` and `safety_identifier` parameters of the format are refused, so that no request passes for an end-user's when it is not.
 
 ## Parameters

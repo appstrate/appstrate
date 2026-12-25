@@ -2030,7 +2030,8 @@ reader given both messages: a call can quote the task. A reader given neither al
 
 What the record holds of other resources follows the record's rule, not those resources' doors: tool
 calls and results (a `pin` call, a `recall_memory` result), and the checkpoint and pinned slots in the
-first `user` message. `persistence:read` / `persistence:delete` govern
+first `user` message. So a reader sees the name, email and organization role a `run_context` call
+returned, even without `members:read` or `end-users:read`. `persistence:read` / `persistence:delete` govern
 `GET /api/agents/{scope}/{name}/persistence` (and its `/api/orgs/{orgId}` form), not the transcript:
 there `persistence:delete` reads every actor's rows, else the caller reads their own and the shared
 ones. `GET /api/runs/{id}` serves `runs.checkpoint` under the run read. A credential that must not see an actor's persistence must not
