@@ -130,10 +130,15 @@ describe("the main button", () => {
     expect(html).not.toContain('disabled=""');
   });
 
-  it("is « Lancer » without the mark, a published version or a chat that may act", () => {
+  it("is « Discuter » on a draft of the reader's own", () => {
+    const html = drawn({ published: false, homeSpaceId: "spc_a" }, [...GRANTS, "agents:write"]);
+    expect(html).toContain("discuss-agent-button");
+  });
+
+  it("is « Lancer » without the mark, a definition to talk to or a chat that may act", () => {
     for (const html of [
       drawn({ interactionMode: null }),
-      drawn({ published: false }),
+      drawn({ published: false, homeSpaceId: "spc_a" }),
       drawn({}, ["agents:read", "agents:run", "chat:read"]),
     ]) {
       expect(html).toContain("run-agent-button");

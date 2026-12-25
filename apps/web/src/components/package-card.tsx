@@ -97,6 +97,7 @@ export function PackageCard({
         displayName={displayName}
         interactionMode={interactionMode}
         published={published}
+        homeSpaceId={homeSpaceId}
         variant="ghost"
         size="icon-sm"
         className="text-muted-foreground hover:text-primary"

@@ -14,6 +14,7 @@ import { RunAgentButton, type AgentButtonLook } from "./run-agent-button";
 export function AgentMainButton({
   interactionMode,
   published,
+  homeSpaceId,
   ...run
 }: Omit<AgentTalk, "spaceIds"> & AgentLaunch & AgentButtonLook) {
   const { t } = useTranslation("agents");
@@ -23,6 +24,7 @@ export function AgentMainButton({
     ownerSpaceId: run.ownerSpaceId,
     interactionMode,
     published,
+    homeSpaceId,
     spaceIds: run.spaceIds,
   });
   if (!discuss.offered) return <RunAgentButton {...run} />;

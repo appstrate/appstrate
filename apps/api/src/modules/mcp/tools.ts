@@ -891,8 +891,14 @@ async function searchAgentKind({ ctx, spaces, tokens, limit, signal }: SearchCal
     text: `${hit.display_name} ${hit.description}`,
   }));
   const items = matches.slice(0, limit).map(({ item: { hit, spaceIds } }) => {
-    // The appearance is the launch prompts' business, not part of what a search answers.
-    const { icon: _icon, color: _color, integrations: _integrations, ...listed } = hit;
+    // The appearance and the home are the launch prompts' business, not part of what a search answers.
+    const {
+      icon: _icon,
+      color: _color,
+      integrations: _integrations,
+      home_space_id: _home,
+      ...listed
+    } = hit;
     return { ...listed, ...(spaces ? { granted_in: spaceIds } : {}) };
   });
   return {

@@ -4862,7 +4862,7 @@ export interface paths {
          * List the composer's commands
          * @description The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it).
          *
-         *     With `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).
+         *     With `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); without it, at its published version, and a skill with no published version is not listed. An agent is listed where the caller has a definition to launch: its draft in its home space with `agents:write` there, else its latest published version. It is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).
          *
          *     A failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces is refused (403).
          */

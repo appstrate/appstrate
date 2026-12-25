@@ -173,6 +173,7 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
             displayName={item.displayName}
             interactionMode={item.interactionMode}
             published={item.published}
+            homeSpaceId={item.homeSpaceId}
             variant="ghost"
             size="icon-sm"
             className={MAIN_BUTTON_CLASS}
