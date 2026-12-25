@@ -33,13 +33,12 @@ const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
 
 /**
  * `package_schedules.input` — JSON input replayed into every triggered run — and
- * `org_package_settings.input_values`, the organization's default input values. Made storable as it
- * is parsed ({@link toPgSafe}): the audit event of a schedule's write holds it too.
+ * `org_package_settings.input_values`, the organization's default input values.
  */
 export const inputValuesSchema = z
   .record(z.string(), jsonValueSchema)
-  .superRefine(withByteCap(16 * KB))
-  .transform(toPgSafe);
+  .overwrite(toPgSafe)
+  .superRefine(withByteCap(16 * KB));
 
 /**
  * `space_packages.input_settings` — the agent's editor-set input

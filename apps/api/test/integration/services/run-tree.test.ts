@@ -1872,6 +1872,29 @@ describe("run trees", () => {
       );
     });
 
+    it("stores what PostgreSQL refuses of a child's text as U+FFFD, named or inline", async () => {
+      const parent = await hostedParent();
+      const raw = "a\u0000b\uD800";
+      const safe = "a\uFFFDb\uFFFD";
+      const [scope, name] = agentId.split("/");
+      for (const target of [
+        { kind: "agent", scope, name },
+        { kind: "inline", manifest: { display_name: raw }, prompt: raw },
+      ]) {
+        const result = await callStartRun(parent.id, {
+          ...target,
+          input: { note: raw },
+          wait: false,
+        });
+        expect(result.isError, JSON.stringify(result)).toBeUndefined();
+        const child = await rowOf(result.structuredContent.id as string);
+        expect(child.input).toEqual({ note: safe });
+        if (target.kind === "agent") continue;
+        const [shadow] = await db.select().from(packages).where(eq(packages.id, child.packageId!));
+        expect(shadow).toMatchObject({ draftManifest: { display_name: safe }, draftContent: safe });
+      }
+    });
+
     it("continues an earlier run of a named agent, and an inline run with an inline child", async () => {
       const parent = await hostedParent();
       const { id: previous } = await seedTurn(ctx, agentId, { originRunId: parent.id });
