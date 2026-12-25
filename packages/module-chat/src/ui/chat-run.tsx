@@ -63,7 +63,7 @@ function RunsBelow({
 
 /**
  * What an agent answers the person, as it wrote it: its run's files, then its text. The run's line,
- * above, names it and links to the run. A table wider than the frame scrolls inside it.
+ * above, names it and links to the run.
  */
 function AgentAnswer({ title, children }: { title: string; children: React.ReactNode }) {
   const { t } = useChatHost();
@@ -71,7 +71,7 @@ function AgentAnswer({ title, children }: { title: string; children: React.React
     <div
       role="group"
       aria-label={t("run.answerFrom", { agent: title })}
-      className="bg-primary/5 border-primary/25 mt-1 mb-2 rounded-lg border p-3 [&_table]:block [&_table]:overflow-x-auto"
+      className="bg-primary/5 border-primary/25 mt-1 mb-2 rounded-lg border p-3"
     >
       {children}
     </div>

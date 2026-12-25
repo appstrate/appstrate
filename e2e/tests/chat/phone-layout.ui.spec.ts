@@ -5,6 +5,8 @@ import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import {
   assistantText,
   mockTranscript,
+  toolCallEntry,
+  toolResultEntry,
   turnEnd,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
@@ -212,4 +214,64 @@ test("a file named in a reply wraps in the column and opens in a panel that show
   if (!title || !copy) throw new Error("The panel's header is missing");
   expect(title.width).toBeGreaterThanOrEqual(120);
   expect(title.y + title.height).toBeLessThanOrEqual(copy.y);
+});
+
+test("a table wider than the screen scrolls in its own box, in the chat's answer and in an agent's", async ({
+  authedPage: page,
+  orgOnlyClient,
+  browserCtx,
+}) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Tableau" });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const row = (cell: string) => `| ${`${cell} | `.repeat(12)}`;
+  const table = [row("Une colonne"), row("---"), row("valeur")].join("\n");
+  const run = {
+    id: "run_table",
+    spaceId: defaultSpaceId,
+    status: "success",
+    done: true,
+    result: { message: table },
+  };
+  await mockTranscript(page, orgId, id, [
+    userEntry(1, "Compare"),
+    toolCallEntry(2, {
+      id: "call_1",
+      name: "start_run",
+      arguments: { kind: "agent", packageId: "@acme/assistant", space_id: defaultSpaceId },
+    }),
+    toolResultEntry(3, "call_1", {
+      content: [{ type: "text", text: JSON.stringify(run) }],
+      shownToUser: true,
+    }),
+    assistantText(4, table),
+    turnEnd(5),
+  ]);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
+
+  const tables = page.getByRole("table");
+  await expect(tables).toHaveCount(2);
+  await expect(page.getByRole("group", { name: /^Réponse de/ }).getByRole("table")).toHaveCount(1);
+  for (const drawn of await tables.all()) {
+    const { right, own, text } = await drawn.evaluate((el) => ({
+      right: el.getBoundingClientRect().right,
+      own: el.scrollWidth - el.clientWidth,
+      text: el.parentElement!.getBoundingClientRect().right,
+    }));
+    expect(right).toBeLessThanOrEqual(text + 0.5);
+    expect(own).toBeGreaterThan(0);
+  }
+  // Nothing around them scrolls sideways.
+  const wider = await tables.evaluateAll((all) =>
+    all.flatMap((el) => {
+      const around: string[] = [];
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        if (box.scrollWidth > box.clientWidth && box.clientWidth > 0) around.push(box.className);
+      }
+      return around;
+    }),
+  );
+  expect(wider).toEqual([]);
 });
