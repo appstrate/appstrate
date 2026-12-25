@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRef } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -8,7 +9,9 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { MessageText } from "@appstrate/ui/transcript/message-block";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
+import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
@@ -20,7 +23,7 @@ import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
 import { useRefreshPublishedFiles } from "../../hooks/use-run-transcript";
 import { useRun, useRunsRead } from "../../hooks/use-runs";
-import { threadMessageId } from "../../hooks/use-thread-scroll";
+import { BRANCH_STEP, threadMessageId } from "../../hooks/use-thread-scroll";
 import type { ConversationTurn } from "../../lib/conversation-thread";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import { shownRunNumber } from "../../lib/run-title";
@@ -37,6 +40,12 @@ import { RunStatusBadge } from "../status-badge";
 import { MessageFiles } from "./message-files";
 import { MessageQuestion } from "./message-question";
 
+/** The agent's words and its settled activities start on the column's edge, as in the chat. */
+const SLOTS: TranscriptSlots = {
+  text: (item) => <MessageText item={item} />,
+  activity: (_block, waitedOn) => (waitedOn ? undefined : { lead: null }),
+};
+
 /**
  * One message of a run conversation, which is one run: what was asked, the run's line, what the
  * agent did and answered, what came of it. Its run and its transcript are read once it comes near
@@ -44,10 +53,13 @@ import { MessageQuestion } from "./message-question";
  */
 export function ConversationMessage({
   turn: { message: row, gap, choices },
+  first,
   following,
   onChoose,
 }: {
   turn: ConversationTurn<MessageRun>;
+  /** The first message shown: what holds for every message is said on it alone. */
+  first: boolean;
   /** The ids of the messages that continue this one, whichever branch is shown. */
   following: readonly string[];
   onChoose: (messageId: string) => void;
@@ -70,7 +82,18 @@ export function ConversationMessage({
     goes: !over,
     onFilesPublished: over ? undefined : refreshFiles,
   });
-  const { entries } = work.reading;
+  const { entries, status: reading } = work.reading;
+
+  // The failure said under the work is what the step closing its transcript records.
+  const failure = read ? failureText(read, entries, t) : null;
+  const closing = work.blocks[work.blocks.length - 1];
+  const saidTwice =
+    !!failure &&
+    isFailedRunStatus(run.status) &&
+    reading === "ready" &&
+    closing?.kind === "step" &&
+    closing.step.type === "error";
+  const blocks = saidTwice ? work.blocks.slice(0, -1) : work.blocks;
 
   // Whether a message brings the results of external tools is only on its run.
   const handedOver = work.items.some(
@@ -95,7 +118,7 @@ export function ConversationMessage({
       )}
       <UserTurn>
         {read ? (
-          <MessageQuestion run={read} files={files} />
+          <MessageQuestion run={read} files={files} saysRefusal={first} />
         ) : query.error ? (
           <RunsReadError
             message={t("run.conversation.messageError")}
@@ -112,19 +135,20 @@ export function ConversationMessage({
       <AgentTurn>
         <MessageRunLine run={run} />
         <AgentTurnBody>
-          {near ? (
+          {!near ? (
+            <MessageAnswerSkeleton />
+          ) : saidTwice && blocks.length === 0 ? null : (
             <RunWork
-              work={work}
+              work={{ ...work, blocks }}
               loading={<MessageAnswerSkeleton />}
               externalTool={externalTool}
+              slots={SLOTS}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries}>
                   {content}
                 </RunTranscriptScope>
               )}
             />
-          ) : (
-            <MessageAnswerSkeleton />
           )}
         </AgentTurnBody>
         {read && (
@@ -140,7 +164,7 @@ export function ConversationMessage({
                 />
               </div>
             )}
-            <MessageFailure run={read} entries={entries} />
+            {failure !== null && <MessageFailure status={read.status} text={failure} />}
           </div>
         )}
       </AgentTurn>
@@ -161,6 +185,7 @@ function BranchChooser({
   const at = ids.indexOf(shown);
   const step = (label: string, Icon: typeof ChevronLeft, to: string | undefined) => (
     <Button
+      {...{ [BRANCH_STEP]: label }}
       variant="ghost"
       size="icon-sm"
       className="desktop-pointer:size-7 size-11"
@@ -196,7 +221,7 @@ function MessageRunLine({ run }: { run: MessageRun }) {
         />
       )}
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
-      {run.tool_call_count != null && (
+      {!!run.tool_call_count && (
         <span>{t("chat:transcript.run.tools", { count: run.tool_call_count })}</span>
       )}
       {isTerminalRunStatus(run.status) && <RunTotalCost run={run} />}
@@ -228,23 +253,25 @@ function MessageOutput({
   return <StructuredOutputBody output={output} schema={schema} />;
 }
 
-/** Why the run did not answer, where its answer would be. */
-function MessageFailure({
-  run,
-  entries,
-}: {
-  run: EnrichedRun;
-  entries: readonly PublicTranscriptEntry[];
-}) {
-  const { t } = useTranslation(["agents", "common"]);
-  const failed = isFailedRunStatus(run.status);
-  if (!failed && run.status !== "cancelled") return null;
-  const text = runErrorText(run, t, findRunErrorReason(entries));
+/** Why the run did not answer; `null` when it did, or may still. */
+function failureText(
+  run: EnrichedRun,
+  entries: readonly PublicTranscriptEntry[],
+  t: TFunction,
+): string | null {
+  if (!isFailedRunStatus(run.status) && run.status !== "cancelled") return null;
+  return runErrorText(run, t, findRunErrorReason(entries));
+}
+
+/** {@link failureText}, where the run's answer would be. */
+function MessageFailure({ status, text }: { status: string; text: string }) {
+  const { t } = useTranslation("common");
+  const failed = isFailedRunStatus(status);
   return (
     // Part of what is read, not news: several may be on the page as it opens.
     <Alert role="note" size="sm" variant={failed ? "destructive" : "default"}>
       <AlertTitle className="first-letter:uppercase">
-        {failed ? t(`common:status.${run.status}`) : text}
+        {failed ? t(`status.${status}`) : text}
       </AlertTitle>
       {failed && text && (
         <AlertDescription className="whitespace-pre-wrap">{text}</AlertDescription>

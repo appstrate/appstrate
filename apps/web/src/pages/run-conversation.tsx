@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { ApiError } from "../api/errors";
 import { DetailBar } from "../components/detail-bar";
@@ -77,8 +76,7 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
     );
   };
 
-  const finished = turns.filter(({ message }) => isTerminalRunStatus(message.status));
-  useReadShownRun(useRun(finished[finished.length - 1]?.message.id).data);
+  useReadShownRun(useRun(leaf).data);
 
   const latest = messages[0]!;
   // The whole conversation's cost is only on its runs, not on the rows of its messages.
@@ -124,10 +122,11 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
       <TranscriptTextContext value={words}>
         <NestedRunHostContext value={host}>
           <ConversationThread ref={threadRef}>
-            {turns.map((turn) => (
+            {turns.map((turn, index) => (
               <ConversationMessage
                 key={turn.message.id}
                 turn={turn}
+                first={index === 0}
                 following={messages.flatMap(({ id, previous_response_id }) =>
                   previous_response_id === turn.message.id ? id : [],
                 )}

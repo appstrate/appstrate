@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { extractFileIds } from "@appstrate/core/file-uri";
 import { FileChip } from "@appstrate/ui/components/file-chip";
 import { UserBubble, UserTurnFiles } from "@appstrate/ui/transcript/turn";
 import type { useFiles } from "../../hooks/use-files";
@@ -17,13 +18,16 @@ import { MessageFiles } from "./message-files";
 export function MessageQuestion({
   run,
   files,
+  saysRefusal,
 }: {
   run: EnrichedRun;
   files: ReturnType<typeof useFiles>;
+  /** Whether a question the reader's role does not show is said to be; else nothing stands for it. */
+  saysRefusal: boolean;
 }) {
   const { t } = useTranslation("agents");
   const question = runQuestion(run, usePermissions().can("agents:read"));
-  const withheld = question.kind === "withheld";
+  const withheld = question.kind === "withheld" && saysRefusal;
   const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
   const { inlineFileNames } = question;
 
@@ -59,6 +63,7 @@ export function MessageQuestion({
             runId={run.id}
             direction="input"
             count={run.file_counts.input}
+            order={extractFileIds(run.input)}
             query={files}
           />
           {inlineFileNames.map((name, index) => (

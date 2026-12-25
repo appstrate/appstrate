@@ -25,11 +25,14 @@ export function MessageFiles({
   runId,
   direction,
   count,
+  order,
   query,
 }: {
   runId: string;
   direction: RunFileDirection;
   count: number;
+  /** The ids of its files in the order to draw them; the others keep the API's, latest first. */
+  order?: readonly string[];
   /** The run's whole file container. */
   query: ReturnType<typeof useFiles>;
 }) {
@@ -54,6 +57,7 @@ export function MessageFiles({
     );
   }
   const files = query.data.data.filter((file) => runFileDirection(file, runId) === direction);
+  if (order) files.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   if (files.length === 0) {
     const gone = direction === "input" ? "run.snapshotInputFilesUnavailable" : "run.resultsNoFiles";
     return <p className={NOTE_CLASS}>{t(gone)}</p>;

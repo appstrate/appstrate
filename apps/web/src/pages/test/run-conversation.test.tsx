@@ -262,6 +262,36 @@ describe("the messages of a conversation", () => {
     expect(page.reads).not.toContain("run run_2");
   });
 
+  it("count the tools called only when some were", async () => {
+    const page = await view([message(1, null), message(2, 1, { tool_call_count: 1 })]);
+    expect(page.text().match(/\d+ outils?/g)).toEqual(["1 outil"]);
+  });
+
+  it("start the agent's words and its settled work on the column's edge, without an icon", async () => {
+    const call = { type: "tool_call", id: "c1", name: "crm__find", arguments: {} };
+    const response = { type: "tool_call_response", id: "c1", response: "ok" };
+    const transcripts = {
+      run_1: [
+        { ...said("J’ouvre le CRM"), id: "1" },
+        { ...said(""), id: "2", parts: [call] },
+        { ...said(""), id: "3", role: "tool", parts: [{ ...response, is_error: false }] },
+        { ...said("Réponse 1"), id: "4" },
+      ],
+    };
+    const page = await view([message(1, null)], { transcripts });
+    expect(page.text()).toMatch(
+      /Message de l’agentJ’ouvre le CRM1 action.*Message de l’agentRéponse 1/,
+    );
+    // The page's head draws the agent's own icon.
+    const drawn = page.elements();
+    const icons = drawn
+      .slice(drawn.findIndex(({ tagName }) => tagName === "ARTICLE"))
+      .flatMap(
+        ({ attributes }) => attributes.get("class")?.match(/lucide-(?:bot|sparkles)\b/) ?? [],
+      );
+    expect(icons).toEqual([]);
+  });
+
   it("open one stream, for the one in progress, whose cost waits for its end", async () => {
     const conversation = makeConversation({ total: 3, active: 1, cost: 0.02 });
     const going = message(3, 2, { status: "running", cost: 0.07, conversation });
@@ -378,9 +408,14 @@ describe("what was asked", () => {
 
   it("is said not to have been recorded, or not to be shown to the reader's role", async () => {
     expect(await asked({ input: null })).toContain("Aucun message n’a été enregistré");
-    const withheld = await asked({ input: null }, { permissions: ["runs:read"] });
-    expect(withheld).not.toContain("Aucun message n’a été enregistré");
-    expect(withheld).toMatch(/Indisponible.*Réponse 1/);
+    const over = { input: null };
+    const withheld = await view([message(1, null, over), message(2, 1, over)], {
+      permissions: ["runs:read"],
+    });
+    expect(withheld.text()).not.toContain("Aucun message n’a été enregistré");
+    expect(withheld.text()).toMatch(/Indisponible.*Réponse 1.*Réponse 2/);
+    // The same refusal holds for every message: the first one says it.
+    expect(withheld.text().match(/Indisponible/g)).toHaveLength(1);
   });
 
   it("announces the earlier messages an application sent, whatever the field beside them", async () => {
@@ -441,6 +476,24 @@ describe("what a message came to", () => {
     expect(refused.text()).toContain("Indisponible");
   });
 
+  it("shows the files of a question in the order they were given", async () => {
+    // As the API lists them: the latest first.
+    const files = ["b", "a"].map((name) =>
+      fileFixture({
+        id: `file_0000000${name}`,
+        name: `${name}.md`,
+        purpose: "user_upload",
+        runId: null,
+      }),
+    );
+    const input = {
+      message: "Lis",
+      files: ["a", "b"].map((name) => `appfile://file_0000000${name}`),
+    };
+    const run = message(1, null, { input, file_counts: { input: 2, output: 0 } });
+    expect((await view([run], { files })).text()).toMatch(/a\.md.*b\.md.*Lis/);
+  });
+
   it("shows a structured output, as the Results tab does", async () => {
     const page = await view([message(1, null, { result: { output: { total_ttc: 42 } } })]);
     expect(page.text()).toMatch(/Réponse 1.*42/);
@@ -453,6 +506,31 @@ describe("what a message came to", () => {
     const stopped = await view([message(1, null, { status: "cancelled", error: "x" })]);
     expect(stopped.text()).toMatch(/Réponse 1.*Annulé par l'utilisateur/);
   });
+
+  it("says a failure once, whether or not its transcript closes on it", async () => {
+    const step = (id: string, text: string) => ({
+      id,
+      turn_id: "t",
+      kind: "step",
+      type: "error",
+      level: "error",
+      data: { message: text },
+    });
+    const failed = message(1, null, { status: "failed", error: "Quota épuisé" });
+    const text = async (transcript: unknown[]) =>
+      (await view([failed], { transcripts: { run_1: transcript } })).text();
+    const both = await text([
+      step("0", "Outil perdu"),
+      said("Je reprends"),
+      step("2", "Quota épuisé"),
+    ]);
+    expect(both).toMatch(/Outil perdu.*Je reprends.*Quota épuisé/);
+    expect(both.match(/Quota épuisé/g)).toHaveLength(1);
+    // Nothing was done before it: its transcript is not said to be missing either.
+    const alone = await text([step("1", "Quota épuisé")]);
+    expect(alone.match(/Quota épuisé/g)).toHaveLength(1);
+    expect(alone).not.toContain("Aucun transcript");
+  });
 });
 
 describe("the read state", () => {
@@ -461,17 +539,29 @@ describe("the read state", () => {
       ([path, { params }]) => `${path} ${params.path.id}`,
     );
 
-  it("reads the last finished message shown, and one that ends while the page is open", async () => {
+  it("reads the last message shown once it is over, and the one that then arrives, once each", async () => {
     const messages = [
       message(1, null),
       message(2, 1, { unread: true }),
-      message(3, 2, { status: "running", unread: false }),
-      message(4, 1, { unread: true }),
+      message(3, 1, { unread: true }),
     ];
-    const page = await view(messages, { named: "run_3" });
-    expect(written()).toEqual(["/api/runs/{id}/read run_2"]);
-    await page.moves(() => Object.assign(messages[2]!, { status: "success", unread: true }));
-    expect(written()).toEqual(["/api/runs/{id}/read run_2", "/api/runs/{id}/read run_3"]);
+    const page = await view(messages, { named: "run_2" });
+    const first = "/api/runs/{id}/read run_2";
+    expect(written()).toEqual([first]);
+    const unread = makeConversation({ total: 4, unread: true });
+    await page.moves(() => {
+      Object.assign(messages[1]!, { unread: false });
+      messages.push(message(4, 2, { status: "running" }));
+    });
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
+    expect(written()).toEqual([first]);
+    for (const row of messages) row.conversation = unread;
+    Object.assign(messages[3]!, { status: "success", unread: true });
+    // The runs are read again before the conversation's list is.
+    await act(() => page.queryClient.invalidateQueries({ queryKey: runKeys.all }));
+    await page.settle();
+    await page.moves(() => {});
+    expect(written()).toEqual([first, "/api/runs/{id}/read run_4"]);
   });
 });
 

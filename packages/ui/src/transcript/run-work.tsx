@@ -34,6 +34,7 @@ export function RunWork({
   loading,
   agentGlyph,
   externalTool,
+  slots,
   around,
 }: {
   work: ReturnType<typeof useRunWork>;
@@ -41,7 +42,7 @@ export function RunWork({
   loading?: React.ReactNode;
   /** Around the lines (what the host knows of the runs inside the run). */
   around?: ((content: React.ReactNode) => React.ReactNode) | undefined;
-} & Pick<BlockRendering, "agentGlyph" | "externalTool">) {
+} & Pick<BlockRendering, "agentGlyph" | "externalTool" | "slots">) {
   const { t } = useTranscriptText();
   const host = React.useContext(NestedRunHostContext);
   const { runId, spaceId, reading, blocks, setOpen } = work;
@@ -83,6 +84,7 @@ export function RunWork({
         running={work.inFlight}
         agentGlyph={agentGlyph}
         externalTool={externalTool}
+        slots={slots}
       />
       {failed ? (
         <ActivityLine lead={null} className="text-destructive">
