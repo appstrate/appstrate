@@ -78,8 +78,16 @@ async function open(cached?: ChatCommands, cachedOfA?: ChatCommands) {
   }
   const at = container();
   root = createRoot(at);
-  const show = (shown: boolean, limitedTo: string | null = null) =>
-    act(async () => {
+  /** Lets the reads answered so far and their state updates land; one still waiting is left so. */
+  const settle = async () => {
+    for (let turn = 0, idle = 0; idle < 5; turn += 1) {
+      if (turn > 1_000) throw new Error("a read never lands");
+      await act(() => Bun.sleep(1));
+      idle = queryClient.isFetching() > waiting.length ? 0 : idle + 1;
+    }
+  };
+  const show = async (shown: boolean, limitedTo: string | null = null) => {
+    await act(async () =>
       root!.render(
         <QueryClientProvider client={queryClient}>
           <ChatHostProvider value={testHost({ actingSpaceIds: ["spc_a", "spc_b"] })}>
@@ -97,25 +105,24 @@ async function open(cached?: ChatCommands, cachedOfA?: ChatCommands) {
             </ChatTransportProvider>
           </ChatHostProvider>
         </QueryClientProvider>,
-      );
-      await Bun.sleep(5);
-    });
+      ),
+    );
+    await settle();
+  };
   await show(true);
   return {
     show,
     asked,
     text: () => aui.composer.getState().text,
     type: (text: string) => act(async () => aui.composer.setText(text, { origin: "user" })),
-    answer: (response: ChatCommands | Error) =>
-      act(async () => {
-        waiting.shift()!(response instanceof Error ? response : Response.json(response));
-        await Bun.sleep(5);
-      }),
-    refetch: () =>
-      act(async () => {
-        void queryClient.invalidateQueries();
-        await Bun.sleep(5);
-      }),
+    answer: async (response: ChatCommands | Error) => {
+      waiting.shift()!(response instanceof Error ? response : Response.json(response));
+      await settle();
+    },
+    refetch: async () => {
+      void queryClient.invalidateQueries();
+      await settle();
+    },
     notice: () => at.textContent ?? "",
   };
 }
