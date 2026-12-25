@@ -102,6 +102,8 @@ The new run sends the model the same bytes as the last request of the run it con
 
 On every run, `previous_response_id` is the run it continues, and `conversation_id` the first run of the conversation (`null` on that first run). `previous_run` describes the run it continues: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name` and `package_ephemeral`. It is `null` when you may not read that run. When the continued run is deleted, `previous_response_id` becomes `null` and `conversation_id` stays.
 
+An agent that selects the [`run_context`](/features/tools#run-context) tool gets the same `conversation_id`, with the run's own id on a first run, and the person the current run acts for, when one is known: they may not be the one who started the conversation (Preview).
+
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
 In the web app, a line of the runs list and the head of a run's page say **Continues run #N** and link to it. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.

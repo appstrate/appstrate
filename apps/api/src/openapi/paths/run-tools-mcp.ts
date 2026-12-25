@@ -16,8 +16,11 @@ import {
 
 export const RUN_TOOLS_MCP_DESCRIPTION =
   "Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` " +
-  "tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`.\n\n" +
-  "Each tool writes when it is called:\n\n" +
+  "tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, " +
+  "`notify`.\n\n" +
+  "`recall_memory`, `run_history` and `run_context` only read. `run_context` returns the facts of " +
+  "the run: what launched it, the person it acts for, the organization, the space and the " +
+  "conversation. The other tools write when they are called:\n\n" +
   "- `log` appends a run log;\n" +
   "- `note` adds an archive memory;\n" +
   "- `pin` sets a pinned slot; the `checkpoint` key also sets the run's checkpoint, which " +

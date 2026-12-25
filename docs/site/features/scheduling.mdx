@@ -62,7 +62,7 @@ An agent whose input schema declares **file fields cannot be scheduled**. The in
 
 A schedule runs as an **actor**: a member or an [end-user](/features/end-users). The actor decides whose connections the runs use and whose memory scope they read ([Memory](/features/memory)).
 
-- By default the actor is the member who created the schedule.
+- By default the actor is the member who created the schedule. With an API key and no end-user, that is the member who created the key, so an application names the end-user it serves. When a run creates the schedule through Appstrate's [MCP server](/using-appstrate/mcp-clients), it is the member whose account is connected.
 - Naming **another member** as actor, or editing or deleting a schedule that runs as another member, requires the organization role `owner` or `admin` on the user's own session. An API key or third-party OAuth client is refused with `403`, because such a schedule lends that member's connections to every run.
 - Naming an **end-user** as actor, or changing a schedule that runs as one, takes an API key or the `api-keys:create` permission in the space.
 - The actor is **re-checked at every tick**. The member must still belong to the organization and hold `agents:run` in the space, and an end-user must still exist in it. Otherwise the schedule is disabled and a failed run records why.

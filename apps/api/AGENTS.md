@@ -220,8 +220,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     (`packages/runner-pi/src/harness-tools.ts`). `output` exists when the agent declares an
     `output.schema`; `publish_file` on every run, with a workspace `path` only when there is a
     workspace (`services/run-loop/run-file-publisher.ts`).
-  - `log`, `note`, `pin`, `recall_memory`, `run_history`, `notify`, `start_run`, `cancel_run` are
-    tools of the `@appstrate/platform` system integration, declared like any other
+  - `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`, `start_run`,
+    `cancel_run` are tools of the `@appstrate/platform` system integration, declared like any other
     (`services/run-tools-mcp.ts`). `start_run` / `cancel_run` work only on a loop this platform
     hosts; a child's end reaches its parent's loop through `PiRunner`'s `childRuns` port
     (`packages/runner-pi/src/child-runs.ts`, `../../docs/architecture/RUN_TREES.md`).

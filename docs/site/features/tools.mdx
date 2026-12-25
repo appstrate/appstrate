@@ -45,7 +45,7 @@ The runner registers two tools without any declaration:
 
 ## Platform tools
 
-The `@appstrate/platform` system integration serves eight tools from the platform that runs the agent. Declaring the dependency gives all of them but `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`.
+The `@appstrate/platform` system integration serves nine tools from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`.
 
 | Tool            | Purpose                                                                                                                                                                                                                                                                                      |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,6 +54,7 @@ The `@appstrate/platform` system integration serves eight tools from the platfor
 | `pin`           | Upserts a named slot that is pinned into the prompt of every run (`checkpoint`, `persona`, ...).                                                                                                                                                                                             |
 | `recall_memory` | Searches the memory archive.                                                                                                                                                                                                                                                                 |
 | `run_history`   | Returns the metadata of recent runs.                                                                                                                                                                                                                                                         |
+| `run_context`   | Returns the facts of the current run: what launched it, the person it acts for, the organization, the space and the conversation. See [Run context](#run-context). Selected explicitly (Preview).                                                                                            |
 | `notify`        | Sends an in-app [notification](/features/notifications) (title up to 100 characters, message up to 500) to the run's recipients (whoever launched it, else the organization's owners and admins), once per run. It opens the run with the message at its top (Preview). Selected explicitly. |
 | `start_run`     | Launches a [child run](/features/child-runs) and, by default, waits for its result. Selected explicitly (Preview).                                                                                                                                                                           |
 | `cancel_run`    | Cancels a living child run, or one of its own children. Selected explicitly (Preview).                                                                                                                                                                                                       |
@@ -70,6 +71,67 @@ Excerpt of the agent manifest:
 `note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
 On a run the platform hosts, an agent that declares no `output` answers with its last message (Preview): the user reads it in the run's **Results** tab, and a run launched by another run ([child run](/features/child-runs)) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. Anything else reaches the user through a tool: `output`, `log`, or a file. An application that calls the agent through the [Responses API](/api/responses-api) receives every message (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.
+
+### Run context
+
+An agent that selects `run_context` can ask whom it serves and where its run comes from (Preview). Select it when the agent needs the person's name, email or language, writes a record that links back to the run or the conversation, or must not ask a question nobody will answer.
+
+The tool takes no argument. It answers from what the platform recorded, never from what a model wrote. For a member who talks to the agent in the [chat](/using-appstrate/chat#talking-with-an-agent):
+
+```json
+{
+  "run": {
+    "id": "run_0194...",
+    "url": "https://your-instance/o/<org id>/s/spc_.../agents/@acme/support/runs/run_0194..."
+  },
+  "launched_by": "chat",
+  "person": {
+    "type": "user",
+    "id": "...",
+    "name": "Alice Martin",
+    "email": "alice@example.com",
+    "language": "fr",
+    "role": "member"
+  },
+  "organization": { "id": "<org id>", "name": "Acme" },
+  "space": { "id": "spc_...", "name": "Support", "personal": false },
+  "chat_session": {
+    "id": "chs_...",
+    "url": "https://your-instance/o/<org id>/s/all/chat/chs_..."
+  },
+  "conversation_id": "run_0194...",
+  "schedule": null
+}
+```
+
+- **`launched_by`** is the first that applies of `run` (another run launched it), `schedule`, `chat`, `api_key` and `direct`. `direct` says that nothing else is recorded (the dashboard, the CLI, an external MCP client), not that a person is waiting.
+- **`person`** is the member or [end-user](/features/end-users) the run acts for, whatever connections it uses. Under a schedule, it is [its actor](/features/scheduling#who-a-schedule-runs-as), who is probably not present. `language` is a member's account setting (`fr` or `en`): the language the person writes in wins. `role` is the member's role in the organization, `null` once they have left it.
+- **`chat_session`** is the thread a person sees in the chat. It is `null` when no chat launched the run or the runs above it, or when the conversation was deleted.
+- **`conversation_id`** is the chain of runs that [continue each other](/features/continuing-runs): the id of the run that opened it, which is this run's own id on a first turn. It is never `null`.
+- **`schedule`** is the `id` and `name` of the [schedule](/features/scheduling) that launched the run, `name` being `null` when it has none. It is `null` when none launched the run or the runs above it, or when it was deleted.
+- **`run.url`** is `null` when the agent was deleted.
+
+An end-user has the `type` `end_user`, an `id`, and the `name`, `email` and `externalId` your application gave them, each `null` when not set.
+
+**`person` is `null`** when nothing recorded says who is served, for the run and for its child runs:
+
+- An API key launched the run without naming an end-user: a key carries its creator's rights, not their identity. An application names the person with the [`Appstrate-User`](/features/end-users#acting-on-behalf-of-an-end-user) header at launch, or as the actor of a schedule, which otherwise names the key's creator.
+- Another run launched it through its own organization's Appstrate [MCP server](/using-appstrate/mcp-clients), connected as an integration: the connected account is not necessarily the person served. The launching run can pass on what it knows.
+- The account or end-user was deleted, or the run or chat conversation that launched it was.
+
+Launched by a run any other way (another organization's MCP server, the API called with a stored credential, from a run executed by `appstrate run`), a run names the account of the credential used, unless that is an API key.
+
+**A [child run](/features/child-runs)** has its own `run` and `launched_by: "run"`. It gets the same person as its parent, and the `chat_session` and `schedule` of the run at the root of its tree. A run that another run launched through the MCP server is not in its tree: both are `null`.
+
+**A run that continues another** calls the tool again: the run, the chat conversation and even the person may have changed. A `null` person cancels the one an earlier run was given.
+
+What the tool does not give:
+
+- **The messages of the chat.** The id and the address open no access to them.
+- **The `metadata` of an end-user.**
+- **A right.** The role helps the agent adapt its answer. Each action is still decided by the platform's permissions.
+
+The answer goes to the model's provider and stays in the run's transcript, for [everyone who may read the run](/features/roles-and-permissions#space-level). To know whose account a connection to the MCP server uses, call that server's `get_me`: it answers for the connection, `run_context` for the run.
 
 ### Child runs
 

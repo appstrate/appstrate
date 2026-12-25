@@ -85,7 +85,7 @@ Modules add more: `org-webhooks`, `oauth-clients` and `access-grants` (owners an
 
 Notes on the less obvious ones:
 
-- `runs:read` shows the runs you launched (including those of your own schedules). `runs:read-all` shows every run of the space and implies `runs:read`.
+- `runs:read` shows the runs you launched (including those of your own schedules). `runs:read-all` shows every run of the space and implies `runs:read`. A run's transcript holds what its tools returned, so its readers see the name, email and organization role that [`run_context`](/features/tools#run-context) returned, even without `members:read` or `end-users:read` (Preview).
 - `agents:write` authors an agent, `agents:configure` activates it and sets its per-space model and input values, `agents:run` launches it. Composing and running an [inline agent](/features/runs) needs `agents:write` and `agents:run`.
 - `share` offers a package to another space. It decides who runs a package with whose credentials, so API keys never carry it. The same goes for `integrations:configure`.
 - `credential-proxy:call` reaches every connection usable in the space and a run's own connections. `credential-proxy:call-own` is the narrower grant, limited to the caller's own connections outside a run, and `call` implies it. A `viewer` holds neither.
