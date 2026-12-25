@@ -14,6 +14,7 @@ import {
   packageRest,
   parseStudioSpace,
   readAddress,
+  runConversationRest,
   runRest,
   sheetRest,
   isSheetAddress,
@@ -43,6 +44,8 @@ describe("address builders", () => {
     );
     expect(packageListRest("skill")).toBe("skills");
     expect(runRest("@acme/triage", "run_1")).toBe("agents/@acme/triage/runs/run_1");
+    expect(runConversationRest("run_1")).toBe("runs/conversations/run_1");
+    expect(runConversationRest("run_1", "run_2")).toBe("runs/conversations/run_1?message=run_2");
   });
 });
 

@@ -5,28 +5,31 @@ import { Link } from "react-router";
 import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import type { ExternalToolFacts } from "@appstrate/ui/transcript/external-tool-block";
 import type { ClientResultItem, ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { useNextTurns } from "../../hooks/use-next-turns";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 
+type LinkedRun = Pick<RelatedRun, "id" | "runNumber" | "packageId" | "spaceId">;
+
 /**
- * What the Journal of `run` says of an external tool's call or result: whose tool it is, and the run
- * its other half is in.
+ * What the transcript of `run` says of an external tool's call or result: whose tool it is, and the
+ * run its other half is in. `following`: the runs that continue it, as far as they are read, and how
+ * many there are, `undefined` until that is known.
  */
 export function useExternalToolFacts(
-  run: EnrichedRun,
+  run: Pick<EnrichedRun, "api_key_name" | "previous_response_id" | "previous_run">,
+  following: {
+    turns: readonly (LinkedRun & Pick<EnrichedRun, "client_tools">)[];
+    total: number | undefined;
+  },
 ): (item: ToolCallItem | ClientResultItem) => ExternalToolFacts {
   const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
-  const { turns, total } = useNextTurns(run);
+  const { turns, total } = following;
   // A run launched from anywhere else goes on without the result.
   const receiver = turns.find((turn) => turn.client_tools !== null);
   const caller = run.api_key_name ?? t("run.triggerType.api");
 
   // Its number is always told: only a saved agent is given external tools.
-  const inRun = (
-    key: string,
-    linked: Pick<RelatedRun, "id" | "runNumber" | "packageId" | "spaceId">,
-  ) => {
+  const inRun = (key: string, linked: LinkedRun) => {
     const href = runHref(linked);
     const number = linked.runNumber;
     return (

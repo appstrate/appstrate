@@ -38,6 +38,12 @@ export const STUDIO_ROUTES = {
     anyOf: RUNS_READ_PERMISSIONS,
     operations: ["listRuns"],
   },
+  "/o/:org/s/:space/runs/conversations/:conversationId": {
+    scopes: ANY_SCOPE,
+    switchTo: "runs",
+    anyOf: RUNS_READ_PERMISSIONS,
+    operations: ["listRuns"],
+  },
   "/o/:org/s/:space/files": {
     scopes: ANY_SCOPE,
     anyOf: ["files:read"],

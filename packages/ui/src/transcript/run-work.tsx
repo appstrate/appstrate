@@ -65,7 +65,7 @@ export function RunWork({
           ? t("transcript.run.unreadable")
           : reading.status === "loading"
             ? t("transcript.run.loading")
-            : t("transcript.run.empty");
+            : t(work.ended ? "transcript.run.none" : "transcript.run.empty");
   if (note !== null || runId === null) {
     return (
       <ActivityLine lead={null} className={failed ? "text-destructive" : undefined}>

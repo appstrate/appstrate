@@ -82,6 +82,7 @@ class PlainNode {
   removeEventListener = noop;
   scrollIntoView = noop;
   focus = noop;
+  closest = () => null;
   querySelector = () => null;
   querySelectorAll = () => [];
   matches = () => false;

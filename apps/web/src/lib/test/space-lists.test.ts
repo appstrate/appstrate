@@ -118,6 +118,7 @@ describe("isListRow", () => {
     for (const path of [
       "/o/:org/s/:space/agents/:scope/:name",
       "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+      "/o/:org/s/:space/runs/conversations/:conversationId",
       "/o/:org/s/:space/schedules/:id",
       "/o/:org/s/:space/files/:fileId",
       "/o/:org/s/:space/integrations/:scope/:name",

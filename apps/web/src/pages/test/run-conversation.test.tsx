@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A run conversation's page: what each message shows, what is read for it and when, and what the
+ * page does while the conversation goes on. Mounted for real over a fake API.
+ */
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { act } from "react";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { Route, Routes, useLocation, useNavigationType } from "react-router";
+import { TooltipProvider } from "@appstrate/ui/components/tooltip";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+
+const container = installPlainDocument();
+installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
+
+const { client } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { HeaderSlotOutlet, ShellFrameProvider } =
+  await import("../../components/shell-header-slots.tsx");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { runConversationRest, studioPath } = await import("../../lib/addresses.ts");
+const { runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { authStore } = await import("../../stores/auth-store.ts");
+const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { continuing, makeConversation, makeRun, makeSubRuns } =
+  await import("../../test/run-fixture.ts");
+const { fileFixture } = await import("../../test/render.tsx");
+const { testSpace } = await import("../../test/space-context.ts");
+const { RunConversationPage } = await import("../run-conversation.tsx");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+const MEMBER = ["runs:read", "agents:read", "files:read"];
+
+/** Message `n`, which opens the conversation, or continues `after`. */
+const message = (n: number, after: number | null, over: Partial<EnrichedRun> = {}): EnrichedRun =>
+  makeRun({
+    id: `run_${n}`,
+    runNumber: n,
+    spaceId: "spc_a",
+    runOrigin: "platform",
+    origin_run_id: null,
+    origin_run: null,
+    root_run_id: null,
+    agent_name: "reporter",
+    input: { message: `Question ${n}` },
+    file_counts: { input: 0, output: 0 },
+    tool_call_count: 0,
+    cost: 0.01,
+    unread: false,
+    ...(after === null
+      ? { previous_response_id: null, previous_run: null, conversation_id: null }
+      : continuing({ id: `run_${after}`, runNumber: after })),
+    ...(after === null ? {} : { conversation_id: "run_1" }),
+    ...over,
+  });
+
+const said = (text: string) => ({
+  id: "1",
+  turn_id: "t",
+  kind: "message",
+  role: "assistant",
+  parts: [{ type: "text", content: text }],
+});
+const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
+
+/** What the observed elements come near the screen by, by message. */
+const watched = new Map<string, () => void>();
+class FakeIntersectionObserver {
+  private ids: string[] = [];
+  constructor(private readonly report: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe(el: { getAttribute: (name: string) => string | null }) {
+    const id = el.getAttribute("id")!.replace("message-", "");
+    this.ids.push(id);
+    watched.set(id, () => this.report([{ isIntersecting: true }]));
+  }
+  disconnect() {
+    for (const id of this.ids) watched.delete(id);
+  }
+}
+
+let put: ReturnType<typeof spyOn>;
+let leave = () => {};
+/** The streams opened, by run. */
+let streams: string[] = [];
+const slugs = orgSlugStore.getState();
+const auth = authStore.getState();
+const real = { fetch: globalThis.fetch, observer: globalThis.IntersectionObserver };
+beforeAll(() => {
+  orgSlugStore.setState({ ids: { acme: "org_1" } });
+  authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
+  globalThis.IntersectionObserver = FakeIntersectionObserver as never;
+});
+afterAll(() => {
+  orgSlugStore.setState(slugs, true);
+  authStore.setState(auth, true);
+  globalThis.IntersectionObserver = real.observer;
+});
+beforeEach(() => {
+  streams = [];
+  // Every stream stays open, silent.
+  globalThis.fetch = ((url: string) => {
+    streams.push(new URL(url, "http://localhost").searchParams.get("runId") ?? url);
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  put = spyOn(client, "PUT").mockImplementation((async () => ({
+    data: {},
+    response: new Response(),
+  })) as never);
+});
+afterEach(() => {
+  leave();
+  leave = () => {};
+  put.mockRestore();
+  globalThis.fetch = real.fetch;
+});
+
+interface Shown {
+  permissions?: string[];
+  /** The message the address names. */
+  named?: string;
+  space?: "spc_a" | "spc_b" | "all";
+  /** By run; a function answers instead (a failure). */
+  transcripts?: Record<string, unknown[] | (() => unknown)>;
+  files?: unknown[];
+  /** The messages near the screen as the page opens; all of them by default. */
+  near?: readonly string[];
+}
+
+/** The page of `messages`, given oldest first, answered. */
+async function view(messages: EnrichedRun[], shown: Shown = {}) {
+  leave();
+  const { permissions = MEMBER, named, space = "spc_a", transcripts = {}, files = [] } = shown;
+  const reads: string[] = [];
+  const get = spyOn(client, "GET").mockImplementation((async (
+    path: string,
+    { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
+  ) => {
+    const id = params.path?.id ?? "";
+    const answer = () => {
+      if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
+        const fields = String(params.query.fields).split(",");
+        return list(
+          [...messages]
+            .reverse()
+            .map((row) =>
+              Object.fromEntries(Object.entries(row).filter(([name]) => fields.includes(name))),
+            ),
+        );
+      }
+      if (path === "/api/runs/{id}") {
+        reads.push(`run ${id}`);
+        const found = messages.find((row) => row.id === id);
+        if (!found) throw new ApiError("not_found", "gone", 404);
+        return structuredClone(found);
+      }
+      if (path === "/api/runs/{id}/transcript") {
+        reads.push(`transcript ${id}`);
+        const held = transcripts[id] ?? [said(`Réponse ${id.slice(4)}`)];
+        return typeof held === "function" ? held() : list(held);
+      }
+      if (path === "/api/files") {
+        reads.push(`files ${params.query?.runId}`);
+        return list(files);
+      }
+      return list([]);
+    };
+    return { data: answer(), response: new Response() };
+  }) as never);
+
+  let address = "";
+  function Address() {
+    const { search } = useLocation();
+    address = `${useNavigationType()} ${search}`;
+    return null;
+  }
+  const mounted = await mountNode(
+    container(),
+    <TooltipProvider>
+      <ShellFrameProvider>
+        <HeaderSlotOutlet slot="lead" />
+        <Address />
+        <Routes>
+          <Route
+            path="/o/:org/s/:space/runs/conversations/:conversationId"
+            element={<RunConversationPage />}
+          />
+        </Routes>
+      </ShellFrameProvider>
+    </TooltipProvider>,
+    [testSpace("spc_a", permissions), testSpace("spc_b", permissions)],
+    studioPath({ org: "acme", space }, runConversationRest("run_1", named)),
+  );
+  leave = () => {
+    mounted.unmount();
+    get.mockRestore();
+  };
+  const settle = async () => {
+    for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
+      await act(() => Bun.sleep(1));
+      if (!shown.near && watched.size > 0) await comeNear(...watched.keys());
+      idle = mounted.queryClient.isFetching() ? 0 : idle + 1;
+    }
+  };
+  const comeNear = async (...ids: string[]) => {
+    await act(async () => {
+      for (const id of ids) watched.get(id)?.();
+    });
+  };
+  await settle();
+  if (shown.near) await comeNear(...shown.near);
+  await settle();
+  return {
+    ...mounted,
+    reads,
+    settle,
+    comeNear,
+    address: () => address,
+    /** Changes what the API answers, and says it did as a run's event does. */
+    moves: async (change: () => void) => {
+      change();
+      await act(async () => {
+        await mounted.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
+        await mounted.queryClient.invalidateQueries({ queryKey: runKeys.all });
+      });
+      await settle();
+    },
+    links: () => mounted.elements().filter(({ tagName }) => tagName === "A"),
+    /** The questions on the page, in order. */
+    questions: () => mounted.text().match(/Question \d/g) ?? [],
+  };
+}
+
+describe("the messages of a conversation", () => {
+  it("are drawn in order, each with its answer, its run's figures and the way to its page", async () => {
+    const page = await view([message(1, null, { tool_call_count: 3 }), message(2, 1)]);
+    expect(page.text()).toMatch(
+      /Question 1.*succès.*Run #1.*4,2.*3 outils.*0,0100.*Réponse 1.*Question 2.*Run #2.*Réponse 2/,
+    );
+    expect(page.links().map((link) => link.attributes.get("href"))).toContain(
+      "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2",
+    );
+  });
+
+  it("are read once near the screen only, and keep their run's line until then", async () => {
+    const files = { file_counts: { input: 0, output: 1 } };
+    const page = await view([message(1, null, files), message(2, 1), message(3, 2)], {
+      near: ["run_3"],
+    });
+    expect(new Set(page.reads)).toEqual(new Set(["run run_3", "transcript run_3"]));
+    expect(page.questions()).toEqual(["Question 3"]);
+    expect(page.text()).toContain("Run #1");
+    await page.comeNear("run_1");
+    await page.settle();
+    expect(page.reads).toContain("files run_1");
+    expect(page.questions()).toEqual(["Question 1", "Question 3"]);
+    expect(page.reads).not.toContain("run run_2");
+  });
+
+  it("open one stream, for the one in progress, whose cost waits for its end", async () => {
+    const conversation = makeConversation({ total: 3, active: 1, cost: 0.02 });
+    const going = message(3, 2, { status: "running", cost: 0.07, conversation });
+    const page = await view([message(1, null), message(2, 1), going]);
+    expect(streams).toEqual(["run_3"]);
+    expect(page.text()).not.toContain("0,0700");
+    streams = [];
+    await view([message(1, null), message(2, 1)]);
+    expect(streams).toEqual([]);
+  });
+
+  it("say a transcript that cannot be read, without hiding the others", async () => {
+    const refused = () => {
+      throw new ApiError("forbidden", "no", 403);
+    };
+    const page = await view([message(1, null), message(2, 1), message(3, 2)], {
+      transcripts: { run_1: refused, run_2: [] },
+    });
+    expect(page.text()).toMatch(
+      /Question 1.*n’a pas pu être lu.*Réessayer.*Question 2.*Aucun transcript n’est conservé.*Réponse 3/,
+    );
+  });
+});
+
+describe("the head of a conversation", () => {
+  it("names the last message's agent, counts the messages and gives the cost of the whole", async () => {
+    const sub_runs = makeSubRuns({ cost: 0.02 });
+    const conversation = makeConversation({ cost: 0.04 });
+    const page = await view([
+      message(1, null, { conversation, sub_runs }),
+      message(2, 1, { conversation, agent_name: "analyste" }),
+    ]);
+    // The first message's own cost and its sub-runs'; the whole counts once a sub-run that is a message.
+    expect(page.text()).toMatch(/^analyste2 messages·0,0400.*Question 1.*0,0300.*Question 2/);
+  });
+
+  it("opens without the agent, deleted: its recorded name, and no way to a run's page", async () => {
+    const page = await view([message(1, null, { packageId: null })]);
+    expect(page.text()).toMatch(/^reporter1 message/);
+    expect(page.text()).toContain("Run #1");
+    expect(page.links()).toEqual([]);
+  });
+});
+
+describe("a conversation with branches", () => {
+  const branches = () => [message(1, null), message(2, 1), message(3, 2), message(4, 1)];
+
+  it("opens on the branch of the message named, else on the latest one's", async () => {
+    expect((await view(branches())).questions()).toEqual(["Question 1", "Question 4"]);
+    expect((await view(branches(), { named: "run_2" })).questions()).toEqual([
+      "Question 1",
+      "Question 2",
+      "Question 3",
+    ]);
+    expect((await view(branches(), { named: "run_9" })).questions()).toEqual([
+      "Question 1",
+      "Question 4",
+    ]);
+  });
+
+  it("switches at the fork, the address following without a step in the history", async () => {
+    const page = await view(branches());
+    expect(page.text()).toContain("2 / 2");
+    await page.press("Branche précédente");
+    await page.settle();
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    expect(page.address()).toBe("REPLACE ?message=run_2");
+    expect(page.text()).toContain("1 / 2");
+  });
+
+  it("adds what continues the last message shown, and only a choice for an earlier one", async () => {
+    const messages = [message(1, null), message(2, 1)];
+    const page = await view(messages);
+    await page.moves(() => messages.push(message(3, 2)));
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    expect(page.text()).not.toContain("/ 2");
+    await page.moves(() => messages.push(message(4, 1)));
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    expect(page.text()).toContain("1 / 2");
+  });
+
+  it("says where a message is missing, and why", async () => {
+    const deleted = { previous_response_id: null, previous_run: null };
+    const page = await view([message(1, null), message(3, 2, deleted)]);
+    expect(page.text()).toMatch(/Question 1.*Message supprimé.*Question 3/);
+    const unread = await view([message(3, 2, { previous_run: null })]);
+    expect(unread.text()).toMatch(/Message que vous ne pouvez pas lire.*Question 3/);
+  });
+});
+
+describe("what was asked", () => {
+  const asked = async (over: Partial<EnrichedRun>, shown: Shown = {}) =>
+    (await view([message(1, null, over)], shown)).text();
+
+  it("is the message, the one value, or each value under its field's name", async () => {
+    expect(await asked({ input: { message: "Bonjour", tone: "formel" } })).not.toContain("formel");
+    const one = await asked({ input: { sujet_principal: "Les baleines" } });
+    expect(one).toContain("Les baleines");
+    expect(one).not.toContain("Sujet principal");
+    expect(await asked({ input: { sujet_principal: "Les baleines", langue: "fr" } })).toMatch(
+      /Sujet principalLes baleines.*Languefr/,
+    );
+  });
+
+  it("is an inline run's prompt then its input, or said to be kept no longer", async () => {
+    const inline = { package_ephemeral: true, packageId: "@inline/x", input: { ville: "Lyon" } };
+    expect(await asked({ ...inline, inline_prompt: "Donne la météo" })).toMatch(
+      /Donne la météo.*Lyon/,
+    );
+    expect(await asked({ ...inline, inline_prompt: null })).toContain(
+      "Ce qui a été demandé n’est plus conservé",
+    );
+  });
+
+  it("is said not to have been recorded, or not to be shown to the reader's role", async () => {
+    expect(await asked({ input: null })).toContain("Aucun message n’a été enregistré");
+    const withheld = await asked({ input: null }, { permissions: ["runs:read"] });
+    expect(withheld).not.toContain("Aucun message n’a été enregistré");
+    expect(withheld).toMatch(/Indisponible.*Réponse 1/);
+  });
+
+  it("announces the earlier messages an application sent, whatever the field beside them", async () => {
+    const history = [{ role: "user", text: "Avant" }];
+    const text = await asked({ input: { sujet: "Les baleines", history } });
+    expect(text).toMatch(/Les baleines.*L’application a envoyé des messages antérieurs/);
+    expect(text).not.toContain("Avant");
+  });
+
+  it("leaves the results of the application's tools to open the answer", async () => {
+    const result = {
+      ...said(""),
+      id: "0",
+      role: "tool",
+      parts: [
+        { type: "tool_call_response", id: "c0", name: "ask", response: "Bleu", is_error: false },
+      ],
+    };
+    const transcripts = { run_1: [result, said("Va pour le bleu")] };
+    const alone = { client_tools: [], input: null } as Partial<EnrichedRun>;
+    const text = await asked(alone, { transcripts });
+    expect(text).toMatch(/ask.*Va pour le bleu/);
+    expect(text).not.toContain("Aucun message");
+    expect(await asked({ client_tools: [] }, { transcripts })).toMatch(/Question 1.*ask/);
+    expect(await asked(alone, { transcripts, permissions: ["runs:read"] })).toMatch(
+      /Indisponible.*ask.*Va pour le bleu/,
+    );
+  });
+
+  it("says in which message the result of an external tool came back", async () => {
+    const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
+    const transcripts = { run_1: [{ ...said(""), parts: [call] }] };
+    const answered = [message(1, null), message(2, 1, { client_tools: [] })];
+    expect((await view(answered, { transcripts })).text()).toContain("Résultat reçu au run #2");
+    expect((await view([message(1, null)], { transcripts })).text()).toContain("Attendu de");
+  });
+});
+
+describe("what a message came to", () => {
+  it("shows the files given with the question and those published with the answer", async () => {
+    const files = [
+      fileFixture({ id: "file_in", name: "notes.md", purpose: "user_upload", runId: null }),
+      fileFixture({
+        id: "file_out",
+        name: "rapport.md",
+        purpose: "agent_output",
+        runId: "run_1",
+        capabilities: { metadata: true, download: true, preview: true, keep: true, delete: true },
+      }),
+    ];
+    const run = message(1, null, { file_counts: { input: 1, output: 1 } });
+    const page = await view([run], { files });
+    expect(page.text()).toMatch(/notes\.md.*Question 1.*Réponse 1.*rapport\.md/);
+    expect(page.buttons().map(nameOf)).toContain("Ouvrir: rapport.md");
+    const refused = await view([run], { files, permissions: ["runs:read", "agents:read"] });
+    expect(refused.reads).not.toContain("files run_1");
+    expect(refused.text()).not.toContain("rapport.md");
+    expect(refused.text()).toContain("Indisponible");
+  });
+
+  it("shows a structured output, as the Results tab does", async () => {
+    const page = await view([message(1, null, { result: { output: { total_ttc: 42 } } })]);
+    expect(page.text()).toMatch(/Réponse 1.*42/);
+    expect(page.buttons().map(nameOf)).toContain("Voir le JSON");
+  });
+
+  it("says why it failed, or that it was stopped, under what was done", async () => {
+    const failed = await view([message(1, null, { status: "failed", error: "Quota épuisé" })]);
+    expect(failed.text()).toMatch(/Réponse 1.*échoué.*Quota épuisé/);
+    const stopped = await view([message(1, null, { status: "cancelled", error: "x" })]);
+    expect(stopped.text()).toMatch(/Réponse 1.*Annulé par l'utilisateur/);
+  });
+});
+
+describe("the read state", () => {
+  const written = () =>
+    (put.mock.calls as unknown as [string, { params: { path: { id: string } } }][]).map(
+      ([path, { params }]) => `${path} ${params.path.id}`,
+    );
+
+  it("reads the last finished message shown, and one that ends while the page is open", async () => {
+    const messages = [
+      message(1, null),
+      message(2, 1, { unread: true }),
+      message(3, 2, { status: "running", unread: false }),
+      message(4, 1, { unread: true }),
+    ];
+    const page = await view(messages, { named: "run_3" });
+    expect(written()).toEqual(["/api/runs/{id}/read run_2"]);
+    await page.moves(() => Object.assign(messages[2]!, { status: "success", unread: true }));
+    expect(written()).toEqual(["/api/runs/{id}/read run_2", "/api/runs/{id}/read run_3"]);
+  });
+});
+
+describe("where a conversation opens", () => {
+  it("is its own space, named, in « Tous les espaces », its opening run unreadable or not", async () => {
+    const page = await view([message(2, 1, { previous_run: null })], { space: "all" });
+    expect(page.questions()).toEqual(["Question 2"]);
+    expect(page.text()).toMatch(/^reporterA?Atelier·1 message/);
+    expect(page.reads).not.toContain("run run_1");
+  });
+
+  it("is nowhere else: another space, or no message to read, answers as a missing run", async () => {
+    for (const [messages, space] of [
+      [[message(1, null)], "spc_b"],
+      [[], "spc_a"],
+    ] as const) {
+      const page = await view([...messages], { space });
+      expect(page.text()).toBe(
+        "Élément introuvable ou inaccessible.Il a peut-être été supprimé, ou vous n'y avez pas accès dans cet espace.",
+      );
+      expect(page.reads).toEqual([]);
+    }
+  });
+});

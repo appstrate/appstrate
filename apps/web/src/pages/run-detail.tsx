@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useEffect, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -23,12 +23,11 @@ import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
-import { useMarkRunRead } from "../hooks/use-run-reads";
+import { useReadShownRun } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
-import { scopeHeader } from "../lib/scoping-headers";
 import { replayLaunch } from "../lib/run-launch";
 import { turnReplayRefusal } from "../lib/run-turns";
 import { launchedOnResultsAlone } from "../lib/run-external-tools";
@@ -42,7 +41,6 @@ import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
 import { Button } from "@appstrate/ui/components/button";
-import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
@@ -132,20 +130,7 @@ function RunDetailBody() {
 
   const qc = useQueryClient();
 
-  const markRead = useMarkRunRead();
-
-  // Viewing a terminal run reads it and the messages before it; one that ends meanwhile is refetched
-  // on its terminal frame. This write alone reads a failure's notice: a later message leaves it.
-  const failedMessage = !!run?.conversation && isFailedRunStatus(status);
-  const readOwed =
-    !!status && !isRunning && (run?.unread || run?.conversation?.unread || failedMessage);
-  useEffect(() => {
-    if (run && runId && readOwed) {
-      markRead.mutate({
-        params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
-      });
-    }
-  }, [runId, readOwed]); // oxlint-disable-line react/exhaustive-deps
+  useReadShownRun(run);
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);

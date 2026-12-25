@@ -141,19 +141,30 @@ export function useNestedRunHost(
 }
 
 /**
- * Re-reads what a published file moves (the file lists, the run's file counts, the organization's
- * storage use) each time the transcript gains a `file_published` step after it was first read.
+ * Re-reads what a file run `runId` published moves: the file lists, the run's file counts, the
+ * organization's storage use.
+ */
+export function useRefreshPublishedFiles(
+  runId: string | undefined,
+  spaceId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
+  return () => {
+    void invalidatePaths(qc, ["/api/files"]);
+    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
+    void invalidateOrgDetail(qc);
+  };
+}
+
+/**
+ * {@link useRefreshPublishedFiles}, each time the transcript gains a `file_published` step after it
+ * was first read.
  */
 export function useRefreshOnPublishedFiles(
   transcript: TranscriptReading,
   runId: string | undefined,
   spaceId: string | null | undefined,
 ) {
-  const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
-  usePublishedFiles(transcript, () => {
-    void invalidatePaths(qc, ["/api/files"]);
-    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
-    void invalidateOrgDetail(qc);
-  });
+  usePublishedFiles(transcript, useRefreshPublishedFiles(runId, spaceId));
 }

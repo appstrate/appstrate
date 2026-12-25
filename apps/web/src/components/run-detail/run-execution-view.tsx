@@ -31,15 +31,12 @@ import {
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
 import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
-import { OpenRunScope } from "@appstrate/ui/transcript/run-work";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useLaunchedRunFacts } from "../../hooks/use-run-in-tree";
-import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
+import { useNextTurns } from "../../hooks/use-next-turns";
+import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
 import {
@@ -57,34 +54,10 @@ import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
+import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
 
 const ENTRY_COMPANIONS = [ACTION_PARAM];
-
-/**
- * Around a run's transcript (its Journal): the words it is drawn with, where the runs it names are
- * read (in its own space), what those it launched are at, and the run marked open so a run naming
- * it does not open it again inside itself.
- */
-function RunTranscriptScope({
-  run,
-  entries,
-  children,
-}: {
-  run: EnrichedRun;
-  entries: readonly PublicTranscriptEntry[];
-  children: ReactNode;
-}) {
-  const words = useTranscriptWords("runs");
-  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run, entries));
-  return (
-    <TranscriptTextContext value={words}>
-      <NestedRunHostContext value={host}>
-        <OpenRunScope runId={run.id}>{children}</OpenRunScope>
-      </NestedRunHostContext>
-    </TranscriptTextContext>
-  );
-}
 
 /**
  * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
@@ -123,7 +96,7 @@ export function RunExecutionView({
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
-  const externalTool = useExternalToolFacts(run);
+  const externalTool = useExternalToolFacts(run, useNextTurns(run));
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
