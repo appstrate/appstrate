@@ -329,7 +329,9 @@ who hold it there. Never API-key-grantable. Creating and cancelling need a cooki
 
 - `read` shows the runs the principal launched, its own schedules' included. `read-all` widens to
   every run of the space: colleagues', end-users' and runs with no actor. `admin` and `builder` hold
-  `read-all`; `operator` and `viewer` do not; a custom role may grant it.
+  `read-all`; `operator` and `viewer` do not; a custom role may grant it. A run's transcript holds
+  what its tools returned, so its readers see the name, email and organization role that
+  `run_context` returned, even without `members:read` or `end-users:read` (§6.11).
 - `cancel` gates the action, and visibility gates which rows: a run the caller may not read is 404,
   never 403.
 - `delete` gates bulk deletion of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs`, which also
@@ -2029,7 +2031,7 @@ reader given both messages: a call can quote the task. A reader given neither al
 `compaction` step, whose summary holds it.
 
 What the record holds of other resources follows the record's rule, not those resources' doors: tool
-calls and results (a `pin` call, a `recall_memory` result), and the checkpoint and pinned slots in the
+calls and results (a `pin` call, a `recall_memory` or `run_context` result), and the checkpoint and pinned slots in the
 first `user` message. `persistence:read` / `persistence:delete` govern
 `GET /api/agents/{scope}/{name}/persistence` (and its `/api/orgs/{orgId}` form), not the transcript:
 there `persistence:delete` reads every actor's rows, else the caller reads their own and the shared

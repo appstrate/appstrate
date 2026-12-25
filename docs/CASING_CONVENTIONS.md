@@ -357,7 +357,7 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 **Rule**: a fixed set of headless-platform / developer-surface wire fields stays **camelCase** end-to-end (TS schema + service + OpenAPI + frontend hook all match):
 
 - API key surface: `keyPrefix`
-- Space / end-user surface: `externalId`, `isDefault`, `allowedRedirectDomains`
+- Space / end-user surface: `externalId` (also on the end-user `person` of the `run_context` tool's result, whose other keys are snake_case), `isDefault`, `allowedRedirectDomains`
 - List envelope: `hasMore` — every list goes through `listResponse` (`{ object: "list", data, hasMore }`), `GET /api/notifications` and `GET /api/files` included; cursor param `startingAfter`
 - Webhook CRUD surface: `payloadMode`, `eventId`, `eventType`, `statusCode`; secret rotation (`POST /api/webhooks/{id}/rotate`): `windowSeconds`, `secretPrevious`, `rotationWindowEndsAt`
 

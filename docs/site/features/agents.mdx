@@ -185,6 +185,8 @@ Two input field names have a meaning by convention (Preview):
 
 They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
 
+Select the [`run_context`](/features/tools#run-context) platform tool so that the agent can know who it is talking to and link back to the conversation (Preview). It is not a default tool.
+
 In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to any saved agent. What it declares decides how direct the exchange is (Preview):
 
 - **A `message` field, and no other required field left without a value**: the agent receives the person's words as they are. Otherwise the assistant fills in the inputs itself.

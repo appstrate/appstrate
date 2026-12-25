@@ -90,6 +90,7 @@ Rules:
 - API keys only. On a cookie session the header is refused with `400 header_not_allowed`.
 - The id must start with `eu_` (`400 invalid_end_user_id`) and the end-user must belong to the key's space (`403 invalid_end_user`).
 - Under impersonation the caller is treated as an outsider, not as the key's creator. The run is attributed to the end-user (`endUserId`), uses **the end-user's connections**, reads and writes the end-user's [memory](/features/memory), and the end-user only sees its own runs.
+- An agent that selects the [`run_context`](/features/tools#run-context) tool gets the end-user's `externalId`, `name` and `email`, never their `metadata` (Preview). Without the header, it is told of no person.
 - Every impersonation is logged as a structured line with `requestId`, `apiKeyId`, `authenticatedMember`, `endUserId`, `spaceId`, `method`, `path`, `ip` and `userAgent`.
 
 An end-user can be the actor of a [schedule](/features/scheduling) too.

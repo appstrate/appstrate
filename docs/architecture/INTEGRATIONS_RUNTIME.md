@@ -558,7 +558,7 @@ The listing is recorded on the shared snapshot target (`connection_id` null). It
 
 The manifest schema accepts the key only on a `source.kind: "remote"` integration without `auths`, and only a system package may carry it, because the platform serves that integration's tools with the run's authority (the run token is never sent to the integration's own endpoint): creating or updating an organization integration that carries it (its manifest or its `manifest.json` file), forking one, and importing a bundle in which any non-system package carries it, dependencies included, answer `400` (`findRuntimeBinding`).
 
-`@appstrate/platform` is the one integration that carries it: its `source.remote.url` is a reserved `.invalid` host (RFC 6761), which a runtime unaware of the binding cannot reach, so it leaves the integration unbound. Its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.1.0/manifest.json`).
+`@appstrate/platform` is the one integration that carries it: its `source.remote.url` is a reserved `.invalid` host (RFC 6761), which a runtime unaware of the binding cannot reach, so it leaves the integration unbound. Its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.2.0/manifest.json`).
 
 ### Protocol eras and calls
 
