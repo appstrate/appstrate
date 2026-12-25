@@ -13,7 +13,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { readGivenFileNames, type LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { parseFileUri } from "@appstrate/core/file-uri";
+import { parseFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { db } from "@appstrate/db/client";
 import { fileLinks, files, transcriptEntries } from "@appstrate/db/schema";
@@ -22,11 +22,7 @@ import { logger } from "../lib/logger.ts";
 import type { FileRow, ResolvedFile } from "./files.ts";
 import type { ConversationTurn, RunContinuation } from "./run-continuation.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
-import {
-  copyFileToRun,
-  RUN_FILE_STREAM_CONCURRENCY,
-  strippedDataUriName,
-} from "./run-input-files.ts";
+import { copyFileToRun, RUN_FILE_STREAM_CONCURRENCY } from "./run-input-files.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import type { RunFileMeta } from "./run-workspace-manifest.ts";
 

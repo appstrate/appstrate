@@ -58,7 +58,14 @@ import {
   type PendingUploadMaterialization,
   type ResolvedFile,
 } from "./files.ts";
-import { isUploadUri, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
+import {
+  isUploadUri,
+  isFileUri,
+  parseFileUri,
+  fileUri,
+  strippedDataUri,
+  strippedDataUriName,
+} from "@appstrate/core/file-uri";
 import { getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
 import { callerPermissions } from "../lib/permissions.ts";
@@ -70,12 +77,7 @@ import { streamRunFile, writeRunFilesManifest, deleteRunFiles } from "./run-work
 import { assignWorkspaceNames } from "./run-file-naming.ts";
 import { giveBackFiles } from "./conversation-files.ts";
 import type { RunContinuation } from "./run-continuation.ts";
-import {
-  copyFileToRun,
-  RUN_FILE_STREAM_CONCURRENCY,
-  strippedDataUri,
-  strippedDataUriName,
-} from "./run-input-files.ts";
+import { copyFileToRun, RUN_FILE_STREAM_CONCURRENCY } from "./run-input-files.ts";
 import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import { getEnv } from "@appstrate/env";
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/file-uri` exports `strippedDataUri`, what a run's stored input holds in place of a file sent as an inline `data:` URI, and `strippedDataUriName`, the file's name read back from it.
 - `@appstrate/core/storable-text` (new subpath): `isStorableText`, whether PostgreSQL stores a text (no NUL, no unpaired surrogate), `unstorableTextErrors`, one field error per text of a JSON value that it does not, and `UNSTORABLE_TEXT_MESSAGE`, their message.
 - `readJsonBody` (`@appstrate/core/request-body`) takes `asReceived`: the top-level fields whose text the route takes as sent.
 - `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
