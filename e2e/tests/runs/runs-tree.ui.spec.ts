@@ -15,7 +15,7 @@ import {
   userEntry,
   type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
-import { stubRunTree } from "../../helpers/run-tree.ts";
+import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
 
 /**
  * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
@@ -96,38 +96,16 @@ test("a conversation held with runs is one line, which leads to its page and has
 }) => {
   const agent_name = "Assistant de rédaction des comptes rendus de réunion internes";
   const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
-  const alone = runs.find(({ id }) => id === "brouillon")!;
   const { sub_runs } = runs.find(({ id }) => id === "veille")!;
-  const conversation = {
-    total: 3,
-    active: 0,
-    failed: 1,
-    unread: false,
-    cost: 0.06,
-    cost_pricing_status: "priced" as const,
-  };
-  const turn = { ...alone, agent_name, conversation, packageId: "@acme/assistant" };
-  // Newest first, as the API lists them.
   runs.push(
-    {
-      ...turn,
-      id: "troisieme",
-      runNumber: 53,
-      sub_runs,
-      status: "success",
-      conversation_id: "premier",
-      previous_response_id: "deuxieme",
-      started_at: "2026-10-16T12:00:00.000Z",
-    },
-    {
-      ...turn,
-      id: "deuxieme",
-      runNumber: 52,
-      conversation_id: "premier",
-      previous_response_id: "premier",
-      started_at: "2026-10-16T11:00:00.000Z",
-    },
-    { ...turn, id: "premier", runNumber: 51, status: "success" },
+    ...conversationRuns(
+      { spaceId: browserCtx.org.defaultSpaceId, agent_name, packageId: "@acme/assistant" },
+      [
+        { id: "premier", runNumber: 51 },
+        { id: "deuxieme", runNumber: 52, status: "failed" },
+        { id: "troisieme", runNumber: 53, sub_runs },
+      ],
+    ),
   );
   await page.goto(addressesOf(browserCtx.org).studio("runs"));
 

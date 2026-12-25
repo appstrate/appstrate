@@ -131,6 +131,26 @@ its conversation, so a later one always carries `conversation_id`. The condition
   acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
   says so on the folded row.
 
+### A conversation on its page
+
+The web app draws a conversation from the reads above, with no route of its own
+(`apps/web/src/pages/run-conversation.tsx`).
+
+- **One list read gives the order, the statuses and the figures** (`conversation_id=<key>`). It is made
+  again whenever a run of the organization moves, so it never asks for an input or a result. What was
+  asked and the transcript are read message by message, one screen ahead of the reader; the whole
+  conversation's cost, from the detail of its latest run.
+- **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
+- **The opener is never looked up**: it may be deleted, or not the reader's. The space is the one of
+  the messages, and the key is only a filter.
+- **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`). The parent
+  of a message is the run it continues, when the reader may read it; else the message just before it in
+  the order of the lists, with a gap between the two. Messages that continue the same unreadable run
+  still compete for one place, since `previous_response_id` names it.
+- **Known limit: a deletion takes the edge with it.** `previous_run_id` is nulled, so two messages that
+  continued the same deleted run no longer say so: they follow each other, each under its own gap,
+  instead of competing. A message may likewise land after one of another branch.
+
 ### What the loop starts from
 
 `loadRunHistory` (`run-launcher/run-history.ts`) reads the transcripts of the turns, and `PiRunner`
