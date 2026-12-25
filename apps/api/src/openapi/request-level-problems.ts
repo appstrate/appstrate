@@ -8,6 +8,11 @@
 export const REQUEST_LEVEL_PROBLEMS = [
   {
     status: 400,
+    code: "nul_in_url",
+    when: "the path or a query parameter holds a NUL character (`%00`); `param` names the parameter",
+  },
+  {
+    status: 400,
     code: "idempotency_not_supported",
     when: "an unsafe method carries `Idempotency-Key` and the operation does not declare it (see Idempotency)",
   },

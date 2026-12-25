@@ -32,6 +32,7 @@ import {
 } from "@appstrate/core/transcript";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatusEntry, ChatTurnChoices } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { UsageRejection } from "@appstrate/core/module";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import {
@@ -141,7 +142,7 @@ export const chatStreamSchema = z
     id: z
       .string()
       .regex(SESSION_ID_PATTERN, { error: "Must be a chat session id (chs_ + 32 hex)" }),
-    message: submittedChatMessageSchema,
+    message: submittedChatMessageSchema.overwrite(toPgSafe),
     modelId: z.string().optional(),
     /** The origin space of a conversation this message creates; ignored on an existing one. */
     spaceId: z.string().min(1).optional(),

@@ -20,6 +20,7 @@
  */
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import { methodNotAllowed } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -176,7 +177,7 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
     const run = c.get("run")!;
     const webhookId = c.get("webhookId")!;
 
-    const envelope = await readJsonBody(c, CloudEventEnvelopeSchema);
+    const envelope = await readJsonBody(c, CloudEventEnvelopeSchema.overwrite(toPgSafe));
 
     const outcome = await ingestRunEvent({
       run,
@@ -197,7 +198,7 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
     // Zod's `unknown()` fields parse to `unknown` (not `unknown | null`);
     // we project explicitly to the runtime's RunResult shape so the
     // service's type checks are enforced without a cast.
-    const d = await readJsonBody(c, RunResultSchema);
+    const d = await readJsonBody(c, RunResultSchema.overwrite(toPgSafe));
     const usage = d.usage?.usage ?? undefined;
     if (d.usage?.tiersDropped) {
       logger.warn("usage: malformed tier bands dropped", { runId: run.id, seam: "finalize" });

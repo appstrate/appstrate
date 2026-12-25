@@ -19,6 +19,7 @@ import { lockOrganizationRow } from "../lib/db-helpers.ts";
 import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { recordDispatchSpaces } from "../lib/internal-dispatch.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { postInstallPackage } from "../services/post-install-package.ts";
 import { bundleImportAuditRecords, handleImportBundle } from "../services/bundle-import.ts";
@@ -88,6 +89,7 @@ import {
 import { agentDetailHandler, buildAgentDetailDto } from "./agent-detail-handler.ts";
 import { detailAvailability } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
+import { isStorableText, UNSTORABLE_TEXT_MESSAGE } from "@appstrate/core/storable-text";
 import { SKILL_ARCHIVE_MAX_SKILLS } from "@appstrate/core/skill-uri";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
@@ -340,7 +342,11 @@ export const forkSchema = z
  * (`docs/NO_TRANSITIONAL_CODE.md` §1), the rule the four
  * launch surfaces follow; the barrier is generic and names no field.
  */
-const packageFilePathSchema = z.string().min(1).max(1024);
+const packageFilePathSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(isStorableText, UNSTORABLE_TEXT_MESSAGE);
 
 const packageFileOperationsSchema = z
   .array(
@@ -376,8 +382,8 @@ const packageFileOperationsSchema = z
  */
 export const packageJsonCreateSchema = z
   .object({
-    manifest: z.record(z.string(), z.unknown()),
-    content: z.string().optional(),
+    manifest: z.record(z.string(), z.unknown()).overwrite(toPgSafe),
+    content: z.string().overwrite(toPgSafe).optional(),
     operations: packageFileOperationsSchema.optional(),
     publish: z.boolean().optional(),
   })
@@ -398,16 +404,19 @@ export const packageJsonCreateSchema = z
  */
 export const packageJsonCreateWithContentSchema = z
   .object({
-    manifest: z.record(z.string(), z.unknown()),
-    content: z.string().refine((v) => v.trim().length > 0, "Content cannot be empty"),
+    manifest: z.record(z.string(), z.unknown()).overwrite(toPgSafe),
+    content: z
+      .string()
+      .overwrite(toPgSafe)
+      .refine((v) => v.trim().length > 0, "Content cannot be empty"),
     operations: packageFileOperationsSchema.optional(),
   })
   .strict();
 
 export const packageJsonUpdateSchema = z
   .object({
-    manifest: z.record(z.string(), z.unknown()).optional(),
-    content: z.string().optional(),
+    manifest: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
+    content: z.string().overwrite(toPgSafe).optional(),
     operations: packageFileOperationsSchema.optional(),
   })
   .strict();
@@ -614,6 +623,7 @@ function makeCreateHandler(rcfg: PackageRouteConfig) {
     const body = await readJsonBody(
       c,
       rcfg.requireContent ? packageJsonCreateWithContentSchema : packageJsonCreateSchema,
+      { asReceived: ["operations"] },
     );
 
     if ("publish" in body && body.publish === false) publish = false;
@@ -924,7 +934,7 @@ function makeUpdateHandler(rcfg: PackageRouteConfig) {
 
     const existing = await loadOrgItemOr404(rcfg, orgId, itemId);
 
-    const body = await readJsonBody(c, packageJsonUpdateSchema);
+    const body = await readJsonBody(c, packageJsonUpdateSchema, { asReceived: ["operations"] });
 
     // A PATCH that omits `manifest` is a content-only edit: the stored draft is
     // carried forward untouched. That makes this handler directional per

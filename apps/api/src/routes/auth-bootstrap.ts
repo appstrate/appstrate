@@ -58,13 +58,14 @@ import {
 } from "../lib/bootstrap-token.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { organizationCreated } from "../services/org-created.ts";
 
 export const redeemSchema = z
   .object({
     token: z.string().min(1).max(128),
     email: z.email().toLowerCase().trim(),
-    name: z.string().min(1).max(120).trim(),
+    name: z.string().overwrite(toPgSafe).min(1).max(120).trim(),
     // Both bounds shared with Better Auth's own config. The cap used to be a
     // local 256, above the 128 Better Auth actually enforced, so a 200-character
     // password cleared this schema and was refused downstream — surfacing as the

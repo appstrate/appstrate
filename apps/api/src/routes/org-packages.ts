@@ -6,6 +6,7 @@
  */
 
 import { Hono, type Context } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
@@ -51,7 +52,7 @@ export const orgPackageSettingsPatchSchema = z
     modelId: z.string().min(1).nullable().optional(),
     generation: modelGenerationSettingsSchema.nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
-    values: z.record(z.string(), z.unknown()).optional(),
+    values: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
     block_user_connections: z.boolean().optional(),
     refuse_broader_connections: z.boolean().optional(),
   })

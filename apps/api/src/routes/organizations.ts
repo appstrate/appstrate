@@ -62,6 +62,7 @@ import { organizationCreated } from "../services/org-created.ts";
 import { effectiveOrgStorageLimit } from "../services/files.ts";
 import { getEnv } from "@appstrate/env";
 import { mayCreateOrganization } from "@appstrate/db/auth-policy";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { listSpacesOfMembers, memberRowsShown } from "../services/space-members.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
@@ -72,14 +73,14 @@ import { appearanceColorSchema, appearanceIconSchema } from "@appstrate/core/app
 
 export const createOrgSchema = z
   .object({
-    name: z.string().min(1, "Name is required"),
+    name: z.string().overwrite(toPgSafe).min(1, "Name is required"),
     slug: z.string().regex(SLUG_REGEX, "Invalid slug (kebab-case required)").optional(),
   })
   .strict();
 
 export const updateOrgSchema = z
   .object({
-    name: z.string().min(1).optional(),
+    name: z.string().overwrite(toPgSafe).min(1).optional(),
     slug: z.string().regex(SLUG_REGEX, "Invalid slug (kebab-case required)").optional(),
     icon: appearanceIconSchema(["lucide", "emoji", "image"]).nullable().optional(),
     color: appearanceColorSchema.nullable().optional(),

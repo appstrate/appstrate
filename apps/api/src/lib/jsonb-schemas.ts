@@ -16,6 +16,7 @@
 
 import { z } from "zod";
 import { withByteCap } from "@appstrate/core/safe-json";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 
 const KB = 1024;
 
@@ -32,11 +33,13 @@ const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
 
 /**
  * `package_schedules.input` — JSON input replayed into every triggered run — and
- * `org_package_settings.input_values`, the organization's default input values.
+ * `org_package_settings.input_values`, the organization's default input values. Made storable as it
+ * is parsed ({@link toPgSafe}): the audit event of a schedule's write holds it too.
  */
 export const inputValuesSchema = z
   .record(z.string(), jsonValueSchema)
-  .superRefine(withByteCap(16 * KB));
+  .superRefine(withByteCap(16 * KB))
+  .transform(toPgSafe);
 
 /**
  * `space_packages.input_settings` — the agent's editor-set input

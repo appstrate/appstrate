@@ -32,6 +32,20 @@ function rewriteModel(rawBody: Uint8Array, upstreamModelId: string): Uint8Array 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+describe("a request text PostgreSQL cannot store", () => {
+  const parse = (body: object) =>
+    parseProxyRequest(enc.encode(JSON.stringify(body)), "openai-completions");
+
+  it("is a 400 naming `model` there, and relayed as sent anywhere else", () => {
+    expect(() => parse({ model: "a\u0000b" })).toThrow(
+      expect.objectContaining({ status: 400, param: "model" }),
+    );
+    const messages = [{ role: "user", content: "a\u0000b" }];
+    const sent = parse({ model: "m", messages }).rewriteModel("real");
+    expect(JSON.parse(dec.decode(sent))).toEqual({ model: "real", messages });
+  });
+});
+
 // One forwarding policy (`@appstrate/connect/llm-request-headers`) for every
 // wire: the SDK's own headers reach upstream, the caller's credentials, the
 // platform's routing headers and the client's network identity never do.

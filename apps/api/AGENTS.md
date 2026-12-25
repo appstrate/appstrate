@@ -51,7 +51,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
   package-persistence) is the central data-access layer. Drizzle via
   `import { db } from "@appstrate/db/client"` plus `@appstrate/db/schema`.
 - **Request pipeline** (`index.ts`, `lib/auth-pipeline.ts`), in order:
-  1. error handler, Request-Id, telemetry, access log, client IP (`TRUST_PROXY`), CORS, body limit
+  1. error handler, Request-Id, telemetry, access log, client IP (`TRUST_PROXY`), CORS, NUL in the URL
+     (`middleware/storable-url.ts`), body limit
   2. boot gate, `/health`, OpenAPI docs, `/llms.txt`, file preview, shutdown gate
   3. `/api/auth/bootstrap`, the `Origin` check of a cookie request to `/api/mcp/o/*`
      (`middleware/mcp-origin.ts`), Better Auth (`/api/auth/*`)
@@ -156,6 +157,11 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
   - Read every JSON body with `readJsonBody(c, schema)` (`@appstrate/core/request-body`), never
     `c.req.json()` plus a cast, which turns bad bodies into 500s. Refusals are 400 with RFC 9457
     `errors[]`. Pass `{ allowEmpty: true }` only when an empty body means "no changes".
+  - PostgreSQL stores neither a NUL nor an unpaired surrogate. `readJsonBody` refuses a body field
+    holding one, naming it: right for an id, a URL or a secret. A free-text field (name, label,
+    prompt, JSON the caller owns) opens its schema with `.overwrite(toPgSafe)`
+    (`@appstrate/db/pg-safe`), which replaces them. A top-level field the route relays, or stores
+    as file bytes, goes in `asReceived`.
   - Body schemas are `.strict()`: an unknown field is a 400. Name them `{concept}Schema` /
     `{Concept}`.
   - Read JSONB with safe narrowing (`null` / `typeof` / `Array.isArray`), not `as`.

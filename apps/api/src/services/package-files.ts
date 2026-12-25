@@ -41,6 +41,7 @@ import {
   companionFilesFromRecord,
 } from "@appstrate/afps-shared/companion-files";
 import { asRecord } from "@appstrate/core/safe-json";
+import { isStorableText } from "@appstrate/core/storable-text";
 import { isManifestTextFallback } from "../lib/manifest-utils.ts";
 import type { PackageType } from "@appstrate/core/validation";
 
@@ -561,11 +562,11 @@ export function validateAuthoredPackageFiles(
   const entry = PACKAGE_CONTENT_ENTRY[type];
   const bytes = files[entry.path];
   const content = bytes ? decodePackageFileText(bytes) : "";
-  if (content === null) {
+  if (content === null || !isStorableText(content)) {
     throw new PackageFileWriteError(
       "invalid_bundle",
       entry.path,
-      "Package content must be valid UTF-8 text",
+      "Package content must be valid UTF-8 text without a NUL character",
     );
   }
   assertArchiveContentConforms(type, files, "file");

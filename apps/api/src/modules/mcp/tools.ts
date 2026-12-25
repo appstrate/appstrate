@@ -1286,7 +1286,7 @@ function encodePathSegment(value: string): string {
 function isSafePathParamValue(value: string): boolean {
   if (value === "") return false;
   // oxlint-disable-next-line no-control-regex -- intentionally matching control chars
-  if (/[\u0000-\u001f\u007f\\]/.test(value)) return false;
+  if (/[\u0000-\u001f\u007f\\]/.test(value) || !value.isWellFormed()) return false;
   const segments = value.split("/");
   for (const seg of segments) {
     if (seg === "" || seg === "." || seg === "..") return false;

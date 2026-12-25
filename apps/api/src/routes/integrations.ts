@@ -83,6 +83,7 @@ import { assertPermission, requirePermission } from "../middleware/require-permi
 import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit, rateLimitByIp } from "../middleware/rate-limit.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { connectionPrincipal, writesDelegated } from "../lib/connection-principal.ts";
 import {
   callerPermissionsInSpace,
@@ -400,7 +401,8 @@ export const updateConnectionSchema = z
       .superRefine((label, ctx) => {
         const problem = connectionLabelProblem(label);
         if (problem) ctx.addIssue({ code: "custom", message: `label ${problem}` });
-      }),
+      })
+      .overwrite(toPgSafe),
   })
   .strict();
 
