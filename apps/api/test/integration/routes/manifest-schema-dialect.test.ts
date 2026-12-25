@@ -97,7 +97,7 @@ describe("a manifest whose input schema names JSON Schema draft-07", () => {
     expect(problem.errors).toEqual([
       expect.objectContaining({
         field: "manifest.input.schema",
-        message: expect.stringContaining(DRAFT_07),
+        message: expect.stringContaining("JSON Schema 2020-12 only"),
       }),
     ]);
     expect(await db.select().from(runs)).toEqual([]);
@@ -131,8 +131,7 @@ describe("a manifest whose input schema names JSON Schema draft-07", () => {
     ["/api/packages/import-bundle", "invalid_request"],
   ])("%s names the schema", async (path, code) => {
     const problem = await expectProblem(await upload(path), 400, { code });
-    expect(problem.detail).toContain("input.schema: ");
-    expect(problem.detail).toContain(DRAFT_07);
+    expect(problem.detail).toContain("input.schema: AFPS takes JSON Schema 2020-12 only");
     expect(await db.select().from(packages)).toEqual([]);
   });
 });

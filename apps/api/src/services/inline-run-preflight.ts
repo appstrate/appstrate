@@ -40,7 +40,6 @@ import {
 } from "../lib/errors.ts";
 import { parsePathMessage } from "../lib/field-errors.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
-import { toPgSafe } from "@appstrate/db/pg-safe";
 import { logger } from "../lib/logger.ts";
 import { validateInput } from "./schema.ts";
 import { resolveEffectiveInput } from "./input-resolution.ts";
@@ -114,9 +113,7 @@ export async function runInlinePreflight(params: {
    */
   remoteRunner?: true;
 }): Promise<InlineRunPreflightResult> {
-  const { orgId, spaceId, actor, mode = "fail-fast" } = params;
-  // The definition is stored as posted, on the run's shadow package.
-  const body = toPgSafe(params.body);
+  const { orgId, spaceId, actor, body, mode = "fail-fast" } = params;
 
   // In accumulate mode we gather problems from every independent stage and
   // throw once at the end. In fail-fast mode stages throw as soon as they

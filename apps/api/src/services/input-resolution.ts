@@ -24,7 +24,6 @@
  * has no caller. No path has both.
  */
 
-import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, validationFailed } from "../lib/errors.ts";
 import { asJSONSchemaObject, authorDefaults, type JSONSchemaObject } from "@appstrate/core/form";
 import { validateAgainstSchema, validateInput } from "./schema.ts";
@@ -53,18 +52,11 @@ function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
  *
  * Throws `ApiError(400, "locked_input_field")` when the overlay — the caller's
  * input, or a schedule's frozen values — names a locked field.
- *
- * The overlay is made storable first ({@link toPgSafe}), so what is validated and executed is what
- * `runs.input` holds; the layers below it come from the database.
  */
 export function resolveEffectiveInput(
   layers: Omit<InputLayers, "lockedFieldError">,
 ): Record<string, unknown> {
-  return resolveEffectiveInputCore({
-    ...layers,
-    overlay: toPgSafe(layers.overlay),
-    lockedFieldError,
-  });
+  return resolveEffectiveInputCore({ ...layers, lockedFieldError });
 }
 
 /**
@@ -85,9 +77,7 @@ export function storedInputValues(
   values: Record<string, unknown>,
 ): Record<string, unknown> {
   const declared = new Set(Object.keys(schema.properties ?? {}));
-  const kept = Object.fromEntries(
-    Object.entries(toPgSafe(values)).filter(([key]) => declared.has(key)),
-  );
+  const kept = Object.fromEntries(Object.entries(values).filter(([key]) => declared.has(key)));
   const validation = validateAgainstSchema(kept, { ...schema, required: [] });
   if (!validation.valid) {
     throw validationFailed(

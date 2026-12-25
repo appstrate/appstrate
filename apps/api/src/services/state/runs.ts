@@ -1078,9 +1078,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       // Derived here (not caller-supplied) so no creation path can forget it
       // or widen it — one env knob, one meaning, every topology.
       bootDeadlineAt: new Date(Date.now() + getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000),
-      ...(params.contextSnapshot !== undefined
-        ? { contextSnapshot: toPgSafe(params.contextSnapshot) }
-        : {}),
+      ...(params.contextSnapshot !== undefined ? { contextSnapshot: params.contextSnapshot } : {}),
       runnerName: params.runnerName ?? null,
       runnerKind: params.runnerKind ?? null,
       modelCredentialId: params.modelCredentialId ?? null,

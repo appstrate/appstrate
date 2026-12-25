@@ -27,6 +27,7 @@ import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/cor
 import { listResponse } from "@appstrate/core/list-query";
 import { CHILD_RUN_CALL, continueRunRule } from "@appstrate/core/start-run-client";
 import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   isRuntimeBoundIntegration,
   type IntegrationToolCatalogEntry,
@@ -460,14 +461,20 @@ const RUN_TOOLS: RunTool[] = [
         .string()
         .optional()
         .describe('kind "agent": a published version; omitted, the latest'),
-      input: z.record(z.string(), z.unknown()).optional().describe("The child run's input"),
+      input: z
+        .record(z.string(), z.unknown())
+        .overwrite(toPgSafe)
+        .optional()
+        .describe("The child run's input"),
       previous_response_id: z.string().optional().describe(continueRunRule(true)),
       manifest: z
         .record(z.string(), z.unknown())
+        .overwrite(toPgSafe)
         .optional()
         .describe('Required for kind "inline": the partial AFPS manifest'),
       prompt: z
         .string()
+        .overwrite(toPgSafe)
         .optional()
         .describe('Required for kind "inline": the task, as a top-level argument'),
       context_files: z

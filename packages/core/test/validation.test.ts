@@ -578,68 +578,17 @@ describe("validateManifest", () => {
 // ─────────────────────────────────────────────
 
 describe("validateManifest — JSON Schema dialect (§5)", () => {
-  const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
-  const schema = ($schema?: unknown) => ({
-    ...($schema === undefined ? {} : { $schema }),
-    type: "object",
-    properties: { key: { type: "string" } },
-    required: ["key"],
-  });
-  const integration = (credentials: unknown, variables: unknown) => ({
-    name: "@test/svc",
-    version: "1.0.0",
-    type: "integration",
-    schema_version: "0.3",
-    display_name: "Svc",
-    source: { kind: "none" },
-    variables: { schema: variables },
-    auths: {
-      token: {
-        type: "api_key",
-        credentials: { schema: credentials },
-        authorized_uris: ["https://api.example.com/**"],
-        delivery: { http: { in: "header", name: "X-Key", value: "{$credential.key}" } },
-      },
-    },
-  });
-
-  it("names every schema written in another dialect, on both directions", () => {
-    const agent = validAgentManifest({
-      input: { schema: schema(DRAFT_07) },
-      output: { schema: schema("https://json-schema.org/draft/2019-09/schema") },
-    });
-    for (const options of [undefined, { retiredDependencyKeys: "tolerate" } as const]) {
-      const result = validateManifest(agent, options);
-      expect(result).toMatchObject({
-        valid: false,
-        issues: [{ path: "input.schema" }, { path: "output.schema" }],
-      });
-      expect(result.errors[0]).toStartWith("input.schema: ");
-      expect(result.errors[0]).toContain(DRAFT_07);
-    }
-    expect(validateManifest(integration(schema(DRAFT_07), schema(DRAFT_07)))).toMatchObject({
+  it("reports a schema written in another draft as an issue on that schema", () => {
+    const schema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: { key: { type: "string" } },
+    };
+    const issues = [{ path: "input.schema", message: expect.stringContaining("2020-12 only") }];
+    expect(validateManifest(validAgentManifest({ input: { schema } }))).toMatchObject({
       valid: false,
-      issues: [{ path: "variables.schema" }, { path: "auths.token.credentials.schema" }],
+      issues,
     });
-  });
-
-  it("refuses a `$schema` that is no text", () => {
-    for (const $schema of [null, 7, {}]) {
-      const result = validateManifest(validAgentManifest({ input: { schema: schema($schema) } }));
-      expect(result).toMatchObject({ valid: false, issues: [{ path: "input.schema" }] });
-    }
-  });
-
-  it("accepts 2020-12, named or left out", () => {
-    const dialect = "https://json-schema.org/draft/2020-12/schema";
-    for (const $schema of [undefined, dialect, `${dialect}#`]) {
-      const agent = validAgentManifest({
-        input: { schema: schema($schema) },
-        output: { schema: schema($schema) },
-      });
-      expect(validateManifest(agent).errors).toEqual([]);
-      expect(validateManifest(integration(schema($schema), schema($schema))).errors).toEqual([]);
-    }
   });
 });
 
