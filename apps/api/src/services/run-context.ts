@@ -116,10 +116,9 @@ function launchedBy({ run }: RunContextRow): RunContext["launched_by"] {
 
 /**
  * Whether the run's actor only lends its rights: the creator of an API key that named no end-user,
- * or the account through which a run called the Appstrate MCP server, for the whole tree of the run
- * so launched. That run is a root a tool call launched outside any chat. Both origin columns count:
- * the call id may be null, and it alone outlives the launching run. It outlives a chat conversation
- * too, so a chat run whose conversation was deleted is not told apart, and names nobody.
+ * or the account a run called the Appstrate MCP server with, for the whole tree so launched. Its
+ * root has no chat. Both origin columns count: the call id may be null, and it alone outlives the
+ * launching run. A chat run keeps its own too: its conversation deleted, it names nobody either.
  */
 function actorIsNotServed(row: RunContextRow): boolean {
   const { run, endUser, rootOriginRunId, rootOriginToolCallId, chatSessionId } = row;

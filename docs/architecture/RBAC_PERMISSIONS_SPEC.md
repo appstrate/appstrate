@@ -329,8 +329,7 @@ who hold it there. Never API-key-grantable. Creating and cancelling need a cooki
 
 - `read` shows the runs the principal launched, its own schedules' included. `read-all` widens to
   every run of the space: colleagues', end-users' and runs with no actor. `admin` and `builder` hold
-  `read-all`; `operator` and `viewer` do not; a custom role may grant it. What a run's
-  transcript shows its readers of other resources: §6.11.
+  `read-all`; `operator` and `viewer` do not; a custom role may grant it.
 - `cancel` gates the action, and visibility gates which rows: a run the caller may not read is 404,
   never 403.
 - `delete` gates bulk deletion of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs`, which also

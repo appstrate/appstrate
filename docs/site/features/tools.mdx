@@ -116,10 +116,10 @@ An end-user has the `type` `end_user`, an `id`, and the `name`, `email` and `ext
 **`person` is `null`** when nothing recorded says who is served, for the run and for its child runs:
 
 - An API key launched the run without naming an end-user: a key carries its creator's rights, not their identity. An application names the person with the [`Appstrate-User`](/features/end-users#acting-on-behalf-of-an-end-user) header at launch, or as the actor of a schedule, which otherwise names the key's creator.
-- Another run, executed by the platform, launched it through its own organization's Appstrate [MCP server](/using-appstrate/mcp-clients), connected as an integration: the connected account is not necessarily the person served. The launching run can pass on what it knows.
-- The account was deleted, or the run or chat conversation that launched it was deleted since.
+- Another run launched it through its own organization's Appstrate [MCP server](/using-appstrate/mcp-clients), connected as an integration: the connected account is not necessarily the person served. The launching run can pass on what it knows.
+- The account or end-user was deleted, or the run or chat conversation that launched it was.
 
-Any other call to the platform, from a run too (another organization's MCP server, the API called with a stored credential, a run executed by `appstrate run`), acts for the account of the credential used, and names it unless that credential is an API key.
+Launched by a run any other way (another organization's MCP server, the API called with a stored credential, from a run executed by `appstrate run`), a run names the account of the credential used, unless that is an API key.
 
 **A [child run](/features/child-runs)** has its own `run` and `launched_by: "run"`. It gets the same person as its parent, and the `chat_session` and `schedule` of the run at the root of its tree. A run that another run launched through the MCP server is not in its tree: both are `null`.
 
