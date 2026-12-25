@@ -24,7 +24,7 @@ afterEach(() => get.mockRestore());
 type Asked = [string, { params: { path: unknown; query: Record<string, unknown> } }];
 
 describe("a conversation's read", () => {
-  it("follows the pages to the last, with what a message's line draws and nothing heavier", async () => {
+  it("follows the pages to the last, with what a message draws at once and nothing heavier", async () => {
     get
       .mockResolvedValueOnce({ data: { data: [{ id: "c" }, { id: "b" }], hasMore: true } })
       .mockResolvedValueOnce({ data: { data: [{ id: "a" }], hasMore: false } });
@@ -37,11 +37,13 @@ describe("a conversation's read", () => {
     for (const [, init] of asked) {
       expect(init.params.query).toMatchObject({ conversation_id: "a", limit: 100 });
       const fields = String(init.params.query.fields).split(",");
-      expect(fields).toEqual([...new Set(fields)]);
-      for (const field of ["sub_runs", "previous_run", "unread", "user_name", "schedule_name"]) {
+      for (const field of ["status", "previous_response_id", "sub_runs"]) {
         expect(fields).toContain(field);
       }
-      for (const field of ["conversation", "result", "input"]) expect(fields).not.toContain(field);
+      // Read again whenever a run moves: neither what was asked, what came of it, nor the sum.
+      for (const field of ["conversation", "file_counts", "input", "result"]) {
+        expect(fields).not.toContain(field);
+      }
     }
   });
 

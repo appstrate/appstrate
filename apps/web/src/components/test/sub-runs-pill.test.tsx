@@ -41,14 +41,6 @@ describe("SubRunsPill", () => {
     expect(html).toContain('<span class="sr-only">5 sous-runs, 1 échec</span>');
   });
 
-  it("leaves its counts out there beside a messages pill, never from its sentence", () => {
-    const subRuns = makeSubRuns({ total: 5, failed: 1 });
-    const html = render(<SubRunsPill subRuns={subRuns} beside="second" />);
-    expect(html).toContain('<span class="hidden @xs:inline @lg:hidden"> · 1</span>');
-    expect(html).toContain('<span class="hidden @lg:inline"> · 1 échec</span>');
-    expect(html).toContain('<span class="sr-only">5 sous-runs, 1 échec</span>');
-  });
-
   it("draws nothing for a run with none below it", () => {
     expect(render(<SubRunsPill subRuns={null} />)).toBe("");
   });

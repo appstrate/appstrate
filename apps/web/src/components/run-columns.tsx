@@ -11,18 +11,16 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { MessageSquare } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
-import type { MessageRun } from "../hooks/use-run-conversation";
 import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { heldConversation, isLineUnread, runRowKey } from "../lib/run-conversation";
+import { isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
-import { PreviousTurnLine } from "./previous-turn-line";
+import { RunConversationLink } from "./run-conversation-link";
 import { lineCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
@@ -32,11 +30,9 @@ import { UnfoldLead } from "./unfold-lead";
 import { SkeletonLine } from "./skeleton-line";
 import { CellPlaceholder } from "./table-cells";
 
-/** A line, or a row it unfolds: a sub-run (`level` from 1), another message of its conversation. */
+/** A line, or a sub-run it unfolds (`level` from 1). */
 export type RunTableRow =
-  | { kind: "line"; run: EnrichedRun }
-  | { kind: "sub"; run: TreeRun; level: number }
-  | { kind: "message"; run: MessageRun };
+  { kind: "line"; run: EnrichedRun } | { kind: "sub"; run: TreeRun; level: number };
 
 /**
  * The column set, as a value the caller holds.
@@ -72,21 +68,13 @@ export function useRunColumns({
   const spaceColumn = useSpaceColumn<RunTableRow["run"]>(spanning);
 
   const unfoldOf = (row: RunTableRow, { holds, isUnfolded, toggle }: RunUnfolding) => {
-    if (row.kind === "message") return undefined;
-    const { subRuns, messages } =
-      row.kind === "line" ? holds(row.run) : { subRuns: !!row.run.sub_runs, messages: false };
-    if (!subRuns && !messages) return undefined;
-    const run = runReference(agentName(row.run), row.run);
+    if (row.kind === "line" ? !holds(row.run) : !row.run.sub_runs) return undefined;
     const key = runRowKey(row);
-    let label = t("runs.subRunsOf", { run });
-    if (messages) {
-      label = subRuns ? t("runs.subRunsAndMessagesOf", { run }) : t("runs.messagesOf", { run });
-    }
-    return { label, open: isUnfolded(key), onToggle: () => toggle(key) };
-  };
-  const levelOf = (row: RunTableRow) => {
-    if (row.kind === "line") return 0;
-    return row.kind === "sub" ? row.level : 1;
+    return {
+      label: t("runs.subRunsOf", { run: runReference(agentName(row.run), row.run) }),
+      open: isUnfolded(key),
+      onToggle: () => toggle(key),
+    };
   };
 
   return [
@@ -116,8 +104,7 @@ export function useRunColumns({
       lead: unfolding?.gutter
         ? (row) => (
             <UnfoldLead
-              level={levelOf(row)}
-              mark={row.kind === "message" ? MessageSquare : undefined}
+              level={row.kind === "sub" ? row.level : 0}
               unfold={unfoldOf(row, unfolding)}
             />
           )
@@ -157,15 +144,13 @@ export function useRunColumns({
       id: "trigger",
       header: t("runs.column.trigger"),
       width: 200,
-      cell: ({ kind, run }) => (
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          {/* The rows above a sub-run already say what launched it. */}
-          {kind !== "sub" && <RunTrigger run={run} agentName={agentName} />}
-          {!heldConversation(run) && (
-            <PreviousTurnLine run={run} name={runReference(agentName(run), run)} />
-          )}
-        </span>
-      ),
+      cell: ({ kind, run }) =>
+        kind === "line" ? (
+          <RunTrigger run={run} agentName={agentName} />
+        ) : (
+          // The rows above a sub-run already say what launched it.
+          <RunConversationLink run={run} name={runReference(agentName(run), run)} />
+        ),
     },
   ];
 }

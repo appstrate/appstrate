@@ -7,13 +7,11 @@ import type { describeRunCounts, RunCounts } from "../lib/sub-runs";
 /**
  * A pill beside a name draws figures for words where its container is too narrow for both. The total
  * of a `short` one is always a figure, so its counts are words sooner than a `long` one's, whose total
- * takes words too. `second` sits beside a `long` one: its counts are the first left out, the last in
- * words.
+ * takes words too.
  */
 const COUNTS_IN = {
   short: { figure: "@xs:hidden", words: "hidden @xs:inline" },
   long: { figure: "@sm:hidden", words: "hidden @sm:inline" },
-  second: { figure: "hidden @xs:inline @lg:hidden", words: "hidden @lg:inline" },
 };
 
 export function RunCountPill({

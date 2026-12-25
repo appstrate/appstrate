@@ -4,17 +4,13 @@ import type { LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 
-/**
- * What ties a run to another one, in words after an icon: a link to that run with an `href`, the
- * words alone without.
- */
+/** What ties a run to another page, in words after an icon: a link with an `href`, else the words alone. */
 export function RunLine({
   href,
   runNumber,
   icon: Icon,
   label,
   subject,
-  compact = false,
   className,
 }: {
   href: string | undefined;
@@ -24,8 +20,6 @@ export function RunLine({
   label: string;
   /** Whose words these are, said before them in the link's name: a list repeats them row after row. */
   subject?: string;
-  /** The icon alone in a container under 32rem. */
-  compact?: boolean;
   className?: string;
 }) {
   const box = cn(
@@ -35,7 +29,7 @@ export function RunLine({
   const words = (
     <>
       <Icon size={12} className="shrink-0" aria-hidden />
-      <span className={cn("truncate", compact && "@max-lg:sr-only")}>{label}</span>
+      <span className="truncate">{label}</span>
     </>
   );
   if (!href) return <span className={box}>{words}</span>;

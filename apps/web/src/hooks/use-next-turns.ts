@@ -5,7 +5,7 @@ import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { $api } from "../api/client";
 import { useCurrentOrgId } from "./use-scope";
 
-/** The newest ones a page names; the rest is counted. */
+/** The newest ones; the rest is counted. */
 const SHOWN_TURNS = 3;
 
 const TURN_FIELDS = [

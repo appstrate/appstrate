@@ -36,80 +36,32 @@ describe("RunRow", () => {
   });
 });
 
-describe("RunRow — a run that continues another", () => {
-  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs";
+describe("RunRow — where it leads", () => {
   const drawn = (over: Parameters<typeof makeRun>[0]) =>
-    renderInSpace(
-      <RunRow
-        run={makeRun({ packageId: "@acme/reporter", spaceId: "spc_a", ...over })}
-        agentName="Reporter"
-      />,
-      {
-        spanning: false,
-        queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
-      },
-    );
-  const links = (html: string) =>
-    (html.match(/<a .*?<\/a>/gs) ?? []).map((link) => ({
-      href: link.match(/href="([^"]*)"/)![1],
-      nested: link.lastIndexOf("<a ") > 0,
-      text: link
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim(),
-    }));
-
-  it("leads to that run beside its own link, which the row stays", () => {
-    const html = drawn(continuing());
-    const [own, previous, ...rest] = links(html);
-    expect(rest).toEqual([]);
-    expect(own).toMatchObject({ href: `${PAGE}/run_1`, nested: false });
-    expect(own!.text).toStartWith("Reporter");
-    expect(previous).toEqual({
-      href: `${PAGE}/run_0`,
-      nested: false,
-      text: "Reporter #42 Poursuit le run #41",
+    renderInSpace(<RunRow run={makeRun({ spaceId: "spc_a", ...over })} agentName="Reporter" />, {
+      spanning: false,
+      queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
     });
-  });
+  const hrefs = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, to]) => to);
+  const DOT = "bg-destructive";
 
-  it("says that the run was deleted, and nothing for a run that continues none", () => {
-    expect(drawn({ conversation_id: "run_0" })).toContain("Poursuit un run supprimé");
-    const html = drawn({});
-    expect(html).not.toContain("Poursuit");
-    expect(links(html)).toHaveLength(1);
-  });
-
-  it("still tells how the run ended with its link", () => {
-    const html = drawn({});
+  it("opens the run, whose status its link still tells", () => {
+    const html = drawn({ sub_runs: makeSubRuns() });
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
+    expect(html).toContain("1 sous-run<");
     const id = html.match(/<a [^>]*aria-describedby="([^"]*)"/)![1];
     expect(html.slice(html.indexOf(`id="${id}"`))).toContain("succès");
   });
-});
 
-describe("RunRow — a line that stands for a conversation", () => {
-  const drawn = (over: Parameters<typeof makeRun>[0]) =>
-    renderInSpace(<RunRow run={makeRun(over)} agentName="Reporter" />, {
-      spanning: false,
-      queryClient: memberSpaceClient([]),
-    });
-  const DOT = "bg-destructive";
-
-  it("counts the messages instead of naming the run before, beside the sub-runs", () => {
-    const html = drawn({
-      ...continuing(),
-      sub_runs: makeSubRuns(),
-      conversation: makeConversation({ total: 3 }),
-    });
-    expect(html).not.toContain("Poursuit");
-    expect(html.indexOf("1 sous-run<")).toBeGreaterThan(-1);
-    expect(html.indexOf("3 messages<")).toBeGreaterThan(html.indexOf("1 sous-run<"));
-  });
-
-  it("names the run before while the reader reads one message only", () => {
-    const conversation = makeConversation({ total: 1 });
-    const html = drawn({ ...continuing({ packageId: null }), conversation });
-    expect(html).toContain("Poursuit le run #41");
-    expect(html).not.toContain("1 message");
+  it("opens the conversation its run is a message of, counting its messages alone", () => {
+    const over = { ...continuing({ packageId: null }), packageId: null, sub_runs: makeSubRuns() };
+    const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/runs/conversations/run_0?message=run_1"]);
+    expect(html).toContain("3 messages<");
+    expect(html).not.toContain("sous-run");
+    const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
+    expect(hrefs(alone)).toEqual(hrefs(html));
+    expect(alone).not.toContain("1 message");
   });
 
   it("is unread as long as one of the messages is", () => {

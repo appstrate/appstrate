@@ -47,8 +47,7 @@ import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
 import { SubRunsPill } from "../components/sub-runs-pill";
 import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
-import { NextTurnLinks } from "../components/run-detail/next-turn-links";
-import { PreviousTurnLine } from "../components/previous-turn-line";
+import { RunConversationLink } from "../components/run-conversation-link";
 import {
   transcriptCounts,
   transcriptItems,
@@ -124,7 +123,7 @@ function RunDetailBody() {
   const status = run?.status;
   const isRunning = !!status && (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
 
-  const transcript = useRunTranscriptIn(runId, spaceId);
+  const transcript = useRunTranscriptIn(run);
   const transcriptLoading = transcript.status === "loading";
   useRefreshOnPublishedFiles(transcript, runId, spaceId);
 
@@ -316,8 +315,7 @@ function RunDetailBody() {
             ) : (
               <RunOriginLink run={enrichedRun} />
             )}
-            <PreviousTurnLine run={enrichedRun} />
-            <NextTurnLinks run={enrichedRun} />
+            <RunConversationLink run={enrichedRun} />
           </>
         }
         actions={

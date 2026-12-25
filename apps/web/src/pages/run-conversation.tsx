@@ -18,7 +18,7 @@ import { UnreadableDetail } from "../components/unreadable-detail";
 import { ReadSpaceProvider } from "../hooks/read-space";
 import { useRunAgentIdentity } from "../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
-import { useRunConversations, type MessageRun } from "../hooks/use-run-conversation";
+import { useRunConversation, type MessageRun } from "../hooks/use-run-conversation";
 import { useReadShownRun } from "../hooks/use-run-reads";
 import { useNestedRunHost, useTranscriptWords } from "../hooks/use-run-transcript";
 import { useRun } from "../hooks/use-runs";
@@ -34,7 +34,7 @@ import { isQueryInFlight } from "../lib/query-state";
  */
 export function RunConversationPage() {
   const { conversationId = "" } = useParams<{ conversationId: string }>();
-  const query = useRunConversations([conversationId])[0]!;
+  const query = useRunConversation(conversationId);
   const across = useAllSpaces();
   const spaceId = useCurrentSpaceId();
   if (isQueryInFlight(query)) return <RunConversationSkeleton />;

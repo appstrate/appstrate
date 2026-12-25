@@ -239,6 +239,20 @@ describe("an agent's calls", () => {
     expect(tab.text()).not.toContain("Voir les 7 appels");
   });
 
+  it("are followed live only while it goes", async () => {
+    const streams: string[] = [];
+    globalThis.fetch = ((url: string) => {
+      streams.push(url);
+      return new Promise(() => {});
+    }) as unknown as typeof fetch;
+    const followed = () => streams.filter((url) => url.includes("/realtime/transcript"));
+    await open({ status: "success" }, () => page([CALL]));
+    expect(followed()).toEqual([]);
+    unmount();
+    await open({ status: "running" }, () => page([CALL]));
+    expect(followed()).toHaveLength(1);
+  });
+
   it("are left unsaid when it made none, or its transcript is gone", async () => {
     for (const transcript of [() => page([]), () => null]) {
       const text = (await open({}, transcript)).text();
@@ -249,8 +263,9 @@ describe("an agent's calls", () => {
   });
 
   it("say a failed read", async () => {
-    globalThis.fetch = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
-    const tab = await open({});
+    const tab = await open({}, () => {
+      throw Object.assign(new Error("refused"), { status: 403 });
+    });
     expect(tab.text()).toContain(CALLS);
     expect(tab.text()).toContain(i18n.t("common:btn.retry"));
   });

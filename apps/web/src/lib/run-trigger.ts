@@ -2,23 +2,22 @@
 
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-/** The fields of a run its trigger is told from. */
-export const TRIGGER_FIELDS = [
-  "origin_run_id",
-  "origin_run",
-  "root_run_id",
-  "scheduleId",
-  "schedule_name",
-  "runner_kind",
-  "runner_name",
-  "apiKeyId",
-  "api_key_name",
-  "endUserId",
-  "end_user_name",
-  "user_name",
-] as const satisfies readonly (keyof EnrichedRun)[];
-
-export type TriggeredRun = Pick<EnrichedRun, (typeof TRIGGER_FIELDS)[number]>;
+/** What a run's trigger is told from. */
+export type TriggeredRun = Pick<
+  EnrichedRun,
+  | "origin_run_id"
+  | "origin_run"
+  | "root_run_id"
+  | "scheduleId"
+  | "schedule_name"
+  | "runner_kind"
+  | "runner_name"
+  | "apiKeyId"
+  | "api_key_name"
+  | "endUserId"
+  | "end_user_name"
+  | "user_name"
+>;
 
 export type RunTriggerType = "parent" | "cli" | "schedule" | "api" | "endUser" | "manual";
 

@@ -148,7 +148,7 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
   const succeeded = run.status === "success";
-  const transcript = useRunTranscriptIn(active ? run.id : null, run.spaceId);
+  const transcript = useRunTranscriptIn(active ? run : null);
   const calls = useMemo(
     () =>
       transcriptItems(transcript.entries, [], { running, succeeded }).filter(
