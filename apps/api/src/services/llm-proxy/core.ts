@@ -235,7 +235,12 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
       onReplyEnd: call ? (error) => observeReplyEnd(call, error) : undefined,
     },
   );
-  relayed.headers.append("Proxy-Status", relayedProxyStatus(upstream.status));
+  // Under an alias the header repeats the response's own status, already projected: a vendor's own
+  // code would name the backing. The one the provider sent stays in the server logs.
+  relayed.headers.append(
+    "Proxy-Status",
+    relayedProxyStatus(swap ? relayed.status : upstream.status),
+  );
   return relayed;
 }
 
