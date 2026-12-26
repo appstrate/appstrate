@@ -280,6 +280,22 @@ describe("the agent index across spaces", () => {
     expect(html).toContain("1 élément");
   });
 
+  it("keeps the agents of the mark the address names, and offers the dimension", () => {
+    const { html } = renderIn(
+      true,
+      <PackageIndexPage type="agent" />,
+      "/agents?interaction=conversation",
+      (qc) =>
+        qc.setQueryData(
+          ["agents", "org_1", "across-spaces"],
+          [...AGENTS, { ...AGENTS[0]!, id: "@acme/talks", interaction_mode: "conversation" }],
+        ),
+    );
+    expect(rowsOf(html)).toHaveLength(1);
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/talks"');
+    expect(html).toContain("Type d'agent");
+  });
+
   it("offers a row's run where one of the row's spaces grants it, whatever any page space", () => {
     const run = (spaces: typeof SPACES) =>
       /aria-label="Lancer"/.test(
@@ -519,6 +535,7 @@ describe("the dashboard across spaces", () => {
       paginatedRunsKeys.list("org_1", "across-spaces", {
         endpoint: "/runs",
         level: "root",
+        fold: "conversation",
         limit: 15,
       }),
       {
@@ -539,7 +556,7 @@ describe("the dashboard across spaces", () => {
     queryClient.setQueryData(["schedules", "org_1", "across-spaces"], []);
   };
 
-  it("requests the recent runs and filtered active count across the organization", () => {
+  it("requests the recent runs, their figures and the filtered active count across the organization", () => {
     const { asked } = renderIn(true, <DashboardPage />, "/", seed);
     expect(asked("agents")).toEqual([["agents", "org_1", "across-spaces"]]);
     expect(asked("schedules")).toEqual([["schedules", "org_1", "across-spaces"]]);
@@ -548,15 +565,45 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", level: "root", status: undefined, limit: 15 },
+        { endpoint: "/runs", level: "root", fold: "conversation", limit: 15 },
       ],
       [
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", level: "root", status: "running", limit: 1 },
+        { endpoint: "/runs", level: "root", fold: undefined, fields: "status", limit: 15 },
+      ],
+      [
+        "paginated-runs",
+        "org_1",
+        "across-spaces",
+        { endpoint: "/runs", level: "root", status: "running", fold: undefined, limit: 1 },
       ],
     ]);
+  });
+
+  it("keeps the page while its figures load, and when they could not be read", () => {
+    const figures = paginatedRunsKeys.list("org_1", "across-spaces", {
+      endpoint: "/runs",
+      level: "root",
+      fields: "status",
+      limit: 15,
+    });
+    const cards = (state?: "failed") => {
+      const { html } = renderIn(true, <DashboardPage />, "/", (queryClient) => {
+        seed(queryClient);
+        if (!state) return;
+        queryClient.setQueryDefaults(figures, { retryOnMount: false });
+        queryClient
+          .getQueryCache()
+          .build(queryClient, { queryKey: figures })
+          .setState({ status: "error", fetchStatus: "idle", error: new Error("boom") });
+      });
+      expect(html).toContain("/runs/run_b");
+      return html.includes("Réussite des derniers runs");
+    };
+    expect(cards()).toBe(true);
+    expect(cards("failed")).toBe(false);
   });
 
   it("draws an agent of two spaces once, and each run linking into its space", () => {
@@ -594,7 +641,12 @@ describe("the dashboard across spaces", () => {
         queryClient.setQueryData(["agents", "org_1", "spc_a"], [agent(["spc_a"])]);
         queryClient.setQueryData(["schedules", "org_1", "spc_a"], []);
         queryClient.setQueryData(
-          paginatedRunsKeys.list("org_1", "spc_a", { endpoint: "/runs", level: "root", limit: 15 }),
+          paginatedRunsKeys.list("org_1", "spc_a", {
+            endpoint: "/runs",
+            level: "root",
+            fold: "conversation",
+            limit: 15,
+          }),
           {
             pages: [{ object: "list", hasMore: false, data: [], total: 0 }],
             pageParams: [undefined],

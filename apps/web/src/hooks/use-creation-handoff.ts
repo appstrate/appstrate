@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   CREATE_INTEGRATION_PARAM,
   CREATE_SPACE_PARAM,
-  chatDraftNavigationState,
+  chatHandoffState,
   type CreationResource,
 } from "../lib/creation-handoff";
 import { useUrlModal } from "./use-url-modal";
@@ -39,7 +39,7 @@ export function useCreationHandoff(resource: CreationResource, targets: readonly
 
   const openChat = (prompt: string) => {
     if (!space) return;
-    navigate(chat(), { replace: true, state: chatDraftNavigationState(prompt) });
+    navigate(chat(), { replace: true, state: chatHandoffState({ draft: prompt }) });
   };
 
   return {

@@ -10,7 +10,13 @@ import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
-import { ACROSS_SPACES, runKeys, runTreeKeys, scheduleKeys } from "../../lib/query-keys.ts";
+import {
+  ACROSS_SPACES,
+  runConversationKeys,
+  runKeys,
+  runTreeKeys,
+  scheduleKeys,
+} from "../../lib/query-keys.ts";
 import { followRunUpdates } from "../../lib/run-updates.ts";
 
 const ORG = "org_1";
@@ -85,7 +91,11 @@ describe("handleSSEMessage", () => {
 
     handleSSEMessage(qc, broad, ORG, frame({}));
 
-    expect(scheduled).toEqual([...broadRunKeys(ORG, "spc_b"), runTreeKeys.of(ORG, "run_1")]);
+    expect(scheduled).toEqual([
+      ...broadRunKeys(ORG, "spc_b"),
+      runTreeKeys.of(ORG, "run_1"),
+      runConversationKeys.inOrg(ORG),
+    ]);
     const keys = scheduled.map((key) => JSON.stringify(key));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, "spc_b"]));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, ACROSS_SPACES]));
@@ -111,6 +121,26 @@ describe("handleSSEMessage", () => {
     expect(invalidated).toContainEqual(scheduleKeys.list(ORG, "spc_b"));
     expect(invalidated).toContainEqual(scheduleKeys.list(ORG, ACROSS_SPACES));
     expect(invalidated).toContainEqual(scheduleKeys.detail(ORG, "spc_b", "sch_1"));
+  });
+
+  it("refreshes the space's schedules once a run that continues another is over, whatever launched it", () => {
+    const schedules = [
+      scheduleKeys.list(ORG, "spc_b"),
+      scheduleKeys.list(ORG, ACROSS_SPACES),
+      scheduleKeys.detailsInSpace(ORG, "spc_b"),
+    ];
+    const refreshed = (over: Partial<RunUpdateEvent>) => {
+      const { qc, broad, scheduled } = harness();
+      handleSSEMessage(qc, broad, ORG, frame({ status: "success", ...over }));
+      return scheduled.filter(([family]) => /^schedule/.test(String(family)));
+    };
+    // The run that opened the conversation was deleted, or the one before.
+    expect(refreshed({ previousResponseId: "run_0", conversationId: "run_0" })).toEqual(schedules);
+    expect(refreshed({ conversationId: "run_0" })).toEqual(schedules);
+    expect(refreshed({})).toEqual([]);
+    expect(refreshed({ previousResponseId: "run_0", status: "running" })).toEqual([]);
+    // The prefix reaches the page of any schedule of the space.
+    expect(scheduleKeys.detail(ORG, "spc_b", "sch_1").slice(0, 3)).toEqual([...schedules[2]!]);
   });
 
   it("on a terminal status refetches that space's run details and the conversation integrations", () => {

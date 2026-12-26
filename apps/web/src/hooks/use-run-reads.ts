@@ -5,7 +5,13 @@ import { $api, client } from "../api/client";
 import { markAllReadIn } from "../lib/mark-all-read";
 import type { RunSpaceScope } from "../lib/space-filter";
 import { useFirstRunsPage } from "./use-paginated-runs";
-import { agentsKeys, paginatedRunsKeys, runKeys, scheduleKeys } from "../lib/query-keys";
+import {
+  agentsKeys,
+  paginatedRunsKeys,
+  runConversationKeys,
+  runKeys,
+  scheduleKeys,
+} from "../lib/query-keys";
 
 /**
  * Run read state, per recipient: `unread` on a run, `unread_count` on an agent
@@ -16,7 +22,7 @@ import { agentsKeys, paginatedRunsKeys, runKeys, scheduleKeys } from "../lib/que
  */
 
 /**
- * The caller's unread runs in the space — the Runs badge; `enabled: false` where it is not shown.
+ * The caller's unread lines of the runs list in the space, a conversation being one — the Runs badge; `enabled: false` where it is not shown.
  * `spanning`: in every space the reader reaches instead, narrowed to `spaces` when given (the
  * runs page; the sidebar badge passes none and counts every space).
  */
@@ -43,6 +49,7 @@ function invalidateRunReadState(qc: QueryClient) {
   for (const queryKey of [
     runKeys.all,
     paginatedRunsKeys.all,
+    runConversationKeys.all,
     agentsKeys.all,
     scheduleKeys.listAll,
     scheduleKeys.detailAll,

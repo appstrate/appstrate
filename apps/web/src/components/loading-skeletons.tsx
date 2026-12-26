@@ -627,8 +627,8 @@ interface IdentityRow {
 /** The runs table's rows, and how many filters its toolbar shows open (an agent's tab: no agent, no kind). */
 const RUN_ROW: IdentityRow = { media: RUN_ROW_MEDIA };
 const ONE_AGENT_RUN_ROW: IdentityRow = {};
-const RUN_FILTERS = 7;
-const ONE_AGENT_RUN_FILTERS = 5;
+const RUN_FILTERS = 8;
+const ONE_AGENT_RUN_FILTERS = 6;
 
 /** The screens a collection page shows as cards or a table, and the identity row of their table. */
 const IDENTITY_ROWS = {

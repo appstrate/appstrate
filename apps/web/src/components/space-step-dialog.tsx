@@ -16,12 +16,7 @@ import {
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { spaceLabel } from "../lib/space-label";
-import {
-  orderStepSpaces,
-  preselectedStepSpace,
-  type StepPreselect,
-  type StepSpace,
-} from "../lib/space-step";
+import { orderStepSpaces, preselectedStepSpace, type StepSpace } from "../lib/space-step";
 import { Modal } from "./modal";
 import { SpaceName, type SpaceListed } from "./space-name";
 
@@ -151,7 +146,6 @@ export function SpaceStepDialog({
   title,
   confirm,
   spaces,
-  preselect = "personal",
   ownerSpaceId,
   excluded,
   hints,
@@ -162,7 +156,6 @@ export function SpaceStepDialog({
   title: string;
   confirm: string;
   spaces: readonly StepChoiceSpace[];
-  preselect?: StepPreselect;
   ownerSpaceId?: string | null;
   excluded?: StepExcluded;
   hints?: Readonly<Record<string, string>>;
@@ -170,7 +163,7 @@ export function SpaceStepDialog({
   onConfirm: (spaceId: string) => void;
   onClose: () => void;
 }) {
-  const [value, setValue] = useState(() => preselectedStepSpace(spaces, preselect, ownerSpaceId));
+  const [value, setValue] = useState(() => preselectedStepSpace(spaces, ownerSpaceId));
   return (
     <Modal
       title={title}

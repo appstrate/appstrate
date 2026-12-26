@@ -26,7 +26,12 @@ import { EmptyState, NoMatchState } from "./page-states";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import type { ListState } from "../lib/list-params";
 import type { ListView } from "../stores/list-view-store";
-import { PACKAGE_ACTIVITIES, PACKAGE_ORIGINS, narrowPackages } from "../lib/package-collection";
+import {
+  AGENT_INTERACTIONS,
+  PACKAGE_ACTIVITIES,
+  PACKAGE_ORIGINS,
+  narrowPackages,
+} from "../lib/package-collection";
 import type { CardItem } from "../lib/package-card-item";
 
 const NO_FILTERS: FilterSpec[] = [];
@@ -63,8 +68,8 @@ export interface PackageCollectionProps {
   /** Offers the choice between the two drawings; without it the list keeps `view`. */
   onViewChange?: (view: ListView) => void;
   /**
-   * Whether the list can say what is running or what uses this package. The
-   * catalogue reads the library, which knows neither, so it offers origin only
+   * Whether the list can say what is running, what uses this package and which
+   * agents are marked. The library behind the catalogue cannot: it offers origin only
    * rather than a filter that would silently empty the table.
    */
   activityFilter?: boolean;
@@ -125,12 +130,15 @@ export function PackageCollection({
   const query = list.search;
   const origins = list.values("origin", PACKAGE_ORIGINS);
   const activities = activityFilter ? list.values("activity", PACKAGE_ACTIVITIES) : [];
+  const marksAgents = activityFilter && holds === "agent";
+  const interactions = marksAgents ? list.values("interaction", AGENT_INTERACTIONS) : [];
   const searchPlaceholder = useSearchPlaceholder(entity);
 
   const shown = narrowPackages(items ?? [], {
     query,
     origins,
     activities: activityFilter ? activities : undefined,
+    interactions,
     holds,
   });
 
@@ -165,10 +173,23 @@ export function PackageCollection({
           },
         ]
       : []),
+    ...(marksAgents
+      ? [
+          {
+            id: "interaction",
+            label: t("list.filter.interaction"),
+            values: interactions,
+            options: [
+              { value: "conversation", label: t("list.badgeConversation") },
+              { value: "other", label: t("list.filter.interactionOther") },
+            ],
+            onChange: list.setValues("interaction"),
+          },
+        ]
+      : []),
     ...extraFilters,
   ];
-  const filtering =
-    Boolean(query) || origins.length > 0 || activities.length > 0 || readerFiltered(extraFilters);
+  const filtering = Boolean(query) || readerFiltered(filters);
 
   // An empty list, a search that matched nothing, and a request that failed are
   // three different sentences, and the body says whichever applies IN PLACE —

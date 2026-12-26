@@ -25,12 +25,18 @@ import { prefixedId } from "@appstrate/db/ids";
 /** One space, every run in it, no agent input: the degenerate case of the org-wide list. */
 function listSpaceRuns(
   scope: { orgId: string; spaceId: string },
-  options?: Parameters<typeof listGlobalRuns>[2],
+  {
+    actor = null,
+    ...options
+  }: Partial<Parameters<typeof listGlobalRuns>[2]> & {
+    actor?: Parameters<typeof listGlobalRuns>[3];
+  } = {},
 ) {
   return listGlobalRuns(
     scope.orgId,
     [{ spaceId: scope.spaceId, permissions: new Set(["runs:read-all"]) }],
-    options,
+    { limit: 20, fields: null, ...options },
+    actor,
   );
 }
 

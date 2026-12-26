@@ -22,6 +22,7 @@ import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
   paginatedRunsKeys,
+  runConversationKeys,
   runTreeKeys,
   packageKeys,
   agentsKeys,
@@ -246,7 +247,7 @@ export function broadRunKeys(orgId: string, spaceId: string): readonly (readonly
   ];
 }
 
-/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, and every tree. */
+/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, every tree and every conversation. */
 export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   return [
     paginatedRunsKeys.inOrg(orgId),
@@ -254,6 +255,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
     packageKeys.familyInOrg("agents", orgId),
     ...ORG_WIDE_RUN_READS,
     runTreeKeys.all,
+    runConversationKeys.all,
   ];
 }
 
@@ -345,6 +347,8 @@ export function handleSSEMessage(
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
+  // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
+  broad.schedule(runConversationKeys.inOrg(orgId));
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -362,6 +366,11 @@ export function handleSSEMessage(
       ["get", "/api/orgs/{orgId}/files"],
     ]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
+    if (evt.conversationId) {
+      // It has read the messages before it, which any schedule of the space may have launched.
+      for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
+      broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
+    }
     void invalidatePaths(qc, ["/api/billing"]);
     // The integrations a conversation reached include its runs': no chat frame says a run ended.
     void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);

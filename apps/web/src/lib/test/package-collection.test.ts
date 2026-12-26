@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a collection's search, origin and activity leave on screen. */
+/** What a collection's search and filters leave on screen. */
 
 import { describe, expect, it } from "bun:test";
 import type { CardItem } from "../package-card-item.ts";
@@ -39,6 +39,19 @@ describe("narrowPackages", () => {
     expect(run(["active"])).toEqual(["@acme/mine"]);
     expect(run(["inactive"])).toEqual(["@appstrate/sys", "@acme/bare"]);
     expect(run(["active", "inactive"])).toHaveLength(3);
+  });
+
+  it("narrows on the Conversation mark, an agent that does not say being without it", () => {
+    const agents: CardItem[] = [
+      { id: "@acme/talks", displayName: "Talks", type: "agent", interactionMode: "conversation" },
+      { id: "@acme/works", displayName: "Works", type: "agent", interactionMode: null },
+      { id: "@acme/bare", displayName: "Bare", type: "agent" },
+    ];
+    const marked = (interactions: ("conversation" | "other")[]) =>
+      ids(narrowPackages(agents, { query: "", origins: [], interactions, holds: "agent" }));
+    expect(marked(["conversation"])).toEqual(["@acme/talks"]);
+    expect(marked(["other"])).toEqual(["@acme/works", "@acme/bare"]);
+    expect(marked(["conversation", "other"])).toHaveLength(3);
   });
 
   it("reads activity as use for a package that does not run", () => {

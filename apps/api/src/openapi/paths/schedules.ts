@@ -609,6 +609,9 @@ Or \`schedule_modified_concurrently\`: the schedule was written since this patch
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
+        { $ref: "#/components/parameters/RunInConversation" },
+        { $ref: "#/components/parameters/RunConversationId" },
+        { $ref: "#/components/parameters/RunFold" },
         { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {

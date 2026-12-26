@@ -18,6 +18,7 @@ const agent = (integrations: AgentListIntegration[]): AgentListItem => ({
   home_space_id: "spc_a",
   icon: null,
   color: null,
+  interaction_mode: null,
   keywords: [],
   dependencies: { integrations: {} },
   integrations,
@@ -36,6 +37,11 @@ describe("agentCardItem", () => {
       agent([integration("@appstrate/platform", false), integration("@appstrate/gmail", true)]),
     );
     expect(item.integrations?.map((i) => i.id)).toEqual(["@appstrate/gmail"]);
+  });
+
+  it("carries the mark and whether it is published, which decide its badge and main button", () => {
+    const item = agentCardItem({ ...agent([]), interaction_mode: "conversation" });
+    expect(item).toMatchObject({ interactionMode: "conversation", published: true });
   });
 
   it("carries the required integrations not active in the space, which refuse the launch", () => {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A page of runs: the query, the paging, and the table underneath.
+ * A page of runs, one line per conversation held with them: the query, the paging, and the table
+ * underneath.
  *
  * Agent names resolve in `use-run-agent-name.ts` and their tiles in
  * `use-run-agent-identity.ts`; the table draws the rows.
@@ -47,11 +48,13 @@ interface RunListProps {
   agent?: string;
   period?: RunPeriod;
   unread?: boolean;
+  /** Only the messages of conversations, or only the other runs. */
+  inConversation?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
   spaces?: RunSpaceScope;
-  /** On `root`: roots alone, unfolding, with a way to the sub-runs the filters also match. */
+  /** On `root`: roots alone, unfolding their sub-runs, with a way to the sub-runs the filters also match. */
   levels?: Pick<ReturnType<typeof useRunLevelFilter>, "level" | "showEveryLevel">;
   /**
    * The bar above the table.
@@ -75,6 +78,7 @@ export function RunList({
   agent,
   period,
   unread,
+  inConversation,
   spanning = false,
   spaces,
   levels,
@@ -100,6 +104,7 @@ export function RunList({
     search: querySearch || undefined,
     period,
     unread,
+    inConversation,
   };
   const query = useRuns({ ...request, level: levels?.level });
   const { data, isLoading, isError, error } = query;
@@ -110,14 +115,22 @@ export function RunList({
 
   // Only what may match a sub-run and not its root asks: a tree is one person's, in one space.
   const asksSubRuns =
-    rootsOnly && Boolean(querySearch || status?.length || agent || kind || period);
-  const matching = useFirstRunsPage({ ...request, level: "sub", limit: 1, enabled: asksSubRuns });
+    rootsOnly &&
+    (inConversation !== undefined ||
+      Boolean(querySearch || status?.length || agent || kind || period));
+  const matching = useFirstRunsPage({
+    ...request,
+    level: "sub",
+    everyRun: true,
+    limit: 1,
+    enabled: asksSubRuns,
+  });
   const matchingSubRuns = asksSubRuns ? (matching.data?.total ?? (matching.isError ? null : 0)) : 0;
 
   // An unfolded sub-run is another agent's, whatever the list is of.
   const agentName = useRunAgentName({ spanning });
   const agentIdentity = useRunAgentIdentity(spanning);
-  const unfolding = useUnfoldedRuns(runs, { enabled: rootsOnly || scheduleId != null });
+  const unfolding = useUnfoldedRuns(runs, { roots: rootsOnly || scheduleId != null });
   const allColumns = useRunColumns({
     agentName,
     agentIdentity,

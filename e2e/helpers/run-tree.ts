@@ -31,6 +31,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   origin_run: null,
   previous_run: null,
   sub_runs: null,
+  conversation: null,
   unread: false,
   user_name: "Camille R.",
   file_counts: { input: 0, output: 0 },
@@ -45,6 +46,8 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
   cost_pricing_status: "priced",
   tool_call_count: total * 2,
 });
+
+const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
 
 /**
  * Two roots, « Veille concurrentielle #42 » over « Rapport comparatif #16 » (itself over the inline
@@ -96,19 +99,38 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
     const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const search = query.get("q")?.toLowerCase() ?? "";
-    return runs.filter(
+    const conversation = query.get("conversation_id");
+    const inConversation = query.get("in_conversation");
+    const kept = runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
         (!previous || run.previous_response_id === previous) &&
+        (!conversation || conversationKey(run) === conversation) &&
+        (!inConversation || (inConversation === "true") === (run.conversation !== null)) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
         (statuses.length === 0 || statuses.includes(run.status!)) &&
         run.agent_name!.toLowerCase().includes(search),
     );
+    if (query.get("fold") !== "conversation") return kept;
+    const isLatest = (run: RunRow) =>
+      !kept.some(
+        (other) =>
+          conversationKey(other) === conversationKey(run) && other.started_at! > run.started_at!,
+      );
+    return kept.filter(isLatest);
   };
   await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs(?:\?|$)/, async (route) => {
-    const root = new URL(route.request().url()).searchParams.get("root_run_id");
+    const query = new URL(route.request().url()).searchParams;
+    const root = query.get("root_run_id");
     if (root) treeReads.push(root);
-    const data = asked(route.request().url());
+    const fields = query.get("fields")?.split(",");
+    const data = asked(route.request().url()).map((run) =>
+      fields
+        ? Object.fromEntries(
+            Object.entries(run).filter(([field]) => field === "id" || fields.includes(field)),
+          )
+        : run,
+    );
     await route.fulfill({
       json: { object: "list", data, total: data.length, hasMore: false },
     });

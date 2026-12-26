@@ -13,7 +13,11 @@ import { db } from "@appstrate/db/client";
 import { profiles } from "@appstrate/db/schema";
 import { asRecord } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
-import { readAgentAppearance, type PackageType } from "@appstrate/core/validation";
+import {
+  readAgentAppearance,
+  readAgentInteractionMode,
+  type PackageType,
+} from "@appstrate/core/validation";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { AgentManifest } from "../types/index.ts";
 import { readsAgentContent, type SpaceGrant } from "../lib/permissions.ts";
@@ -84,6 +88,7 @@ export async function listAgentIndex(
       space_ids: row.spaceIds,
       home_space_id: visibleHomeSpaceId(row, accessible),
       ...appearance,
+      interaction_mode: readAgentInteractionMode(manifest as Record<string, unknown>),
       display_name: manifest.display_name,
       description: manifest.description,
       schema_version: manifest.schema_version,

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { validateAgainstSchema } from "../src/schema-validation.ts";
+import { compileCached, validateAgainstSchema } from "../src/schema-validation.ts";
 import type { JSONSchemaObject } from "../src/form.ts";
 
 describe("validateAgainstSchema", () => {
@@ -199,5 +199,27 @@ describe("validateAgainstSchema date formats", () => {
   it("still rejects an invalid date", () => {
     expect(validateAgainstSchema({ start: "2026-02-30" }, schema).valid).toBe(false);
     expect(validateAgainstSchema({ start: "not-a-date" }, schema).valid).toBe(false);
+  });
+});
+
+describe("compileCached", () => {
+  const schema = (): JSONSchemaObject => ({
+    type: "object",
+    properties: { count: { type: "number" } },
+  });
+
+  it("compiles two equal schemas once, with and without coercion", () => {
+    for (const coerceTypes of [true, false]) {
+      expect(compileCached(schema(), { coerceTypes })).toBe(
+        compileCached(schema(), { coerceTypes }),
+      );
+    }
+    expect(compileCached(schema())).toBe(compileCached(schema(), { coerceTypes: true }));
+  });
+
+  it("coerces unless asked not to, whichever variant was compiled first", () => {
+    expect(compileCached(schema(), { coerceTypes: false })({ count: "42" })).toBe(false);
+    expect(compileCached(schema())({ count: "42" })).toBe(true);
+    expect(compileCached(schema(), { coerceTypes: false })({ count: "42" })).toBe(false);
   });
 });

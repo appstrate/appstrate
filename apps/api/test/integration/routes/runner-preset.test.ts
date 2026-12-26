@@ -188,7 +188,7 @@ describe("runner preset", () => {
     expect(Object.hasOwn((detail.input as { values: object }).values, "tone")).toBe(false);
     expect(detail.output).toMatchObject({ schema: { type: "object" } });
     expect(detail.effective_timeout_seconds).toBeNumber();
-    expect(detail).toMatchObject({ running_runs: 0, last_run: null });
+    expect(detail).toMatchObject({ running_runs: 0, last_run: null, published: true });
 
     // Which SaaS the agent talks to is what the launcher connects — it holds
     // `integrations:connect` for that, and the run preflight already names the

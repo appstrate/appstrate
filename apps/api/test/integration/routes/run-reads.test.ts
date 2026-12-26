@@ -1061,6 +1061,135 @@ describe("Run read state (per-recipient)", () => {
     });
   });
 
+  // ─── A conversation held with runs (`previous_response_id`) ──
+
+  describe("the messages of a conversation", () => {
+    let minute: number;
+    beforeEach(async () => {
+      await seedAgent({ id: "@notiforg/talker", orgId: ctx.orgId });
+      minute = 0;
+    });
+
+    /** A run of the owner's that finished a minute after the one before, told as it is live. */
+    async function finished(row: Partial<Parameters<typeof seedRun>[0]> = {}): Promise<string> {
+      const run = await seedRun({
+        packageId: "@notiforg/talker",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        status: "success",
+        userId: ctx.user.id,
+        startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
+        ...row,
+      });
+      await recordRunFinished(scope(), run.id);
+      return run.id;
+    }
+
+    async function inChat(): Promise<{ originChatSessionId: string }> {
+      const id = `chs_${crypto.randomUUID()}`;
+      await db.insert(chatSessions).values({ id, orgId: ctx.orgId, userId: ctx.user.id });
+      return { originChatSessionId: id };
+    }
+
+    it("reads the earlier ones when a later one finishes, and no other run", async () => {
+      const alone = await finished();
+      const opener = await finished();
+      const second = await finished({ conversationId: opener });
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([second, alone]);
+      const third = await finished({ conversationId: opener });
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([third, alone]);
+    });
+
+    it("leaves a later message unread when an earlier one finishes after it", async () => {
+      const opener = await finished();
+      const long = await seedRun({
+        packageId: "@notiforg/talker",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        conversationId: opener,
+        startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
+      });
+      const branch = await finished({ conversationId: opener });
+      await recordRunFinished(scope(), long.id);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([branch, long.id]);
+      // Opening the latest message reads both.
+      expect(await markRead(authHeaders(ctx), branch)).toBe(204);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([]);
+    });
+
+    it("reads with a message those before it, and none after", async () => {
+      const opener = await finished();
+      const second = await finished({ conversationId: opener });
+      const third = await finished({ conversationId: opener });
+      await db.update(runReads).set({ readAt: null });
+      expect(await markRead(authHeaders(ctx), second)).toBe(204);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([third]);
+    });
+
+    it("keeps the failure notice of an earlier message, however that one was read", async () => {
+      const failed = await finished({ status: "failed" });
+      const second = await finished({ conversationId: failed });
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+      expect(await markRead(authHeaders(ctx), second)).toBe(204);
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+      expect(await markRead(authHeaders(ctx), failed)).toBe(204);
+      expect(await bellCount(authHeaders(ctx))).toBe(0);
+    });
+
+    it("reads with read-all the failure notice of a message its conversation read already", async () => {
+      const admin = await createTestUser();
+      await addOrgMember(ctx.orgId, admin.id, "admin");
+      const failed = await finished({ status: "failed", userId: null });
+      await finished({ conversationId: failed, userId: null });
+      expect(await bellCount(authHeaders(ctx))).toBe(1);
+      const res = await readAll(authHeaders(ctx));
+      // The runs it read: the failed one was read before.
+      expect(await res.json()).toEqual({ updated_count: 1 });
+      expect(await bellCount(authHeaders(ctx))).toBe(0);
+      expect(await bellCount(headersFor(admin))).toBe(1);
+    });
+
+    it("reads the earlier ones when the chat continues it, though that run records nothing", async () => {
+      const opener = await finished();
+      const fromChat = await finished({ conversationId: opener, ...(await inChat()) });
+      expect(await rowsOf(fromChat)).toHaveLength(0);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([]);
+    });
+
+    it("leaves them when a run's child continues it: nobody but its parent is told", async () => {
+      const lead = await finished();
+      const opener = await finished();
+      await finished({ conversationId: opener, rootRunId: lead, originRunId: lead });
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([opener, lead]);
+    });
+
+    it("reads them for every admin of a run without an actor", async () => {
+      const admin = await createTestUser();
+      await addOrgMember(ctx.orgId, admin.id, "admin");
+      const opener = await finished({ userId: null });
+      const second = await finished({ userId: null, conversationId: opener });
+      for (const headers of [authHeaders(ctx), headersFor(admin)]) {
+        expect(await unreadRunIds(headers)).toEqual([second]);
+      }
+      const third = await finished({ userId: admin.id, conversationId: opener });
+      expect(await unreadRunIds(headersFor(admin))).toEqual([third]);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
+      expect(await markRead(headersFor(admin), third)).toBe(204);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
+    });
+
+    it("counts an agent's conversation once in its `unread_count`", async () => {
+      await seedSpacePackage(ctx.defaultSpaceId, "@notiforg/talker");
+      const opener = await finished();
+      await finished({ conversationId: opener });
+      const res = await app.request("/api/agents", { headers: authHeaders(ctx) });
+      const { data } = (await res.json()) as { data: { id: string; unread_count: number }[] };
+      expect(data.find((agent) => agent.id === "@notiforg/talker")!.unread_count).toBe(1);
+    });
+  });
+
   // ─── end-user recipient mark path (polymorphic actorMatch) ──
   //
   // The recipient filter matches both recipientType and recipientId, so an

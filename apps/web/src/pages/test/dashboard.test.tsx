@@ -9,7 +9,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import type { EnrichedSchedule } from "@appstrate/shared-types";
+import type { EnrichedRun, EnrichedSchedule } from "@appstrate/shared-types";
 import type { components } from "../../api/client.ts";
 import { DashboardContent, type DashboardData } from "../dashboard-content.tsx";
 import { orgSlugStore } from "../../lib/request-scope.ts";
@@ -58,7 +58,7 @@ function content(overrides: Partial<DashboardData> = {}): DashboardData {
     spanning: false,
     agents: [],
     runs: [],
-    runTotal: 0,
+    figures: { total: 0, data: [] },
     runningTotal: 0,
     schedules: [],
     agentName: (run) => run.agent_name ?? run.id,
@@ -67,6 +67,8 @@ function content(overrides: Partial<DashboardData> = {}): DashboardData {
 }
 
 const run = makeRun({ packageId: null, agent_name: "Rapporteur" });
+/** These runs as the list draws them and as the cards count them. */
+const listed = (...runs: EnrichedRun[]) => ({ runs, figures: { total: runs.length, data: runs } });
 
 function makeSchedule(i: number, overrides: Partial<EnrichedSchedule> = {}): EnrichedSchedule {
   return {
@@ -112,17 +114,14 @@ describe("the dashboard", () => {
 
   it("says on a recent run how many runs are below it", () => {
     const root = { ...run, sub_runs: makeSubRuns({ total: 3, active: 2 }) };
-    const data = content({ runs: [root], runTotal: 1 });
+    const data = content(listed(root));
     expect(asOrgMember(READER, <DashboardContent {...data} />)).toContain(
       "3 sous-runs, 2 en cours",
     );
   });
 
   it("draws the sections that hold something, and only those", () => {
-    const html = asOrgMember(
-      READER,
-      <DashboardContent {...content({ runs: [run], runTotal: 1 })} />,
-    );
+    const html = asOrgMember(READER, <DashboardContent {...content(listed(run))} />);
     expect(html).not.toContain("Rien à afficher ici");
     expect(html).toContain("Derniers runs");
     expect(html).toContain("Rapporteur");
@@ -137,7 +136,7 @@ describe("the dashboard", () => {
     );
     const html = asOrgMember(
       READER,
-      <DashboardContent {...content({ runs, runTotal: runs.length })} />,
+      <DashboardContent {...content(listed(...runs))} />,
       queryClient,
     );
     for (let i = 0; i < 7; i++) expect(html).toContain(`Agent ${i}`);
@@ -190,7 +189,7 @@ describe("the dashboard", () => {
     const schedules = [makeSchedule(1, { next_run_at: null })];
     const html = asOrgMember(
       READER,
-      <DashboardContent {...content({ runs: [run], runTotal: 1, schedules })} />,
+      <DashboardContent {...content({ ...listed(run), schedules })} />,
     );
     expect(html).toMatch(/Planifications actives<\/span><div><p[^>]*>1<\/p>/);
     expect(html).toContain("Aucun run prévu");
@@ -203,11 +202,33 @@ describe("the dashboard", () => {
     );
     const html = asOrgMember(
       READER,
-      <DashboardContent
-        {...content({ runs: recent, runTotal: 16, runningTotal: 1, spanning: true })}
-      />,
+      <DashboardContent {...content({ ...listed(...recent), runningTotal: 1, spanning: true })} />,
     );
     expect(html).toContain("1 run en cours");
+  });
+
+  it("counts runs on its cards where the list has one line for a conversation", () => {
+    const figures = {
+      total: 40,
+      data: (["failed", "running", "success"] as const).map((status) => ({ status })),
+    };
+    const html = asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
+    expect(html).toMatch(/>Runs<\/span><div><p[^>]*>40<\/p><p[^>]*>1 en cours/);
+    expect(html).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*>50\u00a0%<\/p>/);
+  });
+
+  it("holds the two cards' place while their runs load, and leaves them out when the read failed", () => {
+    const drawn = (figures: DashboardData["figures"]) =>
+      asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
+    const loading = drawn(undefined);
+    expect(loading).toMatch(/>Runs<\/span><div><p[^>]*><span[^>]*>\u00a0<span[^>]*animate-pulse/);
+    expect(loading).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*><span/);
+    const failed = drawn(null);
+    expect(failed).not.toContain("Réussite des derniers runs");
+    for (const html of [loading, failed]) {
+      expect(html).toContain("Derniers runs");
+      expect(html).toContain("Agents disponibles");
+    }
   });
 
   it("titles the page with its one h1", () => {
@@ -217,17 +238,11 @@ describe("the dashboard", () => {
 
   it("gives no success rate until a run has finished", () => {
     const running = makeRun({ id: "run_live", packageId: null, status: "running" });
-    const pending = asOrgMember(
-      READER,
-      <DashboardContent {...content({ runs: [running], runTotal: 1 })} />,
-    );
+    const pending = asOrgMember(READER, <DashboardContent {...content(listed(running))} />);
     expect(pending).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*>—<\/p>/);
 
     const failed = makeRun({ id: "run_ko", packageId: null, status: "failed" });
-    const done = asOrgMember(
-      READER,
-      <DashboardContent {...content({ runs: [run, failed], runTotal: 2 })} />,
-    );
+    const done = asOrgMember(READER, <DashboardContent {...content(listed(run, failed))} />);
     expect(done).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*>50\u00a0%<\/p>/);
   });
 });
