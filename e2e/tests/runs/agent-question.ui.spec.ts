@@ -123,7 +123,7 @@ test("answered elsewhere while it is being filled in, it says what was not sent"
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
     const unsent = page.getByRole("alert").filter({ hasText: "n’a pas été envoyé" });
     await expect(unsent).toContainText("factures-2026.pdf");
-    await expect(form(page)).toContainText("Question passée, sans réponse.");
+    await expect(form(page)).toContainText("Passé, sans réponse.");
     await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
     await unsent.getByRole("button", { name: "Fermer" }).click();
     await expect(unsent).toHaveCount(0);
@@ -263,7 +263,7 @@ test("a reader who is not expected reads the question, and whom it waits for", a
     try {
       await page.goto(addressesOf(org).studio(journal(agent, asking)));
       await expect(form(page)).toContainText(FOLDER.question);
-      await expect(form(page)).toContainText(`En attente de la réponse de ${auth.name}.`);
+      await expect(form(page)).toContainText(`C’est à ${auth.name} d’y répondre.`);
       await expect(form(page).getByRole("button")).toHaveCount(0);
       await expect(form(page).getByRole("radio")).toHaveCount(0);
       await expect(page.getByRole("textbox", { name: "Message à Rangement" })).toHaveCount(0);

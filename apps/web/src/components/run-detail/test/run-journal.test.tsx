@@ -191,7 +191,7 @@ describe("a run that opens on the answer to a question whose run is gone", () =>
   });
 
   it("says one passed, and leaves one answered by a message to the message", async () => {
-    expect(await answered({ skipped: true })).toContain("Question passée, sans réponse.");
+    expect(await answered({ skipped: true })).toContain("Passé, sans réponse.");
     expect(await answered({ in_message: true })).toBe("");
   });
 });

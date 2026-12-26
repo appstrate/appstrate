@@ -442,7 +442,7 @@ describe("a question", () => {
     expect(expected.names()).toContain("Passer");
     expect(expected.said()).toContain("N’y répondez jamais par un mot de passe");
     const other = await view([asking({ userId: "usr_other" })], { transcripts });
-    expect(other.said()).toContain("En attente de la réponse de Alice");
+    expect(other.said()).toContain("C’est à Alice d’y répondre.");
     expect(other.names()).not.toContain("Répondre");
     expect(other.names()).not.toContain("Abandonner");
   });

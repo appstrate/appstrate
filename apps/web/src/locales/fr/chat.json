@@ -559,7 +559,7 @@
   "transcript.externalTool.received": "Résultat reçu",
   "transcript.question.answer": "Réponse à la question",
   "transcript.question.answerTo": "Réponse à {{agent}}",
-  "transcript.question.skipped": "Question passée, sans réponse.",
+  "transcript.question.skipped": "Passé, sans réponse.",
   "transcript.question.inMessage": "Répondu par un message.",
   "transcript.step.compaction": "Contexte résumé",
   "transcript.step.warning": "Avertissement",
