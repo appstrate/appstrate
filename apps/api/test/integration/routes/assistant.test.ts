@@ -536,6 +536,13 @@ describe("what it remembers", () => {
     expect(await memories(colleague)).toHaveLength(2);
   });
 
+  it("refuses an id no note can have", async () => {
+    await assistantOf(ctx);
+    for (const id of ["0", "2147483648", "x"]) {
+      expect((await page(ctx, `/memories/${id}`, { method: "DELETE" })).status, id).toBe(400);
+    }
+  });
+
   it("holds a corrected note to the length its own tool takes", async () => {
     await remembered(ctx);
     const [note] = await memories(ctx);

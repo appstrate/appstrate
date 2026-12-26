@@ -585,7 +585,7 @@ export function createAgentsRouter() {
     async (c) => {
       const agent = c.get("package");
       const spaceId = c.get("spaceId");
-      const result = z.coerce.number().int().min(1).safeParse(c.req.param("id"));
+      const result = z.coerce.number().pipe(z.int32().min(1)).safeParse(c.req.param("id"));
       if (!result.success) {
         throw invalidRequest("Invalid memory id", "id");
       }
@@ -611,7 +611,7 @@ export function createAgentsRouter() {
     async (c) => {
       const agent = c.get("package");
       const spaceId = c.get("spaceId");
-      const result = z.coerce.number().int().min(1).safeParse(c.req.param("id"));
+      const result = z.coerce.number().pipe(z.int32().min(1)).safeParse(c.req.param("id"));
       if (!result.success) {
         throw invalidRequest("Invalid pinned slot id", "id");
       }

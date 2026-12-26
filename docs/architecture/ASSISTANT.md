@@ -83,8 +83,10 @@ it then sends each write with each kind of credential.
 | Deletion of its runs                                                         | `routes/runs.ts`                                                                      |
 | Text of a skill it declares: draft, version, restore, deletion, home, import | `assertAssistantSkillWrite`, from `assertHomeAuthority`                               |
 
-A skill is locked for the assistant's owner only: rewriting it rewrites the instructions. A
-colleague's write follows the space the skill lives in, as for any agent that uses it, and **My
+A skill is locked for the assistant's owner only, and its text only: rewriting it rewrites the
+instructions. From the moment the assistant declares it, their API keys, CLI and MCP clients no longer
+write it (`403 assistant_dashboard_only`), for every agent that uses it; sharing it stays open to them.
+A colleague's write follows the space the skill lives in, as for any agent that uses it, and **My
 assistant** names that space.
 
 Outside the rule, on purpose:

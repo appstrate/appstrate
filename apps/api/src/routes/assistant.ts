@@ -95,7 +95,7 @@ async function assistantSheet(c: Context<AppEnv>, assistant: Assistant) {
 }
 
 function memoryId(c: Context<AppEnv>): number {
-  const id = z.coerce.number().int().min(1).safeParse(c.req.param("id"));
+  const id = z.coerce.number().pipe(z.int32().min(1)).safeParse(c.req.param("id"));
   if (!id.success) throw invalidRequest("Invalid memory id", "id");
   return id.data;
 }

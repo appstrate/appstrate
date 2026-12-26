@@ -717,7 +717,7 @@ export async function callerPlacementAuthority(
   const permission = packagePermission(pkg.type, "share");
   const holdsHome = holdsHomeAuthority(pkg, accessible, permission);
   if (holdsHome) {
-    await assertAssistantLock(c, pkg);
+    if (pkg.type === "agent") await assertAssistantWrite(agentWriter(c), pkg.id);
     await assertNotAssistant(pkg.id, "Giving it to other spaces");
   }
   // Import may ask whether the caller can place before it knows the answer. Only record an
@@ -845,7 +845,7 @@ export async function assertPlacementRemovalAccess(
       `Withdrawing '${packageId}' from that space requires '${share}' in its home space, or '${spacePackagePermission(pkg.type, "deactivate")}' in that space.`,
     );
   }
-  await assertAssistantLock(c, pkg);
+  if (pkg.type === "agent") await assertAssistantWrite(agentWriter(c), pkg.id);
   const tracked = await recordDispatchSpaces(c, [
     ...(authority === "home" && pkg.homeSpaceId ? [pkg.homeSpaceId] : []),
     ...(target ? [target.id] : []),

@@ -513,6 +513,19 @@ describe("a person's assistant", () => {
     });
   }
 
+  it("leaves the sharing of a skill it loads to the person's other credentials", async () => {
+    const headers = await ACTING_FOR_THEM["a message of the chat"]!(scene);
+    const share = { body: ({ ctx }: Scene) => ({ spaceId: ctx.defaultSpaceId }), owner: 201 };
+    const shared = await perform("sharePackage", share, scene, SKILL, headers);
+    expect(shared).toMatchObject({ status: 201 });
+    const revoke = {
+      params: ({ ctx }: Scene) => ({ spaceId: ctx.defaultSpaceId }),
+      owner: 204,
+    };
+    const revoked = await perform("revokePackageShare", revoke, scene, SKILL, headers);
+    expect(revoked).toMatchObject({ status: 204 });
+  });
+
   it("leaves the skills it does not load to the person's other credentials", async () => {
     const { assistant } = scene;
     await db

@@ -261,7 +261,7 @@ const noteArgs = z.object({
 });
 
 const editNoteArgs = z.object({
-  id: z.number().int().optional().describe("The note, by the `id` `recall_memory` gives"),
+  id: z.int32().optional().describe("The note, by the `id` `recall_memory` gives"),
   key: z
     .string()
     .max(MAX_PINNED_KEY_LENGTH)
