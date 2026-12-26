@@ -21,7 +21,6 @@ import { runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
-import { RunChatLink } from "./run-chat-link";
 import { lineCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
@@ -148,12 +147,8 @@ export function useRunColumns({
       header: t("runs.column.trigger"),
       width: 200,
       cell: ({ kind, run }) =>
-        kind === "line" ? (
-          <RunTrigger run={run} agentName={agentName} />
-        ) : (
-          // The rows above a sub-run already say what launched it.
-          <RunChatLink run={run} name={runReference(agentName(run), run)} />
-        ),
+        // The rows above a sub-run already say what launched it.
+        kind === "line" && <RunTrigger run={run} agentName={agentName} />,
     },
   ];
 }

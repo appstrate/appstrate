@@ -5,6 +5,9 @@ import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/ver
 /** How far from the end still counts as at the end, in px. */
 const AT_END_SLACK = 40;
 
+/** What a reader scrolls with: the wheel, a finger, a key, the bar. */
+const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+
 /** Where the reader stands: at the end, or with an element at a height of what they see. */
 type Stand = "end" | { find: () => Element | null; at: number | "center" };
 
@@ -24,10 +27,12 @@ export function createThreadScroll() {
   let opened: { runId: string; entryId: string | null } | null = null;
   /** A version was asked for: the run it opens takes the place already held. */
   let asked: { step: VersionStep; in: () => Element | null } | null = null;
-  /** The last scroll offset written or seen: another one is the reader's doing. */
+  /** The last scroll offset written or seen. */
   let last = 0;
-  /** How tall the content was then. */
-  let height = 0;
+  /** How far the thread could be scrolled when it was last put in its place. */
+  let reach = 0;
+  /** The reader has had a hand on the thread since it was given its place. */
+  let touched = false;
   const listeners = new Set<() => void>();
 
   const top = (el: Element) =>
@@ -36,6 +41,11 @@ export function createThreadScroll() {
     const moved = (stand === "end") !== (next === "end");
     stand = next;
     if (moved) for (const listener of listeners) listener();
+  };
+  /** {@link take}, until the reader has a hand on the thread again. */
+  const place = (next: Stand) => {
+    take(next);
+    touched = false;
   };
 
   const settle = () => {
@@ -53,7 +63,7 @@ export function createThreadScroll() {
       }
     }
     last = scroller.scrollTop;
-    height = scroller.scrollHeight;
+    reach = scroller.scrollHeight - scroller.clientHeight;
   };
 
   /** On `el`, where it is now. */
@@ -67,11 +77,14 @@ export function createThreadScroll() {
   const onScroll = () => {
     const { scrollTop, scrollHeight, clientHeight } = scroller!;
     if (Math.abs(scrollTop - last) <= 1) return;
-    // The browser pulled the offset back under a content cut short: no gesture of the reader.
-    if (stand === "end" && scrollHeight !== height) return settle();
+    // The browser pulls the offset back under a content that is shorter for a moment.
+    if (!touched && scrollHeight - clientHeight !== reach) return settle();
     last = scrollTop;
-    if (scrollHeight - scrollTop - clientHeight < AT_END_SLACK) take("end");
+    if (scrollHeight - scrollTop - clientHeight < AT_END_SLACK) place("end");
     else holdWhatIsRead();
+  };
+  const onGesture = () => {
+    touched = true;
   };
   /** What the reader unfolds stays under their pointer. */
   const onClick = (event: Event) => {
@@ -86,6 +99,7 @@ export function createThreadScroll() {
       scroller = element;
       element.addEventListener("scroll", onScroll, { passive: true });
       element.addEventListener("click", onClick);
+      for (const name of GESTURES) element.addEventListener(name, onGesture, { passive: true });
       const observer = new ResizeObserver(settle);
       observer.observe(element);
       for (const child of element.children) observer.observe(child);
@@ -93,6 +107,7 @@ export function createThreadScroll() {
         observer.disconnect();
         element.removeEventListener("scroll", onScroll);
         element.removeEventListener("click", onClick);
+        for (const name of GESTURES) element.removeEventListener(name, onGesture);
         scroller = null;
       };
     },
@@ -107,10 +122,10 @@ export function createThreadScroll() {
       if (entryId !== null) {
         if (another || before?.entryId !== entryId) {
           const line = `#${CSS.escape(threadPartId(runId))} [data-entry-id][aria-current]`;
-          take({ find: () => document.querySelector(line), at: "center" });
+          place({ find: () => document.querySelector(line), at: "center" });
         }
       } else if (another && !asked) {
-        take(atEnd ? "end" : { find: byId(threadPartId(runId)), at: 0 });
+        place(atEnd ? "end" : { find: byId(threadPartId(runId)), at: 0 });
       }
       settle();
       if (asked) focusVersionStep(asked.in(), asked.step);
@@ -120,13 +135,13 @@ export function createThreadScroll() {
     hold(from: string, to: string, step: VersionStep) {
       const el = byId(from)();
       if (!el || !scroller) return;
-      take({ find: byId(to), at: top(el) });
+      place({ find: byId(to), at: top(el) });
       asked = { step, in: byId(to) };
     },
     /** « Follow the end », or stay where the reader is. */
     follow(end: boolean) {
       if (!scroller) return;
-      if (end) take("end");
+      if (end) place("end");
       else holdWhatIsRead();
       settle();
     },

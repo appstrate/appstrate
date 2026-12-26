@@ -163,18 +163,6 @@ describe("a thread opened at its end", () => {
     expect(told).toEqual([false, true]);
   });
 
-  it("stays there when the browser itself moves it, its content shorter then longer at once", () => {
-    const scroll = attached({ a: 1000, b: 1000 });
-    scroll.open("b", null, true);
-    // Two draws before the scroll of the first is told.
-    heights.b = 990;
-    card.scrollTop = card.scrollTop;
-    heights.b = 1080;
-    listeners.get("scroll")!({});
-    expect(scrollTop).toBe(1580);
-    expect(scroll.isFollowing()).toBe(true);
-  });
-
   it("does not move away from what the reader unfolds", () => {
     attached({ a: 1000, b: 1000 }).open("b", null, true);
     press(1800, "false");
@@ -190,6 +178,39 @@ describe("a thread opened at its end", () => {
     expect(scrollTop).toBe(1500);
     scroll.follow(true);
     expect(scrollTop).toBe(1800);
+  });
+});
+
+describe("a thread the browser pulls back, its content shorter for a moment", () => {
+  /** `b` drawn twice, shorter then taller, before the scroll of the first is told. */
+  const redraw = () => {
+    heights.b = 100;
+    card.scrollTop = scrollTop;
+    heights.b = 1080;
+    listeners.get("scroll")!({});
+  };
+
+  it("keeps the place it was given, at its end or on a part", () => {
+    for (const [atEnd, place] of [
+      [true, 1580],
+      [false, 1000],
+    ] as const) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, atEnd);
+      redraw();
+      expect(scrollTop).toBe(place);
+      expect(scroll.isFollowing()).toBe(atEnd);
+    }
+  });
+
+  it("does not fight its reader, whose scroll measures what it reaches", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, true);
+    listeners.get("wheel")!({});
+    heights.b = 1300;
+    scrollTo(900);
+    expect(scrollTop).toBe(900);
+    expect(scroll.isFollowing()).toBe(false);
   });
 });
 
