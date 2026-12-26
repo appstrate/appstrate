@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { db, isEmbeddedDb } from "@appstrate/db/client";
+import { db, getPGliteClient, isEmbeddedDb } from "@appstrate/db/client";
 import {
   applyCoreMigrations,
   assertCoreMigrationsApplied,
@@ -79,6 +79,7 @@ import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { warnOnUnreadEnvKeys } from "./unread-env-keys.ts";
 import { bootStep, type BootPhase } from "./boot-step.ts";
 import { startPeriodicJob, type PeriodicJob } from "./periodic-job.ts";
+import { pgliteStatisticsJob } from "./pglite-statistics.ts";
 import {
   assertKeyringCoversCiphertexts,
   assertOAuthResourceColumnsPresent,
@@ -153,6 +154,10 @@ export async function bootCritical(): Promise<void> {
       }
     }
   });
+
+  // Right after the migrations, so that the first pass is over before the port is bound.
+  const pglite = getPGliteClient();
+  await startJob("critical", pglite && pgliteStatisticsJob(pglite));
 
   await bootStep("critical", "assert-oauth-resource-columns", () =>
     assertOAuthResourceColumnsPresent(),
