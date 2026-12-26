@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packages, runs } from "@appstrate/db/schema";
 import { chatCommandsSchema } from "@appstrate/shared-types/chat/commands";
-import { writeSkill } from "../../helpers/assistant.ts";
+import { assistantOf, writeSkill } from "../../helpers/assistant.ts";
 import { memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
@@ -83,6 +83,21 @@ describe("the composer's commands", () => {
     const one = await menu(`?spaceId=${beta}`);
     expect(one.skills.map(({ id }) => id)).toEqual([quiet]);
     expect(one.agents.map(({ packageId }) => packageId)).toEqual(["@acme/digest"]);
+  });
+
+  it("name a draft its writer may launch, and never the assistant that answers", async () => {
+    const draft = "@acme/draft";
+    await seedPackage({
+      id: draft,
+      orgId: ctx.orgId,
+      homeSpaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      draftManifest: { name: draft, version: "1.0.0", type: "agent", display_name: "Draft" },
+    });
+    await seedSpacePackage(ctx.defaultSpaceId, draft, { enabled: true });
+    await assistantOf(ctx);
+    const named = new Set((await menu()).agents.map(({ packageId }) => packageId));
+    expect(named).toEqual(new Set(["@acme/digest", draft, "@acme/summarizer"]));
   });
 
   it("name no space the person cannot act in, and nothing to who can act in none", async () => {

@@ -112,6 +112,35 @@ continue a run of any tree, or of none.
   before the `system` and `user` messages. Only the Responses API brings them, and owes them; another
   door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
+### A conversation in the run lists
+
+The key of a run's conversation is `coalesce(conversation_id, id)`. The opener is the earliest run of
+its conversation, so a later one always carries `conversation_id`. The conditions are in
+`lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
+
+- **A message** is a run whose agent carried the conversation mark (`runs.interaction_mode`), that
+  continues another, or that a run the caller may read continues (`inConversation`).
+  `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
+  conversation. Both also filter the summary.
+- **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter
+  (`latestOfConversation`): an anti-join, so a page walks the list's index and stops at its limit,
+  with one probe of `idx_runs_conversation_started` per row. The filter holds the caller's reach: a
+  later run they may not read hides nothing. The cursor bounds the row alone, never the later runs it
+  is compared with, or a conversation shown on one page would come back on the next. `total` counts
+  the distinct keys the filter keeps, one per row of the fold: over a whole list, the anti-join is
+  quadratic in the longest conversation.
+- **`conversation`** on a row adds up the messages the caller may read, whatever the list keeps:
+  `total`, `active`, `failed`, `unread`. `cost` and `cost_pricing_status` also cover the runs below
+  them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
+  `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
+  (`subRunsOf`); none when `?fields=` leaves it out.
+- **Read state.** A message reads the ones before it, in the order of the lists
+  (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
+  when its reader opens it. A run launched by a chat session does so though it records no read state
+  of its own; a child run does not, as its parent alone is told its end. No failure notice is
+  acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
+  says so on the folded row.
+
 ### What the loop starts from
 
 `loadRunHistory` (`run-launcher/run-history.ts`) reads the transcripts of the turns, and `PiRunner`

@@ -26,10 +26,14 @@ import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts"
 import { assertRunVisible, messageReader, readNamedRun } from "../lib/named-run.ts";
 import { runReadCondition, runVisibilityFilter, requireRunsRead } from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
-import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
+import { parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
-import { connectionOverridesSchema, dependencyOverridesSchema } from "../lib/launch-schemas.ts";
+import {
+  connectionOverridesSchema,
+  dependencyOverridesSchema,
+  runInputSchema,
+} from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
@@ -54,8 +58,10 @@ import {
   includeMessagesFilter,
   parseGlobalRunFilterQuery,
   parseGlobalRunListQuery,
-  parseRunListFields,
+  parseRunListPage,
   parseRunListFilters,
+  runListFilterParams,
+  runListPageParams,
 } from "../lib/run-list-filters.ts";
 import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
@@ -84,7 +90,7 @@ import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts
  */
 export const runAgentBodySchema = z
   .object({
-    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
+    input: runInputSchema.optional(),
     /**
      * Replay a prior run's persisted input. Emptiness and the mutual exclusion
      * with `input` are checked in `resolveReplayedRun`, which owns the message
@@ -116,7 +122,7 @@ const inlineRunBodySchema = z
   .object({
     manifest: z.unknown().overwrite(toPgSafe).optional(),
     prompt: z.unknown().overwrite(toPgSafe).optional(),
-    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional(),
+    input: runInputSchema.optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     /**
@@ -161,13 +167,7 @@ async function replayRun(c: Context<AppEnv>, response: Response): Promise<Respon
   return c.json({ ...cached, ...run }, 201, { "Idempotent-Replayed": "true" });
 }
 
-const scopedRunListQuery = z.strictObject({
-  limit: z.string().optional(),
-  startingAfter: z.string().optional(),
-  status: z.string().optional(),
-  q: z.string().optional(),
-  fields: z.string().optional(),
-});
+const scopedRunListQuery = z.strictObject({ ...runListFilterParams, ...runListPageParams });
 
 /**
  * An agent's list also answers "which runs continue this one" and may hold the messages it answers;
@@ -194,10 +194,8 @@ export async function respondScopedRunList(
   const actor = getActor(c);
   const messages = await listedMessages(c, scope.orgId, query.include_messages === "true");
   const result = await list(scope, id, {
-    limit: parseListLimit(c, { defaultLimit: 20 }),
     ...parseRunListFilters(query),
-    fields: parseRunListFields(c),
-    startingAfter: query.startingAfter || undefined,
+    ...parseRunListPage(c, query),
     previousRunId: query.previous_response_id || undefined,
     actor,
     visibility: runReadCondition([callerSpaceGrant(c)], actor, { messages }),
@@ -209,12 +207,9 @@ export async function respondScopedRunList(
 
 /** The global run list over `grants`: `GET /api/runs` and `GET /api/orgs/{orgId}/runs`. */
 export async function respondRunList(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
-  const { includeMessages, ...filters } = parseGlobalRunListQuery(c);
-  const result = await listGlobalRuns(orgId, grants, {
-    ...filters,
-    actor: getActor(c),
-    messages: await listedMessages(c, orgId, includeMessages),
-  });
+  const { includeMessages, ...options } = parseGlobalRunListQuery(c);
+  const messages = await listedMessages(c, orgId, includeMessages);
+  const result = await listGlobalRuns(orgId, grants, options, getActor(c), messages);
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);
 }

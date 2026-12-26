@@ -9,7 +9,6 @@ import { useState, type ReactNode } from "react";
 import { routeVerdict } from "../lib/route-access";
 import type { SpaceNeed } from "../lib/role-refusal";
 import { spacesWhere, type SpaceGate } from "../lib/space-lists";
-import type { StepPreselect } from "../lib/space-step";
 import { useAppConfig } from "./use-app-config";
 import { useCanReach } from "./use-can-reach";
 import { useCurrentSpaceId } from "./use-scope";
@@ -66,8 +65,7 @@ export interface SpaceStepCopy {
   title: string;
   /** The verb of the confirm button (« Lancer »). */
   confirm: string;
-  /** Which space the step opens on; the personal one by default. */
-  preselect?: StepPreselect;
+  /** The space the step opens on; the personal one by default. */
   ownerSpaceId?: string | null;
   /** Why the reader's other spaces are not offered (« l'agent n'y est pas actif »); no summary line without it. */
   excludedReason?: string;
@@ -124,7 +122,6 @@ export function useSpaceAction(
       spaces: targets,
       title: copy.title,
       confirm: copy.confirm,
-      preselect: copy.preselect,
       ownerSpaceId: copy.ownerSpaceId,
       excluded:
         copy.excludedReason && outside > 0

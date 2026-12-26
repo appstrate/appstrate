@@ -29,6 +29,7 @@ import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
+import { asRecord } from "@appstrate/core/safe-json";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -281,6 +282,23 @@ describe("run trees", () => {
         payerUserId: null,
         versionRef: "1.0.0",
       });
+    });
+
+    it("records the Conversation mark of the agent a child runs, not its parent's", async () => {
+      const parent = await hostedParent();
+      const [agent] = await db.select().from(packages).where(eq(packages.id, agentId));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...asRecord(agent!.draftManifest),
+            _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+          },
+        })
+        .where(eq(packages.id, agentId));
+      const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
+      expect((await rowOf(runId)).interactionMode).toBe("conversation");
+      expect((await rowOf(parent.id)).interactionMode).toBeNull();
     });
 
     it("launches an inline child holding nothing its parent lacks", async () => {

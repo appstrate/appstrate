@@ -508,6 +508,19 @@ describe("Agents API", () => {
         expect(body).toHaveProperty("color", null);
       }
     });
+
+    it("carries interaction_mode: the Conversation mark, null without one or for an unknown value", async () => {
+      const marked = (mode: unknown) => ({ _meta: { "dev.appstrate/interaction": { mode } } });
+      for (const [name, extra, expected] of [
+        ["talked-to-agent", marked("conversation"), "conversation"],
+        ["unmarked-agent", {}, null],
+        ["unknown-mark-agent", marked("form"), null],
+      ] as const) {
+        for (const body of await readIdentity(name, extra)) {
+          expect(body).toHaveProperty("interaction_mode", expected);
+        }
+      }
+    });
   });
 
   describe("GET /api/packages/agents/:scope/:name (agent detail)", () => {
@@ -1455,6 +1468,47 @@ describe("Agents API", () => {
       });
       if (!cut.ok) throw new Error(`version not cut: ${cut.error}`);
       expect((await listed()).published).toBe(true);
+    });
+
+    it("is the same on the detail as in the list: a prerelease alone does not publish", async () => {
+      const id = "@myorg/prereleased";
+      const manifest = (version: string) => ({ name: id, version, type: "agent" });
+      await seedActiveAgent({
+        id,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+        draftManifest: manifest("1.0.0-beta.1"),
+      });
+      const release = async (version: string) => {
+        await db
+          .update(packages)
+          .set({ draftManifest: manifest(version) })
+          .where(eq(packages.id, id));
+        const cut = await createVersionFromDraft({
+          packageId: id,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+        });
+        if (!cut.ok) throw new Error(`version not cut: ${cut.error}`);
+      };
+      const read = async () => {
+        const headers = authHeaders(ctx);
+        const list = await app.request("/api/agents", { headers });
+        const { data } = (await list.json()) as { data: { id: string; published: boolean }[] };
+        const detail = await app.request(`/api/packages/agents/${id}`, { headers });
+        const body = (await detail.json()) as { published: boolean; version_count: number };
+        return {
+          listed: data.find((agent) => agent.id === id)?.published,
+          detail: body.published,
+          versions: body.version_count,
+        };
+      };
+
+      await release("1.0.0-beta.1");
+      expect(await read()).toEqual({ listed: false, detail: false, versions: 1 });
+      await release("1.0.0");
+      expect(await read()).toEqual({ listed: true, detail: true, versions: 2 });
     });
   });
 

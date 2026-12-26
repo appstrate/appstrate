@@ -71,6 +71,24 @@ describe("taking a conversation's turn", () => {
     expect((await conversation()).headRunId).toBe(claim.runId);
   });
 
+  it("records the Conversation mark of the saved assistant, and of no agent none", async () => {
+    await db
+      .update(packages)
+      .set({ draftManifest: { _meta: { "dev.appstrate/interaction": { mode: "conversation" } } } })
+      .where(eq(packages.id, assistant.packageId));
+    const marked = message();
+    await claimMessage(marked);
+    await end(marked.runId);
+    await claimMessage(message({ read: readAt(marked.runId), packageId: null }));
+    const modes = (await messages()).map((run) => [run.id === marked.runId, run.interactionMode]);
+    expect(new Map(modes as [boolean, string | null][])).toEqual(
+      new Map([
+        [true, "conversation"],
+        [false, null],
+      ]),
+    );
+  });
+
   it("continues the head once it has ended", async () => {
     const first = message();
     const second = message({ read: readAt(first.runId) });

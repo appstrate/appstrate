@@ -138,6 +138,37 @@ describe("the run lists", () => {
     }
   });
 
+  it("fold a chat into its latest message, a conversation from the first one, for its author", async () => {
+    const { run, message: first } = await runAndMessage();
+    type Listed = { data: { id: string; conversation: { total: number } | null }[]; total: number };
+    const rows = async (query: string, who = author) => {
+      const { data, total } = await json<Listed>(`/api/runs?${query}`, authHeaders(who));
+      expect(total).toBe(data.length);
+      return data.map((row) => [row.id, row.conversation?.total ?? null]);
+    };
+    const asked = "include_messages=true&fold=conversation";
+    expect(await rows(asked)).toEqual([
+      [first, 1],
+      [run, null],
+    ]);
+    const { id: second } = await seedMessage(author, AGENT, chatSessionId, {
+      startedAt: new Date(LATER.getTime() + 60_000),
+      previousRunId: first,
+      conversationId: first,
+    });
+    expect(await rows(asked)).toEqual([
+      [second, 2],
+      [run, null],
+    ]);
+    expect(await rows(`${asked}&in_conversation=true`)).toEqual([[second, 2]]);
+    expect(await rows(`${asked}&in_conversation=false`)).toEqual([[run, null]]);
+    expect(await rows(`include_messages=true&conversation_id=${first}`)).toEqual([
+      [second, 2],
+      [first, 2],
+    ]);
+    expect(await rows(`${asked}&conversation_id=${first}`, ctx)).toEqual([]);
+  });
+
   it("count in their summary what they list", async () => {
     await runAndMessage();
     const path = `/api/orgs/${ctx.orgId}/runs/summary`;

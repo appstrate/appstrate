@@ -67,7 +67,7 @@ export type {
 } from "./integrations.ts";
 
 export type { UserProfile } from "@appstrate/db/schema";
-import type { PackageType } from "@appstrate/core/validation";
+import type { AgentInteractionMode, PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
@@ -221,6 +221,8 @@ export interface RunWireDto {
   conversation_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
+  /** The mark its agent carried at launch; null when it carried none, or for a run launched before it was recorded. */
+  interaction_mode: AgentInteractionMode | null;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -257,6 +259,18 @@ export interface SubRunsSummary {
   cost_pricing_status: _PricingStatus | null;
   /** Null as soon as one of them has none recorded; 0 for no run. */
   tool_call_count: number | null;
+}
+
+/**
+ * A conversation held with runs (not a chat session), over its runs the caller may read: the counts
+ * are of its messages, the cost is also that of every run below them.
+ */
+export interface ConversationSummary extends Pick<
+  SubRunsSummary,
+  "total" | "active" | "failed" | "cost" | "cost_pricing_status"
+> {
+  /** One of them is unread by the caller. */
+  unread: boolean;
 }
 
 /**
@@ -324,6 +338,11 @@ export type EnrichedRun = RunWireDto & {
   previous_run: RelatedRun | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
+  /**
+   * Null for a run in none: no chat message, an unmarked agent, continuing no run and continued by
+   * none the caller may read.
+   */
+  conversation: ConversationSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
   package_ephemeral: boolean;
   /** For inline runs only — snapshot of the manifest submitted at run time. Null after compaction. */
@@ -731,6 +750,8 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
+  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
+  interaction_mode: AgentInteractionMode | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -780,6 +801,7 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
+  interaction_mode: AgentInteractionMode | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -850,8 +872,8 @@ export interface AgentDetail {
    * WHICH definition every manifest-derived field above was projected from:
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
-   * The identity is apart: `display_name`, `icon` and `color` are the draft's
-   * for every reader, as the index shows them.
+   * The identity is apart: `display_name`, `icon`, `color` and
+   * `interaction_mode` are the draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's
@@ -860,6 +882,8 @@ export interface AgentDetail {
    * disables Launch instead of offering a button that cannot work.
    */
   definition: "draft" | "published";
+  /** As in the agents list: a system agent, or one with a `latest` version (a prerelease is none). */
+  published: boolean;
   manifest?: Record<string, unknown>; // Raw manifest from DB (user agents only)
 
   callback_url?: string;

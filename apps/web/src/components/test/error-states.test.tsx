@@ -32,7 +32,11 @@ describe("RunList", () => {
     queryClient
       .getQueryCache()
       .build(queryClient, {
-        queryKey: paginatedRunsKeys.list(null, null, { endpoint: "/runs", limit: 25 }),
+        queryKey: paginatedRunsKeys.list(null, null, {
+          endpoint: "/runs",
+          fold: "conversation",
+          limit: 25,
+        }),
       })
       .setState({
         status: "error",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readAgentAppearance } from "@appstrate/core/validation";
-import { agentAppearancePatch } from "../../lib/agent-appearance-patch";
+import { agentAppearancePatch } from "../../lib/agent-meta-patch";
 import { AppearancePicker } from "../appearance-picker";
 
 /** The agent's identity editor: its manifest `icon` and `_meta` colour, through the shared picker. */

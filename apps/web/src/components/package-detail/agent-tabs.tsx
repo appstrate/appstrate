@@ -10,7 +10,7 @@ import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { ScopedRunList } from "../scoped-run-list";
 import { SchedulesTable } from "../schedules-table";
 import { useScheduleColumns } from "../schedule-columns";
-import { AgentRunButton } from "./agent-run-button";
+import { AgentPageButton } from "./agent-page-button";
 import { Ban, CalendarClock, Play } from "lucide-react";
 import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -33,7 +33,7 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
       withMessages={withMessages}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
-          <AgentRunButton packageId={packageId} />
+          <AgentPageButton packageId={packageId} />
         </EmptyState>
       }
     />

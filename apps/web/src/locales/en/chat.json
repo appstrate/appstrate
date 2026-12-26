@@ -474,6 +474,7 @@
   "catalogue.unavailable.draft_skills": "Draft skills could not be loaded.",
   "catalogue.unavailable.agents": "Agents could not be loaded.",
   "slash.error": "Skills and agents could not be loaded.",
+  "composer.agentUnavailable": "This agent cannot be used in the chat.",
   "composer.oneAgentOnly": "One agent per message: remove one to send.",
   "slash.pinned": "Already pinned",
   "slash.cited": "Already cited in the message",

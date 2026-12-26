@@ -3,7 +3,7 @@
 /**
  * The DOM React needs to lay plain elements out and to read back what it drew, for a test a static
  * render cannot serve: a hook's life, what an effect reads, a line kept or made anew. No layout, no
- * events, no selectors.
+ * events, no focus, and a selector matches nothing.
  */
 
 import { afterAll, beforeAll } from "bun:test";
@@ -32,6 +32,9 @@ class PlainNode {
   }
   get lastChild() {
     return this.childNodes[this.childNodes.length - 1] ?? null;
+  }
+  get children() {
+    return this.childNodes.filter((child) => child.nodeType === 1);
   }
   get textContent(): string {
     return this.nodeType === 3
@@ -71,16 +74,17 @@ class PlainNode {
   contains(node: PlainNode | null): boolean {
     return node === this || (node?.parentNode ? this.contains(node.parentNode) : false);
   }
-  getRootNode() {
-    return this.ownerDocument;
+  getRootNode(): PlainNode | PlainDocument {
+    if (this.parentNode) return this.parentNode.getRootNode();
+    return this === this.ownerDocument.body ? this.ownerDocument : this;
   }
   addEventListener = noop;
   removeEventListener = noop;
   scrollIntoView = noop;
   focus = noop;
-  matches = () => false;
   querySelector = () => null;
   querySelectorAll = () => [];
+  matches = () => false;
 }
 
 class PlainDocument {
@@ -122,6 +126,7 @@ export function installPlainDocument(): () => HTMLElement {
   // What Base UI asks of a browser before it touches an element.
   const browser = {
     document: doc,
+    Node: PlainNode,
     Element: PlainNode,
     HTMLElement: PlainNode,
     HTMLIFrameElement: class {},

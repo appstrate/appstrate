@@ -1,6 +1,6 @@
 {
   "id": "f05a6f7a-ba9a-45ab-a1ce-03a6b7a5ea52",
-  "prevId": "a1ca1a4e-3e07-45ce-825a-b0a70cd2c849",
+  "prevId": "f1906da5-5895-4455-980c-e198d8a5062c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4750,6 +4750,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "interaction_mode": {
+          "name": "interaction_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "client_tools": {
           "name": "client_tools",
           "type": "jsonb",
@@ -5188,6 +5194,28 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"previous_run_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_runs_conversation_started": {
+          "name": "idx_runs_conversation_started",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"runs\".\"conversation_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

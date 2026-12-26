@@ -94,6 +94,27 @@ describe("fetchRunPage", () => {
     ]);
   });
 
+  it("folds the conversations and names their side on every door, a schedule's included", async () => {
+    for (const door of [{}, { acrossOrgId: "org_1" }, { scheduleId: "sch_1" }]) {
+      await fetchRunPage({
+        acrossOrgId: null,
+        fold: "conversation",
+        inConversation: false,
+        limit: 25,
+        ...door,
+      });
+    }
+    const asked = get.mock.calls as [string, { params: { query: Record<string, unknown> } }][];
+    expect(asked.map(([path]) => path)).toEqual([
+      "/api/runs",
+      "/api/orgs/{orgId}/runs",
+      "/api/schedules/{id}/runs",
+    ]);
+    for (const [, init] of asked) {
+      expect(init.params.query).toMatchObject({ fold: "conversation", in_conversation: false });
+    }
+  });
+
   it("sends the period as a start date counted back from the request, with the unread runs only", async () => {
     const now = spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T12:00:00.000Z"));
     try {

@@ -6,6 +6,7 @@ import type { Versioned } from "../hooks/use-packages";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
 import { dropRetiredDependencyKeys } from "@appstrate/core/dependencies";
 import type { AgentDefinitionSection } from "../lib/settings-section-href";
+import { useIsAssistant } from "../hooks/use-library";
 import { EditorDirtyReportContext, type EditorState } from "../hooks/use-editor-state";
 import { FormField } from "../components/form-field";
 import {
@@ -17,6 +18,7 @@ import { PackageEditorFrame } from "../components/package-editor/package-editor-
 // Agent editor components
 import { MetadataSection } from "../components/agent-editor/metadata-section";
 import { AgentAppearanceFields } from "../components/agent-editor/agent-appearance-fields";
+import { AgentInteractionField } from "../components/agent-editor/agent-interaction-field";
 import { SchemaFieldList } from "../components/agent-editor/schema-field-list";
 import { ResourceSection } from "../components/agent-editor/resource-section";
 import { usePackageFileIndex } from "../components/package-files/use-package-file-index";
@@ -69,6 +71,8 @@ function AgentEditorInner({
   readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
+  // It answers in the chat already: no conversation is opened on it.
+  const assistant = useIsAssistant(packageId);
 
   const editor = usePackageEditor({
     type: "agent",
@@ -161,11 +165,16 @@ function AgentEditorInner({
           value={editor.metadata}
           onChange={editor.onMetadataChange}
           identityChildren={
-            <AgentAppearanceFields
-              packageId={packageId}
-              manifest={state.manifest}
-              onChange={updateManifest}
-            />
+            <>
+              <AgentAppearanceFields
+                packageId={packageId}
+                manifest={state.manifest}
+                onChange={updateManifest}
+              />
+              {!assistant && (
+                <AgentInteractionField manifest={state.manifest} onChange={updateManifest} />
+              )}
+            </>
           }
         >
           <div className="flex flex-col gap-2">

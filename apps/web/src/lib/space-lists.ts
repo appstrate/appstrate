@@ -105,7 +105,7 @@ export type ListSurface = "studio" | "chat";
 export const listAdmitsOn = (list: SpaceList, surface: ListSurface): SpaceAdmits =>
   surface === "chat" ? listAdmits(list) : routeAdmits(LIST_ROUTE[list]);
 
-interface ListedSpace {
+export interface ListedSpace {
   id: string;
   access: string;
   permissions: readonly string[];

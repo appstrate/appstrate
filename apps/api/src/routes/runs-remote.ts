@@ -64,6 +64,7 @@ import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
   dependencyOverridesSchema,
+  runInputSchema,
 } from "../lib/launch-schemas.ts";
 import {
   insertShadowPackage,
@@ -167,7 +168,7 @@ export const CreateRemoteRunBodySchema = z
         .strict(),
     ]),
     spaceId: z.string().min(1),
-    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional().default({}),
+    input: runInputSchema.optional().default({}),
     // Per-run dependency version overrides — run-level, applies to
     // both source shapes. `"draft"` opts a declared skill/integration into its
     // working copy; any other value replaces the manifest pin. The KEY gate and

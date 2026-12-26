@@ -6,34 +6,35 @@
  *
  * A published export of `@appstrate/core`, so out-of-tree consumers (modules,
  * external tooling) reach the same verdict as the platform on the same
- * `(values, schema)` pair. In this workspace it has two importers:
- * `apps/api/src/services/schema.ts`, which re-exports it alongside the
+ * `(values, schema)` pair. In this workspace {@link validateAgainstSchema} has
+ * two importers: `apps/api/src/services/schema.ts`, which re-exports it alongside the
  * server-only `validateInput` / `validateOutput`, and the CLI's
  * `validateLocalInput` (`apps/cli/src/commands/run.ts`), which gates a
  * local `appstrate run` on the verdict the server would have reached.
  *
- * Owns the process's ONE Ajv2020 instance and the ONE compiled-validator
- * cache in front of it ({@link compileCached}) — built from the shared factory
- * in `./ajv.ts` so the dialect (formats, strict-mode, coercion) matches every
+ * Owns two Ajv2020 instances, coercing and exact, behind the ONE
+ * compiled-validator cache ({@link compileCached}) — built from the shared factory
+ * in `./ajv.ts` so the dialect (formats, strict-mode) matches every
  * caller. `apps/api`'s `validateInput` / `validateOutput` /
  * `validateConnectionCredentials` compile through the same cache rather than
- * standing up a second instance: a second one grows its own unbounded
- * registry, and a schema carrying `$id` compiled once in each throws
- * "schema with key or id … already exists".
+ * standing up an instance of their own: Ajv keeps part of every schema it
+ * compiles, `removeSchema` or not, so one without the cache grows at each compile.
  *
  * Two levels, deliberately different about failure:
  * {@link compileCached} is the compile funnel and THROWS on a schema Ajv
  * cannot compile — the callers that want that (`@appstrate/runner-pi`'s
- * `buildOutputExtension`, which records the compile error, and `apps/api`'s three
- * server-only validators) call it directly. {@link validateAgainstSchema} is a
+ * `buildOutputExtension`, which records the compile error, `apps/api`'s three
+ * server-only validators, and its reading of a Responses API text) call it
+ * directly. {@link validateAgainstSchema} is a
  * VALIDATOR and never throws: an uncompilable schema comes back as
  * `valid: false` carrying the compiler's message. See its docstring for why.
  */
 
-import { createAjv } from "./ajv.ts";
+import { createAjv, type CreateAjvOptions } from "./ajv.ts";
 import type { JSONSchemaObject } from "./form.ts";
 
-const ajv = createAjv({ coerceTypes: true });
+const coercing = createAjv({ coerceTypes: true });
+const exact = createAjv({ coerceTypes: false });
 
 // Compiled-validator cache. The validators in front of it run on hot paths
 // (per run, per connect, per input-settings save) and receive schemas freshly
@@ -44,7 +45,7 @@ const ajv = createAjv({ coerceTypes: true });
 // registry (unbounded growth in a long-lived process). Key by the schema's
 // canonical JSON so structurally-equal schemas share one compiled validator;
 // bound the map to cap memory. Shared by every caller, in-tree and out.
-const validatorCache = new Map<string, ReturnType<typeof ajv.compile>>();
+const validatorCache = new Map<string, ReturnType<typeof coercing.compile>>();
 
 /** Hard bound on the number of retained compiled validators. */
 export const MAX_CACHED_VALIDATORS = 500;
@@ -56,15 +57,20 @@ export const MAX_CACHED_VALIDATORS = 500;
  * Exported because `apps/api` validates three more shapes than
  * {@link validateAgainstSchema} covers (input with file fields stripped,
  * output with `additionalProperties` relaxed, connection credentials) and must
- * compile them through THIS cache — see the module doc for what a second Ajv
+ * compile them through THIS cache — see the module doc for what another Ajv
  * instance costs.
+ *
+ * Coerces values as a launch does; `coerceTypes: false` judges them as they are.
  */
-export function compileCached(schema: JSONSchemaObject): ReturnType<typeof ajv.compile> {
+export function compileCached(
+  schema: JSONSchemaObject,
+  { coerceTypes = true }: Pick<CreateAjvOptions, "coerceTypes"> = {},
+): ReturnType<typeof coercing.compile> {
   // Drop the author's root `$schema` before anything else — including before
   // the cache key, so a draft-07 document and its dialect-free twin share one
   // compiled validator.
   //
-  // This instance is an Ajv2020 bound to ONE dialect, so a schema declaring a
+  // Each instance is an Ajv2020 bound to ONE dialect, so a schema declaring a
   // different one makes `ajv.compile` THROW ("no schema with key or ref
   // …/draft-07/schema") instead of returning a validator — for draft-04,
   // draft-06, draft-07, 2019-09 and any vendor URL alike. draft-07 is what
@@ -79,7 +85,8 @@ export function compileCached(schema: JSONSchemaObject): ReturnType<typeof ajv.c
   // `validateConnectionCredentials`, and the run loop's `output`-tool
   // validator all inherit the same answer.
   const compilable = withoutDialect(schema);
-  const key = JSON.stringify(compilable);
+  const ajv = coerceTypes ? coercing : exact;
+  const key = `${coerceTypes} ${JSON.stringify(compilable)}`;
   let validate = validatorCache.get(key);
   if (!validate) {
     try {
@@ -243,7 +250,7 @@ export function validateAgainstSchema(
     return { valid: true, errors: [], data };
   }
   const effectiveData = stripEmptyRequired(data, schema.required ?? []);
-  let validate: ReturnType<typeof ajv.compile>;
+  let validate: ReturnType<typeof coercing.compile>;
   try {
     validate = compileCached(schema);
   } catch (err) {

@@ -33,7 +33,8 @@ import {
 } from "../components/package-detail/package-detail-bar";
 import { AgentConfigurationRail } from "../components/agent-detail/agent-configuration-rail";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
-import { AgentRunButton } from "../components/package-detail/agent-run-button";
+import { ConversationBadge } from "../components/conversation-badge";
+import { AgentPageButton } from "../components/package-detail/agent-page-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -146,12 +147,17 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     <DetailTabs value={tab} onChange={setTab}>
       <PackageDetailBar
         detail={bar}
-        status={availabilityBadge}
+        status={
+          <>
+            {availabilityBadge}
+            <ConversationBadge mode={detail.interaction_mode} />
+          </>
+        }
         tabs={tabs}
         actions={
           <>
-            {/* The page's one launch verdict, shared with the empty runs list. */}
-            <AgentRunButton
+            {/* The page's one main button, shared with the empty runs list. */}
+            <AgentPageButton
               packageId={packageId}
               variant="outline"
               size="sm"

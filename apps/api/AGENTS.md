@@ -169,7 +169,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     (`@appstrate/core/list-query`): absent = default, invalid = 400 naming the parameter.
   - Reference: `routes/models.ts`, `modules/webhooks/routes.ts`, `routes/organizations.ts`.
 - **Validation (AJV)**: `validateAgainstSchema()` / `validateInput()` / `validateOutput()` for
-  dynamic manifest schemas only. One instance, `coerceTypes: true`, extra fields allowed.
+  dynamic manifest schemas only. `coerceTypes: true`, extra fields allowed. To judge a value
+  without coercion: `compileCached(schema, { coerceTypes: false })`, never an Ajv instance of your own.
 - **PUT replaces, PATCH merges** (RFC 9110 §9.3.4). A `PUT` body is the complete writable state:
   an absent field has one fixed meaning, whatever is stored. A body where absent means "leave as
   stored" goes on `PATCH`: absent = unchanged, `null` = clear (nullable fields only). Never serve

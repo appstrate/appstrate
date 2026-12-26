@@ -81,6 +81,9 @@ interface RunListFilters {
   spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;
   level?: "root" | "sub";
+  inConversation?: boolean;
+  fold?: "conversation";
+  fields?: string;
   search?: string;
 }
 
@@ -91,50 +94,22 @@ export const paginatedRunsKeys = {
   inOrg: (orgId: Id) => ["paginated-runs", orgId] as const,
   /** Prefix — the lists of one space, or of the spaces spanning ones (`ACROSS_SPACES`). */
   inSpace: (orgId: Id, spaceId: Id) => ["paginated-runs", orgId, spaceId] as const,
-  /** Every filter is written, `undefined` included: `keepsRunRows` compares keys field by field. */
-  list: (
-    orgId: Id,
-    spaceId: Id,
-    {
-      endpoint,
-      user,
-      kind,
-      status,
-      unread,
-      messages,
-      period,
-      spaceKind,
-      spaceIds,
-      level,
-      search,
-      limit,
-    }: RunListFilters,
-  ) =>
-    [
-      "paginated-runs",
-      orgId,
-      spaceId,
-      {
-        endpoint,
-        user,
-        kind,
-        status,
-        unread,
-        messages,
-        period,
-        spaceKind,
-        spaceIds,
-        level,
-        search,
-        limit,
-      },
-    ] as const,
+  list: (orgId: Id, spaceId: Id, filters: RunListFilters) =>
+    ["paginated-runs", orgId, spaceId, filters] as const,
 };
 
 /** One entry per tree, named by its root: a run event refreshes the tree it belongs to, no other. */
 export const runTreeKeys = {
   all: ["run-tree"] as const,
   of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
+};
+
+/** The messages of one conversation held with runs, named by the run that opened it; `messages`: the reader's chat messages too. */
+export const runConversationKeys = {
+  all: ["run-conversation"] as const,
+  inOrg: (orgId: Id) => ["run-conversation", orgId] as const,
+  of: (orgId: Id, key: string, messages = false) =>
+    ["run-conversation", orgId, key, { messages }] as const,
 };
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */
@@ -206,7 +181,7 @@ export function invalidateVersionCaches(qc: QueryClient) {
   void invalidateLibraries(qc);
 }
 
-/** Schedule caches. Invalidated by the run SSE stream when a run carries a scheduleId. */
+/** Schedule caches. Invalidated by the run SSE stream when a run carries a scheduleId, or when it ends and continues another. */
 export const scheduleKeys = {
   listAll: ["schedules"] as const,
   detailAll: ["schedule"] as const,
@@ -214,6 +189,8 @@ export const scheduleKeys = {
   list: (orgId: Id, spaceId: Id) => ["schedules", orgId, spaceId] as const,
   listForAgent: (orgId: Id, spaceId: Id, packageId: Id) =>
     ["schedules", orgId, spaceId, packageId] as const,
+  /** Prefix — every schedule of one space. */
+  detailsInSpace: (orgId: Id, spaceId: Id) => ["schedule", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, scheduleId: Id) =>
     ["schedule", orgId, spaceId, scheduleId] as const,
   runs: (orgId: Id, spaceId: Id, scheduleId: Id) =>

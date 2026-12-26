@@ -50,6 +50,7 @@ function useRunning(overview: boolean): boolean {
   const { data } = useFirstRunsPage({
     status: [...activeRunStatusValues],
     spanning: overview,
+    everyRun: true,
     limit: 1,
   });
   return (data?.total ?? 0) > 0;

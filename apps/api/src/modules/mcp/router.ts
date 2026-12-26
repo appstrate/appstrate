@@ -902,7 +902,9 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       origin,
       authHeaders,
       dispatchIn: toolCtx.orgSpaces?.dispatchIn ?? (() => dispatch),
-      spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
+      spaces: orgSpaces?.reachable ?? [
+        { id: scope.spaceId, name: c.get("space")!.name, surface, permissions },
+      ],
       namesSpace: orgSpaces !== undefined,
     });
     const tasks = surface.runs ? buildRunTaskStore(toolCtx, surface) : undefined;

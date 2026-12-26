@@ -85,12 +85,12 @@ One deliberate raw `fetch` to an API route remains: the end-user-realm OAuth tok
 **Positional families** are built by `lib/query-keys.ts`: the family first, then the organization and
 the space.
 
-| Family              | Key starts with                                          |
-| ------------------- | -------------------------------------------------------- |
-| Runs                | `["run", …]`, `["paginated-runs", …]`, `["run-tree", …]` |
-| Packages and agents | `["packages", …]`, `["agents", …]`                       |
-| Schedules           | `["schedules"\|"schedule"\|"schedule-runs", …]`          |
-| Agent persistence   | `["agent-persistence", …]`                               |
+| Family              | Key starts with                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| Runs                | `["run", …]`, `["paginated-runs", …]`, `["run-tree", …]`, `["run-conversation", …]` |
+| Packages and agents | `["packages", …]`, `["agents", …]`                                                  |
+| Schedules           | `["schedules"\|"schedule"\|"schedule-runs", …]`                                     |
+| Agent persistence   | `["agent-persistence", …]`                                                          |
 
 Position is what lets a run event invalidate one organization's and one space's lists by prefix (a
 typed key carries its scope in the init's header). `use-global-run-sync` writes into `["run", …]`

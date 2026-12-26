@@ -2,7 +2,7 @@
 
 import type { Context } from "hono";
 import { z } from "zod";
-import { eq, ilike, inArray, or, type SQL } from "drizzle-orm";
+import { eq, ilike, inArray, not, or, type SQL } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { likeContains } from "@appstrate/db/like-pattern";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
@@ -19,6 +19,7 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
+import { inConversation, runsOfConversation } from "./run-conversation.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -75,6 +76,7 @@ const RUN_LIST_FIELD_FLAGS = {
   previous_response_id: true,
   conversation_id: true,
   message_session_id: true,
+  interaction_mode: true,
   tool_call_count: true,
   user_name: true,
   end_user_name: true,
@@ -90,6 +92,7 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_run: true,
   previous_run: true,
   sub_runs: true,
+  conversation: true,
   package_ephemeral: true,
 } satisfies Record<
   Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message" | "can_reply">,
@@ -99,24 +102,86 @@ const RUN_LIST_FIELD_FLAGS = {
 export const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
 
 /** The `?fields=` projection of every run list; `null` = the full row. */
-export function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
+function parseRunListFields(c: Context<AppEnv>): Set<string> | null {
   return parseFieldSelection(c, RUN_LIST_FIELDS);
 }
 
-/**
- * The `status` and `q` filters every run list accepts, `status` on the terms of
- * {@link parseClosedSetFilter}.
- */
-export function parseRunListFilters(query: { status?: string; q?: string }): {
+/** The filters every run list accepts. */
+export interface RunListFilters {
+  /**
+   * Any of these statuses — "everything that broke" is `["failed", "timeout"]`.
+   * `RunStatus`, not `string`: the route refuses an unknown value with a 400,
+   * and the narrow type keeps a caller from turning a typo into no filter.
+   */
   status?: RunStatus[];
+  /**
+   * Free text: the agent a run executed (its scope and name, as stamped on the
+   * run) and the error it ended on; digits also match the run number
+   * (`runSearchCondition`). A substring match, unindexed.
+   */
   search?: string;
-} {
+  /** Only the messages of conversations, or only the other runs (`inConversation`). */
+  inConversation?: boolean;
+  /** Only the runs of this conversation, named by the run that opened it. */
+  conversationId?: string;
+}
+
+export const runListFilterParams = {
+  // Checked by `parseRunListFilters`.
+  status: z.string().optional(),
+  q: z.string().optional(),
+  in_conversation: closedSet(["true", "false"]),
+  conversation_id: z.string().optional(),
+};
+
+/** `?fold=conversation`: one row per conversation, the latest run the filters keep of it. */
+const RUN_FOLDS = ["conversation"] as const;
+export type RunFold = (typeof RUN_FOLDS)[number];
+
+/** How every run list is cut: its page, its projection, and what one row stands for. */
+export const runListPageParams = {
+  // Checked by `parseListLimit` (anything but 1..100 is a 400).
+  limit: z.string().optional(),
+  startingAfter: z.string().optional(),
+  fields: z.string().optional(),
+  fold: closedSet(RUN_FOLDS),
+};
+
+/** What {@link runListPageParams} ask, as the state layer takes it. */
+export interface RunListPageOptions {
+  limit: number;
+  startingAfter?: string;
+  fold?: RunFold;
+  /** `null`: whole rows. */
+  fields: ReadonlySet<string> | null;
+}
+
+export function parseRunListPage(
+  c: Context<AppEnv>,
+  query: z.infer<z.ZodObject<typeof runListPageParams>>,
+): RunListPageOptions {
+  return {
+    limit: parseListLimit(c, { defaultLimit: 20 }),
+    startingAfter: query.startingAfter || undefined,
+    fields: parseRunListFields(c),
+    fold: query.fold,
+  };
+}
+
+/** `status` on the terms of {@link parseClosedSetFilter}. */
+export function parseRunListFilters(
+  query: z.infer<z.ZodObject<typeof runListFilterParams>>,
+): RunListFilters {
   // Bounded because it reaches an unindexed substring match.
   if (query.q && query.q.length > 200) {
     throw invalidRequest("q must be 200 characters or fewer", "q");
   }
-  const search = query.q?.trim() || undefined;
-  return { status: parseClosedSetFilter(query.status, runStatusValues, "status"), search };
+  return {
+    status: parseClosedSetFilter(query.status, runStatusValues, "status"),
+    search: query.q?.trim() || undefined,
+    inConversation: query.in_conversation && query.in_conversation === "true",
+    conversationId: query.conversation_id || undefined,
+  };
 }
 
 /**
@@ -137,11 +202,16 @@ export function runSearchCondition(search: string): SQL {
 }
 
 /** The conditions of `parseRunListFilters`' result; an absent filter adds none. */
-export function runListConditions(filters: { status?: RunStatus[]; search?: string }): SQL[] {
+export function runListConditions(filters: RunListFilters, readable: SQL): SQL[] {
   const conditions: SQL[] = [];
   // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
   if (filters.status?.length) conditions.push(inArray(runs.status, filters.status));
   if (filters.search) conditions.push(runSearchCondition(filters.search));
+  if (filters.inConversation !== undefined) {
+    const message = inConversation(readable);
+    conditions.push(filters.inConversation ? message : not(message));
+  }
+  if (filters.conversationId) conditions.push(runsOfConversation(filters.conversationId));
   return conditions;
 }
 
@@ -161,16 +231,10 @@ const RUN_LEVELS = ["root", "sub"] as const;
 type RunLevel = (typeof RUN_LEVELS)[number];
 
 /** Which runs `GET /api/runs`, `GET /api/orgs/{orgId}/runs` and its `/summary` keep. */
-export interface GlobalRunFilters {
+export interface GlobalRunFilters extends RunListFilters {
   /** Only these runs; an id the caller does not read matches nothing. */
   ids?: string[];
   kind?: GlobalRunKind;
-  /**
-   * Any of these statuses — "everything that broke" is `["failed", "timeout"]`.
-   * `RunStatus`, not `string`: the route refuses an unknown value with a 400,
-   * and the narrow type keeps a caller from turning a typo into no filter.
-   */
-  status?: RunStatus[];
   startDate?: Date;
   endDate?: Date;
   /** Only the runs this conversation launched. */
@@ -187,12 +251,6 @@ export interface GlobalRunFilters {
   previousRunId?: string;
   /** Only the runs of this package; one the grants do not reach yields no row. */
   packageId?: string;
-  /**
-   * Free text: the agent a run executed (its scope and name, as stamped on the
-   * run) and the error it ended on; digits also match the run number
-   * (`runSearchCondition`). A substring match, unindexed.
-   */
-  search?: string;
   /** Only the runs the actor has not read (`unreadRunCondition`). */
   unread?: boolean;
   /** `?user=me`: the actor's own runs in every space, even where they read all. */
@@ -203,14 +261,6 @@ export interface GlobalRunFilters {
   spaceIds?: string[];
 }
 
-/** The filters of the two lists, and the page. */
-export interface GlobalRunListFilters extends GlobalRunFilters {
-  limit?: number;
-  /** `?fields=` (`parseRunListFields`); absent = the full row. */
-  fields?: Set<string> | null;
-  startingAfter?: string;
-}
-
 /**
  * `?include_messages=`, on every run list a message can be in: those of the caller's own chat
  * conversations, left out otherwise. Who has any to list: `messageReader` (`lib/named-run.ts`).
@@ -219,15 +269,13 @@ export const includeMessagesFilter = closedSet(["true", "false"]);
 
 const runFilterQuerySchema = z
   .object({
+    ...runListFilterParams,
     // Checked by `parseIdFilter`.
     id: z.string().optional(),
     user: closedSet(["me"]),
     kind: closedSet(GLOBAL_RUN_KINDS),
     unread: closedSet(["true", "false"]),
     include_messages: includeMessagesFilter,
-    // Checked by `parseRunListFilters`.
-    status: z.string().optional(),
-    q: z.string().optional(),
     start_date: instant.optional(),
     end_date: instant.optional(),
     chat_session_id: z.string().optional(),
@@ -243,19 +291,14 @@ const runFilterQuerySchema = z
   })
   .strict();
 
-const runListQuerySchema = runFilterQuerySchema.extend({
-  // Checked by `parseListLimit` (anything but 1..100 is a 400).
-  limit: z.string().optional(),
-  startingAfter: z.string().optional(),
-  fields: z.string().optional(),
-});
+const runListQuerySchema = runFilterQuerySchema.extend(runListPageParams);
 
 /** The filters a request asks for: whose messages `includeMessages` brings in is its caller's to say. */
 type RequestedRunFilters = GlobalRunFilters & { includeMessages: boolean };
 
 function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): RequestedRunFilters {
-  const { status, search } = parseRunListFilters({ status: query.status, q: query.q });
   return {
+    ...parseRunListFilters(query),
     ids: parseIdFilter(query.id, "id"),
     // `user=me` narrows to the caller's own runs even where `runs:read-all`
     // would have widened the list. An end-user needs no branch of its own:
@@ -264,8 +307,6 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): Requeste
     kind: query.kind,
     unread: query.unread === "true",
     includeMessages: query.include_messages === "true",
-    status,
-    search,
     startDate: query.start_date ? new Date(query.start_date) : undefined,
     endDate: query.end_date ? new Date(query.end_date) : undefined,
     chatSessionId: query.chat_session_id || undefined,
@@ -293,12 +334,7 @@ export function parseGlobalRunFilterQuery(c: Context<AppEnv>): RequestedRunFilte
  */
 export function parseGlobalRunListQuery(
   c: Context<AppEnv>,
-): GlobalRunListFilters & RequestedRunFilters & { limit: number } {
+): RequestedRunFilters & RunListPageOptions {
   const query = parseStrictQuery(c, runListQuerySchema);
-  return {
-    ...globalRunFilters(query),
-    limit: parseListLimit(c, { defaultLimit: 20 }),
-    startingAfter: query.startingAfter || undefined,
-    fields: parseRunListFields(c),
-  };
+  return { ...globalRunFilters(query), ...parseRunListPage(c, query) };
 }

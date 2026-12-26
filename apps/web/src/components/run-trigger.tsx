@@ -15,13 +15,13 @@ import {
   MessageSquare,
   type LucideIcon,
 } from "lucide-react";
-import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
+import type { RelatedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageHref } from "../hooks/use-run-page-href";
 import { useChatPath } from "../hooks/use-scope";
 import { runReference } from "../lib/run-title";
-import { getRunTriggerActor, getRunTriggerType } from "../lib/run-trigger";
+import { getRunTriggerActor, getRunTriggerType, type TriggeredRun } from "../lib/run-trigger";
 
 /** A link of the cell, raised over the row's own. */
 const OVER_ROW_LINK_CLASS =
@@ -117,7 +117,7 @@ export function RunTrigger({
   run,
   agentName,
 }: {
-  run: EnrichedRun;
+  run: TriggeredRun;
   /** What to call the agent of the run that launched this one — see `use-run-agent-name.ts`. */
   agentName: (run: NamedRun) => string;
 }) {

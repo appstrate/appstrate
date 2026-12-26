@@ -21,6 +21,7 @@ import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
+import type { AgentInteractionMode } from "@appstrate/core/validation";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { ModelErrorCategory } from "@appstrate/core/model-error";
 import type { PricingStatus } from "../pricing-status.ts";
@@ -289,6 +290,9 @@ export const runs = pgTable(
     // No FK: it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is
     // told from a first turn (both NULL). The conversation of any run is this, or its own id.
     conversationId: text("conversation_id"),
+    // How the agent is meant to be used, copied at launch from its saved manifest whatever version
+    // the run executes. NULL when it carries no mark, or for a run created before the column.
+    interactionMode: text("interaction_mode").$type<AgentInteractionMode>(),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
     clientTools: jsonb("client_tools").$type<ClientTool[]>(),
@@ -470,6 +474,9 @@ export const runs = pgTable(
     index("idx_runs_previous_run_started")
       .on(table.previousRunId, table.startedAt)
       .where(sql`${table.previousRunId} IS NOT NULL`),
+    index("idx_runs_conversation_started")
+      .on(table.conversationId, table.startedAt)
+      .where(sql`${table.conversationId} IS NOT NULL`),
     index("idx_runs_org_id").on(table.orgId),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(run_id, org_id)` (CRIT-07): Postgres needs a unique index

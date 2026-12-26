@@ -11,6 +11,8 @@ import { DashboardBodySkeleton } from "../components/loading-skeletons";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { DashboardContent, DashboardHeader } from "./dashboard-content";
 
+const RECENT_RUNS = 15;
+
 /**
  * `/o/:org/s/:space/dashboard`: the working space's dashboard, or in « Tous les espaces » the organization's home, drawn from every
  * space the reader reaches (the org routes of its three lists).
@@ -23,8 +25,22 @@ export function DashboardPage() {
     data: runsData,
     isLoading: runsLoading,
     error: runsError,
-  } = useFirstRunsPage({ level: "root", limit: 15, spanning });
-  const running = useFirstRunsPage({ level: "root", status: ["running"], limit: 1, spanning });
+  } = useFirstRunsPage({ level: "root", limit: RECENT_RUNS, spanning });
+  // The cards count runs, not the lines above.
+  const figures = useFirstRunsPage({
+    level: "root",
+    everyRun: true,
+    fields: ["status"],
+    limit: RECENT_RUNS,
+    spanning,
+  });
+  const running = useFirstRunsPage({
+    level: "root",
+    status: ["running"],
+    everyRun: true,
+    limit: 1,
+    spanning,
+  });
   const { data: agents, isLoading: agentsLoading, error: agentsError } = useAgents({ spanning });
   // The same query as the agents above: no second request.
   const agentName = useRunAgentName({ spanning });
@@ -79,7 +95,7 @@ export function DashboardPage() {
         agents: orderedAgents,
         agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
         runs,
-        runTotal: runsData?.total ?? runs.length,
+        figures: figures.data ?? (figures.isLoading ? undefined : null),
         runningTotal: running.data?.total ?? (running.isLoading ? undefined : null),
         schedules: schedules ?? [],
         agentName,

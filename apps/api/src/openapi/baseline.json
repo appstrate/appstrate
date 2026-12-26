@@ -900,6 +900,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
+                      "interaction_mode": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -925,6 +926,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
+                      "interaction_mode": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -1032,6 +1034,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
+                      "interaction_mode": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -1057,6 +1060,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
+                      "interaction_mode": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -2756,6 +2760,7 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -2774,6 +2779,7 @@
                   "origin_run": null,
                   "previous_run": null,
                   "sub_runs": null,
+                  "conversation": null,
                   "warnings": []
                 }
               }
@@ -2915,7 +2921,7 @@
         "operationId": "listAgentRuns",
         "tags": ["Runs"],
         "summary": "List runs for an agent",
-        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`, add the messages of your own conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2971,6 +2977,15 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
+          },
+          {
             "$ref": "#/components/parameters/RunFields"
           }
         ],
@@ -3017,7 +3032,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3306,6 +3321,7 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -3324,6 +3340,7 @@
                   "origin_run": null,
                   "previous_run": null,
                   "sub_runs": null,
+                  "conversation": null,
                   "inline_manifest": {
                     "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
                     "name": "@inline/summarize-attached-file",
@@ -3807,6 +3824,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -3831,6 +3854,9 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4065,6 +4091,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4089,6 +4121,9 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4320,6 +4355,12 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4485,7 +4526,7 @@
         "operationId": "markRunRead",
         "tags": ["Runs"],
         "summary": "Mark a run read",
-        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -4659,6 +4700,7 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4676,7 +4718,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -4837,6 +4880,7 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4854,7 +4898,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -5301,6 +5346,7 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
+                  "interaction_mode": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -5318,7 +5364,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
-                  "sub_runs": null
+                  "sub_runs": null,
+                  "conversation": null
                 }
               }
             }
@@ -6582,10 +6629,10 @@
                 "properties": {
                   "model": {
                     "type": "string",
-                    "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`)."
+                    "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -6900,7 +6947,7 @@
             }
           },
           "400": {
-            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses.",
+            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read or that does not fill the agent's fields, a function call left without its output or an output no call waits for, no space named, earlier messages for an agent that takes no `history`, or an input its schema refuses.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -9215,6 +9262,15 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunInConversation"
+          },
+          {
+            "$ref": "#/components/parameters/RunConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/RunFold"
+          },
+          {
             "$ref": "#/components/parameters/RunFields"
           }
         ],
@@ -9261,7 +9317,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -35967,7 +36023,7 @@
         },
         "tags": ["Packages"],
         "summary": "Create a user agent",
-        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
+        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36139,7 +36195,7 @@
         "operationId": "updateAgent",
         "tags": ["Packages"],
         "summary": "Update a user agent",
-        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
+        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -50812,6 +50868,34 @@
           "maxLength": 200
         }
       },
+      "RunInConversation": {
+        "name": "in_conversation",
+        "in": "query",
+        "required": false,
+        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "RunConversationId": {
+        "name": "conversation_id",
+        "in": "query",
+        "required": false,
+        "description": "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RunFold": {
+        "name": "fold",
+        "in": "query",
+        "required": false,
+        "description": "`conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.\n\nA conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.",
+        "schema": {
+          "type": "string",
+          "enum": ["conversation"]
+        }
+      },
       "RunFields": {
         "name": "fields",
         "in": "query",
@@ -52402,6 +52486,7 @@
           "id",
           "icon",
           "color",
+          "interaction_mode",
           "source",
           "type",
           "running_runs",
@@ -52441,6 +52526,11 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+          },
           "display_name": {
             "type": "string"
           },
@@ -52473,7 +52563,7 @@
           },
           "published": {
             "type": "boolean",
-            "description": "True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`."
+            "description": "True when the agent has a published version other than a prerelease (or is a system agent) — run it via `runAgent` with `version` omitted. False means a draft or prereleases only: omitting `version` answers 404 `no_published_version`."
           },
           "is_assistant": {
             "type": "boolean",
@@ -52575,10 +52665,12 @@
           "id",
           "icon",
           "color",
+          "interaction_mode",
           "source",
           "scope",
           "version",
           "definition",
+          "published",
           "dependencies",
           "input",
           "running_runs",
@@ -52604,6 +52696,11 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+          },
           "display_name": {
             "type": "string",
             "description": "The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from."
@@ -52627,6 +52724,10 @@
             "type": "string",
             "enum": ["draft", "published"],
             "description": "The definition that the fields read from the manifest come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\nWithout `version`, a caller who may write the agent receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: \"draft\"` with `home_writable: false` means that the agent was never published. A launch that names no version then answers `404 no_published_version`."
+          },
+          "published": {
+            "type": "boolean",
+            "description": "True when the agent has a published version other than a prerelease (or is a system agent) — run it via `runAgent` with `version` omitted. False means a draft or prereleases only: omitting `version` answers 404 `no_published_version`."
           },
           "manifest": {
             "type": "object",
@@ -53146,6 +53247,7 @@
           "previous_response_id",
           "conversation_id",
           "message_session_id",
+          "interaction_mode",
           "tool_call_count",
           "user_name",
           "end_user_name",
@@ -53161,7 +53263,8 @@
           "file_counts",
           "origin_run",
           "previous_run",
-          "sub_runs"
+          "sub_runs",
+          "conversation"
         ],
         "properties": {
           "id": {
@@ -53553,6 +53656,11 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+          },
           "tool_call_count": {
             "type": ["integer", "null"],
             "minimum": 0,
@@ -53668,6 +53776,41 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
+          },
+          "conversation": {
+            "type": ["object", "null"],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many messages: the runs of the conversation, without their sub-runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages that ended `failed` or `timeout`."
+              },
+              "unread": {
+                "type": "boolean",
+                "description": "Whether the caller has not read one of the messages."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },
@@ -62072,6 +62215,11 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
+          "interaction_mode": {
+            "type": ["string", "null"],
+            "x-extensible-enum": ["conversation"],
+            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+          },
           "tool_call_count": {
             "type": ["integer", "null"],
             "minimum": 0,
@@ -62187,6 +62335,41 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
+          },
+          "conversation": {
+            "type": ["object", "null"],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many messages: the runs of the conversation, without their sub-runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The messages that ended `failed` or `timeout`."
+              },
+              "unread": {
+                "type": "boolean",
+                "description": "Whether the caller has not read one of the messages."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },

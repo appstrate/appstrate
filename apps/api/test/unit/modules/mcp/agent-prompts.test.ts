@@ -24,9 +24,11 @@ interface FakeAgent {
   id: string;
   /**
    * Absent: nothing published — the listing says `published: false` and the
-   * detail route answers 404 at `latest`.
+   * detail route answers the draft.
    */
   version?: string;
+  /** The home; where the caller writes it, the detail answers the draft. */
+  home?: string;
   display_name?: string;
   description?: string;
   icon?: string;
@@ -39,7 +41,10 @@ interface FakeAgent {
 const EMPTY_INPUT = { schema: { type: "object", properties: {} }, values: {}, locked_fields: [] };
 
 /** `GET /api/agents` and the agent detail per space, keyed by the `x-space-id` header. */
-function fakeDispatch(agentsBySpace: Record<string, FakeAgent[]>) {
+function fakeDispatch(
+  agentsBySpace: Record<string, FakeAgent[]>,
+  writable: readonly string[] = [],
+) {
   const requests: { spaceId: string | null; path: string }[] = [];
   const dispatch = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -60,15 +65,19 @@ function fakeDispatch(agentsBySpace: Record<string, FakeAgent[]>) {
           // The draft manifest's version: present whether or not anything is published.
           version: "0.0.1",
           published: agent.version !== undefined,
+          home_space_id: agent.home ?? null,
         })),
       });
     }
     const match = /^\/api\/packages\/agents\/(@[^/]+)\/([^/]+)$/.exec(url.pathname);
     const agent = agents.find((a) => match && a.id === `${match[1]}/${match[2]}`);
-    if (!agent?.version) return Response.json({ code: "agent_not_found" }, { status: 404 });
+    if (!agent) return Response.json({ code: "agent_not_found" }, { status: 404 });
+    // The route's default definition: the draft to who may write it, else the published one.
+    const draft = !agent.version || (agent.home === spaceId && writable.includes(agent.home));
     return Response.json({
       id: agent.id,
-      version: agent.version,
+      definition: draft ? "draft" : "published",
+      version: draft ? "0.0.1" : agent.version,
       display_name: agent.display_name,
       description: agent.description ?? "",
       input: agent.input ?? EMPTY_INPUT,
@@ -77,10 +86,11 @@ function fakeDispatch(agentsBySpace: Record<string, FakeAgent[]>) {
   return { dispatch, requests };
 }
 
-const space = (id: string, name: string, runs = true): PromptSpace => ({
+const space = (id: string, name: string, runs = true, writes = false): PromptSpace => ({
   id,
   name,
   surface: { runs },
+  permissions: new Set(writes ? ["agents:write"] : []),
 });
 
 function provider(
@@ -88,7 +98,10 @@ function provider(
   agentsBySpace: Record<string, FakeAgent[]>,
   namesSpace = true,
 ) {
-  const fake = fakeDispatch(agentsBySpace);
+  const fake = fakeDispatch(
+    agentsBySpace,
+    spaces.filter((s) => s.permissions.has("agents:write")).map((s) => s.id),
+  );
   return {
     prompts: buildAgentPromptProvider({
       origin: "http://localhost:3000",
@@ -118,7 +131,7 @@ async function textOf(
 }
 
 describe("agent prompts — prompts/list", () => {
-  it("lists one prompt per published agent, only in spaces where the caller can run", async () => {
+  it("lists one prompt per agent to launch, only in spaces where the caller can run", async () => {
     const { prompts, requests } = provider(
       [space("spc_a", "Alpha"), space("spc_b", "Beta", false)],
       {
@@ -244,13 +257,23 @@ describe("agent prompts — prompts/list", () => {
     expect(await textOf(prompts, "run-writer")).not.toContain("space_id");
   });
 
-  it("names only published agents: an unpublished namesake in an earlier space claims nothing", async () => {
+  it("names only agents to launch: an unpublished namesake in an earlier space claims nothing", async () => {
     const { prompts } = provider([space("spc_a", "Alpha"), space("spc_b", "Beta")], {
-      spc_a: [{ id: "@draft/writer" }],
+      spc_a: [{ id: "@draft/writer", home: "spc_a" }],
       spc_b: [{ id: "@acme/writer", version: "1.0.0" }],
     });
     expect((await prompts.list(noExtra)).map((p) => p.name)).toEqual(["run-writer"]);
     expect(await textOf(prompts, "run-writer")).toContain('"space_id":"spc_b"');
+  });
+
+  it("names an unpublished agent to who may write it, in its home alone", async () => {
+    const draft = { id: "@acme/writer", home: "spc_a" };
+    const { prompts } = provider(
+      [space("spc_a", "Alpha", true, true), space("spc_b", "Beta", true, true)],
+      { spc_a: [draft], spc_b: [draft] },
+    );
+    expect((await prompts.list(noExtra)).map((p) => p.name)).toEqual(["run-writer"]);
+    expect(await textOf(prompts, "run-writer")).toContain('"version":"draft"');
   });
 });
 
@@ -290,6 +313,20 @@ describe("agent prompts — prompts/get", () => {
     expect(text).not.toContain("STORED-SECRET-VALUE");
   });
 
+  it("launches the draft for who may write the agent, its published version elsewhere", async () => {
+    const agent = { id: "@acme/writer", version: "1.2.0", home: "spc_a" };
+    const { prompts } = provider([space("spc_a", "Alpha", true, true), space("spc_b", "Beta")], {
+      spc_a: [agent],
+      spc_b: [agent],
+    });
+    const draft = await textOf(prompts, "run-writer");
+    expect(draft).toContain("# Run Appstrate agent `@acme/writer` version `draft`");
+    expect(draft).toContain('"version":"draft","input":{},"space_id":"spc_a"');
+    expect(await textOf(prompts, "run-beta-writer")).toContain(
+      '"version":"1.2.0","input":{},"space_id":"spc_b"',
+    );
+  });
+
   it("omits the upload step without a file field and marks an absent request", async () => {
     const { prompts, requests } = provider([space("spc_a", "Alpha")], {
       spc_a: [
@@ -303,7 +340,7 @@ describe("agent prompts — prompts/get", () => {
     // The listing to resolve the name, then the requested agent's detail only.
     expect(requests.map((r) => r.path)).toEqual([
       "/api/agents",
-      "/api/packages/agents/@acme/writer?version=latest",
+      "/api/packages/agents/@acme/writer",
     ]);
   });
 

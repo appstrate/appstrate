@@ -9,12 +9,14 @@ interface AgentChip {
   title: string;
 }
 
+/** `text` led by the directive that launches `agent`, as the `/` menu writes it. */
+export function ledByAgent(text: string, agent: AgentChip): string {
+  return `${serializeDirective({ type: AGENT_DIRECTIVE, label: agent.title, id: agent.name })} ${text}`;
+}
+
 /** A retry's content: its request led by the directive of the agent the failed turn launched. */
 export function retryContent(text: string, agent: AgentChip | null) {
-  const named = agent
-    ? serializeDirective({ type: AGENT_DIRECTIVE, label: agent.title, id: agent.name })
-    : null;
-  return [{ type: "text" as const, text: named ? `${named} ${text}` : text }];
+  return [{ type: "text" as const, text: agent ? ledByAgent(text, agent) : text }];
 }
 
 /** The runtime's name for the agent prompt part (`data-` is what the wire part type adds). */

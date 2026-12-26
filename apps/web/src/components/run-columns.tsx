@@ -11,16 +11,20 @@
  */
 
 import { useTranslation } from "react-i18next";
+import { MessageSquare } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
+import type { MessageRun } from "../hooks/use-run-conversation";
 import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
+import { heldConversation, isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
 import { PreviousTurnLine } from "./previous-turn-line";
-import { RunTotalCost } from "./run-total-cost";
+import { lineCost } from "./run-cost";
+import { SpendReadout } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
 import { useSpaceColumn } from "./space-column";
@@ -28,9 +32,11 @@ import { UnfoldLead } from "./unfold-lead";
 import { SkeletonLine } from "./skeleton-line";
 import { CellPlaceholder } from "./table-cells";
 
-/** A listed run, or a sub-run unfolded under it (`level` from 1). */
+/** A line, or a row it unfolds: a sub-run (`level` from 1), another message of its conversation. */
 export type RunTableRow =
-  { sub: false; run: EnrichedRun } | { sub: true; run: TreeRun; level: number };
+  | { kind: "line"; run: EnrichedRun }
+  | { kind: "sub"; run: TreeRun; level: number }
+  | { kind: "message"; run: MessageRun };
 
 /**
  * The column set, as a value the caller holds.
@@ -59,11 +65,29 @@ export function useRunColumns({
   oneAgent?: boolean;
   /** The list spans several spaces: each row names its own. */
   spanning?: boolean;
-  /** The listed runs unfold — see `use-unfolded-runs.ts`. */
+  /** The lines unfold — see `use-unfolded-runs.ts`. */
   unfolding?: RunUnfolding;
 }): DataColumn<RunTableRow>[] {
   const { t } = useTranslation(["agents"]);
   const spaceColumn = useSpaceColumn<RunTableRow["run"]>(spanning);
+
+  const unfoldOf = (row: RunTableRow, { holds, isUnfolded, toggle }: RunUnfolding) => {
+    if (row.kind === "message") return undefined;
+    const { subRuns, messages } =
+      row.kind === "line" ? holds(row.run) : { subRuns: !!row.run.sub_runs, messages: false };
+    if (!subRuns && !messages) return undefined;
+    const run = runReference(agentName(row.run), row.run);
+    const key = runRowKey(row);
+    let label = t("runs.subRunsOf", { run });
+    if (messages) {
+      label = subRuns ? t("runs.subRunsAndMessagesOf", { run }) : t("runs.messagesOf", { run });
+    }
+    return { label, open: isUnfolded(key), onToggle: () => toggle(key) };
+  };
+  const levelOf = (row: RunTableRow) => {
+    if (row.kind === "line") return 0;
+    return row.kind === "sub" ? row.level : 1;
+  };
 
   return [
     {
@@ -77,7 +101,7 @@ export function useRunColumns({
       width: 124,
       // In a table under 32rem the compact badge is its icon alone: the column follows.
       narrowWidth: 40,
-      cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={run.unread} />,
+      cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />,
     },
     {
       id: "run",
@@ -90,26 +114,21 @@ export function useRunColumns({
       narrowWidth: 240,
       elastic: true,
       lead: unfolding?.gutter
-        ? ({ run, ...row }) => (
+        ? (row) => (
             <UnfoldLead
-              level={row.sub ? row.level : 0}
-              unfold={
-                run.sub_runs
-                  ? {
-                      label: t("runs.subRunsOf", { run: runReference(agentName(run), run) }),
-                      open: unfolding.isUnfolded(run.id),
-                      onToggle: () => unfolding.toggle(run.id),
-                    }
-                  : undefined
-              }
+              level={levelOf(row)}
+              mark={row.kind === "message" ? MessageSquare : undefined}
+              unfold={unfoldOf(row, unfolding)}
             />
           )
         : undefined,
-      cell: ({ sub, run }) => (
+      cell: ({ kind, run }) => (
         <RunIdentity
           run={run}
           agent={
-            oneAgent && !sub ? undefined : { name: agentName(run), identity: agentIdentity(run) }
+            oneAgent && kind !== "sub"
+              ? undefined
+              : { name: agentName(run), identity: agentIdentity(run) }
           }
         />
       ),
@@ -129,7 +148,7 @@ export function useRunColumns({
       // Raised over the row's link, for the tooltip of a figure that needs one.
       cell: ({ run }) => (
         <span className="relative z-10 text-xs tabular-nums">
-          <RunTotalCost run={run} />
+          <SpendReadout spend={lineCost(run)} />
         </span>
       ),
       placeholder: <SkeletonLine className="w-14 text-xs" />,
@@ -138,11 +157,13 @@ export function useRunColumns({
       id: "trigger",
       header: t("runs.column.trigger"),
       width: 200,
-      cell: ({ sub, run }) => (
+      cell: ({ kind, run }) => (
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           {/* The rows above a sub-run already say what launched it. */}
-          {!sub && <RunTrigger run={run} agentName={agentName} />}
-          <PreviousTurnLine run={run} name={runReference(agentName(run), run)} />
+          {kind !== "sub" && <RunTrigger run={run} agentName={agentName} />}
+          {!heldConversation(run) && (
+            <PreviousTurnLine run={run} name={runReference(agentName(run), run)} />
+          )}
         </span>
       ),
     },

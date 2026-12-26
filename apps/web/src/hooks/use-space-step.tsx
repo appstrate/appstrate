@@ -6,14 +6,13 @@ import {
   type StepChoiceSpace,
   type StepExcluded,
 } from "../components/space-step-dialog";
-import { settleStepPick, type StepPreselect } from "../lib/space-step";
+import { settleStepPick } from "../lib/space-step";
 
 export interface SpaceStepRequest {
   spaces: readonly StepChoiceSpace[];
   title: string;
   /** The verb of the confirm button (« Lancer »). */
   confirm: string;
-  preselect?: StepPreselect;
   ownerSpaceId?: string | null;
   excluded?: StepExcluded;
   hints?: Readonly<Record<string, string>>;
@@ -38,7 +37,6 @@ export function useSpaceStep(): {
       title={request.title}
       confirm={request.confirm}
       spaces={request.spaces}
-      preselect={request.preselect}
       ownerSpaceId={request.ownerSpaceId}
       excluded={request.excluded}
       hints={request.hints}

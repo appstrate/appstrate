@@ -34,6 +34,7 @@ import {
 } from "@appstrate/core/model-generation";
 import { MAX_TOKEN_USAGE_TIERS, TOKEN_USAGE_COUNTERS } from "@appstrate/afps-shared/token-usage";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { AGENT_INTERACTION_MODES } from "@appstrate/core/validation";
 import {
   APPEARANCE_COLORS,
   ICON_IMAGE_MAX_BYTES,
@@ -293,6 +294,21 @@ export const APPEARANCE_PROPERTIES = {
     type: ["string", "null"],
     description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\` nor \`transparent\`); \`neutral\` and \`transparent\` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
   },
+} as const;
+
+/** How an agent is meant to be used, on the surfaces that describe the agent itself. */
+const AGENT_INTERACTION_MODE = extensibleEnum(AGENT_INTERACTION_MODES, {
+  nullable: true,
+  description:
+    'How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value.',
+});
+
+const AGENT_PUBLISHED = {
+  type: "boolean",
+  description:
+    "True when the agent has a published version other than a prerelease (or is a system agent) — " +
+    "run it via `runAgent` with `version` omitted. False means a draft or prereleases only: " +
+    "omitting `version` answers 404 `no_published_version`.",
 } as const;
 
 export const ORG_SETTINGS_PROPERTIES = {
@@ -1391,6 +1407,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
+      "interaction_mode",
       "source",
       "type",
       "running_runs",
@@ -1410,6 +1427,7 @@ export const schemas = {
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
+      interaction_mode: AGENT_INTERACTION_MODE,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1422,13 +1440,7 @@ export const schemas = {
           "Scope from manifest name, including the leading `@` (e.g. `@myorg` from `@myorg/name`). Directly usable as the `{scope}` path parameter of package/agent operations.",
       },
       version: { type: ["string", "null"], description: "Version from manifest" },
-      published: {
-        type: "boolean",
-        description:
-          "True when the agent has a published version (or is a system agent) — " +
-          "run it via `runAgent` with `version` omitted. False means draft-only: " +
-          "omitting `version` answers 404 `no_published_version`.",
-      },
+      published: AGENT_PUBLISHED,
       is_assistant: {
         type: "boolean",
         description:
@@ -1523,10 +1535,12 @@ export const schemas = {
       "id",
       "icon",
       "color",
+      "interaction_mode",
       "source",
       "scope",
       "version",
       "definition",
+      "published",
       "dependencies",
       "input",
       "running_runs",
@@ -1543,6 +1557,7 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
+      interaction_mode: AGENT_INTERACTION_MODE,
       display_name: {
         type: "string",
         description:
@@ -1563,6 +1578,7 @@ export const schemas = {
           "The definition that the fields read from the manifest come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\n" +
           'Without `version`, a caller who may write the agent receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: "draft"` with `home_writable: false` means that the agent was never published. A launch that names no version then answers `404 no_published_version`.',
       },
+      published: AGENT_PUBLISHED,
       manifest: {
         type: "object",
         additionalProperties: true,
@@ -1965,6 +1981,7 @@ export const schemas = {
       "previous_response_id",
       "conversation_id",
       "message_session_id",
+      "interaction_mode",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -1981,6 +1998,7 @@ export const schemas = {
       "origin_run",
       "previous_run",
       "sub_runs",
+      "conversation",
     ],
     properties: {
       id: { type: "string" },
@@ -2323,6 +2341,11 @@ export const schemas = {
         description:
           "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
       },
+      interaction_mode: extensibleEnum(AGENT_INTERACTION_MODES, {
+        nullable: true,
+        description:
+          "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded.",
+      }),
       tool_call_count: {
         type: ["integer", "null"],
         minimum: 0,
@@ -2349,6 +2372,37 @@ export const schemas = {
         properties: {
           ...RUN_SUMS_PROPERTIES,
           total: { ...RUN_SUMS_PROPERTIES.total, minimum: 1 },
+        },
+      },
+      conversation: {
+        type: ["object", "null"],
+        description:
+          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+        required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+        properties: {
+          total: {
+            ...RUN_SUMS_PROPERTIES.total,
+            minimum: 1,
+            description: "How many messages: the runs of the conversation, without their sub-runs.",
+          },
+          active: { ...RUN_SUMS_PROPERTIES.active, description: "The messages not terminal yet." },
+          failed: {
+            ...RUN_SUMS_PROPERTIES.failed,
+            description: "The messages that ended `failed` or `timeout`.",
+          },
+          unread: {
+            type: "boolean",
+            description: "Whether the caller has not read one of the messages.",
+          },
+          cost: {
+            ...RUN_SUMS_PROPERTIES.cost,
+            description:
+              "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost.",
+          },
+          cost_pricing_status: {
+            ...RUN_SUMS_PROPERTIES.cost_pricing_status,
+            description: "The worst `cost_pricing_status` among the runs `cost` adds up.",
+          },
         },
       },
       connections_used: {

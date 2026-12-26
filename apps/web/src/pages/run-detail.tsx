@@ -43,6 +43,7 @@ import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
 import { Button } from "@appstrate/ui/components/button";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { ArrowRight, LayoutGrid, MessageSquare, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
@@ -136,17 +137,18 @@ function RunDetailBody() {
 
   const markRead = useMarkRunRead();
 
-  // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
-  // refetched on its terminal frame, which brings `unread`; a run already read writes nothing.
-  const unread = run?.unread;
+  // Viewing a terminal run reads it and the messages before it; one that ends meanwhile is refetched
+  // on its terminal frame. This write alone reads a failure's notice: a later message leaves it.
+  const failedMessage = !!run?.conversation && isFailedRunStatus(status);
+  const readOwed =
+    !!status && !isRunning && (run?.unread || run?.conversation?.unread || failedMessage);
   useEffect(() => {
-    const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
-    if (run && runId && terminal && unread) {
+    if (run && runId && readOwed) {
       markRead.mutate({
         params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
     }
-  }, [status, runId, unread]); // oxlint-disable-line react/exhaustive-deps
+  }, [runId, readOwed]); // oxlint-disable-line react/exhaustive-deps
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);
