@@ -712,6 +712,7 @@ describe("the dashboard across spaces", () => {
           paginatedRunsKeys.list("org_1", "across-spaces", {
             endpoint: "/runs",
             level: "root",
+            fold: "conversation",
             limit: 15,
           }),
           {
