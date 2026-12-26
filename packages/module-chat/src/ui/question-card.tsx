@@ -9,11 +9,11 @@
 
 import * as React from "react";
 import { useAuiState, useThreadViewportStore } from "@assistant-ui/react";
-import { MessageCircleQuestionIcon } from "lucide-react";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { cn } from "@appstrate/ui/cn";
 import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
+import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import {
   askedQuestions,
@@ -57,39 +57,34 @@ export function QuestionCard({ item }: { item: ToolCallItem }) {
   return (
     <Card
       questions={questions}
-      asking={asking}
-      question={
-        question?.callId === item.callId
-          ? question
-          : { callId: item.callId, count: questions.length, phase: "waiting" }
-      }
+      runId={asking}
+      question={question ?? { count: questions.length, phase: "waiting" }}
     />
   );
 }
 
-/** The `questions` the run of the call `callId` ends on for the person; `agent` names who asks. */
+/** The `questions` the agent's run `runId` ends on for the person; `agent` names who asks. */
 export function AgentQuestionCard({
-  callId,
+  runId,
   questions,
   agent,
 }: {
-  callId: string;
+  runId: string;
   questions: readonly AskedQuestion[];
   agent: string;
 }) {
   const question = useAuiState((s) => {
     const source = chatSourceOf(s.message);
-    return source?.role === "assistant" ? questionIn(source, callId) : undefined;
+    return source?.role === "assistant" ? questionIn(source, runId) : undefined;
   });
-  const asking = useAuiState((s) => chatSourceOf(s.message)?.turnId ?? null);
-  const awaited = useAwaited(question?.run?.id, question?.run?.since);
+  const awaited = useAwaited(runId, question?.since);
   if (!question) return null;
   // Answered or abandoned otherwise than on this card.
   const phase = question.phase === "open" ? awaited : question.phase;
   return (
     <Card
       questions={questions}
-      asking={asking}
+      runId={runId}
       question={phase === question.phase ? question : { ...question, phase }}
       agent={agent}
     />
@@ -98,20 +93,20 @@ export function AgentQuestionCard({
 
 function Card({
   questions,
-  asking,
+  runId,
   question,
   agent,
 }: {
   questions: readonly AskedQuestion[];
-  asking: string | null;
-  question: QuestionState;
+  /** The run that asks; `null` until its message is stored. */
+  runId: string | null;
+  question: Omit<QuestionState, "runId">;
   /** The agent that asks; the assistant does without. */
   agent?: string;
 }) {
   const { t } = useChatHost();
   const canWrite = useConversationTurnCan()("chat:write");
   const { answer, resend, dismiss, keepDraft, locked } = useConversationPath();
-  const titleId = React.useId();
   const card = React.useRef<HTMLElement>(null);
   const change = useFocusWhenDrawn<HTMLButtonElement>();
   const [drafts, setDrafts] = React.useState<readonly QuestionAnswer[]>([]);
@@ -135,8 +130,8 @@ function Card({
   }
 
   const give = (said: QuestionReply) => {
-    if (asking === null) return;
-    answer(asking, question.callId, said);
+    if (runId === null) return;
+    answer(runId, said);
     // The control that held the focus goes away with the form.
     card.current?.focus({ preventScroll: true });
   };
@@ -163,13 +158,12 @@ function Card({
   const { showHead } = React.useContext(PlaceContext);
   const viewport = useThreadViewportStore();
   const asks = phase === "open" || phase === "waiting";
-  const { callId } = question;
   // An agent's may wait far above.
   const endsThread = useAuiState((s) => s.message.isLast);
   React.useLayoutEffect(() => {
     if (asks && endsThread && card.current && viewport.getState().isAtBottom)
-      showHead(card.current, `${asking}:${callId}`);
-  }, [asks, endsThread, viewport, showHead, asking, callId]);
+      showHead(card.current, runId ?? "");
+  }, [asks, endsThread, viewport, showHead, runId]);
 
   const answering = asks || changing !== null;
   const count = questions.length;
@@ -179,40 +173,35 @@ function Card({
       : t(answering ? "question.agentTitle" : "question.agentTitleAsked", { count, agent });
 
   return (
-    <section
+    <QuestionFrame
       ref={card}
       tabIndex={-1}
-      aria-labelledby={titleId}
+      title={title}
+      heading="h3"
       data-testid="question-card"
       data-phase={phase}
       {...turnAnchor(answeredBy)}
-      className="border-border bg-card my-2 flex min-w-0 flex-col gap-4 rounded-lg border p-4 text-sm outline-none"
+      className="my-2 outline-none"
+      actions={
+        <>
+          {phase === "sending" && <Spinner aria-hidden className="mt-0.5 size-4" />}
+          {phase === "answered" && answeredBy !== undefined && changing === null && (
+            <OwnMessageActions
+              turnId={answeredBy}
+              rowClassName={CARD_ACTION_ROW_CLASS}
+              className={CARD_ACTION_BAR_CLASS}
+              editLabel={t("question.change")}
+              editRef={change.attach}
+              onEdit={() => {
+                setDrafts(draftsOf(outcome));
+                setChanging(answeredBy);
+                card.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+        </>
+      }
     >
-      {/* The actions stay on the title's line: they come and go with the reply, and move nothing. */}
-      <div className="flex flex-wrap items-start justify-end gap-x-2">
-        <h3 id={titleId} className="flex min-w-0 flex-1 basis-48 items-start gap-2 font-medium">
-          <MessageCircleQuestionIcon
-            aria-hidden
-            className="text-muted-foreground mt-0.5 size-4 shrink-0"
-          />
-          {title}
-        </h3>
-        {phase === "sending" && <Spinner aria-hidden className="mt-0.5 size-4" />}
-        {phase === "answered" && answeredBy !== undefined && changing === null && (
-          <OwnMessageActions
-            turnId={answeredBy}
-            rowClassName={CARD_ACTION_ROW_CLASS}
-            className={CARD_ACTION_BAR_CLASS}
-            editLabel={t("question.change")}
-            editRef={change.attach}
-            onEdit={() => {
-              setDrafts(draftsOf(outcome));
-              setChanging(answeredBy);
-              card.current?.focus({ preventScroll: true });
-            }}
-          />
-        )}
-      </div>
       {filling || waiting ? (
         <QuestionForm
           questions={questions}
@@ -248,7 +237,7 @@ function Card({
         role="status"
         className={phase === "sending" ? "sr-only" : "text-muted-foreground empty:hidden"}
       >
-        {filling ? null : statusOf(question, elsewhere, t)}
+        {filling ? null : statusOf(question, agent !== undefined, elsewhere, t)}
       </p>
       {refused && (
         // The form sends again itself, with what it now holds.
@@ -257,20 +246,21 @@ function Card({
           onRetry={filling ? undefined : () => resend(refused.localId)}
         />
       )}
-    </section>
+    </QuestionFrame>
   );
 }
 
 function statusOf(
-  { phase, outcome, count, run }: QuestionState,
+  { phase, outcome, count }: Omit<QuestionState, "runId">,
+  ofAgent: boolean,
   elsewhere: boolean,
   t: ChatTranslate,
 ): string | null {
   if (phase === "sending") return t("question.sending");
   if (phase === "closed")
-    return t(run ? "question.agentClosed" : "common:apiError.chat_question_closed");
+    return t(ofAgent ? "question.agentClosed" : "common:apiError.chat_question_closed");
   if (phase === "answered" && !outcome)
-    return t(run ? "question.inConversation" : "common:apiError.run_already_answered");
+    return t(ofAgent ? "question.inConversation" : "common:apiError.run_already_answered");
   if (phase !== "answered" || !outcome) return null;
   if ("in_message" in outcome) return t("question.inMessage");
   const said = "skipped" in outcome ? t("question.skipped", { count }) : null;

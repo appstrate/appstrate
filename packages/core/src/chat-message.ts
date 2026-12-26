@@ -4,12 +4,8 @@ import { z } from "zod";
 import { isAttachmentUri } from "./file-uri.ts";
 import { withByteCap } from "./safe-json.ts";
 import { appstrateResumeSchema } from "./chat-turn-metadata.ts";
-import { agentQuestionReplySchema } from "./question.ts";
 
 export const AGENT_PROMPT_PART_TYPE = "data-agent-prompt";
-
-/** The person's reply to the question of an agent, given on its card (`AgentQuestionReply`). */
-export const AGENT_ANSWER_PART_TYPE = "data-agent-answer";
 
 /** What the browser sends on its new message: never a `text`, which the turn alone resolves. */
 const clientAgentPromptDataSchema = z.strictObject({
@@ -47,7 +43,6 @@ function validateMessage(
   )
     issue(["metadata", "appstrate"], "Invalid appstrate metadata on a user message.");
   let launches = 0;
-  let replies = 0;
   for (const [index, part] of message.parts.entries()) {
     if (part.type === "text" && typeof part.text !== "string")
       issue(["parts", index, "text"], "A text part requires text.");
@@ -56,13 +51,6 @@ function validateMessage(
         issue(
           ["parts", index, "data"],
           "A user message carries at most one agent launch: { name, title }.",
-        );
-    }
-    if (part.type === AGENT_ANSWER_PART_TYPE) {
-      if (++replies > 1 || !agentQuestionReplySchema.safeParse(part.data).success)
-        issue(
-          ["parts", index, "data"],
-          "A user message carries at most one reply to an agent: { runId } with answers or skipped.",
         );
     }
     if (part.type === "file") {

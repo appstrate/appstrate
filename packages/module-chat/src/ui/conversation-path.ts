@@ -32,8 +32,8 @@ export interface ConversationPathActions {
   show: (turnId: string) => void;
   /** Says the message `turnId` again as it was. */
   tryAgain: (turnId: string) => void;
-  /** Answers the question the call `callId` of the message `turnId` put, or changes the answer it has. */
-  answer: (turnId: string, callId: string, answer: QuestionReply) => void;
+  /** Answers the question the run `runId` ended on, or changes the answer it has. */
+  answer: (runId: string, answer: QuestionReply) => void;
   /** Sends the refused send `localId` again. */
   resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */

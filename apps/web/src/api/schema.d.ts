@@ -4972,7 +4972,7 @@ export interface paths {
          *
          *     **Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.
          *
-         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ runId, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
+         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). `answer` replies to it the same way, `runId` being that run. It is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
          *
          *     **Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.
          *
@@ -33150,33 +33150,14 @@ export interface operations {
                             };
                         } & {
                             [key: string]: unknown;
-                        }) | ({
-                            /** @constant */
-                            type: "data-agent-answer";
-                            /** @description The person's reply to a question of an agent this conversation launched. Either `answers` or `skipped`. */
-                            data: {
-                                /** @description The run that asked. */
-                                runId: string;
-                                /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
-                                answers?: components["schemas"]["QuestionAnswer"][];
-                                /**
-                                 * @description The person chose not to answer.
-                                 * @enum {boolean}
-                                 */
-                                skipped?: true;
-                            };
-                        } & {
-                            [key: string]: unknown;
                         }))[];
                     } & {
                         [key: string]: unknown;
                     };
-                    /** @description The answer to the question the last message ended on (its `tool_call` part marked `question`), in place of `message`. Either `answers` or `skipped`. Writing a plain `message` instead answers the whole question in one's own words. */
+                    /** @description The answer to a question of the assistant or of an agent it launched, in place of `message`. Either `answers` or `skipped`. A plain `message` instead answers the assistant's whole question in one's own words. */
                     answer?: {
-                        /** @description The message that asked. */
-                        turn_id: string;
-                        /** @description The `id` of its call. */
-                        call_id: string;
+                        /** @description The run that asked: the last message (its `turn_id`), or a run this conversation launched. */
+                        runId: string;
                         /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
                         answers?: components["schemas"]["QuestionAnswer"][];
                         /**
@@ -33257,7 +33238,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` or `data-agent-answer` part, a reply to a run this conversation did not launch or that does not fit its questions (`param` is `message`), an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */

@@ -162,9 +162,7 @@ export function ChatRunBlock({
             ) : (
               fileChips
             )}
-            {asked && (
-              <AgentQuestionCard callId={item.callId} questions={asked.questions} agent={title} />
-            )}
+            {asked && <AgentQuestionCard {...asked} agent={title} />}
           </>
         ),
         around: runId

@@ -32,14 +32,7 @@ test("one click replies to it, the reply is changed and read again after a reloa
   expect(chat.sends).toHaveLength(1);
   expect(chat.sends[0]).toMatchObject({
     head_turn_id: "trn_1",
-    message: {
-      parts: [
-        {
-          type: "data-agent-answer",
-          data: { runId: "run_asks", answers: [{ choices: ["Par mois"] }] },
-        },
-      ],
-    },
+    answer: { runId: "run_asks", answers: [{ choices: ["Par mois"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
   // Read on its card alone.
@@ -53,7 +46,7 @@ test("one click replies to it, the reply is changed and read again after a reloa
   await expect.poll(() => chat.sends.length).toBe(2);
   expect(chat.sends[1]).toMatchObject({
     replaces_turn_id: "trn_2",
-    message: { parts: [{ data: { answers: [{ choices: ["Par trimestre"] }] } }] },
+    answer: { runId: "run_asks", answers: [{ choices: ["Par trimestre"] }] },
   });
   await expect(card.getByText("2 / 2")).toBeVisible();
   await card.getByRole("button", { name: "Version précédente" }).click();
@@ -61,7 +54,7 @@ test("one click replies to it, the reply is changed and read again after a reloa
   await expect(card).toContainText("Par mois");
   await card.getByRole("button", { name: "Relancer", exact: true }).click();
   await expect.poll(() => chat.sends.length).toBe(3);
-  expect(chat.sends[2]).not.toHaveProperty("message");
+  expect(chat.sends[2]).not.toHaveProperty("answer");
   await expect(card.getByText("3 / 3")).toBeVisible();
 });
 
@@ -91,11 +84,7 @@ test("the keyboard fills several questions, on a phone, in the dark, and nothing
   await expect(card).toHaveAttribute("data-phase", "answered");
   await expect(card).toBeFocused();
   expect(chat.sends).toMatchObject([
-    {
-      message: {
-        parts: [{ data: { answers: [{ choices: ["Par trimestre"] }, { text: "PDF" }] } }],
-      },
-    },
+    { answer: { answers: [{ choices: ["Par trimestre"] }, { text: "PDF" }] } },
   ]);
 });
 
@@ -123,9 +112,7 @@ test("another tab's reply is the one the card shows", async ({ authedPage: page,
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAttribute("data-phase", "open");
   chat.sentElsewhere({
-    message: {
-      parts: [{ type: "data-agent-answer", data: { runId: "run_asks", skipped: true } }],
-    },
+    answer: { runId: "run_asks", skipped: true },
   });
   await expect(card).toHaveAttribute("data-phase", "answered");
   await expect(card).toContainText("Vous avez passé cette question.");

@@ -150,11 +150,11 @@ type Awaited = "open" | "answered" | "closed";
  * those of the runs the conversation launched `since`. An answer given on another version of the
  * conversation is none here: the question is still to answer on this one.
  */
-export function useAwaited(askedRunId: string | undefined, since: readonly string[] = []): Awaited {
+export function useAwaited(askedRunId: string, since: readonly string[] = []): Awaited {
   const transport = useChatTransport();
   const client = useQueryClient();
   return useQueries({
-    queries: (askedRunId ? [askedRunId, ...since] : []).map((runId) => ({
+    queries: [askedRunId, ...since].map((runId) => ({
       ...runRowQuery(client, transport, runId, undefined),
       enabled: false,
     })),

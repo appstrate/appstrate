@@ -322,6 +322,6 @@ test("« Répondre » opens the conversation that continues the run, its questio
   await expect(card).toHaveAttribute("data-phase", "answered");
   await expect(page.getByText(NOTED)).toBeVisible();
   expect(chat.sends).toMatchObject([
-    { answer: { turn_id: "trn_1", call_id: "call_2", answers: [{ choices: ["PDF"] }] } },
+    { answer: { runId: "trn_1", answers: [{ choices: ["PDF"] }] } },
   ]);
 });

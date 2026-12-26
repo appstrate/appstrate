@@ -98,25 +98,6 @@ const submittedMessage = {
             },
             additionalProperties: true,
           },
-          {
-            type: "object",
-            required: ["type", "data"],
-            properties: {
-              type: { const: "data-agent-answer" },
-              data: {
-                type: "object",
-                description:
-                  "The person's reply to a question of an agent this conversation launched. Either `answers` or `skipped`.",
-                required: ["runId"],
-                properties: {
-                  runId: { type: "string", minLength: 1, description: "The run that asked." },
-                  ...replyFields,
-                },
-                additionalProperties: false,
-              },
-            },
-            additionalProperties: true,
-          },
         ],
       },
     },
@@ -124,16 +105,20 @@ const submittedMessage = {
   additionalProperties: true,
 } as const;
 
-/** What the person answered to a question of the assistant, on its card. */
+/** What the person answered on the card of a question. */
 const questionReply = {
   type: "object",
-  required: ["turn_id", "call_id"],
+  required: ["runId"],
   additionalProperties: false,
   description:
-    "The answer to the question the last message ended on (its `tool_call` part marked `question`), in place of `message`. Either `answers` or `skipped`. Writing a plain `message` instead answers the whole question in one's own words.",
+    "The answer to a question of the assistant or of an agent it launched, in place of `message`. Either `answers` or `skipped`. A plain `message` instead answers the assistant's whole question in one's own words.",
   properties: {
-    turn_id: { type: "string", minLength: 1, description: "The message that asked." },
-    call_id: { type: "string", minLength: 1, description: "The `id` of its call." },
+    runId: {
+      type: "string",
+      minLength: 1,
+      description:
+        "The run that asked: the last message (its `turn_id`), or a run this conversation launched.",
+    },
     ...replyFields,
   },
 } as const;
@@ -943,7 +928,7 @@ export const chatPaths = {
         "Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
         "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
         "**Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.",
-        "**A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ runId, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.",
+        "**A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). `answer` replies to it the same way, `runId` being that run. It is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.",
         "**Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.",
         "**Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
         "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
@@ -1116,7 +1101,7 @@ export const chatPaths = {
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` or `data-agent-answer` part, a reply to a run this conversation did not launch or that does not fit its questions (`param` is `message`), an agent name the server does not serve, or launch instructions over 64 KB.",
+            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
         },
         "402": {
           description:

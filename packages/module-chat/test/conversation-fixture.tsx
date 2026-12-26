@@ -13,6 +13,8 @@ import { chatSourceOf } from "../src/ui/chat-thread.ts";
 import { ConversationPathProvider } from "../src/ui/conversation-path.ts";
 import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
+import type { SessionSummary } from "../src/ui/sessions.ts";
+import { useActiveSession } from "../src/ui/use-sessions.ts";
 import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { transportOver } from "./fake-request.ts";
@@ -26,6 +28,8 @@ type Entries = readonly PublicTranscriptEntry[];
 
 interface Opened {
   entries: Entries;
+  /** Its row as the server lists it; without one, the page knows nothing of the server's. */
+  row?: SessionSummary;
   /** The server, for what is not the conversation list. */
   answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>;
   host?: Partial<ChatHost>;
@@ -44,13 +48,13 @@ export function conversationHarness() {
     root = undefined;
   });
 
-  return async ({ answer, host, children, reload, ...opened }: Opened) => {
+  return async ({ answer, host, children, reload, row, ...opened }: Opened) => {
     let { entries } = opened;
     const queryClient =
       opened.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const transport = transportOver(async (path, init) =>
       path.startsWith(`${CHAT}/sessions?`) || path === `${CHAT}/sessions`
-        ? Response.json({ object: "list", data: [], hasMore: false })
+        ? Response.json({ object: "list", data: row ? [row] : [], hasMore: false })
         : answer(path, init),
     );
     const props = {
@@ -60,7 +64,6 @@ export function conversationHarness() {
       uploadFile: async () => {
         throw new Error("not uploaded here");
       },
-      serverGenerating: undefined,
       versions: [],
       onCreated: () => {},
       turnSkills: { takeForTurn: () => undefined },
@@ -82,7 +85,8 @@ export function conversationHarness() {
         retry: () => {},
         reload: reload ?? (async () => entries),
       };
-      Object.assign(page, useConversationRuntime({ ...props, transcript }));
+      const serverGenerating = useActiveSession(transport, SESSION, false)?.generating;
+      Object.assign(page, useConversationRuntime({ ...props, serverGenerating, transcript }));
       return (
         <ConversationPathProvider value={page.path}>
           <AssistantRuntimeProvider runtime={page.runtime}>

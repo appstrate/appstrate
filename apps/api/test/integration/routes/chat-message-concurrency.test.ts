@@ -203,7 +203,7 @@ describeRequiresPostgres("a message and another change at once", () => {
           asking,
           answer: (label) =>
             chat.post(at, {
-              answer: { turn_id: asking, call_id: CALL, answers: [{ choices: [label] }] },
+              answer: { runId: asking, answers: [{ choices: [label] }] },
             }),
         };
         const lead = (i - ROUNDS / 2) * 3;

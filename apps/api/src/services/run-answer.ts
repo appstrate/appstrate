@@ -186,11 +186,6 @@ export async function awaitsAnswerOf(
   )!;
 }
 
-export const alreadyAnswered = (runId: string, answeredByRunId: string) =>
-  conflict("run_already_answered", `Run '${runId}' was answered already, by '${answeredByRunId}'`, {
-    answered_by_run_id: answeredByRunId,
-  });
-
 export const notAwaitingAnswer = (run: Pick<AskingRow, "id" | "status">) =>
   conflict("run_not_awaiting_answer", `Run '${run.id}' waits for no answer (${run.status})`);
 
@@ -239,7 +234,13 @@ export async function answerRefusal(
   if (!answered) return undefined;
   return isChatMessage(answered)
     ? conflict("run_already_answered", `Run '${run.id}' was answered already, in a conversation`)
-    : alreadyAnswered(run.id, answered.id);
+    : conflict(
+        "run_already_answered",
+        `Run '${run.id}' was answered already, by '${answered.id}'`,
+        {
+          answered_by_run_id: answered.id,
+        },
+      );
 }
 
 /**

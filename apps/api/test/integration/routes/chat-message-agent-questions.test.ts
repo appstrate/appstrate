@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
-import { runs } from "@appstrate/db/schema";
+import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -113,10 +113,9 @@ describe("a question of an agent the assistant launched", () => {
     entries.flatMap((entry) =>
       entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
     )[0]!;
-  const replyMessage = (runId: string, reply: QuestionReply | Record<string, unknown> = REPLY) => ({
-    id: `msg_${crypto.randomUUID()}`,
-    role: "user",
-    parts: [{ type: "data-agent-answer", data: { runId, ...reply } }],
+  const replyTo = (runId: string, reply: QuestionReply | Record<string, unknown> = REPLY) => ({
+    runId,
+    ...reply,
   });
   /** What the agent's model read of the answer it was given last. */
   const readByAgent = (agent: ModelRequest[]) =>
@@ -177,7 +176,7 @@ describe("a question of an agent the assistant launched", () => {
           answer: { answers: [{ choices: ["Par trimestre"], text: "et vite" }] },
         }),
       );
-      const next = await chat.open(id, { message: replyMessage(run.id) });
+      const next = await chat.open(id, { answer: replyTo(run.id) });
       expect(next.previousRunId).toBe(turn.id);
       const [entry] = await entriesOf(next.id);
       expect(entry).toMatchObject({
@@ -238,7 +237,7 @@ describe("a question of an agent the assistant launched", () => {
       it(`does so through ${door}`, async () => {
         const { agent, run } = await asked([PERIOD]);
         const second = converse([PERIOD], call(run.id));
-        await chat.open(id, { message: replyMessage(run.id) });
+        await chat.open(id, { answer: replyTo(run.id) });
         const [, answering] = await launched();
         await runEnded(answering!.id);
         expect(agent).toHaveLength(1);
@@ -250,7 +249,7 @@ describe("a question of an agent the assistant launched", () => {
 
     it("may be skipped", async () => {
       const { assistant, agent, run } = await asked([PERIOD], goOn());
-      await chat.open(id, { message: replyMessage(run.id, { skipped: true }) });
+      await chat.open(id, { answer: replyTo(run.id, { skipped: true }) });
       expect(lastUserText(assistant[1]!)).toEndWith("No answer: the agent goes on without one.");
       expect(readByAgent(agent)).toStartWith("No answer: go on without asking it again.");
     });
@@ -258,7 +257,7 @@ describe("a question of an agent the assistant launched", () => {
     it("is passed on by a later message when its own ended before", async () => {
       const { agent, run } = await asked([PERIOD, FORMAT], "Bien.", goOn());
       const answers = [{ choices: ["Par mois"] }, { text: "PDF" }];
-      await chat.open(id, { message: replyMessage(run.id, { answers }) });
+      await chat.open(id, { answer: replyTo(run.id, { answers }) });
       expect(await launched()).toHaveLength(1);
       await chat.say(id, "alors ?");
       expect(readByAgent(agent)).toEndWith("2. Quel format ?\nWritten: PDF");
@@ -279,13 +278,10 @@ describe("a question of an agent the assistant launched", () => {
         { ...REPLY, agent: "autre" },
       ];
       for (const reply of refused) {
-        const response = await chat.post(id, { message: replyMessage(run.id, reply) });
+        const response = await chat.post(id, { answer: replyTo(run.id, reply) });
         expect({ reply, status: response.status }).toMatchObject({ status: 400 });
       }
-      const twice = replyMessage(run.id);
-      twice.parts.push(...twice.parts);
-      expect((await chat.post(id, { message: twice })).status).toBe(400);
-      await chat.open(id, { message: replyMessage(run.id) });
+      await chat.open(id, { answer: replyTo(run.id) });
       expect(await launched()).toHaveLength(2);
     });
 
@@ -298,7 +294,7 @@ describe("a question of an agent the assistant launched", () => {
       const theirs = chatOf({ ...ctx, user: colleague, cookie: colleague.cookie });
       const theirId = theirs.newId();
       await theirs.say(theirId, "bonjour");
-      const missing = { status: 400, param: "message" };
+      const missing = { status: 400, param: "answer" };
       const tries: [ReturnType<typeof chatOf>, string, string][] = [
         [chat, other, run.id],
         [chat, chat.newId(), run.id],
@@ -306,24 +302,26 @@ describe("a question of an agent the assistant launched", () => {
         [chat, id, "run_missing"],
       ];
       for (const [door, conversation, runId] of tries) {
-        const response = await door.post(conversation, { message: replyMessage(runId) });
+        const response = await door.post(conversation, { answer: replyTo(runId) });
         expect(await refusalOf(response)).toMatchObject(missing);
       }
       // A message of the conversation is one of its runs, not one it launched.
       const own = (await chat.row(id))!.headRunId!;
-      expect(await refusalOf(await chat.post(id, { message: replyMessage(own) }))).toMatchObject(
-        missing,
-      );
+      expect(await refusalOf(await chat.post(id, { answer: replyTo(own) }))).toMatchObject(missing);
     });
 
     it("gives a second tab the answer that was kept", async () => {
       const { turn, run } = await asked([PERIOD], goOn());
-      const first = await chat.open(id, { message: replyMessage(run.id) });
+      const first = await chat.open(id, { answer: replyTo(run.id) });
       const second = await chat.post(id, {
-        message: replyMessage(run.id, { skipped: true }),
+        answer: replyTo(run.id, { skipped: true }),
         head_turn_id: turn.id,
       });
-      expect(await refusalOf(second)).toEqual({ status: 200, turn_id: first.id, answered: REPLY });
+      const kept = { status: 200, turn_id: first.id, answered: REPLY };
+      expect(await refusalOf(second)).toEqual(kept);
+      // Whatever became of the agent's run since.
+      await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
+      expect(await refusalOf(await chat.post(id, { answer: replyTo(run.id) }))).toEqual(kept);
       expect(await launched()).toHaveLength(2);
     });
 
@@ -331,7 +329,7 @@ describe("a question of an agent the assistant launched", () => {
       const { run } = await asked([PERIOD], goOn());
       const replies = [REPLY, { skipped: true }, REPLY, { skipped: true }];
       const responses = await Promise.all(
-        replies.map((reply) => chat.post(id, { message: replyMessage(run.id, reply) })),
+        replies.map((reply) => chat.post(id, { answer: replyTo(run.id, reply) })),
       );
       const won = responses.findIndex(({ status }) => status === 202);
       const { turn_id } = (await responses[won]!.json()) as { turn_id: string };
@@ -350,7 +348,7 @@ describe("a question of an agent the assistant launched", () => {
       await chat.say(id, "par mois");
       const [, answering] = await launched();
       expect(answering!.previousRunId).toBe(run.id);
-      const late = await chat.post(id, { message: replyMessage(run.id) });
+      const late = await chat.post(id, { answer: replyTo(run.id) });
       expect(await refusalOf(late)).toMatchObject({
         status: 409,
         code: "run_already_answered",
@@ -370,11 +368,33 @@ describe("a question of an agent the assistant launched", () => {
         },
       });
       await chat.say(id, "laisse tomber");
-      const abandoned = await chat.post(id, { message: replyMessage(last.id) });
+      const abandoned = await chat.post(id, { answer: replyTo(last.id) });
       expect(await refusalOf(abandoned)).toMatchObject({
         status: 409,
         code: "run_not_awaiting_answer",
       });
+    });
+
+    it("is refused once a run launched by none of its messages answered it, or its words are gone", async () => {
+      const { run } = await asked([PERIOD]);
+      const reply = async () => refusalOf(await chat.post(id, { answer: replyTo(run.id) }));
+      const [outside] = await db
+        .insert(runs)
+        .values({
+          id: `run_${crypto.randomUUID()}`,
+          orgId: ctx.orgId,
+          spaceId: run.spaceId,
+          packageId: agentId,
+          userId: ctx.user.id,
+          previousRunId: run.id,
+          status: "success",
+        })
+        .returning({ id: runs.id });
+      expect(await reply()).toMatchObject({ status: 409, code: "run_already_answered" });
+      await db.delete(runs).where(eq(runs.id, outside!.id));
+      await db.delete(transcriptEntries).where(eq(transcriptEntries.runId, run.id));
+      expect(await reply()).toMatchObject({ status: 409, code: "run_not_awaiting_answer" });
+      expect(await launched()).toHaveLength(1);
     });
   });
 
@@ -423,7 +443,7 @@ describe("a question of an agent the assistant launched", () => {
           goOn({ answer: other }),
           goOn({ answer: other }),
         );
-        await chat.open(id, { message: replyMessage(first.id, MONTH) });
+        await chat.open(id, { answer: replyTo(first.id, MONTH) });
         expect(await answersTo(first)).toMatchObject([{ status: "success" }]);
         expect(await answersTo(last)).toEqual([]);
         expect(readByAgent(agent)).toEndWith("Chosen: Par mois");
@@ -432,7 +452,7 @@ describe("a question of an agent the assistant launched", () => {
         await chat.open(id, { replaces_turn_id: headRunId, head_turn_id: headRunId });
         expect(await answersTo(first)).toHaveLength(2);
         // The last run of the agent is now the one that answered the other card.
-        await chat.open(id, { message: replyMessage(last.id, QUARTER) });
+        await chat.open(id, { answer: replyTo(last.id, QUARTER) });
         expect(await answersTo(last)).toMatchObject([{ status: "success" }]);
         expect(await answersTo(first)).toHaveLength(2);
         expect(readByAgent(agent)).toEndWith("Chosen: Par trimestre");
@@ -448,7 +468,7 @@ describe("a question of an agent the assistant launched", () => {
         if (calls === 1) return goOn({ answer_to: "you" });
         return calls === 2 ? goOn({ message: "et en PDF ?", answer_to: "you" }) : "Bien.";
       });
-      await chat.open(id, { message: replyMessage(first.id, MONTH) });
+      await chat.open(id, { answer: replyTo(first.id, MONTH) });
       const [answering] = await answersTo(first);
       expect(await answersTo(answering!)).toMatchObject([{ input: { message: "et en PDF ?" } }]);
       expect(await answersTo(last)).toEqual([]);
@@ -502,12 +522,12 @@ describe("a question of an agent the assistant launched", () => {
 
     it("is answered again by a reply said again, and otherwise by one that is changed", async () => {
       const { agent, turn, run } = await asked([PERIOD], goOn(), goOn(), goOn());
-      const first = await chat.open(id, { message: replyMessage(run.id) });
+      const first = await chat.open(id, { answer: replyTo(run.id) });
       const again = await over(first.id);
       expect(again.previousRunId).toBe(turn.id);
       expect(readByAgent(agent)).toContain("Chosen: Par mois\nWritten: depuis janvier");
       const changed = await over(again.id, {
-        message: replyMessage(run.id, { answers: [{ choices: ["Par trimestre"] }] }),
+        answer: replyTo(run.id, { answers: [{ choices: ["Par trimestre"] }] }),
       });
       expect(readByAgent(agent)).toEndWith("Chosen: Par trimestre");
       const all = await launched();
@@ -518,9 +538,9 @@ describe("a question of an agent the assistant launched", () => {
 
     it("is answered once on each", async () => {
       const { run } = await asked([PERIOD], goOn(), goOn(), start("user"));
-      const first = await chat.open(id, { message: replyMessage(run.id) });
+      const first = await chat.open(id, { answer: replyTo(run.id) });
       await over(first.id);
-      const late = await chat.post(id, { message: replyMessage(run.id, { skipped: true }) });
+      const late = await chat.post(id, { answer: replyTo(run.id, { skipped: true }) });
       expect(late.status).toBe(200);
       // Its model cannot either, whatever door it takes.
       const { assistant } = converse([PERIOD], {
@@ -542,10 +562,10 @@ describe("a question of an agent the assistant launched", () => {
       await over(turn.id);
       const [, other] = await launched();
       expect(other).toMatchObject({ status: "input_required", previousRunId: null });
-      expect(await refusalOf(await chat.post(id, { message: replyMessage(run.id) }))).toMatchObject(
-        { status: 400 },
-      );
-      expect((await chat.post(id, { message: replyMessage(other!.id) })).status).toBe(202);
+      expect(await refusalOf(await chat.post(id, { answer: replyTo(run.id) }))).toMatchObject({
+        status: 400,
+      });
+      expect((await chat.post(id, { answer: replyTo(other!.id) })).status).toBe(202);
       await chat.ended(id);
     });
   });
@@ -622,7 +642,7 @@ describe("a question of an agent the assistant launched", () => {
 
     it("refuses an `answer` to a run that asked nothing", async () => {
       const { run } = await asked([PERIOD], goOn(), goOn({ answer: "oui" }));
-      await chat.open(id, { message: replyMessage(run.id) });
+      await chat.open(id, { answer: replyTo(run.id) });
       const { assistant } = converse([PERIOD], goOn({ answer: "oui" }));
       await chat.say(id, "merci");
       expect(textOf(assistant.at(-1)!.messages.at(-1))).toContain("run_not_awaiting_answer");
@@ -636,13 +656,8 @@ describe("a question of an agent the assistant launched", () => {
     const second = converse([PERIOD], own, goOn({ answer: "par mois" }));
     const asking = await chat.say(id, "et alors ?");
     expect(asking.status).toBe("input_required");
-    const call = (await entriesOf(asking.id)).flatMap((entry) =>
-      entry.kind === "message" && entry.role === "assistant"
-        ? entry.parts.filter((part) => part.type === "tool_call")
-        : [],
-    )[0]!;
     await chat.open(id, {
-      answer: { turn_id: asking.id, call_id: call.id, answers: [{ choices: ["Par mois"] }] },
+      answer: { runId: asking.id, answers: [{ choices: ["Par mois"] }] },
     });
     expect(agent).toHaveLength(1);
     expect(readByAgent(second.agent)).toEndWith("Written: par mois");

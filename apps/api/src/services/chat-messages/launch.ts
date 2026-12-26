@@ -20,12 +20,7 @@ import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { prefixedId } from "@appstrate/db/ids";
 import { ensurePersonalSpace } from "@appstrate/db/provision-org";
-import {
-  chatSessions,
-  runs,
-  type RunMessageChoices,
-  type RunPlatformCeiling,
-} from "@appstrate/db/schema";
+import { runs, type RunMessageChoices, type RunPlatformCeiling } from "@appstrate/db/schema";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { parseManifestSkills } from "@appstrate/core/dependencies";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -37,6 +32,7 @@ import {
   fitTranscriptEntry,
   platformPartOf,
   REPROMPT_PLATFORM_KEY,
+  type AgentAnswerPart,
   type PlatformPart,
   type TranscriptEntry,
   type TranscriptEntryBody,
@@ -55,17 +51,15 @@ import { readAssistantState, type AssistantState } from "../assistant/settings.t
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import {
-  answerEntry,
-  badAnswer,
-  checkReply,
   exchangeWords,
+  openingResponse,
   recordedOutcome,
   selectsAskUser,
   type Question,
 } from "../run-question.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
-import { resolveAgentAnswer, submittedAgentAnswer } from "./agent-answer.ts";
+import { agentAnswerIn } from "./agent-answer.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
 import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
 import type { MessageAuthor } from "./author.ts";
@@ -83,8 +77,8 @@ import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.t
 import { untoldEnds } from "./owed-runs.ts";
 import {
   headMoved,
-  headOf,
   onCurrentPath,
+  readHead,
   readReplaced,
   turnInFlight,
   type ReplacedMessage,
@@ -97,14 +91,7 @@ import {
   sectionsTold,
   systemPrompt,
 } from "./prompt.ts";
-import {
-  answeredBefore,
-  answeredStep,
-  noSuchQuestion,
-  openQuestion,
-  replyIn,
-  type AnsweredQuestion,
-} from "./question.ts";
+import { answeredStep, judgeAnswer, questionOfHead, type AnsweredQuestion } from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
@@ -222,15 +209,7 @@ async function prepareAndStart(
       ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
       : read;
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
-  const question = await openQuestion(orgId, previousRunId);
-  if (answer) {
-    if (!question || previousRunId !== answer.turn_id) {
-      if (replaced) throw badAnswer("The message to replace did not follow this question.");
-      return { answered: await answeredBefore(conversationRef, answer) };
-    }
-    if (question.callId !== answer.call_id) throw noSuchQuestion();
-    checkReply(question.questions, answer);
-  }
+  const question = await questionOfHead(orgId, previousRunId);
   const again = replaced && !message && !answer ? sameOpening(replaced) : undefined;
   if (again && !again.entry) {
     throw invalidRequest(
@@ -238,13 +217,18 @@ async function prepareAndStart(
       "message",
     );
   }
-  const reply = submittedAgentAnswer(message, again?.entry);
-  const onAgentCard =
-    reply && (await resolveAgentAnswer(conversationRef, user.id, reply, previousRunId));
-  if (onAgentCard && "answered" in onAgentCard) return onAgentCard;
-  const response =
-    question &&
-    (again?.response ?? answerEntry(question, answer ? replyIn(answer) : { in_message: true }));
+  // A reply to an agent is judged again when it is said again.
+  const replied = again?.entry && agentAnswerIn(again.entry);
+  const onCard = answer ?? (replied && { runId: replied.runId, ...replied.reply });
+  const judged =
+    onCard &&
+    (await judgeAnswer(conversationRef, user.id, onCard, {
+      previousRunId,
+      question,
+      replaces: replaced !== undefined,
+    }));
+  if (judged && "answered" in judged) return judged;
+  const response = question && (again?.response ?? openingResponse(question, judged?.outcome));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
   // A role preview is answered as somebody else: what it asked would not be the person's to decide.
@@ -335,11 +319,8 @@ async function prepareAndStart(
       if (outcome.claimed) return undefined;
       // Two answers at once: this one lost to the other, or to a message.
       if (answer && !replaced && outcome.reason !== "moved") {
-        return { answered: await answeredBefore(conversationRef, answer) };
-      }
-      if (reply && !replaced && outcome.reason !== "moved") {
-        const head = headOf(orgId, chatSessionId);
-        const first = await resolveAgentAnswer(conversationRef, user.id, reply, head);
+        const head = await readHead(orgId, chatSessionId);
+        const first = await judgeAnswer(conversationRef, user.id, answer, { previousRunId: head });
         if ("answered" in first) return first;
       }
       throw refusedClaim(outcome.reason, replaces !== undefined);
@@ -374,18 +355,16 @@ async function prepareAndStart(
       // turn is held: the next writer is this message's own first entry.
       readConversation(conversationRef, lastRead ? { afterId: Number(lastRead.id) } : {}),
       // Asked by a message that was still ending when the conversation was read.
-      question ? undefined : openQuestion(orgId, previousRunId),
+      question ? undefined : questionOfHead(orgId, previousRunId),
       typeof opening === "function"
         ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
         : message
-          ? messageOpening(message, { launch, agentAnswer: onAgentCard?.part }, (uri) =>
-              resolveChatAttachment({ ...attachments, uri }),
-            )
-          : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
+          ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
+          : { entry: again?.entry ?? answerOpening(judged?.part), uploads: [], toldRunIds: [] },
     ]);
     const history = [...before, ...tail];
     if (late) {
-      const body = answerEntry(late, { in_message: true });
+      const body = openingResponse(late);
       const id = await appendTranscriptEntry({ orgId }, { runId, whileOpen: true }, body);
       history.push({ ...body, id: String(id), turn_id: runId });
     }
@@ -550,11 +529,7 @@ function refusedClaim(
 /** The history a message sent on the head starts from, and the head it was read up to. */
 async function readShown(conversation: ConversationRef) {
   const { orgId, sessionId } = conversation;
-  const [row] = await db
-    .select({ headRunId: chatSessions.headRunId })
-    .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)));
-  const headRunId = row?.headRunId ?? null;
+  const headRunId = await readHead(orgId, sessionId);
   return { headRunId, ...(await readConversation(conversation, { to: sql`${headRunId}` })) };
 }
 
@@ -658,12 +633,16 @@ async function loadAnswerer({ user, org, viewAs }: MessageAuthor): Promise<Answe
 const ownSkills = ({ manifest }: AssistantState): string[] =>
   parseManifestSkills(manifest).flatMap(({ id, on_demand }) => (on_demand ? [] : [id]));
 
+/** The entry of an answer given on a card: the reply to an agent, or the step after the assistant's. */
+const answerOpening = (part: AgentAnswerPart | undefined): OpeningEntry =>
+  part ? { kind: "message", role: "user", parts: [part] } : answeredStep();
+
 async function messageOpening(
   message: SubmittedChatMessage,
-  resolved: Parameters<typeof userEntryOf>[1],
+  launch: Parameters<typeof userEntryOf>[1],
   resolve: Parameters<typeof userEntryOf>[2],
 ): Promise<Opening> {
-  const { entry, uploads } = await userEntryOf(message, resolved, resolve);
+  const { entry, uploads } = await userEntryOf(message, launch, resolve);
   if (entry.parts.length === 0) {
     throw invalidRequest("The message carries nothing to send.", "message");
   }

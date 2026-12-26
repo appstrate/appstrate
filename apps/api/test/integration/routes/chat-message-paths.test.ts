@@ -291,14 +291,8 @@ describe("a conversation that goes back", () => {
           : "Bien.",
       ));
       const q = await said("facture");
-      const call = (await chat.transcript(id)).flatMap((entry) =>
-        entry.kind === "message" && entry.role === "assistant"
-          ? entry.parts.filter((part) => part.type === "tool_call")
-          : [],
-      )[0]!;
       const answer = (label: string) => ({
-        turn_id: q,
-        call_id: call.id,
+        runId: q,
         answers: [{ choices: [label] }],
       });
       const result = () =>
@@ -330,13 +324,8 @@ describe("a conversation that goes back", () => {
       const other = await said("facture");
       await edit(other, "autre chose");
       await shown(other);
-      const [openCall] = (await chat.transcript(id)).flatMap((entry) =>
-        entry.turn_id === other && entry.kind === "message" && entry.role === "assistant"
-          ? entry.parts.filter((part) => part.type === "tool_call")
-          : [],
-      );
       const run = await chat.open(id, {
-        answer: { turn_id: other, call_id: openCall!.id, skipped: true },
+        answer: { runId: other, skipped: true },
       });
       expect(run).toMatchObject({ status: "success", previousRunId: other });
     });

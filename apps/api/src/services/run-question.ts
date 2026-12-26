@@ -240,6 +240,15 @@ export function answerEntry(
   };
 }
 
+/** What the run that continues the one that asked `question` opens on: `answer`, or the message that follows. */
+export function openingResponse(
+  question: Question,
+  answer: QuestionOutcome = { in_message: true },
+): TranscriptEntryBody {
+  if (!("in_message" in answer)) checkReply(question.questions, answer);
+  return answerEntry(question, answer);
+}
+
 /** The outcome `entry` records, when it is the response to a question. */
 export function recordedOutcome(
   entry: TranscriptEntryBody | undefined,

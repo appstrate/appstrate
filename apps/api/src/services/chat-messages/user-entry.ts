@@ -2,13 +2,9 @@
 
 /** The `user` entry a submitted message becomes (`@appstrate/core/transcript`). */
 
-import {
-  AGENT_ANSWER_PART_TYPE,
-  AGENT_PROMPT_PART_TYPE,
-  type SubmittedChatMessage,
-} from "@appstrate/core/chat-message";
+import { AGENT_PROMPT_PART_TYPE, type SubmittedChatMessage } from "@appstrate/core/chat-message";
 import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
-import type { AgentAnswerPart, TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { AgentLaunch } from "./agent-launch.ts";
 import {
   isSubmittedFilePart,
@@ -36,15 +32,12 @@ function resumedPart(message: SubmittedChatMessage): UserPart | undefined {
 
 /**
  * The user entry of a submitted message, its parts in the order sent: typed text, each file by
- * its resolved `appfile://`, the agent launch with its resolved instructions, the reply to an agent
- * as it was checked. Returns what each `upload://` became, for the composer.
+ * its resolved `appfile://`, the agent launch with its resolved instructions. Returns what each
+ * `upload://` became, for the composer.
  */
 export async function userEntryOf(
   message: SubmittedChatMessage,
-  {
-    launch,
-    agentAnswer,
-  }: { launch?: AgentLaunch | null; agentAnswer?: AgentAnswerPart | undefined },
+  launch: AgentLaunch | null,
   resolve: (uri: string) => Promise<ResolvedChatAttachment>,
 ): Promise<{ entry: UserEntryBody; uploads: UploadResolution[] }> {
   const parts: UserPart[] = [];
@@ -67,8 +60,6 @@ export async function userEntryOf(
       });
     } else if (part.type === AGENT_PROMPT_PART_TYPE && launch) {
       parts.push({ type: "agent_launch", ...launch });
-    } else if (part.type === AGENT_ANSWER_PART_TYPE && agentAnswer) {
-      parts.push(agentAnswer);
     }
   }
   return { entry: { kind: "message", role: "user", parts }, uploads };

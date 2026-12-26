@@ -17,10 +17,15 @@ import {
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import { QUESTION_ANSWERED_REASON, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  QUESTION_ANSWERED_REASON,
+  type AgentAnswerPart,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
 import { badAnswer, questionOf, recordedOutcome, type Question } from "../run-question.ts";
+import { judgeAgentAnswer } from "./agent-answer.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { firstEntries, headMoved, headOf, onPath, pathTo, turnInFlight } from "./path.ts";
 
@@ -30,17 +35,10 @@ const questionClosed = () =>
     "This question takes no answer any more: it was abandoned, or the message that asked it was stopped or failed.",
   );
 
-export const noSuchQuestion = () => badAnswer("This message asked no such question.");
-
-/** The reply without what names its question. */
-export const replyIn = ({
-  turn_id: _turn,
-  call_id: _call,
-  ...reply
-}: ChatQuestionReply): QuestionReply => reply;
+const noSuchQuestion = () => badAnswer("This conversation asked no such question.");
 
 /** The question the message `runId` ended on; `undefined` when it asked none, or has not ended. */
-export async function openQuestion(
+export async function questionOfHead(
   orgId: string,
   runId: string | null,
 ): Promise<Question | undefined> {
@@ -83,13 +81,35 @@ export interface AnsweredQuestion {
 }
 
 /**
- * What became of the question `reply` answers, which is not, or no longer, that of the head: the
- * answer that came first, else the refusal of this one. A message of the conversation asked it, or a
- * run its path goes on from.
+ * What a reply given on a card comes to, for a message that goes on from `previousRunId`: the
+ * `outcome` of the `question` that run waits with, what the message holds for the agent it launched
+ * that asked (`part`), or the answer that came first. `replaces`: the message is another version.
  */
-export async function answeredBefore(
+export async function judgeAnswer(
+  conversation: ConversationRef,
+  userId: string,
+  { runId, ...reply }: ChatQuestionReply,
+  {
+    previousRunId,
+    question,
+    replaces,
+  }: { previousRunId: string | null; question?: Question | undefined; replaces?: boolean },
+): Promise<{ outcome?: QuestionReply; part?: AgentAnswerPart } | { answered: AnsweredQuestion }> {
+  if (question && runId === previousRunId) return { outcome: reply };
+  const toAgent = await judgeAgentAnswer(conversation, userId, runId, reply, previousRunId);
+  if (toAgent) return toAgent;
+  if (replaces) throw badAnswer("The message to replace did not follow this question.");
+  return { answered: await answeredBefore(conversation, runId) };
+}
+
+/**
+ * What became of the question of the run `askedRunId`, which is not, or no longer, that of the head:
+ * the answer that came first, else the refusal of another one. A message of the conversation asked
+ * it, or a run its path goes on from.
+ */
+async function answeredBefore(
   { orgId, sessionId }: ConversationRef,
-  reply: ChatQuestionReply,
+  askedRunId: string,
 ): Promise<AnsweredQuestion> {
   const path = pathTo(orgId, headOf(orgId, sessionId));
   const [asking] = await db
@@ -97,23 +117,20 @@ export async function answeredBefore(
     .from(runs)
     .where(
       and(
-        eq(runs.id, reply.turn_id),
+        eq(runs.id, askedRunId),
         eq(runs.orgId, orgId),
         or(eq(runs.messageSessionId, sessionId), onPath(runs.id, path)),
       ),
     );
-  if (!asking) throw badAnswer("This conversation has no such message.");
+  if (!asking) throw noSuchQuestion();
   if (!TERMINAL_RUN_STATUSES.has(asking.status)) throw turnInFlight();
-  const question = await questionOf({ orgId }, reply.turn_id);
-  if (question?.callId !== reply.call_id) throw noSuchQuestion();
+  if (!(await questionOf({ orgId }, askedRunId))) throw noSuchQuestion();
   if (asking.status !== "input_required") throw questionClosed();
   if (!asking.onPath) throw headMoved();
   const [next] = await db
     .select({ id: runs.id, status: runs.status, opening: firstEntries(1) })
     .from(runs)
-    .where(
-      and(eq(runs.previousRunId, reply.turn_id), eq(runs.orgId, orgId), onPath(runs.id, path)),
-    );
+    .where(and(eq(runs.previousRunId, askedRunId), eq(runs.orgId, orgId), onPath(runs.id, path)));
   const answered = recordedOutcome(next?.opening[0]);
   if (next && answered) return { turnId: next.id, answered };
   // Nothing follows it: the message that answered was just taken back, and it is open again.

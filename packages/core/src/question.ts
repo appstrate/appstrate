@@ -84,27 +84,15 @@ export function readQuestionReply(given: unknown): QuestionReply | undefined {
   return questionReplySchema.safeParse(reply).data;
 }
 
-/** A reply given on a card of the chat, which says which of the conversation's questions it is for. */
+/**
+ * A reply given on a card of the chat, to the assistant or to an agent it launched. `runId` is the run
+ * that asked: a message is one too.
+ */
 export const chatQuestionReplySchema = questionReplyShape
-  .extend({
-    /** The message that asked. */
-    turn_id: z.string().min(1),
-    /** The `id` of its call. */
-    call_id: z.string().min(1),
-  })
+  .extend({ runId: z.string().min(1) })
   .refine(saysOne, NEITHER_OR_BOTH)
-  .transform(({ turn_id, call_id, ...reply }) => ({ turn_id, call_id, ...replyOf(reply) }));
+  .transform(({ runId, ...reply }) => ({ runId, ...replyOf(reply) }));
 export type ChatQuestionReply = z.infer<typeof chatQuestionReplySchema>;
-
-/** A reply given in the chat to the question of an agent the conversation launched. */
-export const agentQuestionReplySchema = questionReplyShape
-  .extend({
-    /** The run that asked. */
-    runId: z.string().min(1),
-  })
-  .refine(saysOne, NEITHER_OR_BOTH)
-  .transform(({ runId, ...reply }) => ({ runId, reply: replyOf(reply) }));
-export type AgentQuestionReply = z.input<typeof agentQuestionReplySchema>;
 
 const givenReplySchemas = [
   z.object({ answers: z.array(answerSchema) }),

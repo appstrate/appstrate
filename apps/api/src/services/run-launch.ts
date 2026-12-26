@@ -53,7 +53,7 @@ import {
   resolveRunPreflight,
   type RunPipelineParams,
 } from "./run-pipeline.ts";
-import { answerEntry, checkReply, questionOf } from "./run-question.ts";
+import { openingResponse, questionOf } from "./run-question.ts";
 import { repliedInMessage } from "./chat-messages/agent-answer.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
@@ -228,14 +228,13 @@ async function answerTo(
     if (answer) throw previousContextUnavailable(id);
     return undefined;
   }
-  if (answer && !("in_message" in answer)) checkReply(question.questions, answer);
-  else if (answersAlone) {
+  if (answersAlone && (!answer || "in_message" in answer)) {
     throw invalidRequest(
       `Run '${id}' also asked a question, which the results do not answer: send the output of its \`${ASK_USER_TOOL_NAME}\` call with them, or a message.`,
       "input",
     );
   }
-  return answerEntry(question, answer ?? { in_message: true });
+  return openingResponse(question, answer);
 }
 
 /** Resolves once the run's row exists and its loop is dispatched; a refusal leaves nothing behind. */

@@ -42,7 +42,7 @@ test("one click answers one question, and the answer can be changed", async ({
   expect(chat.sends).toHaveLength(1);
   expect(chat.sends[0]).toMatchObject({
     head_turn_id: "trn_1",
-    answer: { turn_id: "trn_1", call_id: "call_2", answers: [{ choices: ["Clients"] }] },
+    answer: { runId: "trn_1", answers: [{ choices: ["Clients"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
   await expect(card.getByRole("radio")).toHaveCount(0);
@@ -137,7 +137,7 @@ test("the arrows go through one question's choices without answering it", async 
   expect(chat.sends).toHaveLength(0);
   await card.getByRole("button", { name: "Passer" }).press("Enter");
   await expect(card).toContainText("Vous avez passé cette question.");
-  expect(chat.sends).toMatchObject([{ answer: { call_id: "call_2", skipped: true } }]);
+  expect(chat.sends).toMatchObject([{ answer: { runId: "trn_1", skipped: true } }]);
 });
 
 test("a refused answer stays filled in, and what is typed in the composer answers too", async ({
@@ -297,7 +297,7 @@ for (const typed of ["un dossier par mois", ""]) {
     await words.focus();
     await words.fill(typed);
     chat.sentElsewhere({
-      answer: { turn_id: "trn_1", call_id: "call_2", answers: [{ choices: ["Clients"] }] },
+      answer: { runId: "trn_1", answers: [{ choices: ["Clients"] }] },
     });
     await expect(card).toHaveAttribute("data-phase", "answered");
     await expect(card.getByText("Réponse donnée dans un autre onglet.")).toHaveCount(1);

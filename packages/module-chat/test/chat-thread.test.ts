@@ -341,14 +341,14 @@ describe("a question asked by a run that is no message", () => {
   const sent = {
     localId: "l1",
     parts: [],
-    answer: { turnId: "run_1", callId: "c1", outcome },
+    answer: { runId: "run_1", outcome },
     userEntryId: null,
   };
   const questions = (messages: readonly ChatThreadMessage[]) =>
     messages.flatMap((message) => (message.role === "assistant" ? (message.question ?? []) : []));
 
   it("waits for its answer", () => {
-    expect(questions(threadOf(asking))).toEqual([{ callId: "c1", count: 1, phase: "open" }]);
+    expect(questions(threadOf(asking))).toEqual([{ runId: "run_1", count: 1, phase: "open" }]);
     const notice = inTurn(
       "run_notice_1",
       turnEndEntry("3", {
@@ -426,10 +426,10 @@ describe("a question of an agent the assistant launched", () => {
     );
   const reply = { answers: [{ choices: ["Mois"] }] };
   const part = { type: "agent_answer" as const, agent: "Bilan", questions: [PERIOD], reply };
-  const replying = (runId: string, ...beside: { type: "text"; content: string }[]) =>
+  const replying = (runId: string) =>
     inTurn(
       "trn_a",
-      userEntry("6", [{ ...part, runId }, ...beside]),
+      userEntry("6", [{ ...part, runId }]),
       assistantEntry("7", "envoyé"),
       turnEndEntry("8"),
     );
@@ -449,11 +449,9 @@ describe("a question of an agent the assistant launched", () => {
         packageId: "@a/b",
       }),
     );
-    const open = { callId: "c1", count: 1, phase: "open" as const };
-    expect(asksOf(threadOf(asking()))).toEqual([{ ...open, run: { id: "run_1", since: [] } }]);
-    expect(asksOf(threadOf([...asking(), ...later]))).toEqual([
-      { ...open, run: { id: "run_1", since: ["run_2"] } },
-    ]);
+    const open = { runId: "run_1", count: 1, phase: "open" as const };
+    expect(asksOf(threadOf(asking()))).toEqual([{ ...open, since: [] }]);
+    expect(asksOf(threadOf([...asking(), ...later]))).toEqual([{ ...open, since: ["run_2"] }]);
   });
 
   it("put to the assistant, is none of the person's", () => {
@@ -476,10 +474,7 @@ describe("a question of an agent the assistant launched", () => {
     expect(startedUnwritten(messages.at(-1))).toBe(true);
   });
 
-  it("leaves its bubble to a message that says more, or replies to an agent asked elsewhere", () => {
-    const more = threadOf([...asking(), ...replying("run_1", { type: "text", content: "merci" })]);
-    expect(more.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
-    expect(asksOf(more)).toMatchObject([{ phase: "answered", outcome: reply }]);
+  it("leaves its bubble to a message that replies to an agent asked elsewhere", () => {
     const other = threadOf([...asking(), ...replying("run_9")]);
     expect(other.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect(asksOf(other)).toMatchObject([{ phase: "open" }]);

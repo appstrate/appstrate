@@ -3,10 +3,8 @@
 /** What a question's call and its response hold, as every reader of a transcript reads them. */
 
 import { describe, expect, it } from "bun:test";
-import { AGENT_ANSWER_PART_TYPE, submittedChatMessageSchema } from "../src/chat-message.ts";
 import {
   ANSWER_TEXT_MAX_CHARS,
-  agentQuestionReplySchema,
   askedQuestions,
   chatQuestionReplySchema,
   questionOutcome,
@@ -39,10 +37,9 @@ describe("a question", () => {
   });
 
   it("takes answers or a skip, never both nor neither", () => {
-    const ids = { turn_id: "run_1", call_id: "call_1" };
     for (const [schema, named] of [
       [questionReplySchema, {}],
-      [chatQuestionReplySchema, ids],
+      [chatQuestionReplySchema, { runId: "run_1" }],
     ] as const) {
       const read = (body: Record<string, unknown>) => schema.safeParse({ ...named, ...body });
       expect(read({ answers: [{ text: " yes " }, {}] }).data).toEqual({
@@ -78,35 +75,9 @@ describe("a question", () => {
     }
   });
 
-  it("of an agent, is replied to by naming its run, once in a message", () => {
-    const reply = { runId: "run_1", answers: [{ choices: ["A"], text: " or B " }] };
-    expect(agentQuestionReplySchema.safeParse(reply).data).toEqual({
-      runId: "run_1",
-      reply: { answers: [{ choices: ["A"], text: "or B" }] },
-    });
-    const accepts = (...replies: unknown[]) =>
-      submittedChatMessageSchema.safeParse({
-        id: "msg_1",
-        role: "user",
-        parts: replies.map((data) => ({ type: AGENT_ANSWER_PART_TYPE, data })),
-      }).success;
-    expect(accepts(reply)).toBe(true);
-    expect(accepts({ runId: "run_1", skipped: true })).toBe(true);
-    for (const given of [
-      { answers: reply.answers },
-      { ...reply, skipped: true },
-      { runId: "run_1" },
-      { ...reply, questions: [{ question: "Which?" }] },
-      undefined,
-    ]) {
-      expect(accepts(given)).toBe(false);
-    }
-    expect(accepts(reply, { runId: "run_2", skipped: true })).toBe(false);
-  });
-
-  it("names its question in the chat alone", () => {
+  it("names the run that asked in the chat alone", () => {
     const skipped = true;
     expect(chatQuestionReplySchema.safeParse({ skipped }).success).toBe(false);
-    expect(questionReplySchema.safeParse({ skipped, call_id: "call_1" }).success).toBe(false);
+    expect(questionReplySchema.safeParse({ skipped, runId: "run_1" }).success).toBe(false);
   });
 });

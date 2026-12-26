@@ -104,13 +104,12 @@ describe("a question of the assistant", () => {
   const messages = () => db.select().from(runs).where(eq(runs.messageSessionId, id));
   const entriesOf = async (turnId: string) =>
     (await chat.transcript(id)).filter((entry) => entry.turn_id === turnId);
-  /** The question the message `turnId` ended on, as a screen names it to answer. */
-  async function questionOf(turnId: string) {
+  /** The call of the question the message `turnId` ended on. */
+  async function callOf(turnId: string) {
     for (const entry of await entriesOf(turnId)) {
       if (entry.kind !== "message" || entry.role !== "assistant") continue;
       for (const part of entry.parts) {
-        if (part.type === "tool_call" && part.question)
-          return { turn_id: turnId, call_id: part.id };
+        if (part.type === "tool_call" && part.question) return part.id;
       }
     }
     throw new Error(`${turnId} asked nothing`);
@@ -125,11 +124,11 @@ describe("a question of the assistant", () => {
     });
     const run = await chat.say(id, "prépare la facture");
     expect(run.status).toBe("input_required");
-    return { ...scripted, run, question: await questionOf(run.id) };
+    return { ...scripted, run, callId: await callOf(run.id) };
   }
 
   it("ends its message, which is over, with its call open", async () => {
-    const { run, question, requests } = await asked(COUNTRY);
+    const { run, callId, requests } = await asked(COUNTRY);
     expect(requests).toHaveLength(1);
     const [user, call, end, ...others] = await entriesOf(run.id);
     expect(others).toEqual([]);
@@ -139,7 +138,7 @@ describe("a question of the assistant", () => {
       parts: [
         {
           type: "tool_call",
-          id: question.call_id,
+          id: callId,
           name: "ask_user",
           question: true,
           arguments: { questions: [COUNTRY] },
@@ -157,7 +156,7 @@ describe("a question of the assistant", () => {
       body: JSON.stringify({
         model: run.packageId,
         previous_response_id: run.id,
-        input: [{ type: "function_call_output", call_id: question.call_id, output: "France" }],
+        input: [{ type: "function_call_output", call_id: callId, output: "France" }],
       }),
     });
     expect(answered.status).toBe(404);
@@ -214,7 +213,7 @@ describe("a question of the assistant", () => {
 
   describe("answered on its card", () => {
     it("opens the next message on the answer, which the model reads as the call's result", async () => {
-      const { run, question, requests } = await asked(COUNTRY, TEAMS, {
+      const { run, callId, requests } = await asked(COUNTRY, TEAMS, {
         question: "Une échéance ?",
       });
       const answers = [
@@ -222,7 +221,7 @@ describe("a question of the assistant", () => {
         { choices: ["Ventes", "Compta"] },
         {},
       ];
-      const response = await chat.post(id, { answer: { ...question, answers } });
+      const response = await chat.post(id, { answer: { runId: run.id, answers } });
       expect(response.status).toBe(202);
       const accepted = (await response.json()) as Record<string, unknown>;
       const next = await runEnded(String(accepted.turn_id));
@@ -231,7 +230,7 @@ describe("a question of the assistant", () => {
       const [answered, carried, said, end] = await entriesOf(next.id);
       expect(answered).toMatchObject({
         role: "tool",
-        parts: [{ id: question.call_id, is_error: false, response: { answers } }],
+        parts: [{ id: callId, is_error: false, response: { answers } }],
       });
       expect(carried).toMatchObject({
         id: accepted.user_entry_id,
@@ -256,8 +255,8 @@ describe("a question of the assistant", () => {
     });
 
     it("may be skipped, and the model is told not to ask again", async () => {
-      const { question, requests } = await asked(COUNTRY);
-      const next = await chat.open(id, { answer: { ...question, skipped: true } });
+      const { run, requests } = await asked(COUNTRY);
+      const next = await chat.open(id, { answer: { runId: run.id, skipped: true } });
       expect(answerIn(await entriesOf(next.id))!.response).toMatchObject({ skipped: true });
       expect(textOf(requests.at(-1)!.messages.at(-2))).toStartWith(
         "No answer: go on without asking it again.",
@@ -265,7 +264,7 @@ describe("a question of the assistant", () => {
     });
 
     it("refuses what the question does not take, and stays open", async () => {
-      const { question } = await asked(COUNTRY, TEAMS);
+      const { run } = await asked(COUNTRY, TEAMS);
       const refused = [
         { answers: [{ choices: ["France"] }] },
         { answers: [{}, {}] },
@@ -276,26 +275,26 @@ describe("a question of the assistant", () => {
         { answers: [{ text: "  " }, {}] },
         { answers: [{}, {}], skipped: true },
         {},
-        { call_id: "call_other", skipped: true },
+        { runId: "run_other", skipped: true },
       ];
       for (const reply of refused) {
-        const response = await chat.post(id, { answer: { ...question, ...reply } });
+        const response = await chat.post(id, { answer: { runId: run.id, ...reply } });
         expect({ reply, status: response.status }).toMatchObject({ status: 400 });
         const body = (await response.json()) as { param?: string; errors?: { field: string }[] };
         expect(body.param ?? body.errors![0]!.field).toStartWith("answer");
       }
       expect(await messages()).toHaveLength(1);
-      await chat.open(id, { answer: { ...question, answers: [{ choices: ["France"] }, {}] } });
+      await chat.open(id, { answer: { runId: run.id, answers: [{ choices: ["France"] }, {}] } });
     });
   });
 
   it("is answered by a plain message, which the answer names and which follows it", async () => {
-    const { question, requests } = await asked(COUNTRY);
+    const { callId, requests } = await asked(COUNTRY);
     const next = await chat.say(id, "plutôt la Suisse");
     const [answered, user] = await entriesOf(next.id);
     expect(answered).toMatchObject({
       role: "tool",
-      parts: [{ id: question.call_id, response: { in_message: true } }],
+      parts: [{ id: callId, response: { in_message: true } }],
     });
     expect(user).toMatchObject({ role: "user", parts: [{ content: "plutôt la Suisse" }] });
     const read = requests.at(-1)!.messages;
@@ -304,13 +303,13 @@ describe("a question of the assistant", () => {
   });
 
   it("is told to one of many answers sent at once; the others learn which", async () => {
-    const { question } = await asked(COUNTRY);
+    const { run } = await asked(COUNTRY);
     const { open } = script.held();
     const replies = [
       ...["France", "Canada", "France", "Canada"].map((label) => ({
-        answer: { ...question, answers: [{ choices: [label] }] },
+        answer: { runId: run.id, answers: [{ choices: [label] }] },
       })),
-      { answer: { ...question, skipped: true } },
+      { answer: { runId: run.id, skipped: true } },
       { message: messageOf("la Suisse") },
     ];
     const responses = await Promise.all(replies.map((body) => chat.post(id, body)));
@@ -336,7 +335,7 @@ describe("a question of the assistant", () => {
     }
     expect(await messages()).toHaveLength(2);
     // As late as one likes.
-    const late = await chat.post(id, { answer: { ...question, skipped: true } });
+    const late = await chat.post(id, { answer: { runId: run.id, skipped: true } });
     expect({ status: late.status, body: await late.json() }).toEqual({
       status: 200,
       body: { turn_id, answered: outcome },
@@ -360,13 +359,13 @@ describe("a question of the assistant", () => {
       });
 
     it("is told to an answer that lost the conversation to another", async () => {
-      const { question } = await asked(COUNTRY);
+      const { run } = await asked(COUNTRY);
       const before = await readNow();
       const first = await chat.open(id, {
-        answer: { ...question, answers: [{ choices: ["France"] }] },
+        answer: { runId: run.id, answers: [{ choices: ["France"] }] },
       });
       const lost = await launch(Promise.resolve(before), {
-        answer: { ...question, skipped: true },
+        answer: { runId: run.id, skipped: true },
       });
       expect(lost).toEqual({
         answered: { turnId: first.id, answered: { answers: [{ choices: ["France"] }] } },
@@ -407,9 +406,9 @@ describe("a question of the assistant", () => {
   });
 
   it("is open again when the message that answered it is refused", async () => {
-    const { question } = await asked(COUNTRY);
+    const { run } = await asked(COUNTRY);
     await failTranscriptInsert("question_answered", "40001");
-    const answer = { ...question, answers: [{ choices: ["France"] }] };
+    const answer = { runId: run.id, answers: [{ choices: ["France"] }] };
     expect((await chat.post(id, { answer })).status).toBe(500);
     await clearTranscriptFault();
     expect(await messages()).toHaveLength(1);
@@ -423,7 +422,7 @@ describe("a question of the assistant", () => {
   describe("asked by a run of theirs that is no message", () => {
     let run: Awaited<ReturnType<typeof seedAskingTurn>>;
     let scope: Awaited<ReturnType<typeof assistantOf>>["scope"];
-    let answer: { turn_id: string; call_id: string; answers: { choices: string[] }[] };
+    let answer: { runId: string; answers: { choices: string[] }[] };
     /** A conversation that replies to it, as its page opens one. */
     const replying = async () => {
       const session = await chat.request("/sessions", "POST", { reply_to_run_id: run.id });
@@ -443,7 +442,7 @@ describe("a question of the assistant", () => {
         versionRef: "draft",
         ofAssistant: true,
       });
-      answer = { turn_id: run.id, call_id: "call_ask", answers: [{ choices: ["Monthly"] }] };
+      answer = { runId: run.id, answers: [{ choices: ["Monthly"] }] };
       id = await replying();
     });
 
@@ -474,8 +473,6 @@ describe("a question of the assistant", () => {
           body: { turn_id: first.id, answered: { answers } },
         });
       }
-      const noCall = await chat.post(id, { answer: { ...answer, call_id: "call_other" } });
-      expect(await refusal(noCall)).toMatchObject({ status: 400 });
       expect(await messages()).toHaveLength(1);
     });
 
@@ -503,7 +500,7 @@ describe("a question of the assistant", () => {
       await asked(COUNTRY);
       const response = await chat.post(id, { answer });
       expect(response.status).toBe(400);
-      expect(await response.text()).toContain("no such message");
+      expect(await response.text()).toContain("no such question");
     });
 
     it("abandoned, takes no answer, before a conversation replies to it or after", async () => {
@@ -567,8 +564,7 @@ describe("a question of the assistant", () => {
 
     it("titles it from the question alone when it is skipped", async () => {
       const { titles } = script(() => "Bien.");
-      const { answers: _answers, ...question } = answer;
-      await chat.open(id, { answer: { ...question, skipped: true } });
+      await chat.open(id, { answer: { runId: run.id, skipped: true } });
       await waitUntil("the title request", async () => titles.length === 1);
       expect(JSON.stringify(titles[0]!.messages)).toContain(
         "<user_message>\\nWhich period?\\n</user_message>",
@@ -593,7 +589,7 @@ describe("a question of the assistant", () => {
         "turn_end",
       ]);
       expect(stored[2]).toMatchObject({ parts: [{ is_error: false }] });
-      await chat.open(id, { answer: { ...(await questionOf(run.id)), skipped: true } });
+      await chat.open(id, { answer: { runId: run.id, skipped: true } });
       const read = requests
         .at(-1)!
         .messages.slice(-4)
@@ -626,7 +622,7 @@ describe("a question of the assistant", () => {
 
       await refuseProposal({ orgId: ctx.orgId, userId: ctx.user.id }, card!.id);
       // Decided on the card alone: the question still waits.
-      const answer = { ...(await questionOf(run.id)), answers: [{ choices: ["France"] }] };
+      const answer = { runId: run.id, answers: [{ choices: ["France"] }] };
       expect((await chat.open(id, { answer })).status).toBe("success");
       expect(platformTextOf(requests[1]!)).toContain(card!.id);
       const results = requests[1]!.messages.filter(({ role }) => role === "tool").map(textOf);
@@ -649,8 +645,7 @@ describe("a question of the assistant", () => {
       expect(responsesIn(stored)).toMatchObject([{ id: calls[1]!.id, is_error: true }]);
       const next = await chat.open(id, {
         answer: {
-          turn_id: run.id,
-          call_id: calls[0]!.id,
+          runId: run.id,
           answers: [{ choices: ["France"] }],
         },
       });
@@ -685,8 +680,7 @@ describe("a question of the assistant", () => {
       expect((await chat.request(`/sessions/${id}/stop`, "POST")).status).toBe(204);
       const run = await chat.ended(id);
       expect(run.status).toBe("cancelled");
-      const question = await questionOf(run.id);
-      const refused = await chat.post(id, { answer: { ...question, skipped: true } });
+      const refused = await chat.post(id, { answer: { runId: run.id, skipped: true } });
       expect({ status: refused.status, body: await refused.json() }).toMatchObject({
         status: 409,
         body: { code: "chat_question_closed" },
@@ -718,10 +712,10 @@ describe("a question of the assistant", () => {
     ] as const) {
       it(`is closed by ${pass} with a message whose process died, and left open after one that ended`, async () => {
         const silent = { lastHeartbeatAt: new Date(Date.now() - 120_000) };
-        const { run, question } = await asked(COUNTRY);
+        const { run } = await asked(COUNTRY);
         await db.update(runs).set(silent).where(eq(runs.id, run.id));
         expect(await sweep()).toBe(0);
-        const answer = { ...question, answers: [{ choices: ["France"] }] };
+        const answer = { runId: run.id, answers: [{ choices: ["France"] }] };
         expect((await chat.open(id, { answer })).status).toBe("success");
 
         const packageId = (await assistantOf(ctx)).packageId;
@@ -733,7 +727,7 @@ describe("a question of the assistant", () => {
         });
         expect(await sweep()).toBe(1);
         const refused = await chat.post(id, {
-          answer: { turn_id: dead.id, call_id: "call_dead", skipped: true },
+          answer: { runId: dead.id, skipped: true },
         });
         expect({ status: refused.status, body: await refused.json() }).toMatchObject({
           status: 409,
@@ -764,21 +758,21 @@ describe("a question of the assistant", () => {
       }
 
       it("is answered the same by a retry, or otherwise", async () => {
-        const { run, question, requests } = await asked(COUNTRY);
+        const { run, callId, requests } = await asked(COUNTRY);
         const outcome = { answers: [{ choices: ["France"] }] };
         const result = () => textOf(requests.at(-1)!.messages.at(-2));
-        const next = await chat.open(id, await lost(run, question.call_id, outcome));
+        const next = await chat.open(id, await lost(run, callId, outcome));
         expect(next).toMatchObject({ status: "success", previousRunId: run.id });
         expect(result()).toContain("Chosen: France");
 
-        const answer = { ...question, answers: [{ choices: ["Canada"] }] };
-        await chat.open(id, { ...(await lost(run, question.call_id, outcome)), answer });
+        const answer = { runId: run.id, answers: [{ choices: ["Canada"] }] };
+        await chat.open(id, { ...(await lost(run, callId, outcome)), answer });
         expect(result()).toContain("Chosen: Canada");
       });
 
       it("by a message whose words were lost, takes them again", async () => {
-        const { run, question, requests } = await asked(COUNTRY);
-        const version = await lost(run, question.call_id, { in_message: true });
+        const { run, callId, requests } = await asked(COUNTRY);
+        const version = await lost(run, callId, { in_message: true });
         const refused = await chat.post(id, version);
         expect({ status: refused.status, body: await refused.json() }).toMatchObject({
           status: 400,
@@ -790,11 +784,11 @@ describe("a question of the assistant", () => {
     });
 
     it("of a message still running, waits for its end", async () => {
-      const { question } = await asked(COUNTRY);
+      await asked(COUNTRY);
       const { entered } = script.held();
       const sent = await chat.accepted(id, "la Suisse");
       await entered;
-      const answer = await chat.post(id, { answer: { ...question, turn_id: sent, skipped: true } });
+      const answer = await chat.post(id, { answer: { runId: sent, skipped: true } });
       expect(await answer.json()).toMatchObject({ code: "chat_turn_in_flight" });
       await chat.request(`/sessions/${id}/stop`, "POST");
       await chat.ended(id);
@@ -811,7 +805,7 @@ describe("a question of the assistant", () => {
       });
 
     it("opens no message for them, whoever looks, and tells them with the answer", async () => {
-      const { run, question, requests } = await asked(COUNTRY);
+      const { run, requests } = await asked(COUNTRY);
       const ended = await launched(run.id);
       const conversation = { orgId: ctx.orgId, sessionId: id };
       expect(await wakeConversation(conversation)).toBeUndefined();
@@ -820,7 +814,7 @@ describe("a question of the assistant", () => {
       expect(await messages()).toHaveLength(1);
       expect(requests).toHaveLength(1);
 
-      await chat.open(id, { answer: { ...question, answers: [{ choices: ["France"] }] } });
+      await chat.open(id, { answer: { runId: run.id, answers: [{ choices: ["France"] }] } });
       expect(requests).toHaveLength(2);
       const told = platformTextOf(requests[1]!);
       expect(told).toContain("A run you launched ended.");

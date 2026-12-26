@@ -34,7 +34,6 @@ import {
 import { setSessionAwaitingCreation } from "./session-creation.ts";
 import { storedTranscriptQueryKey } from "./stored-conversation.ts";
 import {
-  agentReplyMessage,
   readEntriesAfter,
   sendTurn,
   submittedTurnOf,
@@ -393,6 +392,8 @@ export function useConversationRuntime({
           previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
         );
         if (code === "chat_head_moved") readPath();
+        // The row still says what this send marked it (the effect below).
+        void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
       } finally {
         delivering.current.delete(localId);
         setSending(false);
@@ -401,6 +402,8 @@ export function useConversationRuntime({
     },
     [
       id,
+      queryClient,
+      listOrgId,
       getTransport,
       getEntries,
       getPending,
@@ -453,10 +456,8 @@ export function useConversationRuntime({
       for (const message of getMessages()) {
         if (message.role === "user" && message.turnId === turnId) return { parts: message.parts };
       }
-      const { asking, question } = questionAnsweredBy(getMessages(), turnId) ?? {};
-      if (!asking?.turnId || !question?.outcome) return null;
-      const { callId, outcome } = question;
-      return { parts: [], answer: { turnId: asking.turnId, callId, outcome } };
+      const { runId, outcome } = questionAnsweredBy(getMessages(), turnId) ?? {};
+      return runId && outcome ? { parts: [], answer: { runId, outcome } } : null;
     },
     [getMessages],
   );
@@ -511,22 +512,17 @@ export function useConversationRuntime({
   );
 
   const answer = useCallback<ConversationPathActions["answer"]>(
-    (turnId, callId, outcome) => {
+    (runId, outcome) => {
       const [question] = getMessages().flatMap((message) =>
-        message.role === "assistant" && message.turnId === turnId
-          ? (questionIn(message, callId) ?? [])
-          : [],
+        message.role === "assistant" ? (questionIn(message, runId) ?? []) : [],
       );
       if (!question) return;
-      const { answeredBy, run } = question;
-      const localId = crypto.randomUUID();
+      const { answeredBy } = question;
       void send({
-        localId,
+        localId: crypto.randomUUID(),
         parts: [],
-        answer: { turnId, callId, outcome },
-        content: run
-          ? { message: agentReplyMessage(localId, { runId: run.id, ...outcome }) }
-          : { answer: { turn_id: turnId, call_id: callId, ...outcome } },
+        answer: { runId, outcome },
+        content: { answer: { runId, ...outcome } },
         ...(answeredBy ? { replaces: answeredBy } : {}),
       });
     },

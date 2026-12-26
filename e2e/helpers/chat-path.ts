@@ -27,7 +27,7 @@ export interface ChatSend {
   head_turn_id?: string;
   replaces_turn_id?: string;
   message?: { parts: Array<Record<string, unknown>> };
-  answer?: Record<string, unknown> & { call_id: string };
+  answer?: { runId: string; answers?: unknown[]; skipped?: true };
 }
 
 const inTurn = (id: string, entries: TranscriptEntry[]) =>
@@ -127,7 +127,7 @@ export async function stubConversation(
     const opening = sent.message
       ? [userEntryOf(sent.message)]
       : sent.answer
-        ? answerEntries(sent.answer)
+        ? answerEntries(sent.answer, turnOf(sent.answer.runId))
         : replaced!.entries.filter((entry) => entry.role === "user" || entry.role === "tool");
     const entries = inTurn(turn, opening).map(numbered);
     const user_entry_id = entries.at(-1)!.id;
@@ -209,25 +209,30 @@ function userEntryOf(message: NonNullable<ChatSend["message"]>): TranscriptEntry
     parts: message.parts.map((part) => {
       if (part.type === "file")
         return { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename };
-      if (part.type !== "data-agent-answer") return { type: "text", content: part.text };
-      const { runId, ...reply } = part.data as Record<string, unknown>;
-      // The card reads what was asked off the run that asked.
-      const questions = [{ question: "Question ?" }];
-      return { type: "agent_answer", runId, agent: "facturier", questions, reply };
+      return { type: "text", content: part.text };
     }),
   };
 }
 
-function answerEntries({ call_id, answers, skipped }: NonNullable<ChatSend["answer"]>) {
-  const response = { content: [], ...(skipped ? { skipped } : { answers }) };
+/** What opens a message that answers the question `asking` ends on; an agent's when no message asked it. */
+function answerEntries(
+  { runId, ...reply }: NonNullable<ChatSend["answer"]>,
+  asking: Turn | undefined,
+): TranscriptEntry[] {
+  if (!asking) {
+    // The card reads what was asked off the run that asked.
+    const questions = [{ question: "Question ?" }];
+    const part = { type: "agent_answer", runId, agent: "facturier", questions, reply };
+    return [{ id: "0", turn_id: "", kind: "message", role: "user", parts: [part] }];
+  }
+  const id = asking.entries.flatMap(({ parts = [] }) => parts).find(({ question }) => question)?.id;
+  const response = { content: [], ...reply };
   const answer: TranscriptEntry = {
     id: "0",
     turn_id: "",
     kind: "message",
     role: "tool",
-    parts: [
-      { type: "tool_call_response", id: call_id, name: "ask_user", response, is_error: false },
-    ],
+    parts: [{ type: "tool_call_response", id, name: "ask_user", response, is_error: false }],
   };
   const step: TranscriptEntry = {
     id: "0",

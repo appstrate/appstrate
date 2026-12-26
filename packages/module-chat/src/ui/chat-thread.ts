@@ -47,10 +47,10 @@ import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
-  /** The call that asked, or that launched the agent. */
-  callId: string;
-  /** An agent's: its run that asks, and those the conversation launched since, one of which may answer it. */
-  run?: { id: string; since: readonly string[] };
+  /** The run that asked: the message, or the agent's. */
+  runId: string;
+  /** An agent's: the runs the conversation launched since, one of which may answer it. */
+  since?: readonly string[];
   /** How many questions its card asks. */
   count: number;
   /**
@@ -110,7 +110,7 @@ export interface PendingTurn {
   /** The message this is another version of: it and all that follows it leave the thread. */
   replaces?: string;
   /** The question answered on its card. */
-  answer?: { turnId: string; callId: string; outcome: QuestionOutcome };
+  answer?: { runId: string; outcome: QuestionOutcome };
   /** The message as the composer sent it: an edit the server refused is taken up from it. */
   append?: AppendMessage;
   /** The stored user entry, once the send was accepted. */
@@ -153,7 +153,7 @@ export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEn
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
 function askedCall(
   entries: readonly PublicTranscriptEntry[],
-): Pick<QuestionState, "callId" | "count"> | undefined {
+): { callId: string; count: number } | undefined {
   let asked: ReturnType<typeof askedCall>;
   for (const entry of entries) {
     if (entry.kind !== "message" || entry.role === "user") continue;
@@ -187,8 +187,8 @@ function agentsAsking(
       if (!shown) return [];
       const since = launched.filter(({ entryId }) => Number(entryId) > Number(entry.id));
       return {
-        callId: part.id,
-        run: { id: shown.runId, since: since.map(({ runId }) => runId) },
+        runId: shown.runId,
+        since: since.map(({ runId }) => runId),
         count: shown.questions.length,
         phase: "open" as const,
       };
@@ -196,39 +196,39 @@ function agentsAsking(
   });
 }
 
-/** The question of `message` that the call `callId` put, the assistant's own or an agent's. */
+/** The question of `message` that the run `runId` asked, the assistant's own or an agent's. */
 export function questionIn(
   { question, agentQuestions = [] }: AssistantThreadMessage,
-  callId: string,
+  runId: string,
 ): QuestionState | undefined {
-  return question?.callId === callId
+  return question?.runId === runId
     ? question
-    : agentQuestions.find((asked) => asked.callId === callId);
+    : agentQuestions.find((asked) => asked.runId === runId);
 }
 
-/** The question the message `turnId` of the person answers on its card, and the message that asks it. */
+/** The question the message `turnId` of the person answers on its card. */
 export function questionAnsweredBy(
   messages: readonly ChatThreadMessage[],
   turnId: string,
-): { asking: AssistantThreadMessage; question: QuestionState } | undefined {
+): QuestionState | undefined {
   for (const asking of messages) {
     if (asking.role !== "assistant") continue;
     const question = [asking.question, ...(asking.agentQuestions ?? [])].find(
       (asked) => asked?.answeredBy === turnId,
     );
-    if (question) return { asking, question };
+    if (question) return question;
   }
   return undefined;
 }
 
-/** `message` with `state` on its question `callId`. */
+/** `message` with `state` on the question of the run `runId`. */
 function withQuestion(
   message: AssistantThreadMessage,
-  callId: string,
+  runId: string,
   state: Partial<QuestionState>,
 ): AssistantThreadMessage {
   const { question, agentQuestions } = message;
-  const set = (asked: QuestionState) => (asked.callId === callId ? { ...asked, ...state } : asked);
+  const set = (asked: QuestionState) => (asked.runId === runId ? { ...asked, ...state } : asked);
   return {
     ...message,
     ...(question ? { question: set(question) } : {}),
@@ -236,25 +236,21 @@ function withQuestion(
   };
 }
 
-/** What `entry` answers to the question `asking` ends on; `undefined` when it is no answer to it. */
-function answerIn(
-  entry: PublicTranscriptEntry,
-  asking: AssistantThreadMessage | undefined,
-): QuestionOutcome | undefined {
-  if (!asking?.question || entry.turn_id === asking.turnId) return undefined;
+/** What `entry` answers to the question the call `callId` put; `undefined` when it is no answer to it. */
+function answerIn(entry: PublicTranscriptEntry, callId: string): QuestionOutcome | undefined {
   if (entry.kind !== "message" || entry.role !== "tool") return undefined;
-  const part = entry.parts.find(({ id }) => id === asking.question?.callId);
+  const part = entry.parts.find(({ id }) => id === callId);
   return part && questionOutcome(part.response);
 }
 
 function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined): boolean {
   if (!a || !b) return a === b;
   return (
-    a.callId === b.callId &&
+    a.runId === b.runId &&
     a.phase === b.phase &&
     a.answeredBy === b.answeredBy &&
     a.refused === b.refused &&
-    a.run?.since.length === b.run?.since.length &&
+    a.since?.length === b.since?.length &&
     JSON.stringify(a.outcome) === JSON.stringify(b.outcome)
   );
 }
@@ -281,12 +277,13 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
 /** The stored entries as messages, each question's answer on the message that asked. */
 function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMessage[] {
   const messages: ChatThreadMessage[] = [];
-  type Reply = Pick<AssistantThreadMessage, "id" | "turnId" | "end" | "repliesToCard"> & {
+  type Reply = Pick<AssistantThreadMessage, "id" | "end" | "repliesToCard"> & {
+    turnId: string;
     entries: PublicTranscriptEntry[];
   };
   let reply: Reply | null = null;
-  // The last message that asked, until another one follows it.
-  let asking: AssistantThreadMessage | undefined;
+  // The last message that asked and its call, until another one follows it.
+  let asking: { message: AssistantThreadMessage; callId: string } | undefined;
   let previous = "start";
   let onCard = false;
   const launched = entries.flatMap((entry) => {
@@ -306,36 +303,42 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
       role: "assistant",
       live: [],
       running: false,
-      ...(asked && { question: { ...asked, phase: asks ? "open" : "closed" } }),
+      ...(asked && {
+        question: { runId: reply.turnId, count: asked.count, phase: asks ? "open" : "closed" },
+      }),
       ...(agentQuestions.length > 0 && { agentQuestions }),
     };
     messages.push(message);
     // A notice posted since leaves the question open.
-    if (!reply.end?.runNotice) asking = message.question ? message : undefined;
+    if (!reply.end?.runNotice) asking = asked && { message, callId: asked.callId };
     reply = null;
   };
   const settle = (state: Partial<QuestionState>) => {
-    if (!asking?.question) return;
-    messages[messages.indexOf(asking)] = withQuestion(asking, asking.question.callId, state);
+    if (!asking) return;
+    const { message } = asking;
+    messages[messages.indexOf(message)] = {
+      ...message,
+      question: { ...message.question!, ...state },
+    };
     asking = undefined;
   };
   /** Whether what the message `turnId` replies to an agent is drawn on that agent's card. */
   const settleAgent = (parts: readonly UserPart[], turnId: string): boolean => {
-    const given = parts.find((part) => part.type === "agent_answer");
-    if (!given) return false;
+    const [given] = parts;
+    if (given?.type !== "agent_answer") return false;
     for (const [at, message] of messages.entries()) {
       if (message.role !== "assistant") continue;
-      const asked = message.agentQuestions?.find(({ run }) => run?.id === given.runId);
-      if (!asked) continue;
+      if (!questionIn(message, given.runId)) continue;
       const answered = { phase: "answered", outcome: given.reply, answeredBy: turnId } as const;
-      messages[at] = withQuestion(message, asked.callId, answered);
-      return parts.length === 1;
+      messages[at] = withQuestion(message, given.runId, answered);
+      return true;
     }
     return false;
   };
   for (const entry of entries) {
     if (reply && reply.turnId !== entry.turn_id) closeReply();
-    const answer = answerIn(entry, asking);
+    const follows = asking && entry.turn_id !== asking.message.turnId;
+    const answer = asking && follows && answerIn(entry, asking.callId);
     if (answer) {
       const onCard = !("in_message" in answer);
       settle({
@@ -346,7 +349,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
       continue;
     }
     // Anything else than an answer followed it: nobody can answer it any more.
-    if (entry.turn_id !== asking?.turnId && !isNotice(entry)) settle({ phase: "closed" });
+    if (follows && !isNotice(entry)) settle({ phase: "closed" });
     if (entry.kind === "message" && entry.role === "user") {
       closeReply();
       onCard = settleAgent(entry.parts, entry.turn_id);
@@ -385,18 +388,16 @@ function withRefused(messages: ChatThreadMessage[], turn: PendingTurn): void {
   const { answer, replaces } = turn;
   const at = messages.findIndex((message) =>
     answer
-      ? message.role === "assistant" &&
-        message.turnId === answer.turnId &&
-        questionIn(message, answer.callId) !== undefined
+      ? message.role === "assistant" && questionIn(message, answer.runId) !== undefined
       : message.role === "user" && message.turnId === replaces,
   );
   const message = messages[at];
   if (message?.role === "user") messages[at] = { ...message, refused: turn };
   if (message?.role !== "assistant" || !answer) return;
   // Answered in another tab meanwhile: what was refused here is no answer to that.
-  if (questionIn(message, answer.callId)?.answeredBy !== replaces) return;
+  if (questionIn(message, answer.runId)?.answeredBy !== replaces) return;
   const phase = REFUSED_PHASE[refusalCode(turn.refusal) ?? ""];
-  messages[at] = withQuestion(message, answer.callId, phase ? { phase } : { refused: turn });
+  messages[at] = withQuestion(message, answer.runId, phase ? { phase } : { refused: turn });
 }
 
 function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
@@ -419,17 +420,17 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     const { answer } = turn;
     /** What is sent answers: a card's question, or a plain message the one the assistant waits on. */
     const answeredIn = (message: AssistantThreadMessage) => {
-      const asked = answer ? questionIn(message, answer.callId) : message.question;
-      return asked?.phase === "open" ? asked.callId : undefined;
+      const asked = answer ? questionIn(message, answer.runId) : message.question;
+      return asked?.phase === "open" ? asked.runId : undefined;
     };
     for (const [at, message] of refused ? [] : messages.entries()) {
       if (message.role !== "assistant") continue;
-      const callId = answeredIn(message);
-      if (callId === undefined) continue;
+      const runId = answeredIn(message);
+      if (runId === undefined) continue;
       const state = answer
         ? ({ phase: "sending", outcome: answer.outcome } as const)
         : ({ phase: "answered", outcome: { in_message: true } } as const);
-      messages[at] = withQuestion(message, callId, state);
+      messages[at] = withQuestion(message, runId, state);
       break;
     }
     if (turn.answer) continue;
@@ -665,8 +666,7 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
         break;
       // Drawn on the agent's card; in the message itself when the thread shows no such card.
       case "agent_answer":
-        if (message.parts.length === 1 && !("skipped" in part.reply))
-          content.push({ type: "text", text: agentAnswerText(part) });
+        if (!("skipped" in part.reply)) content.push({ type: "text", text: agentAnswerText(part) });
         break;
     }
   }
@@ -678,9 +678,9 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
   };
 }
 
-/** How many questions of an agent `message` passes, saying nothing else; `0` for any other. */
+/** How many questions of an agent `message` passes; `0` for any other. */
 export function questionsPassed(message: ChatThreadMessage | null): number {
-  if (message?.role !== "user" || message.parts.length !== 1) return 0;
+  if (message?.role !== "user") return 0;
   const [part] = message.parts;
   return part?.type === "agent_answer" && "skipped" in part.reply ? part.questions.length : 0;
 }

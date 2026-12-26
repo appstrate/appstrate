@@ -117,7 +117,7 @@ const buttonNamed = (html: string, name: string) =>
 const answerSent = (over: Partial<PendingTurn> = {}): PendingTurn => ({
   localId: "l1",
   parts: [],
-  answer: { turnId: "trn_q", callId: "c1", outcome: { answers: [{ choices: ["Word"] }] } },
+  answer: { runId: "trn_q", outcome: { answers: [{ choices: ["Word"] }] } },
   userEntryId: null,
   ...over,
 });
@@ -344,6 +344,8 @@ describe("a question of an agent the assistant launched", () => {
     assistantEntry("6", "C’est envoyé."),
     turnEndEntry("7"),
   );
+  const replySent = (over: Partial<PendingTurn> = {}) =>
+    answerSent({ answer: { runId: "run_1", outcome: reply }, ...over });
   /** Another run launched by the conversation since. */
   const laterRun = inTurn(
     "trn_b",
@@ -394,7 +396,7 @@ describe("a question of an agent the assistant launched", () => {
   });
 
   it("is answered at once by the reply being sent", () => {
-    const pending = [answerSent()];
+    const pending = [replySent()];
     const { card, phase } = render(shown(), { pending, running: true });
     expect(phase).toBe("sending");
     expect(card).toContain("Word");
@@ -453,12 +455,12 @@ describe("a question of an agent the assistant launched", () => {
     ["run_already_answered", "answered"],
     ["run_not_awaiting_answer", "closed"],
   ])("takes the server's word for it: %s", (code, expected) => {
-    const pending = [answerSent({ refusal: { status: 409, code } })];
+    const pending = [replySent({ refusal: { status: 409, code } })];
     expect(render(shown(), { pending }).phase).toBe(expected);
   });
 
   it("refused for another reason, says why and stays open", () => {
-    const pending = [answerSent({ refusal: { status: 429, code: "chat_capacity" } })];
+    const pending = [replySent({ refusal: { status: 429, code: "chat_capacity" } })];
     const { card, phase } = render(shown(), { pending });
     expect(phase).toBe("open");
     expect(card).toContain('role="alert"');

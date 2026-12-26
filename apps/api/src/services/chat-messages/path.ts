@@ -24,6 +24,14 @@ export const headOf = (orgId: string, chatSessionId: string): SQL => sql`(
   WHERE ${chatSessions.id} = ${chatSessionId} AND ${chatSessions.orgId} = ${orgId}
 )`;
 
+export async function readHead(orgId: string, chatSessionId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ headRunId: chatSessions.headRunId })
+    .from(chatSessions)
+    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId)));
+  return row?.headRunId ?? null;
+}
+
 /** The run `head` (an expression) and every run it goes on from, by id: a run replied to included. */
 export const pathTo = (orgId: SQL | string, head: SQL | string | null): SQL => sql`(
   WITH RECURSIVE path AS (

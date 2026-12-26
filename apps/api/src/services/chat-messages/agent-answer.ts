@@ -2,7 +2,7 @@
 
 /**
  * The reply of the person to a question of an agent their conversation launched, given on its card. It
- * is a part of their message, which goes on from the conversation like any other: its model passes the
+ * is what their message holds, which goes on from the conversation like any other: its model passes the
  * reply on with `continue_run`. What the person gave reaches the agent as they gave it: the launch that
  * answers the run reads it here ({@link repliedInMessage}), not from what the model wrote.
  *
@@ -13,16 +13,10 @@
 import { and, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
-import { AGENT_ANSWER_PART_TYPE, type SubmittedChatMessage } from "@appstrate/core/chat-message";
-import {
-  agentQuestionReplySchema,
-  type AskedQuestion,
-  type QuestionReply,
-} from "@appstrate/core/question";
+import type { AskedQuestion, QuestionReply } from "@appstrate/core/question";
 import type { AgentAnswerPart, TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { Actor } from "../../lib/actor.ts";
-import { invalidRequest } from "../../lib/errors.ts";
-import { alreadyAnswered, notAwaitingAnswer, type AnswerDoor } from "../run-answer.ts";
+import { askingColumns, assertAwaits, notAwaitingAnswer, type AnswerDoor } from "../run-answer.ts";
 import { answersText, checkReply, questionOf } from "../run-question.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { headOf, onPath, pathTo } from "./path.ts";
@@ -60,7 +54,7 @@ async function repliedOn(
   return part && { turnId: row.turnId!, reply: part.reply };
 }
 
-const agentAnswerIn = (entry: TranscriptEntryBody): AgentAnswerPart | undefined =>
+export const agentAnswerIn = (entry: TranscriptEntryBody): AgentAnswerPart | undefined =>
   entry.kind === "message" && entry.role === "user"
     ? entry.parts.find((part) => part.type === "agent_answer")
     : undefined;
@@ -110,53 +104,33 @@ const launchedFrom = (path: SQL, orgId: string, sessionId: string, runId: string
     onPath(runs.originRunId, path),
   );
 
-type Submitted = Pick<AgentAnswerPart, "runId" | "reply">;
-
-/** The reply a new message brings, or the one its entry holds when it is said again. */
-export function submittedAgentAnswer(
-  message: SubmittedChatMessage | undefined,
-  again: TranscriptEntryBody | undefined,
-): Submitted | undefined {
-  const part = message?.parts.find(({ type }) => type === AGENT_ANSWER_PART_TYPE);
-  if (part) return agentQuestionReplySchema.parse(part.data);
-  return again && agentAnswerIn(again);
-}
-
 /**
- * Judge a reply for a message that goes on from `previousRunId`, before it is one: the run is one the
- * messages up to there launched for this person, and it waits for the answer. Only the reply is the
- * request's: what was asked, and by whom, is read here. Answered already on a card, the one that came
- * first is told; any other way, it is refused.
+ * What a reply to the run `runId` comes to, for a message that goes on from `previousRunId`: the part
+ * it holds, or the reply a message up to there holds already; `undefined` when none of them launched
+ * that run for this person. Refused when the run was answered any other way, or waits no more. Only the
+ * reply is the request's: what was asked, and by whom, is read here.
  */
-export async function resolveAgentAnswer(
+export async function judgeAgentAnswer(
   { orgId, sessionId }: ConversationRef,
   userId: string,
-  { runId, reply }: Submitted,
-  previousRunId: SQL | string | null,
-): Promise<{ part: AgentAnswerPart } | { answered: AnsweredQuestion }> {
+  runId: string,
+  reply: QuestionReply,
+  previousRunId: string | null,
+): Promise<{ part: AgentAnswerPart } | { answered: AnsweredQuestion } | undefined> {
   const path = pathTo(orgId, previousRunId);
   const [asked] = await db
-    .select({ status: runs.status, agent: runs.agentName, packageId: runs.packageId })
+    .select({ ...askingColumns, agent: runs.agentName, packageId: runs.packageId })
     .from(runs)
     .where(and(launchedFrom(path, orgId, sessionId, runId), eq(runs.userId, userId)));
-  if (!asked) throw invalidRequest("This conversation launched no such run.", "message");
+  if (!asked) return undefined;
   const replied = await repliedOn(path, orgId, runId);
   if (replied) return { answered: { turnId: replied.turnId, answered: replied.reply } };
-  if (asked.status !== "input_required") {
-    throw notAwaitingAnswer({ id: runId, status: asked.status });
-  }
-  const [next] = await db
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(eq(runs.previousRunId, runId), eq(runs.orgId, orgId), onPath(runs.originRunId, path)),
-    )
-    .limit(1);
-  if (next) throw alreadyAnswered(runId, next.id);
+  const by = { actor: { type: "user", id: userId }, runId: previousRunId } as const;
+  await assertAwaits(db, orgId, asked, answerDoor(by));
   const question = await questionOf({ orgId }, runId);
-  if (!question) throw notAwaitingAnswer({ id: runId, status: asked.status });
+  if (!question) throw notAwaitingAnswer(asked);
   const { questions } = question;
-  checkReply(questions, reply, "message");
+  checkReply(questions, reply);
   const agent = asked.agent ?? asked.packageId ?? "";
   return { part: { type: "agent_answer", runId, agent, questions, reply } };
 }

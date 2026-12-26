@@ -5,11 +5,11 @@
  * it; the questions, and whom they wait for, for anyone else; on its own page, the answer it got.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { MessageCircleQuestionIcon, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useStore } from "zustand";
 import type { AskedQuestion, QuestionAnswer } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -19,6 +19,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { GivenAnswer, QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
+import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useAnswerOf } from "../../hooks/use-given-answer";
@@ -131,25 +132,15 @@ function QuestionCard({
   children: ReactNode;
 }) {
   const { t } = useTranslation("agents");
-  const titleId = useId();
   return (
-    <section
-      aria-labelledby={titleId}
+    <QuestionFrame
+      title={t(run.answered ? "run.question.titleAsked" : "run.question.title", { count })}
+      heading="h2"
       data-testid="agent-question"
-      className={cn(
-        "border-border bg-card flex min-w-0 flex-col gap-4 rounded-lg border p-4 text-sm",
-        className,
-      )}
+      className={className}
     >
-      <h2 id={titleId} className="flex items-start gap-2 font-medium">
-        <MessageCircleQuestionIcon
-          aria-hidden
-          className="text-muted-foreground mt-0.5 size-4 shrink-0"
-        />
-        {t(run.answered ? "run.question.titleAsked" : "run.question.title", { count })}
-      </h2>
       {children}
-    </section>
+    </QuestionFrame>
   );
 }
 
