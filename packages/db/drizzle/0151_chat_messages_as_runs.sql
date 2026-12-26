@@ -2,6 +2,7 @@
 --
 -- `runs.message_session_id`: the conversation the run is a message of. `chat_sessions.head_run_id`: the
 -- message the next one continues. `spaces.assistant_package_id`: the agent that answers.
+-- `runs.platform_ceiling`: the bounds under which a run holds Appstrate's own tools.
 -- A message's transcript entries, `llm_usage` and `connection_calls` rows name the run and the
 -- conversation, so `transcript_entries_one_owner` becomes "at least one owner", and
 -- `llm_usage_context_single` and `connection_calls_one_context` go. A run launched by a message names
@@ -40,6 +41,7 @@ ALTER TABLE "space_packages" ADD COLUMN "memory_enabled" boolean DEFAULT true NO
 ALTER TABLE "chat_sessions" ADD COLUMN "head_run_id" text;--> statement-breakpoint
 ALTER TABLE "chat_sessions" ADD COLUMN "model_id" text;--> statement-breakpoint
 ALTER TABLE "chat_sessions" ADD COLUMN "generation" jsonb;--> statement-breakpoint
+ALTER TABLE "runs" ADD COLUMN "platform_ceiling" jsonb;--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "message_session_id" text;--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "message_choices" jsonb;--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "of_assistant" boolean DEFAULT false NOT NULL;--> statement-breakpoint

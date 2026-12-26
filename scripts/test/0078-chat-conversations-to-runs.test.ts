@@ -750,7 +750,7 @@ describe("the boot refusal", () => {
     await turn(id, [step("turn_end", { run_notice: {} })], "run_notice_run_a");
     expect(await boot()).toBeUndefined();
     await turn(id, [text("user", "a")]);
-    expect(boot()).rejects.toThrow(`${SCRIPT} (after drizzle 0152): 1 pending`);
+    expect(boot()).rejects.toThrow(`${SCRIPT} (after drizzle 0151): 1 pending`);
     await convert();
     expect(await boot()).toBeUndefined();
   });

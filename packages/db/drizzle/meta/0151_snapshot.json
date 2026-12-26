@@ -1,5 +1,5 @@
 {
-  "id": "e6d1ed7a-78c9-4a3a-a524-720459901592",
+  "id": "f05a6f7a-ba9a-45ab-a1ce-03a6b7a5ea52",
   "prevId": "a1ca1a4e-3e07-45ce-825a-b0a70cd2c849",
   "version": "7",
   "dialect": "postgresql",
@@ -2515,6 +2515,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "assistant_package_id": {
+          "name": "assistant_package_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2604,6 +2610,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "uq_spaces_assistant_package": {
+          "name": "uq_spaces_assistant_package",
+          "columns": [
+            {
+              "expression": "assistant_package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"spaces\".\"assistant_package_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2632,6 +2654,15 @@
           "columnsFrom": ["owner_user_id"],
           "columnsTo": ["id"],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "spaces_assistant_package_id_packages_id_fk": {
+          "name": "spaces_assistant_package_id_packages_id_fk",
+          "tableFrom": "spaces",
+          "tableTo": "packages",
+          "columnsFrom": ["assistant_package_id"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2662,6 +2693,10 @@
         "spaces_orphaned_is_personal": {
           "name": "spaces_orphaned_is_personal",
           "value": "orphaned_at IS NULL OR owner_user_id IS NOT NULL"
+        },
+        "spaces_assistant_is_personal": {
+          "name": "spaces_assistant_is_personal",
+          "value": "assistant_package_id IS NULL OR owner_user_id IS NOT NULL"
         },
         "spaces_icon_length": {
           "name": "spaces_icon_length",
@@ -3546,6 +3581,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "memory_enabled": {
+          "name": "memory_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "shared_by": {
           "name": "shared_by",
           "type": "text",
@@ -3989,10 +4031,6 @@
         "llm_usage_proxy_has_request_id": {
           "name": "llm_usage_proxy_has_request_id",
           "value": "source <> 'proxy' OR request_id IS NOT NULL"
-        },
-        "llm_usage_context_single": {
-          "name": "llm_usage_context_single",
-          "value": "run_id IS NULL OR chat_session_id IS NULL"
         },
         "llm_usage_cost_usd_non_negative": {
           "name": "llm_usage_cost_usd_non_negative",
@@ -4675,6 +4713,25 @@
           "notNull": true,
           "default": false
         },
+        "message_session_id": {
+          "name": "message_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "message_choices": {
+          "name": "message_choices",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "of_assistant": {
+          "name": "of_assistant",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "root_run_id": {
           "name": "root_run_id",
           "type": "text",
@@ -4951,6 +5008,7 @@
             }
           ],
           "isUnique": false,
+          "where": "\"runs\".\"message_session_id\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5026,6 +5084,28 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"origin_chat_session_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_runs_message_session_started": {
+          "name": "idx_runs_message_session_started",
+          "columns": [
+            {
+              "expression": "message_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"runs\".\"message_session_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5279,6 +5359,15 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
+        "runs_message_session_id_org_id_fk": {
+          "name": "runs_message_session_id_org_id_fk",
+          "tableFrom": "runs",
+          "tableTo": "chat_sessions",
+          "columnsFrom": ["message_session_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "runs_origin_run_id_org_id_fk": {
           "name": "runs_origin_run_id_org_id_fk",
           "tableFrom": "runs",
@@ -5315,9 +5404,13 @@
           "name": "runs_at_most_one_actor",
           "value": "NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)"
         },
-        "runs_at_most_one_origin": {
-          "name": "runs_at_most_one_origin",
-          "value": "origin_run_id IS NULL OR origin_chat_session_id IS NULL"
+        "runs_two_origins_is_root": {
+          "name": "runs_two_origins_is_root",
+          "value": "origin_run_id IS NULL OR origin_chat_session_id IS NULL OR root_run_id IS NULL"
+        },
+        "runs_choices_of_message": {
+          "name": "runs_choices_of_message",
+          "value": "message_choices IS NULL OR message_session_id IS NOT NULL"
         },
         "runs_open_sink_has_secret": {
           "name": "runs_open_sink_has_secret",
@@ -9789,10 +9882,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "connection_calls_one_context": {
-          "name": "connection_calls_one_context",
-          "value": "run_id IS NULL OR chat_session_id IS NULL"
-        },
         "connection_calls_actor_type_valid": {
           "name": "connection_calls_actor_type_valid",
           "value": "actor_type IN ('user', 'end_user')"
@@ -12276,6 +12365,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "head_run_id": {
+          "name": "head_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model_id": {
+          "name": "model_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generation": {
+          "name": "generation",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "active_stream_id": {
           "name": "active_stream_id",
           "type": "text",
@@ -12379,6 +12486,22 @@
           "method": "btree",
           "with": {}
         },
+        "idx_chat_sessions_head_run": {
+          "name": "idx_chat_sessions_head_run",
+          "columns": [
+            {
+              "expression": "head_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"chat_sessions\".\"head_run_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "uq_chat_sessions_id_org_id": {
           "name": "uq_chat_sessions_id_org_id",
           "columns": [
@@ -12427,6 +12550,15 @@
           "columnsFrom": ["space_id", "org_id"],
           "columnsTo": ["id", "org_id"],
           "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "chat_sessions_head_run_id_org_id_fk": {
+          "name": "chat_sessions_head_run_id_org_id_fk",
+          "tableFrom": "chat_sessions",
+          "tableTo": "runs",
+          "columnsFrom": ["head_run_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -12611,9 +12743,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "transcript_entries_one_owner": {
-          "name": "transcript_entries_one_owner",
-          "value": "(run_id IS NULL) <> (chat_session_id IS NULL)"
+        "transcript_entries_owned": {
+          "name": "transcript_entries_owned",
+          "value": "run_id IS NOT NULL OR chat_session_id IS NOT NULL"
         },
         "transcript_entries_kind_valid": {
           "name": "transcript_entries_kind_valid",
@@ -12622,6 +12754,212 @@
         "transcript_entries_kind_matches_entry": {
           "name": "transcript_entries_kind_matches_entry",
           "value": "kind IS NOT DISTINCT FROM (entry ->> 'kind')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.assistant_proposals": {
+      "name": "assistant_proposals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "package_id": {
+          "name": "package_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chat_session_id": {
+          "name": "chat_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changes": {
+          "name": "changes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bases": {
+          "name": "bases",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_assistant_proposals_chat_session": {
+          "name": "idx_assistant_proposals_chat_session",
+          "columns": [
+            {
+              "expression": "chat_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_assistant_proposals_run": {
+          "name": "idx_assistant_proposals_run",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_assistant_proposals_org": {
+          "name": "idx_assistant_proposals_org",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_assistant_proposals_user": {
+          "name": "idx_assistant_proposals_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "assistant_proposals_org_id_organizations_id_fk": {
+          "name": "assistant_proposals_org_id_organizations_id_fk",
+          "tableFrom": "assistant_proposals",
+          "tableTo": "organizations",
+          "columnsFrom": ["org_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "assistant_proposals_user_id_user_id_fk": {
+          "name": "assistant_proposals_user_id_user_id_fk",
+          "tableFrom": "assistant_proposals",
+          "tableTo": "user",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "assistant_proposals_chat_session_org_fk": {
+          "name": "assistant_proposals_chat_session_org_fk",
+          "tableFrom": "assistant_proposals",
+          "tableTo": "chat_sessions",
+          "columnsFrom": ["chat_session_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "assistant_proposals_run_org_fk": {
+          "name": "assistant_proposals_run_org_fk",
+          "tableFrom": "assistant_proposals",
+          "tableTo": "runs",
+          "columnsFrom": ["run_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "assistant_proposals_status_valid": {
+          "name": "assistant_proposals_status_valid",
+          "value": "status IN ('open', 'applied', 'refused', 'out_of_date')"
+        },
+        "assistant_proposals_decided_iff_answered": {
+          "name": "assistant_proposals_decided_iff_answered",
+          "value": "(status = 'open') = (decided_at IS NULL)"
         }
       },
       "isRLSEnabled": false

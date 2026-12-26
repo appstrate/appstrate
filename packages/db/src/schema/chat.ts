@@ -119,7 +119,7 @@ export const chatSessions = pgTable(
       columns: [table.spaceId, table.orgId],
       foreignColumns: [spaces.id, spaces.orgId],
     }),
-    // Migration 0152 writes `ON DELETE SET NULL ("head_run_id")`, so `org_id` is not nulled: Drizzle
+    // Migration 0151 writes `ON DELETE SET NULL ("head_run_id")`, so `org_id` is not nulled: Drizzle
     // cannot express that column list.
     foreignKey({
       name: "chat_sessions_head_run_id_org_id_fk",

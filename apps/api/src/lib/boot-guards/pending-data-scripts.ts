@@ -280,7 +280,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0078-chat-conversations-to-runs.ts",
-    opens: { migration: "0152" },
+    opens: { migration: "0151" },
     pending: (database) =>
       count(
         database,
@@ -289,7 +289,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
           WHERE ${CONVERSION_AWAITED} AND ${TURNS_NOT_RUNS}`,
       ),
     consequence:
-      "Chat conversations whose messages are not runs of their author's assistant (migration 0152 " +
+      "Chat conversations whose messages are not runs of their author's assistant (migration 0151 " +
       "applied, `0078` not). The model would still read them, but the first message sent in one would " +
       "leave the earlier ones out of `0078` for good: they would never become runs.",
     removeWhen:

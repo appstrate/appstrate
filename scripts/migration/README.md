@@ -801,7 +801,7 @@ Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
 ## `0078`: chat messages as runs
 
 **Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after its migrations (drizzle
-`0152`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
+`0151`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
 `0078` entry of `PENDING_DATA_SCRIPTS`). An instance with no conversation boots without it.** Staging
 applies it unattended.
 

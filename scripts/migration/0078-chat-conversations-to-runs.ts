@@ -4,7 +4,7 @@
 /**
  * 0078 — a chat message is a run (#2863): every stored turn of every conversation becomes one
  * finished run of its author's personal assistant, which is created when they have none. Run after
- * drizzle `0152` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
+ * drizzle `0151` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
  * release does not read a converted conversation, so going back means restoring that dump.
  *
  *   set -a && . ./.env && set +a && \
@@ -402,7 +402,7 @@ export async function runConversationsToRuns(options: {
     sql`SELECT EXISTS (SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'message_session_id') AS migrated`,
   );
-  if (!migrated) throw new Error("migration 0152 is not applied: run the migrations first");
+  if (!migrated) throw new Error("migration 0151 is not applied: run the migrations first");
   for (const entry of PENDING_DATA_SCRIPTS.filter((entry) => EARLIER.includes(entry.script))) {
     const pending = await entry.pending(db);
     if (pending > 0) throw new Error(`run ${entry.script} first: it has ${pending} rows to fix`);
