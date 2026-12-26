@@ -19,7 +19,7 @@
  * credential-source-specific:
  *
  *   - {@link LocalIntegrationResolver} reads a JSON creds file keyed by
- *     integration id and injects the credential header itself (offline /
+ *     integration id and injects the credential itself (offline /
  *     air-gapped dev — no refresh, no rotation).
  *   - {@link RemoteAppstrateIntegrationResolver} forwards every call through
  *     a pinned Appstrate instance's `/api/credential-proxy/proxy` route, with
@@ -33,6 +33,7 @@
  * `api_call` dispatcher keyed by a providerId enum.
  */
 
+import { httpPlacementRefusal } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   describeApiAccess,
@@ -66,10 +67,8 @@ import { runApiCall } from "./api-call-sequence.ts";
 import { cookieScope, type CookieJar } from "./cookie-jar.ts";
 import { ApiCallFailureError, ResolverError } from "../errors.ts";
 import {
-  planHttpDeliveryInjection,
   resolveHttpDelivery,
   type HttpDeliveryConfig,
-  type HttpDeliveryInjectionDecision,
   type HttpDeliveryPlan,
 } from "./http-delivery.ts";
 import {
@@ -128,7 +127,7 @@ interface ApiCallIntegrationMeta {
   authorizedUris: string[];
   /** When true, the call skips the URL allowlist (SSRF blocklist still applies upstream). */
   allowAllUris: boolean;
-  /** `auths.{key}.delivery.http`, when declared. Drives header injection in local mode. */
+  /** `auths.{key}.delivery.http`, when declared. Drives the injection in local mode. */
   http?: HttpDeliveryConfig;
 }
 
@@ -284,7 +283,7 @@ function resolvedApiCallTool(
 /**
  * Reserved Appstrate transport / credential headers (lowercased). The remote
  * resolver imposes these to route and authenticate the credential-proxy call;
- * the local resolver injects the integration's credential header itself. In
+ * the local resolver injects the integration's credential itself. In
  * either case an agent-supplied `req.headers` entry must NEVER override them —
  * HTTP header names are case-insensitive, so the comparison is done on
  * lowercased names — otherwise a tool call could redirect the call to a
@@ -403,7 +402,7 @@ interface LocalIntegrationResolverOptions {
 /**
  * {@link IntegrationApiCallResolver} that reads credentials from a local
  * JSON file and makes direct HTTP calls to the upstream API, injecting the
- * credential header itself. Intended for offline / air-gapped CLI runs —
+ * credential itself. Intended for offline / air-gapped CLI runs —
  * no refresh, no rotation. Tokens expire; dev re-authenticates manually.
  */
 export class LocalIntegrationResolver implements IntegrationApiCallResolver {
@@ -431,6 +430,14 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
       if (!entry) {
         throw new Error(
           `LocalIntegrationResolver: no credentials found for ${meta.name} in the local creds file`,
+        );
+      }
+      // Nothing validated the bundle's manifest. An `injection` replaces its delivery.
+      const refusal =
+        meta.http && !entry.injection ? httpPlacementRefusal(meta.authType, meta.http) : null;
+      if (refusal !== null) {
+        throw new Error(
+          `LocalIntegrationResolver: ${meta.name}, auth "${meta.authKey}": ${refusal}`,
         );
       }
       return resolvedApiCallTool(meta, this.buildCall(meta, entry));
@@ -463,7 +470,8 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
       const deliveryPlan = resolveLocalDeliveryPlan(meta, entry);
       const allowsAuthorizationOverride =
         deliveryPlan?.allowServerOverride === true &&
-        deliveryPlan.headerName.toLowerCase() === "authorization";
+        deliveryPlan.in === "header" &&
+        deliveryPlan.name.toLowerCase() === "authorization";
 
       // Strip Appstrate transport headers before substitution. Authorization
       // survives on this LOCAL path only when the delivery plan targets that
@@ -487,16 +495,14 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         // A string body is the only one substituted (never multipart), on the caller's opt-in.
         body: typeof req.body === "string" && req.substituteBody ? req.body : null,
         declaredUris: meta.authorizedUris,
-        credentials: { credentials: fields, authorizedUris, allowAllUris: meta.allowAllUris },
-        injectsCredential: (request) =>
-          deliveryPlan !== null &&
-          planHttpDeliveryInjection(deliveryPlan, Object.keys(request.headers)).kind !== "none",
+        credentials: {
+          credentials: fields,
+          authorizedUris,
+          allowAllUris: meta.allowAllUris,
+          delivery: deliveryPlan,
+        },
         attempt: async (request) => {
           const { headers } = request;
-          // Injected locally; its header is named so a hop leaving the allowlist strips it.
-          const injection = deliveryPlan
-            ? applyDeliveryPlan(headers, deliveryPlan)
-            : ({ kind: "none" } as const);
           const resolvedBody = await resolveBodyForFetch(request.body ?? req.body, {
             allowFromFile: true,
             workspace: ctx.workspace,
@@ -515,17 +521,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
             signal: ctx.signal,
           };
           if (resolvedBody.kind === "stream") init.duplex = "half";
-          const credentialHeader =
-            injection.kind === "inject"
-              ? injection.header.name
-              : injection.kind === "caller_override"
-                ? injection.headerName
-                : undefined;
-          return {
-            init,
-            ...(credentialHeader ? { credentialHeader } : {}),
-            injection: injection.kind,
-          };
+          return init;
         },
         // The caller's own machine and network: a host the manifest names literally is theirs.
         internalHost: () => true,
@@ -610,7 +606,7 @@ function headerInvalid(integration: string, message: string): ResolverError {
  *   2. the integration manifest's `delivery.http` plan (auth-type defaults
  *      applied) — mirrors `@appstrate/connect`'s `resolveHttpDelivery`.
  *
- * When neither yields a header (e.g. `custom` auth with no `delivery.http`),
+ * When neither yields a name (e.g. `custom` auth with no `delivery.http`),
  * returns `null` and the caller injects nothing.
  *
  * Both prefixes are concatenated verbatim downstream and neither is inspected
@@ -629,11 +625,10 @@ function resolveLocalDeliveryPlan(
       ? substituteVars(entry.injection.template, fields)
       : (fields.api_key ?? fields.access_token);
     if (!rendered) return null;
-    const headerName = entry.injection.headerName ?? "Authorization";
-    const headerPrefix = entry.injection.headerPrefix ?? "";
     return {
-      headerName,
-      headerPrefix,
+      in: "header",
+      name: entry.injection.headerName ?? "Authorization",
+      prefix: entry.injection.headerPrefix ?? "",
       value: rendered,
       allowServerOverride: false,
     };
@@ -641,19 +636,6 @@ function resolveLocalDeliveryPlan(
 
   // 2. Manifest `delivery.http` plan (auth-type defaults).
   return resolveHttpDelivery(meta.authType, fields, meta.http, entry.variables);
-}
-
-function applyDeliveryPlan(
-  headers: Record<string, string>,
-  plan: HttpDeliveryPlan,
-): HttpDeliveryInjectionDecision {
-  const decision = planHttpDeliveryInjection(plan, Object.keys(headers));
-  if (decision.kind !== "inject") return decision;
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === decision.header.name.toLowerCase()) delete headers[key];
-  }
-  headers[decision.header.name] = decision.header.value;
-  return decision;
 }
 
 // ─────────────────────────────────────────────

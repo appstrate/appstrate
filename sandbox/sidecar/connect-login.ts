@@ -64,9 +64,9 @@ interface RunConnectLoginOptions {
   authType: string;
   /** URL allowlist carried onto the captured session. */
   authorizedUris: readonly string[];
-  /** Manifest `delivery.http` block used to render the session header. */
+  /** Manifest `delivery.http` block used to render the session. */
   deliveryHttp: DeliveryHttp;
-  /** The connection's variables (AFPS §7.12), for `{$variable.<name>}` in the header value. */
+  /** The connection's variables (AFPS §7.12), for `{$variable.<name>}` in the value. */
   variables?: Readonly<Record<string, string>>;
 }
 
@@ -131,7 +131,7 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
     }
 
     // Render the session's delivery plan and install it as the integration's
-    // injectable session. A null plan (e.g. custom auth with no header) still
+    // injectable session. A null plan (e.g. custom auth with no name) still
     // installs the auth, but leaves deliveryPlans untouched (nothing to inject).
     const plan = resolveAfpsHttpDelivery(
       opts.authType,
@@ -149,7 +149,7 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
         plan,
       );
     } else {
-      // Refuse a plan with nothing to inject. An empty headerName masks two
+      // Refuse a plan with nothing to inject. An empty name masks two
       // real misconfigurations:
       //   (a) the manifest declared `delivery.http` with an empty `name`
       //       (schema enforces minLength: 1, but a hand-crafted spec /
@@ -160,10 +160,10 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
       // Either way, the runtime can't legitimately inject anything: installing
       // it would mean silent auth failures upstream instead of a clear boot
       // error. AFPS §7.3 requires every auth to declare
-      // either `delivery.env` or `delivery.http` with a non-empty header
-      // name — surface that requirement here.
+      // either `delivery.env` or `delivery.http` with a non-empty name
+      // — surface that requirement here.
       throw new Error(
-        `connect-login: auth '${opts.authKey}' for integration namespace '${opts.namespace}' resolved to no injectable header. Manifest must declare either delivery.env or delivery.http with a non-empty header name.`,
+        `connect-login: auth '${opts.authKey}' for integration namespace '${opts.namespace}' resolved to no injectable credential. Manifest must declare either delivery.env or delivery.http with a non-empty name.`,
       );
     }
 

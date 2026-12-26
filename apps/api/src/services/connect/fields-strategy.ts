@@ -45,7 +45,7 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
     // Rejects missing required fields AND wrong-cased keys (e.g. `apiKey` for a
     // manifest declaring `api_key`), which would otherwise persist a connection
     // that looks healthy but whose `delivery.http` injection silently no-ops at
-    // runtime (the field lookup misses → empty value → header never injected).
+    // runtime (the field lookup misses → empty value → nothing injected).
     assertCredentialsMatchSchema(auth.credentials?.schema, credentials);
     const variables = await resolveConnectionVariables(
       manifest,

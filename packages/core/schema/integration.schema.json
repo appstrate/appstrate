@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Appstrate Integration Manifest",
-  "description": "Appstrate integration manifest — the canonical AFPS schema. Appstrate's own rules (authorized_uris, delivery and scope-catalog policies, per-tool auth keys) are Zod refinements in packages/core/src/integration.ts, with no JSON Schema form.",
+  "description": "Appstrate integration manifest — the canonical AFPS schema, `delivery.http.in` narrowed to the placements Appstrate injects. Appstrate's own rules (authorized_uris, delivery and scope-catalog policies, per-tool auth keys) are Zod refinements in packages/core/src/integration.ts, with no JSON Schema form.",
   "$comment": "SPDX-License-Identifier: Apache-2.0 — Copyright (c) 2026 AFPS contributors",
   "type": "object",
   "properties": {
@@ -831,9 +831,9 @@
                     "type": "string",
                     "enum": [
                       "header",
-                      "query",
-                      "cookie"
-                    ]
+                      "query"
+                    ],
+                    "description": "Where each request carries the credential. `header`: the choice whenever the API accepts it, since servers and proxies write query strings in their logs. `query`: the URL parameter `name`, for an API that reads its key nowhere else; auth types `api_key` and `custom` only. A key the API wants in the URL path or in the body is not declared here: declare it under `delivery.env` and write `{{field}}` in the `api_call` target or body."
                   },
                   "name": {
                     "type": "string",

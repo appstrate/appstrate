@@ -107,6 +107,7 @@ Give `methods`, `uris` or both. A key you leave out does not limit. `uris` only 
 - `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`.
 - `uris` uses the `authorized_uris` pattern syntax: `*` matches within one path segment, `**` across segments. Each entry needs a scheme and holds no `?`, `#` or `{`.
 - The query string of a call is ignored when matching.
+- A `{{field}}` in the path is filled in before matching. Write `*` for its segment: `https://push.example.com/*/send`.
 - `/**` does not cover the page itself. To allow `/v1/messages` and what is below it, list both.
 
 ### What is refused

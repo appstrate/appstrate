@@ -2,13 +2,11 @@
 
 /**
  * R8a — `runConnectLogin` must refuse to install a zero-value delivery plan
- * (empty `headerName`) when the manifest declares neither a usable
+ * (empty `name`) when the manifest declares neither a usable
  * `delivery.env` nor a non-empty `delivery.http.name`.
  *
- * Rationale: the previous behaviour silently installed
- * `{ headerName: "", value: "" }`, which produced cryptic upstream 401s
- * with no operator-visible cause. The runtime now fails closed at boot so
- * the misconfiguration is surfaced where it can actually be fixed.
+ * Such a plan injects nothing: every call would get an upstream 401 with no
+ * operator-visible cause. Failing at boot names the misconfiguration.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -58,11 +56,9 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authKey: "primary",
         authType: "custom",
         authorizedUris: [],
-        // Empty header name — exactly the case the zero-plan path used
-        // to swallow. The runtime must now surface a clear error.
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
   });
 
   it("throws when delivery.http.name is whitespace-only (resolver collapses to null)", async () => {
@@ -86,7 +82,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
   });
 
   it("still installs the session when delivery.http resolves to a real plan", async () => {
@@ -113,8 +109,30 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
     });
 
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
+    expect(plans.primary?.name).toBe("Authorization");
     expect(plans.primary?.value).toBe("TOK");
+  });
+
+  it("installs a session delivered in the query, its prefix never the type's header one", async () => {
+    const source = makeSource();
+    await runConnectLogin({
+      client: fakeClientReturning({ outputs: { access_token: "TOK" } }) as any,
+      namespace: "ns",
+      toolName: "login",
+      inputs: {},
+      source,
+      authKey: "primary",
+      authType: "custom",
+      authorizedUris: [],
+      deliveryHttp: { in: "query", name: "sid", value: "{$credential.access_token}" },
+    });
+    expect(source.deliveryPlans().primary).toEqual({
+      in: "query",
+      name: "sid",
+      prefix: "",
+      value: "TOK",
+      allowServerOverride: false,
+    });
   });
 
   it("leaves the substitution window closed after the rejection", async () => {
@@ -135,7 +153,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
 
     expect(source.activeInputs()).toBeNull();
   });

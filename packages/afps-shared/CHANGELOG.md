@@ -31,6 +31,26 @@ consumer's publish rather than the first user's `npm install`.
   `upstreamProxyAddress(proxy)` gives its `host:port`, IPv6 bracketed.
 - `TEXT_SHAPED_MEDIA_TYPES` (`mime`) gains `application/x-sql`, the type a `.sql` name maps to: such
   a file or response body is read as text (#2748).
+- **A credential in the query** (`./delivery-http`): `HTTP_DELIVERY_PLACEMENTS` lists where
+  `delivery.http` can put a credential (`"header"`, `"query"`), `HttpDeliveryPlacement` is one of
+  them and `httpDeliveryTarget` says which an auth uses. `QueryCredential` is one to send as a
+  parameter, `{ name, value }`: `withQueryParameter` writes the pair on a URL,
+  `maskQueryCredential(credential)` gives a function that replaces its value by
+  `QUERY_CREDENTIAL_PLACEHOLDER` (`REDACTED`) in a text that repeats the pair, in linear time, and
+  `overridesQueryParameter` says whether a URL gives a parameter a value of its own, the placeholder
+  not being one. (#2867)
+- **`queryCredential`**, an option of `guardedFetchChain` and `guardedFetch` (`./guarded-fetch`): a
+  `QueryCredential` written on each hop's request for as long as the credential headers are kept. The
+  URLs the callbacks receive, and `finalUrl`, do not hold it: in a redirect that repeats the pair it
+  reads `REDACTED`, sent as such to a hop that drops the credential. (#2867)
+
+### Changed
+
+- **BREAKING: `HttpDeliveryConfig`** (`./delivery-http`) names a placement and a name:
+  `{ in?, name?, prefix?, valueFrom?, allowServerOverride? }`. `headerName` is `name` and
+  `headerPrefix` is `prefix`, in what `projectHttpDeliveryConfig` returns and in
+  `AUTH_TYPE_HTTP_DEFAULTS` too, which carries no `in`; `in`, here and in `AfpsHttpDelivery`, is
+  `"header"` or `"query"`. (#2867)
 
 ## [0.14.1] — 2026-11-24
 

@@ -195,8 +195,8 @@ describe("runConnectLogin", () => {
 
     // The session header now renders from the captured outputs.
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
-    expect(plans.primary?.headerPrefix).toBe("Bearer ");
+    expect(plans.primary?.name).toBe("Authorization");
+    expect(plans.primary?.prefix).toBe("Bearer ");
     expect(plans.primary?.value).toBe("TOK");
 
     // Bundle carries outputs; never the inputs.
@@ -394,16 +394,14 @@ describe("runConnectLogin", () => {
     });
 
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
+    expect(plans.primary?.name).toBe("Authorization");
     expect(plans.primary?.value).toBe(Buffer.from("u:p", "utf8").toString("base64"));
   });
 
   it("refuses to install a zero-plan injection when no header is injectable (R8a hardening)", async () => {
-    // R8a — the previous behaviour silently installed a `{ headerName: "" }`
-    // delivery plan, masking misconfigurations where the manifest declared
-    // neither `delivery.env` nor a non-empty `delivery.http.name`. The
-    // runtime now refuses the boot so operators see a clear error instead
-    // of upstream 401s with no obvious cause.
+    // R8a — a manifest with neither `delivery.env` nor a non-empty
+    // `delivery.http.name` delivers nothing: refusing the boot gives
+    // operators an error instead of upstream 401s with no obvious cause.
     const source = makeSource();
     const canned = {
       content: [
@@ -429,7 +427,7 @@ describe("runConnectLogin", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
 
     // The substitution window must still be closed after the rejection.
     expect(source.activeInputs()).toBeNull();
@@ -459,8 +457,9 @@ describe("IntegrationCredentialsSource active-input window", () => {
         authorizedUris: ["https://api.example.com/**"],
       },
       {
-        headerName: "Authorization",
-        headerPrefix: "Bearer ",
+        in: "header",
+        name: "Authorization",
+        prefix: "Bearer ",
         value: "TOK",
         allowServerOverride: false,
       },

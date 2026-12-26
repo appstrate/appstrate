@@ -5,7 +5,7 @@
  *
  * A local-source runner sits on the per-run network (`internal: true` in
  * docker mode) with no direct egress. When the integration injects a
- * credential header it gets a TLS-terminating MITM listener
+ * credential it gets a TLS-terminating MITM listener
  * ({@link createIntegrationMitmListener}) which doubles as its egress route.
  * When it injects NOTHING (a `delivery.env` auth — the server authenticates
  * itself, e.g. a form/session login) it only needs a way OUT, not a proxy
@@ -14,7 +14,7 @@
  *   - `CONNECT host:port`: the SSRF floor and the egress allowlist apply at
  *     CONNECT, then to the ClientHello's SNI (a CDN front routes on SNI, not on
  *     the CONNECT target), then raw TCP is blind-relayed both directions (NO TLS
- *     termination, NO per-SNI cert mint, NO header injection);
+ *     termination, NO per-SNI cert mint, NO injection);
  *   - absolute-form `http://` requests, vetted the same way and forwarded
  *     verbatim on a connection of their own (no injected credential).
  *

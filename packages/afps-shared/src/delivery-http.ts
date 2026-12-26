@@ -8,7 +8,7 @@
  *
  * The AFPS `auths.{key}.delivery.http` block (snake_case) is:
  *
- *   { in: "header", name }              header channel + name
+ *   { in: "header" | "query", name }    placement + header or parameter name
  *   { prefix }                          value prefix, e.g. "Bearer "
  *   { value: "{$credential.<field>}" }  value template
  *   { value: "<template>", encoding }   base64-encoded template
@@ -23,14 +23,20 @@
  * re-implemented here.
  */
 
+/** The `delivery.http.in` values (AFPS §7.6) the proxy writes a credential at. */
+export const HTTP_DELIVERY_PLACEMENTS = ["header", "query"] as const;
+
+export type HttpDeliveryPlacement = (typeof HTTP_DELIVERY_PLACEMENTS)[number];
+
 /**
  * Resolver config consumed by `resolveHttpDelivery`
  * (`@appstrate/afps-runtime/resolvers`). This zero-internal-dependency package is the single
  * source of truth for the shape; afps-runtime re-exports it.
  */
 export interface HttpDeliveryConfig {
-  headerName?: string;
-  headerPrefix?: string;
+  in?: HttpDeliveryPlacement;
+  name?: string;
+  prefix?: string;
   /** A `{$credential.<field>}` template, base64-encoded after rendering when asked. */
   valueFrom?: { template: string; encoding?: "base64" };
   allowServerOverride?: boolean;
@@ -42,11 +48,11 @@ export interface HttpDeliveryConfig {
  * credential bag.
  */
 export interface AfpsHttpDelivery {
-  /** Delivery channel discriminant — always `"header"` for http delivery. */
-  in?: "header";
-  /** Header name. */
+  /** Where the credential goes. */
+  in?: HttpDeliveryPlacement;
+  /** Header or query parameter name. */
   name?: string;
-  /** Header value prefix, e.g. `"Bearer "`. */
+  /** Value prefix, e.g. `"Bearer "`. */
   prefix?: string;
   /** Value template with `{$credential.<field>}` refs. */
   value?: string;
@@ -66,8 +72,9 @@ export function projectHttpDeliveryConfig(
 ): HttpDeliveryConfig | undefined {
   if (!http) return undefined;
   const cfg: HttpDeliveryConfig = {};
-  if (typeof http.name === "string") cfg.headerName = http.name;
-  if (typeof http.prefix === "string") cfg.headerPrefix = http.prefix;
+  if (http.in !== undefined) cfg.in = http.in;
+  if (typeof http.name === "string") cfg.name = http.name;
+  if (typeof http.prefix === "string") cfg.prefix = http.prefix;
   if (typeof http.allow_server_override === "boolean") {
     cfg.allowServerOverride = http.allow_server_override;
   }
@@ -80,40 +87,51 @@ export function projectHttpDeliveryConfig(
   return cfg;
 }
 
-/** Auth-type defaults for `delivery.http` (AFPS §4.1.4), in manifest form. */
+/**
+ * Auth-type defaults for `delivery.http` (AFPS §4.1.4), in manifest form. Their `name` and `prefix`
+ * are a header's: a query delivery takes only the value template from them.
+ */
 export const AUTH_TYPE_HTTP_DEFAULTS: Readonly<
-  Record<
-    string,
-    Required<Pick<HttpDeliveryConfig, "headerName" | "headerPrefix">> & HttpDeliveryConfig
-  >
+  Record<string, Required<Pick<HttpDeliveryConfig, "name" | "prefix" | "valueFrom">>>
 > = {
   oauth2: {
-    headerName: "Authorization",
-    headerPrefix: "Bearer ",
+    name: "Authorization",
+    prefix: "Bearer ",
     valueFrom: { template: "{$credential.access_token}" },
   },
   api_key: {
-    headerName: "X-Api-Key",
-    headerPrefix: "",
+    name: "X-Api-Key",
+    prefix: "",
     valueFrom: { template: "{$credential.api_key}" },
   },
   basic: {
-    headerName: "Authorization",
-    headerPrefix: "Basic ",
+    name: "Authorization",
+    prefix: "Basic ",
     valueFrom: { template: "{$credential.username}:{$credential.password}", encoding: "base64" },
   },
 };
 
 /**
- * Whether an auth's HTTP delivery names a header the proxy fills with a credential
- * itself: an explicit `delivery.http.name`, else its type's default.
+ * Where an auth's HTTP delivery writes the credential: an explicit `delivery.http.name`, else its
+ * type's default header. Null when it names nowhere.
  */
+export function httpDeliveryTarget(
+  authType: string,
+  http: HttpDeliveryConfig | undefined,
+): Required<Pick<HttpDeliveryConfig, "in" | "name" | "prefix">> | null {
+  const placement = http?.in ?? "header";
+  const defaults = placement === "header" ? AUTH_TYPE_HTTP_DEFAULTS[authType] : undefined;
+  const name = http?.name ?? defaults?.name ?? "";
+  if (!name) return null;
+  return { in: placement, name, prefix: http?.prefix ?? defaults?.prefix ?? "" };
+}
+
+/** Whether the proxy itself adds a credential to the requests of an auth. */
 export function injectsHttpCredential(
   authType: string,
   http: AfpsHttpDelivery | undefined,
 ): boolean {
-  const name = projectHttpDeliveryConfig(http)?.headerName;
-  return (name ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.headerName ?? "").length > 0;
+  return httpDeliveryTarget(authType, projectHttpDeliveryConfig(http)) !== null;
 }
 
 /**
@@ -170,4 +188,116 @@ export class InvalidHeaderValueError extends Error {
 /** Throws {@link InvalidHeaderValueError} unless `value` is an HTTP field value. */
 export function assertHttpFieldValue(header: string, value: string): void {
   if (!isHttpFieldValue(value)) throw new InvalidHeaderValueError(header);
+}
+
+/** A credential the proxy writes as a query parameter; `value` is decoded. */
+export interface QueryCredential {
+  name: string;
+  value: string;
+}
+
+/** What a masked credential value reads. */
+export const QUERY_CREDENTIAL_PLACEHOLDER = "REDACTED";
+
+/**
+ * Whether `url` gives `name` (decoded) a value of its writer's own. The placeholder is not one: it
+ * comes from following a URL {@link maskQueryCredential} went over. A `url` that does not parse
+ * gives none: refusing it is the sender's.
+ */
+export function overridesQueryParameter(url: string, name: string): boolean {
+  const values = URL.parse(url)?.searchParams.getAll(name) ?? [];
+  return values.some((value) => value !== QUERY_CREDENTIAL_PLACEHOLDER);
+}
+
+/**
+ * `url` with `name` written once, last: every pair of that decoded name goes, the others keep their
+ * bytes and order (`searchParams.set` would re-serialize the whole query, which a signed one or a
+ * strict upstream does not survive).
+ */
+export function withQueryParameter(url: string, name: string, value: string): string {
+  const next = new URL(url);
+  const pairs = next.search === "" ? [] : next.search.slice(1).split("&");
+  // The `&` keeps a pair's own leading `?`, which the constructor would strip.
+  const kept = pairs.filter((pair) => !new URLSearchParams(`&${pair}`).has(name));
+  const written = new URLSearchParams({ [name]: value }).toString().replace(/\+/g, "%20");
+  // The setter strips one leading `?`: the query may start with its own.
+  next.search = `?${[...kept, written].join("&")}`;
+  return next.href;
+}
+
+const PERCENT = 0x25;
+const HEX = "0123456789abcdef";
+
+/**
+ * The bytes `text` spells, and where each starts in it: percent-encoding undone at any nesting,
+ * ASCII letters in lower case, `+` as a space. A char up to U+00FF is the byte a header read as
+ * Latin-1 holds, any other its UTF-8 bytes. `starts` has one more entry, the end of `text`.
+ */
+function spelledBytes(text: string): { bytes: number[]; starts: number[] } {
+  const utf8 = new TextEncoder();
+  const bytes: number[] = [];
+  const starts: number[] = [];
+  const push = (byte: number, start: number) => {
+    const letter = byte >= 0x41 && byte <= 0x5a;
+    bytes.push(letter ? byte + 0x20 : byte === 0x2b ? 0x20 : byte);
+    starts.push(start);
+  };
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code <= 0xff) push(code, at);
+    else {
+      const char = String.fromCodePoint(text.codePointAt(at)!);
+      for (const byte of utf8.encode(char)) push(byte, at);
+      at += char.length - 1;
+    }
+    // A decoded byte may itself end an escape: `%2541` is `%41`, then `A`.
+    while (bytes[bytes.length - 3] === PERCENT) {
+      const high = HEX.indexOf(String.fromCharCode(bytes[bytes.length - 2]!));
+      const low = HEX.indexOf(String.fromCharCode(bytes[bytes.length - 1]!));
+      if (high < 0 || low < 0) break;
+      const start = starts[starts.length - 3]!;
+      bytes.length -= 3;
+      starts.length -= 3;
+      push(high * 16 + low, start);
+    }
+  }
+  starts.push(text.length);
+  return { bytes, starts };
+}
+
+/**
+ * A function that gives a text with the value of every `name=value` pair repeating the credential
+ * replaced by {@link QUERY_CREDENTIAL_PLACEHOLDER}: what an upstream echoes of its own query string,
+ * nested in a `return_to=` included. The pair is matched, so a short value corrupts little else. No
+ * boundary on either side: a longer value starting with the credential still holds it. Linear time
+ * in the text: make it once per credential, then call it on each header.
+ */
+export function maskQueryCredential({ name, value }: QueryCredential): (text: string) => string {
+  const spell = (v: string) => spelledBytes(new URLSearchParams([[name, v]]).toString()).bytes;
+  const pair = spell(value);
+  const valueAt = spell("").length;
+  // Knuth-Morris-Pratt: `indexOf` is not linear on a pair that repeats itself. `shorter[n]` is the
+  // longest start of the pair that also ends its first `n + 1` bytes.
+  const shorter = [0];
+  const advance = (matched: number, byte: number) => {
+    while (matched > 0 && byte !== pair[matched]) matched = shorter[matched - 1]!;
+    return byte === pair[matched] ? matched + 1 : 0;
+  };
+  for (let n = 1; n < pair.length; n++) shorter.push(advance(shorter[n - 1]!, pair[n]!));
+
+  return (text) => {
+    const { bytes, starts } = spelledBytes(text);
+    let masked = "";
+    let kept = 0;
+    let matched = 0;
+    for (let end = 1; end <= bytes.length; end++) {
+      matched = advance(matched, bytes[end - 1]!);
+      if (matched < pair.length) continue;
+      masked +=
+        text.slice(kept, starts[end - pair.length + valueAt]) + QUERY_CREDENTIAL_PLACEHOLDER;
+      kept = starts[end]!;
+      matched = 0;
+    }
+    return masked + text.slice(kept);
+  };
 }

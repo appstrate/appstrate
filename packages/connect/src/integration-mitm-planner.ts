@@ -16,13 +16,13 @@
  *   1. **Strip** — header names (case-insensitive) the listener MUST
  *      remove from the inbound request before injecting. Defaults to
  *      `Authorization`, `Proxy-Authorization`, and the manifest's
- *      `delivery.http.headerName` when the matched auth declares one.
+ *      `delivery.http.name` when the matched auth declares one.
  *      Suppressed per-header when the matching auth declared
  *      `allowServerOverride: true` (proposal §4.1.4 step 2).
  *
- *   2. **Inject** — the rendered `{name, value}` pair the listener sets
- *      on the upstream request. `null` when no auth matches (proposal
- *      §4.1.4 step 1 — forward without credentials, let upstream 401).
+ *   2. **Inject** — the decision the listener applies to the upstream
+ *      request. `none` when no auth matches (proposal §4.1.4 step 1 —
+ *      forward without credentials, let upstream 401).
  *
  * What this module does NOT do:
  *   - Refresh a credential or replay after a 401 (§4.1.4 step 5): the
@@ -77,7 +77,8 @@ export interface MitmRequestContext {
 
 /**
  * Action the listener applies. All fields are independent:
- *   - `injectedHeader` ⇒ set on outbound request (after strip)
+ *   - `injection` ⇒ an `inject` is written on the outbound request (after strip);
+ *     one in the query, at each send: it is never part of the URL judged here
  *   - `strippedHeaderNames` ⇒ remove (case-insensitive) from outbound
  *   - `matchedAuth` ⇒ informational; the listener uses it to drive
  *     401-retry refresh against the correct credential
@@ -86,8 +87,7 @@ export interface MitmAction {
   matchedAuth: ResolvedAuthCredentials | null;
   /** Case-insensitive names — caller scans inbound headers and skips matches. */
   strippedHeaderNames: readonly string[];
-  /** Header to add to the outbound request. `null` when no auth matched. */
-  injectedHeader: { name: string; value: string } | null;
+  injection: HttpDeliveryInjectionDecision;
 }
 
 // ─────────────────────────────────────────────
@@ -122,13 +122,12 @@ function pickAuthForUrl(
  *      MCP server cannot smuggle a token the listener wouldn't recognise),
  *      inject nothing.
  *   3. If an auth matched → strip the universal pair PLUS the manifest
- *      `headerName`, EXCEPT each header the auth declared
+ *      header, EXCEPT each header the auth declared
  *      `allowServerOverride: true` for (currently a single flag covering
  *      the auth's own header; the universal pair is always stripped to
  *      respect the cross-auth confused-deputy mitigation).
  *   4. Render the injection from the pre-computed delivery plan. Empty
- *      values produce `injectedHeader: null` so the listener does not
- *      set a useless header.
+ *      values produce `none` so the listener does not set a useless header.
  */
 export function planMitmAction(
   ctx: MitmRequestContext,
@@ -142,21 +141,21 @@ export function planMitmAction(
     return {
       matchedAuth: null,
       strippedHeaderNames: dedupeCaseInsensitive(universalStrip),
-      injectedHeader: null,
+      injection: { kind: "none" },
     };
   }
 
   const plan: HttpDeliveryPlan | undefined = ctx.deliveryPlans[matched.authKey];
   const stripped: string[] = [...universalStrip];
 
-  if (plan) {
+  if (plan?.in === "header") {
     // By default the proxy strips a caller-supplied header matching the
     // injection target (confused-deputy boundary — integration code must not
     // pre-empt the injected credential). The ONE exception is an explicit
     // `allowServerOverride` on an Authorization-typed auth: the manifest author
     // opted in, so the integration's own Authorization value is allowed to
     // survive and we drop it from the universal strip list below.
-    if (plan.allowServerOverride && looseEquals(plan.headerName, "Authorization")) {
+    if (plan.allowServerOverride && looseEquals(plan.name, "Authorization")) {
       // Override allowed for Authorization → drop it from the strip list so
       // the caller's own value survives.
       const idx = stripped.findIndex((h) => looseEquals(h, "Authorization"));
@@ -164,7 +163,7 @@ export function planMitmAction(
     } else if (
       plan.value.length > 0 &&
       !plan.allowServerOverride &&
-      !looseEquals(plan.headerName, "Authorization")
+      !looseEquals(plan.name, "Authorization")
     ) {
       // Protect the injected credential header from caller override — but ONLY
       // when we actually have a credential to inject. An empty delivery value
@@ -175,19 +174,14 @@ export function planMitmAction(
       // the login redirect chain) while protecting nothing — there is no
       // injected credential to shadow. The universal Authorization /
       // Proxy-Authorization strip above still applies unconditionally.
-      stripped.push(plan.headerName);
+      stripped.push(plan.name);
     }
   }
-
-  const injection: HttpDeliveryInjectionDecision = plan
-    ? planHttpDeliveryInjection(plan, ctx.headerNames)
-    : { kind: "none" };
-  const injectedHeader = injection.kind === "inject" ? injection.header : null;
 
   return {
     matchedAuth: matched,
     strippedHeaderNames: dedupeCaseInsensitive(stripped),
-    injectedHeader,
+    injection: planHttpDeliveryInjection(plan, ctx),
   };
 }
 

@@ -249,10 +249,10 @@ appstrate_platform__run_history({ limit: 5, fields: ["state"] });
 An `api_call` is checked against the run's access rule (`run-integration-access.ts`), then sent through the credential proxy's core (`proxyCall`) on the run's bound connection, which:
 
 1. **Resolves** the connection and its credential, in the API process
-2. **Substitutes** `{{token}}` placeholders with the real OAuth access token in headers and URL
+2. **Substitutes** the `{{field}}` placeholders the call wrote in the URL, a header or, when asked, the body
 3. **Validates** the resolved URL against `authorized_uris` (see [Layer 3](#layer-3--url-authorization))
-4. **Forwards** the request to the target API with real credentials
-5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large
+4. **Forwards** the request to the target API, the credential injected where the integration's manifest declares it (a header or a query parameter)
+5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large. For a credential sent as a query parameter, a `name=value` pair repeating it in a response header reads `name=REDACTED`; the value alone, and the body, are relayed as the upstream wrote them
 
 ### What the agent sees vs. what is transmitted
 

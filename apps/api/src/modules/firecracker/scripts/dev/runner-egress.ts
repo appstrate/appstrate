@@ -142,8 +142,9 @@ const MITM_CREDENTIALS = {
   ],
   delivery_plans: {
     [MITM_AUTH_KEY]: {
-      header_name: MITM_HEADER,
-      header_prefix: "",
+      in: "header",
+      name: MITM_HEADER,
+      prefix: "",
       value: MITM_VALUE,
       allow_server_override: false,
     },

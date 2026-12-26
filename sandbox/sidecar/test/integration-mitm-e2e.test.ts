@@ -78,8 +78,9 @@ describe("MITM listener — subprocess end-to-end", () => {
       });
       const dp: Record<string, HttpDeliveryPlan> = {
         vendor: {
-          headerName: "Authorization",
-          headerPrefix: "Bearer ",
+          in: "header",
+          name: "Authorization",
+          prefix: "Bearer ",
           value: "fresh-token",
           allowServerOverride: false,
         },
