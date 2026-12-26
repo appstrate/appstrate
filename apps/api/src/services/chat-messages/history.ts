@@ -46,7 +46,9 @@ function absentImageNote(
 ): string | undefined {
   if (!isImageMime(part.mime_type)) return undefined;
   if (!fileDelivery.image) {
-    return "you cannot view images with this model: say so rather than guess its content";
+    // A conversation can change models. Told only that it cannot view images, the new one calls
+    // what the previous one read from this one an invention: the note says where that came from.
+    return "only a model that views images can read it, and you now run as one that cannot. What your earlier answers say of it was read from the image and stands: repeat it as such. For the rest, say you cannot view it rather than guess";
   }
   if (sent.get(key)?.has(part.uri)) return undefined;
   // What a request may carry, `read` returns too: the image was sent and has expired, or its own

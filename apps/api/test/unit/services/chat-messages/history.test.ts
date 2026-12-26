@@ -187,6 +187,8 @@ describe("an attached image", () => {
     " — not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read` with this URI]";
   const NEVER_SENT =
     " — never sent to you: too large or an unsupported format. Say so rather than guess its content]";
+  const TEXT_ONLY =
+    " — only a model that views images can read it, and you now run as one that cannot. What your earlier answers say of it was read from the image and stands: repeat it as such. For the rest, say you cannot view it rather than guess]";
 
   const line = (
     file: { mime_type?: string; size?: number },
@@ -228,11 +230,9 @@ describe("an attached image", () => {
     }
   });
 
-  it("cannot be viewed by a model that takes no image, whatever the image", () => {
+  it("keeps the earlier answers for a model that takes no image, whatever the image", () => {
     for (const size of [1024, RESOURCE_BLOB_MAX_BYTES + 1]) {
-      expect(line({ size }, { image: false })).toEndWith(
-        " — you cannot view images with this model: say so rather than guess its content]",
-      );
+      expect(line({ size }, { image: false })).toEndWith(TEXT_ONLY);
     }
   });
 });
