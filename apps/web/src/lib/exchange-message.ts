@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { isFileField, type SchemaWrapper } from "@appstrate/core/form";
+import type { SchemaWrapper } from "@appstrate/core/form";
 import {
-  partitionInputFields,
   resolvedInputDefaults,
+  takesWords,
   type AgentInputSettings,
 } from "@appstrate/core/input-resolution";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
@@ -43,9 +43,9 @@ export const isAtRest = (run: Pick<EnrichedRun, "status">): boolean =>
 /** Whether a text in `field` alone launches an agent whose input is `input`. */
 export function takesMessage(input: SchemaWrapper & AgentInputSettings, field: string): boolean {
   const { schema } = input;
-  const property = schema?.properties?.[field];
-  if (property?.type !== "string" || isFileField(property)) return false;
-  if (partitionInputFields(input, input).locked.includes(field)) return false;
+  if (schema?.properties?.[field]?.type !== "string" || !takesWords(input, input, field)) {
+    return false;
+  }
   const values = resolvedInputDefaults(input, input);
   return (schema.required ?? []).every((name) => name === field || values[name] !== undefined);
 }

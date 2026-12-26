@@ -415,7 +415,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
   };
 }
 
-/** `message_field` of a run. An assistant takes a person's words too, and its manifest names no field. */
+/** `message_field` of a run. An assistant takes a person's words too, in a field its manifest need not name. */
 const runMessageField = (row: Pick<RunProjection, "messageField" | "ofAssistant">): string | null =>
   row.messageField ?? (row.ofAssistant ? REQUEST_FIELD : null);
 

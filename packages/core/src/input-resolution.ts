@@ -46,6 +46,7 @@
 import {
   authorDefaults,
   getOrderedKeys,
+  isFileField,
   type JSONSchemaObject,
   type SchemaWrapper,
 } from "./form.ts";
@@ -206,4 +207,14 @@ export function partitionInputFields(
     else partition.prompted.push(key);
   }
   return partition;
+}
+
+/** Whether a launch may put a person's words in `field`: declared, left open, and not a file. */
+export function takesWords(
+  wrapper: Partial<SchemaWrapper>,
+  { locked_fields }: Pick<AgentInputSettings, "locked_fields">,
+  field: string,
+): boolean {
+  const property = wrapper.schema?.properties?.[field];
+  return !!property && !isFileField(property) && !locked_fields.includes(field);
 }

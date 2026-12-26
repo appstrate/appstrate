@@ -61,9 +61,12 @@ describe("takesMessage", () => {
     required: string[] = [],
     settings: Partial<Parameters<typeof takesMessage>[0]> = {},
   ) =>
-    ({ schema: { type: "object", properties, required }, ...settings }) as Parameters<
-      typeof takesMessage
-    >[0];
+    ({
+      schema: { type: "object", properties, required },
+      values: {},
+      locked_fields: [],
+      ...settings,
+    }) as Parameters<typeof takesMessage>[0];
   const message = { type: "string" };
   const takes = (...args: Parameters<typeof input>) => takesMessage(input(...args), "message");
 
@@ -75,6 +78,11 @@ describe("takesMessage", () => {
     const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
     expect(takes({ message: file })).toBe(false);
     expect(takesMessage(input({ prompt: message }), "prompt")).toBe(true);
+  });
+
+  it("is refused by a field the space locked", () => {
+    expect(takes({ message }, [], { locked_fields: ["message"] })).toBe(false);
+    expect(takes({ message }, [], { values: { message: "Bonjour" } })).toBe(true);
   });
 
   it("is refused by another required field that nothing fills", () => {

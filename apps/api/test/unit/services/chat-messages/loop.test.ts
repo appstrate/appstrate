@@ -3737,6 +3737,18 @@ describe("the run tools of a turn", () => {
       withStartRun,
     ],
     [
+      "an agent whose message the space locked",
+      "agent_has_no_message_input",
+      {},
+      {
+        agentInput: {
+          ...input({ message: text, topic: text }, { required: [], values: {}, locked: ["topic"] }),
+          message_field: "topic",
+        },
+      },
+      withStartRun,
+    ],
+    [
       "an agent that requires another field",
       "agent_requires_other_input",
       { message: "Go on" },

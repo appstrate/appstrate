@@ -6,7 +6,7 @@
  * though its messages, for the one reader of them, continue one another as any run does.
  */
 
-import { and, eq, exists, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, isNotNull, isNull, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
@@ -20,8 +20,9 @@ export function runsOfConversation(key: string | AnyPgColumn): SQL {
 }
 
 /**
- * Whether a run is a message: its agent names a message field, it is one of a chat session, it
- * continues a run, or one of `readable` continues it. Never NULL, so `not()` is its complement. The
+ * Whether a run is a message: its agent names a message field (an assistant is talked to in the
+ * chat, whatever its manifest says), it is one of a chat session, it continues a run, or one of
+ * `readable` continues it. Never NULL, so `not()` is its complement. The
  * inner `runs` is wrapped: `readable` is written on `runs` and would capture the outer row.
  */
 export function inConversation(readable: SQL): SQL {
@@ -32,7 +33,7 @@ export function inConversation(readable: SQL): SQL {
     .where(and(isNotNull(runs.conversationId), readable))
     .as("continuing");
   return or(
-    isNotNull(runs.messageField),
+    and(isNotNull(runs.messageField), not(runs.ofAssistant)),
     isNotNull(runs.messageSessionId),
     isNotNull(runs.conversationId),
     exists(

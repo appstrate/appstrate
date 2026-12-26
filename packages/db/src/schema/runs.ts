@@ -291,7 +291,7 @@ export const runs = pgTable(
     conversationId: text("conversation_id"),
     // The input field that holds what the person says, named by the manifest the run executes
     // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
-    // An assistant's names none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
+    // An assistant's may name none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
     messageField: text("message_field"),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.

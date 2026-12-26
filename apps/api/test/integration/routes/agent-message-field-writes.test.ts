@@ -99,7 +99,9 @@ describe("an agent whose message field is none of its input fields", () => {
 
   it("is not created, nor imported from an archive", async () => {
     await expectRefused(await create(BAD));
-    await expectRefused(await upload("/api/packages/import", "writer.afps", BAD));
+    for (const door of ["import", "import-bundle"]) {
+      await expectRefused(await upload(`/api/packages/${door}`, "writer.afps", BAD));
+    }
     expect(await db.select().from(packages).where(eq(packages.id, ID))).toEqual([]);
     expect((await create(GOOD)).status).toBe(201);
   });

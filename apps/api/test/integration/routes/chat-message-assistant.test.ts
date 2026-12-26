@@ -123,8 +123,12 @@ describe("a conversation and its author's assistant", () => {
           },
         ],
       });
-      expect(await read(`${runsOf}?in_conversation=false`)).toMatchObject({ data: [{ id }] });
-      expect(await read(`${runsOf}?in_conversation=true`)).toMatchObject({ data: [] });
+      // Nor is it when the assistant's owner made it name its field.
+      for (const messageField of [null, "message"]) {
+        await db.update(runs).set({ messageField }).where(eq(runs.id, id));
+        expect(await read(`${runsOf}?in_conversation=false`)).toMatchObject({ data: [{ id }] });
+        expect(await read(`${runsOf}?in_conversation=true`)).toMatchObject({ data: [] });
+      }
     });
 
     it("goes on from it, its spaces the run's, and leaves the run where it was", async () => {

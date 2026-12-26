@@ -10,7 +10,7 @@ import {
   type SchemaWrapper,
 } from "@appstrate/core/form";
 import { formatBytes } from "@appstrate/core/format";
-import { partitionInputFields } from "@appstrate/core/input-resolution";
+import { partitionInputFields, takesWords } from "@appstrate/core/input-resolution";
 import { normalizeMime } from "@appstrate/core/mime";
 import type { UserEntryBody } from "./user-entry.ts";
 
@@ -29,11 +29,10 @@ export interface FileNotSent {
   reason: string;
 }
 
-/** The field a text sent to the agent goes to: the one it names, else `message`; none where that holds files. */
+/** The field a text sent to the agent goes to: the one it names, else `message`; none where that takes no words. */
 export function textField(input: AgentInput): string | undefined {
   const field = input.message_field ?? "message";
-  const property = input.schema.properties?.[field];
-  return property && !isFileField(property) ? field : undefined;
+  return takesWords(input, input, field) ? field : undefined;
 }
 
 /**

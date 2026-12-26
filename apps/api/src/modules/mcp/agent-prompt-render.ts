@@ -12,7 +12,11 @@
 import { isValidSkillName, SKILL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/companion-files";
 import { parseScopedName, toSlug } from "@appstrate/core/naming";
 import { isFileField, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
-import { partitionInputFields, type AgentInputSettings } from "@appstrate/core/input-resolution";
+import {
+  partitionInputFields,
+  takesWords,
+  type AgentInputSettings,
+} from "@appstrate/core/input-resolution";
 import {
   RUN_LAUNCH_WARNING_PHRASE,
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
@@ -122,8 +126,8 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
   const fields = partitionInputFields({ ...view.input, schema }, view.input);
   const open = [...fields.prefilled, ...fields.prompted];
   const isFile = (key: string) => isFileField(schema.properties[key]!);
-  // A locked field is never sent, and a file field takes no words.
-  const messageField = open.find((key) => key === view.input.message_field && !isFile(key));
+  const named = view.input.message_field;
+  const messageField = named && takesWords(view.input, view.input, named) ? named : undefined;
   const contract = {
     schema,
     fields,

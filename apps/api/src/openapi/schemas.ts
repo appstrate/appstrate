@@ -300,7 +300,7 @@ export const APPEARANCE_PROPERTIES = {
 const AGENT_MESSAGE_FIELD = {
   type: ["string", "null"],
   description:
-    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`, so it applies on save; null when the manifest names none.',
+    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
 };
 
 const AGENT_PUBLISHED = {
@@ -2448,7 +2448,7 @@ export const schemas = {
       message_field: {
         type: ["string", "null"],
         description:
-          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
+          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
       },
       of_assistant: {
         type: "boolean",
