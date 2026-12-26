@@ -981,7 +981,8 @@ export const schemas = {
           questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
           how_to_answer: {
             type: "string",
-            description: "The `start_run` call that answers them, told to the model.",
+            description:
+              "Told to the model: the `start_run` call that answers them, or that the run waits for the person when the caller may not.",
           },
         },
       },

@@ -424,8 +424,11 @@ describe("a question of the assistant", () => {
     let scope: Awaited<ReturnType<typeof assistantOf>>["scope"];
     let answer: { runId: string; answers: { choices: string[] }[] };
     /** A conversation that replies to it, as its page opens one. */
-    const replying = async () => {
-      const session = await chat.request("/sessions", "POST", { reply_to_run_id: run.id });
+    const replying = async (where: Record<string, unknown> = {}) => {
+      const session = await chat.request("/sessions", "POST", {
+        reply_to_run_id: run.id,
+        ...where,
+      });
       expect(session.status).toBe(201);
       return ((await session.json()) as { id: string }).id;
     };
@@ -510,7 +513,8 @@ describe("a question of the assistant", () => {
       });
       expect(response.ok).toBe(true);
       const { requests } = script(() => "Bien.");
-      for (const conversation of [id, await replying()]) {
+      const later = await replying({ spaceId: ctx.defaultSpaceId });
+      for (const conversation of [id, later]) {
         expect(await refusal(await chat.post(conversation, { answer }))).toMatchObject({
           status: 409,
           code: "chat_question_closed",
@@ -523,7 +527,7 @@ describe("a question of the assistant", () => {
     });
 
     it("is answered in one conversation alone, where the answer changes and is said again", async () => {
-      const late = await replying();
+      const late = await replying({ spaceId: ctx.defaultSpaceId });
       script(() => "Bien.");
       const first = await chat.open(id, { answer });
       expect(await refusal(await chat.post(late, { answer }))).toMatchObject({

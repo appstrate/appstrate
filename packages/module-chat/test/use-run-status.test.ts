@@ -12,7 +12,7 @@ import {
   type RunFollower,
 } from "../src/ui/runtime-context.ts";
 import {
-  useAwaited,
+  useQuestionPhase,
   useRunFacts,
   useRunsBelow,
   useRunStatus,
@@ -609,8 +609,11 @@ describe("what a run's line says of it, kept up to date", () => {
   });
 });
 
-describe("useAwaited", () => {
+describe("useQuestionPhase", () => {
   const NEXT = "run_2";
+  const QUESTION = { runId: RUN, since: [NEXT], count: 1, phase: "open" as const };
+  const QUESTIONS = [QUESTION];
+  const CALLS = [{ runId: RUN, launchFailed: false }];
 
   /** What the card of {@link RUN}'s question reads, beside the lines of both runs. */
   async function card(
@@ -634,8 +637,8 @@ describe("useAwaited", () => {
       return null;
     };
     const Card = () => {
-      said = useAwaited(RUN, [NEXT]);
-      facts = useRunFacts([{ runId: RUN, launchFailed: false }]).get(RUN);
+      said = useQuestionPhase(QUESTION);
+      facts = useRunFacts(CALLS, QUESTIONS).get(RUN);
       return null;
     };
     mounted = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -691,10 +694,12 @@ describe("useAwaited", () => {
     const asked = { status: "input_required", answered: true, answered_by_run_id: NEXT };
     const read = await card(asked, {}, [RUN]);
     expect(read.said()).toBe("answered");
+    expect(read.facts()).toMatchObject({ answered: true });
     read.unmount();
     // On another version of the conversation, it is still to answer here.
     const elsewhere = await card({ ...asked, answered_by_run_id: "run_9" }, {}, [RUN]);
     expect(elsewhere.said()).toBe("open");
+    expect(elsewhere.facts()).toMatchObject({ status: "input_required", answered: false });
     elsewhere.unmount();
   });
 

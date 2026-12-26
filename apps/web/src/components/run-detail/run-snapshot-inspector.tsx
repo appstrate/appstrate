@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
@@ -610,9 +610,16 @@ export function RunInputFacts({
             </Fact>
           )}
           {(answer || awaitsAnswer) && (
-            <Fact label={t("chat:transcript.question.answer")}>
-              {answer ?? <SkeletonLine className="w-48" />}
-            </Fact>
+            // Its words (`chat`) may still be on their way: the other facts stay meanwhile.
+            <Suspense
+              fallback={
+                <Fact label={<SkeletonLine className="w-32" />}>
+                  <SkeletonLine className="w-48" />
+                </Fact>
+              }
+            >
+              <AnswerFact>{answer ?? <SkeletonLine className="w-48" />}</AnswerFact>
+            </Suspense>
           )}
           {inputValueEntries.map(([key, value]) => (
             <Fact key={key} label={humanizeInputKey(key)}>
@@ -648,6 +655,11 @@ export function RunInputFacts({
       )}
     </div>
   );
+}
+
+function AnswerFact({ children }: { children: ReactNode }) {
+  const { t } = useTranslation("chat");
+  return <Fact label={t("transcript.question.answer")}>{children}</Fact>;
 }
 
 function InputAnswer({ run, answer }: { run: EnrichedRun; answer: QuestionOutcome }) {

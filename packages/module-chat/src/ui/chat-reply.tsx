@@ -219,7 +219,7 @@ export function ChatReply() {
     () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),
     [items],
   );
-  const host = useNestedRunHost(useRunFacts(calls));
+  const host = useNestedRunHost(useRunFacts(calls, reply?.agentQuestions));
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 

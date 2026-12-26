@@ -57,7 +57,7 @@ export interface QuestionState {
    * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: nobody
    * can answer any more, that message was stopped or failed, or another followed it. The transcript
    * does not say that a run was abandoned, or answered elsewhere: an agent's is read apart
-   * (`useAwaited`), one the conversation replies to is told by the refusal of its answer.
+   * (`useQuestionPhase`), one the conversation replies to is told by the refusal of its answer.
    */
   phase: "waiting" | "open" | "sending" | "answered" | "closed";
   outcome?: QuestionOutcome;
@@ -274,8 +274,15 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
   );
 }
 
-/** The stored entries as messages, each question's answer on the message that asked. */
-function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMessage[] {
+/**
+ * The stored entries as messages, each question's answer on the message that asked. `previous`: the
+ * entry the next reply is named after, none that a card draws, so that a reply keeps its id from the
+ * sending of an answer on.
+ */
+function storedMessages(entries: readonly PublicTranscriptEntry[]): {
+  messages: ChatThreadMessage[];
+  previous: string;
+} {
   const messages: ChatThreadMessage[] = [];
   type Reply = Pick<AssistantThreadMessage, "id" | "end" | "repliesToCard"> & {
     turnId: string;
@@ -353,8 +360,8 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     if (entry.kind === "message" && entry.role === "user") {
       closeReply();
       onCard = settleAgent(entry.parts, entry.turn_id);
-      if (!onCard)
-        messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts: entry.parts });
+      if (onCard) continue;
+      messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts: entry.parts });
     } else {
       reply ??= {
         id: `reply:${previous}`,
@@ -373,7 +380,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     previous = entry.id;
   }
   closeReply();
-  return messages;
+  return { messages, previous };
 }
 
 /** What a card becomes of an answer refused with one of these: it takes none any more. */
@@ -407,7 +414,7 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
   )?.replaces;
   const cut = input.entries.findIndex((entry) => entry.turn_id === cutBy);
   const entries = cut === -1 ? input.entries : input.entries.slice(0, cut);
-  const messages = storedMessages(entries);
+  const { messages, previous } = storedMessages(entries);
 
   for (const turn of pending) {
     const refused = turn.refusal !== undefined;
@@ -471,7 +478,7 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
       };
     } else if (last?.role !== "assistant" || !last.refused) {
       // The reply has nothing stored yet: drawn empty, under the id its first entry keeps.
-      const after = last?.role === "user" ? last.id : (lastEntry?.id ?? "start");
+      const after = last?.role === "user" ? last.id : previous;
       messages.push({
         id: `reply:${after}`,
         role: "assistant",

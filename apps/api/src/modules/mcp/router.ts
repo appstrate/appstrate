@@ -114,7 +114,10 @@ import {
   type McpSurface,
 } from "./tools.ts";
 import { START_RUN_DEFAULT_WAIT_SECONDS } from "../../services/start-run-tool.ts";
-import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import {
+  START_RUN_CHAT_RESUME,
+  START_RUN_NOT_YOURS_TO_ANSWER,
+} from "@appstrate/core/start-run-client";
 import {
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
   WARNING_CODES_PHRASE,
@@ -182,7 +185,7 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /** What the rest of the instructions assumes that a run does not have. */
-const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. So too for a run you launched here that ended \`input_required\`: it waits for that person, and refuses your answer. The space your context designates is the one this run takes place in.
+const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. A run you launched here can end \`input_required\`. ${START_RUN_NOT_YOURS_TO_ANSWER} The space your context designates is the one this run takes place in.
 
 `;
 

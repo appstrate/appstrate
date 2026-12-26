@@ -363,7 +363,7 @@ Show them to your user, then answer in one of two ways, with `previous_response_
 - **With the output of the call**: a `function_call_output` with its `call_id`. The `output` is the JSON of the [answer to a run](/features/continuing-runs#answer-a-run-that-asked), `{ "answers": [{ "choices": ["Monthly"] }] }` with one item per question, or `{ "skipped": true }`. When there is one question, a plain text answers it. Anything else is refused (`400`) and leaves the question open.
 - **With a message**: what your user writes answers the question.
 
-When the response also calls your tools, each of those calls still needs its output, in the same request. A question is answered once, by the one the run waits for: the second answer gets `409 run_already_answered`. When the run that your answer started failed, timed out or was cancelled, send the same request again: it starts another one.
+When the response also calls your tools, each of those calls still needs its output, in the same request. A question is answered once, by the one the run waits for: the second answer gets `409 run_already_answered`. When the run that your answer started failed, timed out or was cancelled, send the same request again: it starts another one, unless you have already continued the run that failed.
 
 The question can also be answered outside your application, from the web app or [the run API](/features/continuing-runs#answer-a-run-that-asked). The response is then settled, your tools' calls included: the results you send later are refused (`409 run_already_answered`), and the agent goes on without them.
 

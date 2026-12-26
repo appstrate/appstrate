@@ -13,6 +13,7 @@ import { chatSessions, notifications, runs, spaceMembers } from "@appstrate/db/s
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { AskedQuestion } from "@appstrate/core/question";
 import { claimMessage, releaseMessage } from "../../../src/services/chat-messages/claim.ts";
+import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
@@ -232,7 +233,7 @@ describe("the notification of a run that waits for an answer", () => {
       expect((await noticeOf(id))!.read_at).toBe(read);
     });
 
-    it("by a message of the chat that goes on from the run, until it is taken back", async () => {
+    it("by a message of the chat that goes on from the run, until it is taken back or deleted", async () => {
       const assistant = await assistantOf(ctx);
       const asked = await seedAskingTurn(ctx, assistant.packageId, {
         spaceId: assistant.scope.spaceId,
@@ -269,6 +270,38 @@ describe("the notification of a run that waits for an answer", () => {
       // Another version of it is taken back: the first is still an answer.
       await releaseMessage(await claim(runId), runId);
       expect(await readAt()).toEqual([true]);
+
+      await deleteConversation(ctx.orgId, chatSessionId);
+      expect(await readAt()).toEqual([false]);
+    });
+
+    it("by an abandon, whatever becomes of a conversation that replied to the run", async () => {
+      const assistant = await assistantOf(ctx);
+      const asked = await seedAskingTurn(ctx, assistant.packageId, {
+        spaceId: assistant.scope.spaceId,
+        versionRef: "draft",
+      });
+      await recordRunFinished(assistant.scope, asked.id, db, [PERIOD]);
+      const personal = { ...authHeaders(ctx), "X-Space-Id": assistant.scope.spaceId };
+      const abandoned = await send("POST", `/api/runs/${asked.id}/abandon`, undefined, personal);
+      expect(abandoned.ok, await abandoned.clone().text()).toBe(true);
+      const chatSessionId = await seedConversation(ctx);
+      await db
+        .update(chatSessions)
+        .set({ headRunId: asked.id })
+        .where(eq(chatSessions.id, chatSessionId));
+      const message = messageClaim(assistant, {
+        chatSessionId,
+        read: { spaceId: ctx.defaultSpaceId, restricted: false, headRunId: asked.id },
+        previousRunId: asked.id,
+      });
+      expect(await claimMessage(message)).toEqual({ claimed: true });
+      await deleteConversation(ctx.orgId, chatSessionId);
+      const [notice] = await db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.runId, asked.id));
+      expect(notice!.readAt).not.toBeNull();
     });
   });
 

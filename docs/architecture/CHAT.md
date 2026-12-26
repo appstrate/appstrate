@@ -120,7 +120,7 @@ A run that ends on a path left behind resumes nothing. Its end is posted as a no
 
 ### Replying to a run
 
-`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. It is limited to the person it was launched for, from their dashboard session. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `message`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
+`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. Asked for again, the same conversation is given back while it holds no message, one per origin space and limit (`createSession`, two requests at once included): a question is answered in one conversation, and a click that comes to nothing leaves none behind. It is limited to the person it was launched for, from their dashboard session. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `message`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
 
 ### Memory
 
@@ -164,7 +164,7 @@ A run the conversation launched can end on a question (`input_required`, `RUN_TR
 - **`continue_run` answers an agent that waits**, by the first of these: the reply on the card of this message, its `answer`, a reply on a card that an earlier message did not pass on, the person's text when there is one question and no file, an ordinary message for an agent that takes one. Otherwise its refusal names `answer` and says the questions again.
 - **Two runs of one agent may wait at once.** The reply on a card goes to the run of that card, whichever run is the agent's last. Without one, a call that may be an answer launches nothing (`ambiguous_run_to_answer`): the refusal lists the runs that wait, for `start_run` to answer one by its id. A `message` the model writes still follows up on a last run that asks nothing.
 - **Answered once on each path.** A second tab is told the reply that was kept (`200`, with `answered`). Another version of the message may give another reply to the same run: the run that answered is then on a path left behind (`answeredOnOtherPaths`). Everything else that answered the run, or abandoned it, refuses the message before it is stored (409 `run_already_answered`, `run_not_awaiting_answer`).
-- **The card reads its state from the path and from the rows** the lines above already read: replied to by a message, answered by a run launched since, or no longer waiting (`useAwaited`).
+- **The card reads its state from the path and from the rows** the lines above already read: replied to by a message, answered by a run launched since, or no longer waiting (`useQuestionPhase`). The line of the run that asked says what its card says.
 
 ## The agents of a conversation, in its panel
 

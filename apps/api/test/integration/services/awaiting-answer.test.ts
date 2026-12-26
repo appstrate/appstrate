@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, sql } from "drizzle-orm";
 import { notifications, runs } from "@appstrate/db/schema";
+import type { RunStatus } from "@appstrate/core/run-status";
 import { actorOwns, type Actor } from "../../../src/lib/actor.ts";
 import {
   askingColumns,
@@ -26,9 +27,10 @@ import { seedAgent, seedEndUser, seedRun, seedSpace } from "../../helpers/seed.t
 type Overrides = Partial<Parameters<typeof seedRun>[0]>;
 
 /** What can be true of a run beside how it was launched; `waits`: whether it may still be answered. */
-const STATES: { state: string; row?: Overrides; continued?: true; waits: boolean }[] = [
+const STATES: { state: string; row?: Overrides; continued?: RunStatus; waits: boolean }[] = [
   { state: "waiting", waits: true },
-  { state: "continued", continued: true, waits: false },
+  { state: "continued", continued: "success", waits: false },
+  { state: "continued by a run that failed", continued: "failed", waits: false },
   { state: "abandoned", row: { status: "cancelled" }, waits: false },
   { state: "ended otherwise", row: { status: "success" }, waits: false },
 ];
@@ -123,7 +125,8 @@ describe("whom a run waits for", () => {
       for (const { state, row, continued, waits } of STATES) {
         const id = await seedLine(line, row);
         if (continued) {
-          await seedRun({ packageId: agent, ...scope(), previousRunId: id, conversationId: id });
+          const goesOn = { previousRunId: id, conversationId: id, status: continued };
+          await seedRun({ packageId: agent, ...scope(), ...goesOn });
         }
         const expected = waits && reader ? [reader] : [];
         expect({ state, rule: await awaited(id), lists: await listedTo(id) }).toEqual({

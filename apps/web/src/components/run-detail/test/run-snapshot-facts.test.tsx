@@ -11,8 +11,11 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
+import { createInstance, type BackendModule } from "i18next";
+import { I18nextProvider } from "react-i18next";
 import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
+import { I18N_BOOT_NAMESPACES } from "../../../i18n-config.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
@@ -23,6 +26,7 @@ import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
 installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const inspector = (
   run: EnrichedRun,
@@ -73,6 +77,29 @@ describe("RunSnapshotInspector — the run's facts", () => {
     expect(html).toContain("Réponse à la question");
     expect(html).toContain("factures.pdf");
     expect(html).toContain("Par Alice");
+  });
+
+  it("stays drawn while the words of that answer are on their way", () => {
+    const never: BackendModule = { type: "backend", init: () => {}, read: () => {} };
+    const booting = createInstance().use(never);
+    void booting.init({
+      lng: "fr",
+      ns: [...I18N_BOOT_NAMESPACES],
+      resources: {
+        fr: Object.fromEntries(
+          I18N_BOOT_NAMESPACES.map((ns) => [ns, i18n.getResourceBundle("fr", ns)]),
+        ),
+      },
+      partialBundledLanguages: true,
+    });
+    const html = render(
+      <I18nextProvider i18n={booting}>
+        {inspector(published({ id: "run_abc" }), [], null, { answers: [{ text: "factures.pdf" }] })}
+      </I18nextProvider>,
+      { initialEntries: ["/o/acme/s/spc_a/runs"] },
+    );
+    expect(html).toContain("run_abc");
+    expect(html).not.toContain("transcript.question");
   });
 
   describe("the agent it executed", () => {

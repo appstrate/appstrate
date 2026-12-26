@@ -15,9 +15,10 @@ import {
   asc,
   desc,
   eq,
+  exists,
   inArray,
   isNull,
-  notExists,
+  not,
   notInArray,
   or,
   sql,
@@ -94,7 +95,10 @@ export interface AnswerDoor {
   runId: string | null;
   /** The runs that gave the same answer before and are done again: a replay, another version. */
   again?: SQL;
-  /** A run that continues it and did not succeed is no answer: the application sends it again. */
+  /**
+   * A run that continues it, did not succeed and leads nowhere is no answer: the application sends it
+   * again.
+   */
   resends?: boolean | undefined;
 }
 
@@ -158,6 +162,15 @@ export async function awaitedAnswerer(
 
 const answering = alias(runs, "answering");
 
+/** A run continues the one at hand, whatever became of it. */
+const isContinued = () =>
+  exists(
+    db
+      .select({ one: sql`1` })
+      .from(answering)
+      .where(and(eq(answering.previousRunId, runs.id), eq(answering.orgId, runs.orgId))),
+  );
+
 /**
  * {@link awaitedAnswerer} as a condition on `runs`: those of `spaceIds` that wait for `actor`, the
  * person or the end-user they act for. `test/integration/services/awaiting-answer.test.ts` holds the
@@ -177,12 +190,7 @@ export async function awaitsAnswerOf(
     notChatMessage(),
     or(isNull(runs.rootRunId), isNull(runs.originRunId)),
     isNull(runs.originChatSessionId),
-    notExists(
-      db
-        .select({ one: sql`1` })
-        .from(answering)
-        .where(and(eq(answering.previousRunId, runs.id), eq(answering.orgId, runs.orgId))),
-    ),
+    not(isContinued()),
   )!;
 }
 
@@ -215,7 +223,9 @@ export async function answerRefusal(
       and(
         eq(runs.previousRunId, run.id),
         eq(runs.orgId, orgId),
-        door.resends ? notInArray(runs.status, ["failed", "timeout", "cancelled"]) : undefined,
+        door.resends
+          ? or(notInArray(runs.status, ["failed", "timeout", "cancelled"]), isContinued())
+          : undefined,
       ),
     )
     .orderBy(desc(sql`coalesce(${again}, false)`), asc(runs.startedAt), asc(runs.id))

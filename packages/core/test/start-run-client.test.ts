@@ -8,6 +8,7 @@ import {
   launchStartRun,
   projectStartRunPayload,
   START_RUN_HOW_TO_ANSWER,
+  START_RUN_NOT_YOURS_TO_ANSWER,
   shapeStartRun,
   START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
@@ -164,6 +165,19 @@ describe("start_run client", () => {
     });
     // Nothing asked, or nothing left to read of it.
     expect(projectStartRunPayload({ ...run, question: null }, true)).not.toHaveProperty("question");
+    // Whoever the run does not wait for is told so; once it waits for nobody, the refusal says why.
+    const told = (awaiting: string | null, can_answer: boolean) =>
+      projectStartRunPayload(
+        { ...run, question: { asked: { questions }, awaiting, can_answer } },
+        true,
+      ).question;
+    expect(told("user", false)).toEqual({
+      questions,
+      how_to_answer: START_RUN_NOT_YOURS_TO_ANSWER,
+    });
+    for (const how of [told("user", true), told(null, false)]) {
+      expect(how).toEqual({ questions, how_to_answer: START_RUN_HOW_TO_ANSWER });
+    }
   });
 
   // #1830: the run resource the poll reads does not repeat the launch warnings,

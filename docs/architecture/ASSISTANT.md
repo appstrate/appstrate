@@ -219,7 +219,8 @@ reference. A writer skips the steps it does not need and takes none out of order
 6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
    and that a run answers.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the
-   run that asked, which whoever settles or ends a run, or takes its answer back, takes last.
+   run that asked, which whoever settles or ends a run, or takes back or deletes its answer, takes
+   last.
 
 | Writer                                                              | Takes                                                                                                                                                                                                        |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -227,7 +228,7 @@ reference. A writer skips the steps it does not need and takes none out of order
 | Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                                                                                                       |
 | Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                                                                                                              |
 | Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                                                                                                      |
-| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files, then the notice of the run that asked (taking back)                                                                                                                                       |
+| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files, then the notice of the run that asked                                                                                                                                                     |
 | Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                                                                                                      |
 | Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), 5 "for key share" and 6 "no key update" (its conversation and the run that asked, when it answers one), its notice, files                            |
 | Abandoning a question (`abandonRun`)                                | 6 "no key update", its notice                                                                                                                                                                                |

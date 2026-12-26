@@ -10,6 +10,7 @@ import { lockOrganizationRow, type Tx } from "../../lib/db-helpers.ts";
 import { chunks, inIds } from "../../lib/sql-lists.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
 import { abortRun } from "../run-tracker.ts";
+import { reopenQuestionNotices } from "../state/notifications.ts";
 
 /**
  * Clear what the runs launched by `runIds`, about to be deleted, say of them, in one write. The
@@ -54,17 +55,22 @@ export async function releaseRunFiles(
 
 /**
  * Delete the runs `runIds`, messages all, their files first ({@link releaseRunFiles}).
- * A message has no workspace of its own to clear.
+ * A message has no workspace of its own to clear. Returns the runs they went on from, for the caller
+ * to reopen their questions last ({@link reopenQuestionNotices}).
  */
 export async function deleteMessageRuns(
   tx: Tx,
   orgId: string,
   runIds: readonly string[],
-): Promise<void> {
-  if (runIds.length === 0) return;
+): Promise<string[]> {
+  if (runIds.length === 0) return [];
   await forgetLaunchers(tx, runIds);
   await releaseRunFiles(tx, orgId, runIds);
-  await tx.delete(runs).where(and(eq(runs.orgId, orgId), inIds(runs.id, runIds)));
+  const deleted = await tx
+    .delete(runs)
+    .where(and(eq(runs.orgId, orgId), inIds(runs.id, runIds)))
+    .returning({ previousRunId: runs.previousRunId });
+  return deleted.flatMap(({ previousRunId }) => previousRunId ?? []);
 }
 
 /**
@@ -108,9 +114,10 @@ async function deleteUnlessAnswering(orgId: string, chatSessionId: string): Prom
     if (!row) return null;
     if (row.headRunId) abortRun(row.headRunId);
     if (crossed) return "again" as const;
-    await deleteMessageRuns(tx, orgId, messageIds);
+    const previousRunIds = await deleteMessageRuns(tx, orgId, messageIds);
     await detachOrDeleteContainedFiles({ chatSessionId, orgId }, tx);
     await tx.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
+    await reopenQuestionNotices(tx, previousRunIds);
     return row;
   });
   if (conversation === "again") return false;

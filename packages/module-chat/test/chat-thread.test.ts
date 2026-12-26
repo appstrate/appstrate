@@ -387,6 +387,8 @@ describe("a question asked by a run that is no message", () => {
       expect(reply(messages, 1).running).toBe(false);
     }
     expect(steps.map((messages) => reply(messages, 2).running)).toEqual([true, true, true, false]);
+    // One reply all along: another id would mount it again.
+    expect(new Set(steps.map((messages) => reply(messages, 2).id)).size).toBe(1);
     expect(startedUnwritten(steps[3]![2])).toBe(true);
   });
 
@@ -465,7 +467,15 @@ describe("a question of an agent the assistant launched", () => {
   });
 
   it("holds the reply given on its card, whose message has no bubble", () => {
+    const sent = {
+      localId: "l1",
+      parts: [],
+      answer: { runId: "run_1", outcome: reply },
+      userEntryId: null,
+    };
     const messages = threadOf([...asking(), ...replying("run_1")]);
+    const sending = threadOf(asking(), { pending: [sent], running: true });
+    expect(sending.at(-1)!.id).toBe(messages.at(-1)!.id);
     expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
     expect(asksOf(messages)).toMatchObject([
       { phase: "answered", outcome: reply, answeredBy: "trn_a" },

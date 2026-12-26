@@ -5,11 +5,11 @@
  * and what they move on the row, are the platform's (`ctx.services.chatMessages`).
  */
 
-import { inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, notExists, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { touchedSpaces } from "@appstrate/db/conversation-spaces";
-import { chatSessions, chatSessionSpaces, chatSkillStatusValues } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, chatSkillStatusValues, runs } from "@appstrate/db/schema";
 import type { ReplyOrigin } from "@appstrate/core/module";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
 import type { PinnedSkill, SkillSettingsPatch } from "@appstrate/shared-types/chat/skills";
@@ -42,7 +42,11 @@ export async function touchedSpaceIds(
   return touched;
 }
 
-/** Create a conversation; one that replies to a run goes on from it, and starts with its spaces. */
+/**
+ * Create a conversation; one that replies to a run goes on from it, and starts with its spaces. The
+ * person's own one already opened there the same way is given back while it holds no message
+ * (`created: false`): only one of them could answer what the run asked.
+ */
 export async function createSession(
   input: {
     id: string;
@@ -53,10 +57,37 @@ export async function createSession(
     restricted: boolean;
   },
   replyTo?: ReplyOrigin,
-): Promise<typeof chatSessions.$inferSelect> {
-  const { id: sessionId, orgId, spaceId: originSpaceId } = input;
+): Promise<{ row: typeof chatSessions.$inferSelect; created: boolean }> {
+  const { id: sessionId, orgId, userId, spaceId: originSpaceId, restricted } = input;
   return writingOriginSpace(() =>
     db.transaction(async (tx) => {
+      if (replyTo) {
+        // Two clicks at once: alone in its statement, so that the read sees what the first one wrote.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`chat-reply:${userId}:${replyTo.headRunId}`})::bigint)`,
+        );
+        const [open] = await tx
+          .select()
+          .from(chatSessions)
+          .where(
+            and(
+              eq(chatSessions.headRunId, replyTo.headRunId),
+              eq(chatSessions.orgId, orgId),
+              eq(chatSessions.userId, userId),
+              sql`${chatSessions.spaceId} IS NOT DISTINCT FROM ${originSpaceId}`,
+              eq(chatSessions.restricted, restricted),
+              notExists(
+                tx
+                  .select({ id: runs.id })
+                  .from(runs)
+                  .where(eq(runs.messageSessionId, chatSessions.id)),
+              ),
+            ),
+          )
+          .orderBy(asc(chatSessions.createdAt), asc(chatSessions.id))
+          .limit(1);
+        if (open) return { row: open, created: false };
+      }
       const [row] = await tx
         .insert(chatSessions)
         .values({ ...input, ...(replyTo ? { headRunId: replyTo.headRunId } : {}) })
@@ -67,7 +98,7 @@ export async function createSession(
           .insert(chatSessionSpaces)
           .values(touched.map((spaceId) => ({ sessionId, spaceId, orgId })));
       }
-      return row!;
+      return { row: row!, created: true };
     }),
   );
 }

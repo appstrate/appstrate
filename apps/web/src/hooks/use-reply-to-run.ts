@@ -6,7 +6,7 @@ import { SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { client } from "../api/client";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
 
-/** Opens a new conversation that continues the run. Twice opens two. */
+/** Opens the conversation that continues the run: the one opened before, while nothing is sent there. */
 export function useReplyToRun() {
   const orgId = useCurrentOrgId();
   const chat = useChatPath();

@@ -559,7 +559,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         data.reply_to_run_id === undefined
           ? undefined
           : await messages.replyOrigin(c, orgId, data.reply_to_run_id);
-      const row = await createSession(
+      const { row, created } = await createSession(
         {
           id: mintSessionId(),
           orgId,
@@ -570,9 +570,9 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         },
         replyTo,
       );
-      notifySessionUpdate(row.id, row.orgId, row.userId);
+      if (created) notifySessionUpdate(row.id, row.orgId, row.userId);
       const [dto] = await toSessionDtos(row.orgId, [row]);
-      return c.json(dto, 201);
+      return c.json(dto, created ? 201 : 200);
     },
 
     // GET …/sessions/:id — the conversation, its current path and what its turns consumed, those of

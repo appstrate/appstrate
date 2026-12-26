@@ -278,4 +278,39 @@ describe("a run that asked", () => {
       }, 30_000);
     }
   }
+
+  /** The runs that continue one another from the one that asked, and the one door still open. */
+  const CONTINUED: { by: ("success" | "failed")[]; again?: string }[] = [
+    { by: ["success"] },
+    { by: ["failed"], again: "POST /responses" },
+    { by: ["failed", "success"] },
+    { by: ["failed", "failed"] },
+  ];
+  for (const { by, again } of CONTINUED) {
+    it(`continued by a run that ended ${by.join(", then one that ended ")}, is answered: ${
+      again ? `${again} alone sends the answer again` : "no door takes another"
+    }`, async () => {
+      for (const [name, door] of Object.entries(DOORS)) {
+        const asked = await seedAskingTurn(ctx, door.inline ? shadowId : agentId);
+        let previous: Parameters<typeof seedTurn>[2] = { previous: asked };
+        for (const status of by) {
+          const next = await seedTurn(ctx, asked.packageId!, { ...previous, status });
+          previous = { previous: next };
+        }
+        const read = await app.request(`/api/runs/${asked.id}`, { headers: authHeaders(ctx) });
+        expect(await read.json(), name).toMatchObject({
+          answered: true,
+          question: { awaiting: null, can_answer: false, can_abandon: false },
+        });
+        const res = await send(callers["the person"], ...door.ask(asked.id));
+        const body = (await res.json()) as { code?: string; error?: { code: string } };
+        expect({ name, ok: res.ok, code: body.code ?? body.error?.code }).toEqual({
+          name,
+          ok: name === again,
+          code: name === again ? undefined : "run_already_answered",
+        });
+        expect(await continuations(asked.id), name).toHaveLength(name === again ? 2 : 1);
+      }
+    }, 30_000);
+  }
 });

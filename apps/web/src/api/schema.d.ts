@@ -5042,7 +5042,7 @@ export interface paths {
          *
          *     `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).
          *
-         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
+         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. The caller's own conversation already opened on that run, with the same `spaceId` and `restricted`, is given back (200) while it holds no message; after its first one, replying again opens another. The run itself is unchanged.
          *
          *     Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
@@ -12546,7 +12546,7 @@ export interface components {
             /** @description What a run that ended `input_required` asks; absent on any other. */
             question?: {
                 questions: components["schemas"]["AskedQuestion"][];
-                /** @description The `start_run` call that answers them, told to the model. */
+                /** @description Told to the model: the `start_run` call that answers them, or that the run waits for the person when the caller may not. */
                 how_to_answer: string;
             };
             /** @description The run's own failure; never a wait outcome. */
@@ -33156,7 +33156,7 @@ export interface operations {
                     };
                     /** @description The answer to a question of the assistant or of an agent it launched, in place of `message`. Either `answers` or `skipped`. A plain `message` instead answers the assistant's whole question in one's own words. */
                     answer?: {
-                        /** @description The run that asked: the last message (its `turn_id`), or a run this conversation launched. */
+                        /** @description The run that asked: the last message (its `turn_id`), the run of the assistant this conversation replies to (`reply_to_run_id`), or a run this conversation launched. */
                         runId: string;
                         /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
                         answers?: components["schemas"]["QuestionAnswer"][];
@@ -33408,6 +33408,17 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The conversation already opened to reply to that run, as it stands */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSession"];
+                };
+            };
             /** @description Session created */
             201: {
                 headers: {

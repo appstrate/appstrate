@@ -53,6 +53,11 @@ export const START_RUN_HOW_TO_ANSWER =
   "Answer what you know; ask the person for what only they know, then answer. The run you launch " +
   "goes on from there.";
 
+/** The same, where the run waits for the person and its reader may not answer: a run, in their place. */
+export const START_RUN_NOT_YOURS_TO_ANSWER =
+  "It waits for the person you act for, and refuses your answer: put its question, with every " +
+  "option, in your own result.";
+
 /**
  * Inline ceiling for a run's `result`, and for its `error`, inside a tool result (≈8k tokens):
  * nothing else bounds them in a model's context. Not lower, because reading a cut result whole
@@ -561,7 +566,8 @@ export function isStartRunTerminalStatus(status: unknown): boolean {
  * `{ id, packageId, status, done, result?, question?, error? }` (the last three only once
  * `done`). A run that gave no `result` has its last message for one, `{ message }`
  * (`final_message` of the run resource). One that ended `input_required` has its `question`,
- * `{ questions, how_to_answer }`, from `question.asked` of the record. The full run resource also
+ * `{ questions, how_to_answer }`, from the `question` of the record: what it asked, and whether its
+ * reader is the one it waits for. The full run resource also
  * carries operational fields (cost, token usage, timestamps) the model has no use for: the chat UI
  * already renders live progress and metrics from the run's SSE stream, and a model that sees a cost
  * or a duration tends to quote it back at the user. A caller that genuinely needs the full resource
@@ -582,9 +588,14 @@ export function projectStartRunPayload(
   const message = asString(run?.final_message);
   if (run?.result !== undefined && run.result !== null) payload.result = run.result;
   else if (message) payload.result = { message };
-  const questions = asRecordOrUndefined(asRecordOrUndefined(run?.question)?.asked)?.questions;
+  const question = asRecordOrUndefined(run?.question);
+  const questions = asRecordOrUndefined(question?.asked)?.questions;
   if (Array.isArray(questions)) {
-    payload.question = { questions, how_to_answer: START_RUN_HOW_TO_ANSWER };
+    const notYours = question?.can_answer === false && asString(question.awaiting) !== undefined;
+    payload.question = {
+      questions,
+      how_to_answer: notYours ? START_RUN_NOT_YOURS_TO_ANSWER : START_RUN_HOW_TO_ANSWER,
+    };
   }
   const error = asString(run?.error);
   if (error) payload.error = error;

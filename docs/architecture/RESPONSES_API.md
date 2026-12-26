@@ -158,7 +158,7 @@ declared no tool as well. `openingResults` takes its output apart from the other
 - With both, the output is the answer, and the message is the task of the run.
 - Who may answer, and once, is the rule of every door (`services/run-answer.ts`), but for one point: a
   run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
-  answer here (`AnswerDoor.resends`). Results cannot be replayed (below), so the
+  answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
   application sends them again, with the answer.
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an

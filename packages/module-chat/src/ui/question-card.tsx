@@ -33,7 +33,7 @@ import { LoadingLine } from "./thinking-status.tsx";
 import { CARD_ACTION_BAR_CLASS, CARD_ACTION_ROW_CLASS } from "./touch-targets.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { useLatest } from "./use-latest.ts";
-import { useAwaited } from "./use-run-status.ts";
+import { useQuestionPhase } from "./use-run-status.ts";
 import { PlaceContext, turnAnchor } from "./version-place.ts";
 
 const draftsOf = (outcome: QuestionOutcome | undefined) =>
@@ -77,10 +77,9 @@ export function AgentQuestionCard({
     const source = chatSourceOf(s.message);
     return source?.role === "assistant" ? questionIn(source, runId) : undefined;
   });
-  const awaited = useAwaited(runId, question?.since);
-  if (!question) return null;
-  // Answered or abandoned otherwise than on this card.
-  const phase = question.phase === "open" ? awaited : question.phase;
+  // It may be answered or abandoned otherwise than on this card.
+  const phase = useQuestionPhase(question);
+  if (!question || !phase) return null;
   return (
     <Card
       questions={questions}
