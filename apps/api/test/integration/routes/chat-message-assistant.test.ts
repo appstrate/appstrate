@@ -7,7 +7,13 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { orgModels, packagePersistence, runs, spaces } from "@appstrate/db/schema";
+import {
+  modelProviderCredentials,
+  orgModels,
+  packagePersistence,
+  runs,
+  spaces,
+} from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
@@ -30,7 +36,13 @@ import {
 import { db } from "../../helpers/db.ts";
 import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
-import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedOrgModelProviderKey,
+  seedRun,
+  seedSpace,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 const app = getTestApp();
@@ -140,6 +152,38 @@ describe("a conversation and its author's assistant", () => {
       await chat.request(`/sessions/${id}`, "DELETE");
       const [left] = await db.select().from(runs).where(eq(runs.id, run.id));
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
+    });
+
+    it("gives the reasoning of the run back to the model and connection that wrote it", async () => {
+      const [model] = await db.select().from(orgModels).where(eq(orgModels.id, modelId));
+      const [key] = await db
+        .select()
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.configId, model!.configId!));
+      const answer = {
+        kind: "message",
+        role: "assistant",
+        model: model!.modelId,
+        finish_reason: "stop",
+        parts: [
+          { type: "reasoning", content: "Trois, donc.", signature: "reasoning_content" },
+          { type: "text", content: "Trois factures." },
+        ],
+      } as TranscriptEntryBody;
+      const other = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const { requests } = script(() => "Entendu.");
+      for (const modelCredentialId of [key!.id, other.id]) {
+        const run = await assistantRun(ctx, [said("user", TASK), answer, END], {
+          modelId,
+          modelSource: "org",
+          modelCredentialId,
+        });
+        await chat.say(String((await reply(run.id)).body.id), "relance-les");
+      }
+      const given = requests.map(({ messages }) => JSON.stringify(messages[2]));
+      expect(given[0]).toContain("Trois, donc.");
+      expect(given[1]).toContain("Trois factures.");
+      expect(given[1]).not.toContain("Trois, donc.");
     });
 
     it("reads the runs the run itself went on from, none of another conversation", async () => {
@@ -287,6 +331,21 @@ describe("a conversation and its author's assistant", () => {
       });
       expect((await patch(id, { model_id: null })).status).toBe(204);
       expect((await chat.say(id, "cinq")).modelId).toBe(other);
+    });
+
+    it("is sent the nearest level it takes, its message keeping the level asked", async () => {
+      // An alias offers every reader the same levels, whatever its backing takes.
+      await db
+        .update(orgModels)
+        .set({ aliased: true, reasoning: true })
+        .where(eq(orgModels.id, other));
+      const { requests } = script(() => "Oui.");
+      const generation = { reasoning_level: "minimal" };
+      expect(await chat.say(chat.newId(), "un", { modelId: other, generation })).toMatchObject({
+        modelId: other,
+        generationConfig: generation,
+      });
+      expect(requests).toMatchObject([{ reasoning_effort: "low" }]);
     });
 
     it("is changed between two messages, or while one is answered", async () => {

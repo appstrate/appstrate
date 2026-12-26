@@ -20,10 +20,7 @@ import { completeText } from "@appstrate/runner-pi";
 import { logger } from "../../lib/logger.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./conversation.ts";
 import { recordChatUsage } from "./model-access.ts";
-import {
-  inlineUsageRecord,
-  type ResolvedPiChatModelBinding,
-} from "@appstrate/runner-pi/model-binding";
+import { inlineUsageRecord, type LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 
 export const TITLE_SYSTEM_PROMPT =
   "You write the title of a conversation between a user and an assistant. Reply with the title " +
@@ -86,10 +83,10 @@ export interface FirstTurnTitleInput {
   /** What the first turn answered (its last assistant message's text). */
   answerText: string;
   /** What the title is written with: its spend is the conversation's, of no message. */
-  binding: ResolvedPiChatModelBinding;
+  binding: LoopModelBinding;
   /** Appstrate preset id, for the usage row of an inline-metered call. */
   presetId: string;
-  /** The subscription an inline-metered call spends; llm-proxy meters its own. */
+  /** The connection an inline-metered call spends; llm-proxy meters its own. */
   credentialId: string | null;
 }
 

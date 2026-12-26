@@ -21,6 +21,7 @@
  * and the refusal of an aliased model.
  */
 
+import { invalidRequest } from "../../lib/errors.ts";
 import { isOAuthModelProvider } from "../model-providers/registry.ts";
 import type { InferenceRoute } from "@appstrate/db/schema";
 
@@ -68,37 +69,22 @@ export function resolveCredentialDelivery(model: {
 }
 
 /**
- * Thrown when an OAuth-subscription run resolves to an ALIASED model. A
- * subscription run's loop calls its upstream with the token alone — nothing
- * rewrites the request/response body, so the alias could neither reach the upstream under
- * its real id nor stay masked on the way back. Alias creation already rejects
- * oauth-backed credentials (`checkAliasInvariants` → `oauth_provider`); this
- * launch-time guard fail-closes any row that predates that rule.
- */
-export class OauthAliasedModelUnsupportedError extends Error {
-  constructor(public readonly providerId: string) {
-    super(
-      `Provider "${providerId}" uses an OAuth subscription credential: its run calls the ` +
-        `upstream with the token alone and never rewrites the request body, so a model ` +
-        `alias cannot be swapped there. Bind the alias to an API-key credential, or run ` +
-        `this agent on the un-aliased subscription model.`,
-    );
-    this.name = "OauthAliasedModelUnsupportedError";
-  }
-}
-
-/**
- * Fail-closed alias guard for OAuth-subscription runs. Throws
- * {@link OauthAliasedModelUnsupportedError} when the resolved model is an
- * alias backed by an oauth credential. API-key aliases are unaffected.
+ * Refuses an aliased model backed by an OAuth subscription, for a run and a chat message alike. A
+ * subscription's loop calls its upstream with the token alone: nothing rewrites the request and
+ * response bodies, so the alias could neither reach the upstream under its real id nor stay masked
+ * on the way back. Alias creation already rejects oauth-backed credentials
+ * (`checkAliasInvariants` → `oauth_provider`) and no connection of that kind is chosen for one
+ * (`candidateServes`): this fail-closes what would get past both. The refusal is read by members:
+ * it names neither the backing nor its provider.
  */
 export function assertOauthRunNotAliased(params: {
   isOauthCredential: boolean;
   aliased: boolean;
-  providerId: string;
 }): void {
-  const { isOauthCredential, aliased, providerId } = params;
-  if (isOauthCredential && aliased) {
-    throw new OauthAliasedModelUnsupportedError(providerId);
+  if (params.isOauthCredential && params.aliased) {
+    throw invalidRequest(
+      "This model is an alias bound to a subscription, which cannot serve one. Choose another " +
+        "model, or have the alias bound to an API key.",
+    );
   }
 }

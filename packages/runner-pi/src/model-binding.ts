@@ -6,8 +6,8 @@
  * API-key models keep their provider secret behind llm-proxy. Pi sees the
  * id and URL of `llmProxyClientTarget` and the inert runtime key `proxy`; a run's
  * transport sends its token, a conversation's message is served without one. OAuth
- * subscriptions use Pi's native provider request shape with the freshly resolved
- * access token held only in the loop's in-memory credential store.
+ * subscriptions use Pi's native provider request shape, under the inert runtime key
+ * `subscription`: the token is read for each request (`SubscriptionModelRequests`).
  */
 
 import type { ModelGenerationCapabilities } from "@appstrate/core/model-generation";
@@ -52,7 +52,6 @@ export interface SubscriptionChatModel extends Pick<
   apiShape: ModelApiShape;
   /** Provider upstream base URL (`https://api.anthropic.com`, `https://chatgpt.com/backend-api`). */
   baseUrl: string;
-  accessToken: string;
 }
 
 /**
@@ -100,16 +99,17 @@ export interface PiProxyModelBinding extends PiChatModelBindingBase {
 export interface PiOAuthModelBinding extends PiChatModelBindingBase {
   authMode: "oauth2";
   /**
-   * The key the provider is registered with, held in memory for this loop only. Pi needs one to
-   * count the provider as configured; a routed request carries its own (`ModelRequestAuth`).
+   * Inert: Pi only needs a key to count the provider as configured. Every request carries the
+   * credential `requests` gives it, which shapes it too (an Anthropic subscription is recognised
+   * by its token).
    */
-  runtimeApiKey: string;
+  runtimeApiKey: "subscription";
   /** The in-process loop records usage because this call bypasses llm-proxy. */
   metering: { kind: "inline"; cost: ChatUsageRecord["cost"] };
 }
 
-/** A chat turn's binding: a subscription's carries how its requests are sent. */
-export type ResolvedPiChatModelBinding =
+/** A hosted loop's binding, a run's or a message's: a subscription's carries how its requests are sent. */
+export type LoopModelBinding =
   PiProxyModelBinding | (PiOAuthModelBinding & { requests: SubscriptionModelRequests });
 
 /** The usage of a call that belongs to a conversation and to none of its messages, its title's. */
@@ -272,7 +272,7 @@ export function createPiOAuthModelBinding(
       ? { windowAssumed: true as const }
       : {}),
     provider: piModel.provider,
-    runtimeApiKey: model.accessToken,
+    runtimeApiKey: "subscription",
     metering: { kind: "inline", cost: model.cost ?? null },
   };
 }

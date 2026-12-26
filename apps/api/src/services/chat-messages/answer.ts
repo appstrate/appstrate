@@ -2,8 +2,8 @@
 
 /**
  * The run of one message in this process: stopped, watched and finalised by what does it for every
- * hosted run (`run-tracker.ts`, `run-heartbeat.ts`, `run-event-ingestion.ts`), around the loop that
- * answers (`loop.ts`).
+ * hosted run (`run-tracker.ts`, `run-loop/hosted-run.ts`, `run-event-ingestion.ts`), around the
+ * loop that answers (`loop.ts`).
  */
 
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
@@ -16,14 +16,15 @@ import { injectedSkills } from "@appstrate/shared-types/chat/skills";
 import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
 import { MEMORY_TOOL_NAMES } from "../agent-memory.ts";
-import { startRunHeartbeat, type RunHeartbeatHandle } from "../run-heartbeat.ts";
+import { writtenBy } from "../run-launcher/run-history.ts";
+import { hostRun, type HostedRun } from "../run-loop/hosted-run.ts";
 import {
   openInProcessEventSink,
   withSinkRetry,
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
 import { buildRunTools, type RunToolsRun } from "../run-tools-mcp.ts";
-import { abortLocalRun, registerHostedRun, trackRun, untrackRun } from "../run-tracker.ts";
+import { abortLocalRun, trackRun, untrackRun } from "../run-tracker.ts";
 import { RunClosedError, warningStep } from "../state/transcript.ts";
 import { openTranscriptLive } from "../transcript-live.ts";
 import type { MessageAuthor } from "./author.ts";
@@ -45,30 +46,21 @@ import type { Reach } from "./reach.ts";
 import type { PiChatSlot } from "./seats.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 
-/** A message's run held by this process: reachable by a stop, and vouched for by its heartbeat. */
-export interface HostedMessage {
+/** A message's run held by this process, and reachable by a stop until it is released. */
+export interface HostedMessage extends HostedRun {
   /** Aborted by a stop, or once the run was closed elsewhere. */
   signal: AbortSignal;
-  /** Vouch for the run, once it exists. */
-  beat(): void;
-  /** Resolves once no heartbeat is being written. */
-  quiet(): Promise<void>;
-  /** Everything it held is released. Idempotent. */
-  release(): void;
 }
 
 export function hostMessage(runId: string): HostedMessage {
   const { signal } = trackRun(runId);
-  const unregister = registerHostedRun(runId);
-  let heartbeat: RunHeartbeatHandle | undefined;
+  const hosted = hostRun(runId);
   return {
+    ...hosted,
     signal,
-    beat: () => void (heartbeat ??= startRunHeartbeat(runId)),
-    quiet: async () => heartbeat?.stop(),
     release: () => {
-      void heartbeat?.stop();
       untrackRun(runId);
-      unregister();
+      hosted.release();
     },
   };
 }
@@ -93,6 +85,8 @@ export interface AnswerInput {
   /** The settings the person chose with the model: what its inline runs take too. */
   inlineRunModel?: { modelId: string; generation?: ModelGenerationSettings };
   history: readonly TranscriptEntry[];
+  /** What served the turns of the history. */
+  turns: Parameters<typeof writtenBy>[1];
   prompt: TurnPrompt;
   /** The runs whose end the prompt tells. */
   toldRunIds: readonly string[];
@@ -134,6 +128,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     }
     const access = platformMcpAccess(orgId, bearer.authorization);
     return await input.runLoop({
+      model: model.served,
       modelBinding: model.binding,
       presetId: picked.model.id,
       modelLabel: picked.model.label ?? picked.model.modelId,
@@ -144,18 +139,16 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       userId: author.user.id,
       chatSessionId: sessionId,
       runId,
-      // An alias is named by its own id: the listing carries its backing, which stays private.
-      modelName: picked.model.aliased ? picked.model.id : picked.model.modelId,
-      ...(picked.model.aliased ? { aliased: true } : {}),
       ...(input.requestId ? { requestId: input.requestId } : {}),
       history: input.history,
+      byRunningModel: writtenBy(model.served, input.turns),
       prompt: input.prompt,
       sink,
       readAttachment: input.readAttachment,
       system: input.system,
       shownSkills: new Set(skills.injected.map(({ packageId }) => packageId)),
       readsSkills: reach.capabilities.readsSkills,
-      generation: picked.generation,
+      generation: model.generation,
       ...(input.assistant?.asks ? { question: ASK_USER_TOOL } : {}),
       platformMcp: {
         ...access,

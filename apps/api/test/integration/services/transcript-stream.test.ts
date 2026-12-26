@@ -24,10 +24,10 @@ import { getPubSub } from "../../../src/infra/index.ts";
 import { openTranscriptLive } from "../../../src/services/transcript-live.ts";
 import { startTranscriptStream } from "../../../src/services/transcript-stream.ts";
 
-const say = (content: string, message?: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  parts: [{ type: "text", content }],
+const say = (content: string, message?: string) => ({
+  kind: "message" as const,
+  role: "assistant" as const,
+  parts: [{ type: "text" as const, content }],
   ...(message ? { message } : {}),
 });
 
@@ -140,9 +140,10 @@ describe("startTranscriptStream", () => {
       drained: () => gate,
     });
     await Bun.sleep(300);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello")]);
-    const key = host.endMessage();
-    host.settled(key);
+    // Stored without its key: only its settled frame retires it.
+    await host.storeMessage(say("Hello"), () =>
+      appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello")]),
+    );
     await Bun.sleep(100);
     release();
     const stop = await starting;

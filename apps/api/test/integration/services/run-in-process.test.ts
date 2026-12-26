@@ -112,6 +112,7 @@ import {
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
+import { withEnv } from "../../helpers/env.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { _resetCacheForTesting as _resetEnvCacheForTesting, getEnv } from "@appstrate/env";
 import {
@@ -596,6 +597,28 @@ describe("in-process run", () => {
     for (const runId of runIds) await launch(runId, buildPlan(), { deps });
     expect(sessionIds).toEqual(runIds.map((runId) => piSessionId(ctx.orgId, runId)));
     expect(new Set(sessionIds).size).toBe(2);
+  });
+
+  it("hands its loop the instance's retry and compaction settings", async () => {
+    const handed: Array<Pick<PiRunnerOptions, "modelRetry" | "modelCompaction">> = [];
+    const deps: InProcessRunDeps = {
+      createRunner: (options) => {
+        const { modelRetry, modelCompaction } = options;
+        handed.push({ modelRetry, modelCompaction });
+        return new PiRunner(options);
+      },
+    };
+    for (const vars of [
+      { MODEL_RETRY_ENABLED: "false", MODEL_COMPACTION_ENABLED: "true" },
+      { MODEL_RETRY_ENABLED: "true", MODEL_COMPACTION_ENABLED: "false" },
+    ]) {
+      const runId = await seedPendingRun();
+      await withEnv(vars, () => launch(runId, buildPlan(), { deps }));
+    }
+    expect(handed).toEqual([
+      { modelRetry: false, modelCompaction: true },
+      { modelRetry: true, modelCompaction: false },
+    ]);
   });
 
   it("stores the launch's warnings right after the message that launched the run", async () => {

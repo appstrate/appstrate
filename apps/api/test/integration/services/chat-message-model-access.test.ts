@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { chatSessions, llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
+import type { SubscriptionModelRequests } from "@appstrate/runner-pi";
 import type { ChatUsageRecord } from "@appstrate/runner-pi/model-binding";
 import { encryptCredentials } from "@appstrate/connect";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -19,12 +20,15 @@ import {
   seedOrgModel,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
+  seedRun,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { listOrgModels, loadModel, requireBoundModel } from "../../../src/services/org-models.ts";
 import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
+import { bindLoopModel } from "../../../src/services/run-loop/loop-model.ts";
+import { bindMessageModel, pickModel } from "../../../src/services/chat-messages/model.ts";
 import {
   recordChatUsage,
   resolveServedModel,
@@ -38,6 +42,12 @@ import { logger } from "../../../src/lib/logger.ts";
 // `loadModel` reads the system model registry; the HTTP harness initializes it at boot.
 initSystemModelProviderKeys();
 
+interface ServedSubscription {
+  credentialId: string;
+  accessToken: string;
+  requests: SubscriptionModelRequests;
+}
+
 describe("resolveServedModel", () => {
   let ctx: TestContext;
 
@@ -49,10 +59,32 @@ describe("resolveServedModel", () => {
     ctx = await createTestContext();
   });
 
-  /** What serves `userId` on a model that some credential serves. */
-  async function serve(presetId: string, userId = ctx.user.id) {
-    const model = await loadModel(ctx.orgId, presetId, userId);
-    return resolveServedModel(ctx.orgId, requireBoundModel(model!, userId));
+  /**
+   * What serves `userId` on a model that some credential serves; a subscription, as the message's
+   * run calls it.
+   */
+  async function serve(
+    presetId: string,
+    userId = ctx.user.id,
+  ): Promise<{ connectionLabel?: string; subscription?: ServedSubscription } | null> {
+    const model = requireBoundModel((await loadModel(ctx.orgId, presetId, userId))!, userId);
+    const served = await resolveServedModel(ctx.orgId, model);
+    if (!served || !model.credentialId) return served;
+    const { id } = await seedRun({
+      packageId: null,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId,
+      modelCredentialId: model.credentialId,
+      modelSource: model.credentialSource,
+      payerUserId: model.payerUserId ?? null,
+    });
+    const run = { id, orgId: ctx.orgId };
+    const binding = bindLoopModel({ run, model, proxy: { dispatch: fetch } });
+    if (binding.authMode === "proxy") return served;
+    const { requests } = binding;
+    const accessToken = await requests.auth.current();
+    return { ...served, subscription: { credentialId: model.credentialId, accessToken, requests } };
   }
 
   /** {@link serve}, by a subscription. */
@@ -232,6 +264,43 @@ describe("resolveServedModel", () => {
     }
 
     expect(await serve(presetId)).toEqual({ connectionLabel: "My key" });
+  });
+
+  it("hands a message no token but of the subscription its run is pinned to", async () => {
+    const own = await seedOauthCredential();
+    const presetId = await createSubscriptionModel("Subscribed");
+    const listed = pickModel(await listOrgModels(ctx.orgId, ctx.user.id), presetId);
+    const tokenFor = async (modelCredentialId: string) => {
+      const run = await seedRun({
+        packageId: null,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        modelCredentialId,
+        modelSource: "user",
+        payerUserId: ctx.user.id,
+      });
+      const bound = await bindMessageModel(
+        { model: listed, generation: {}, choose: {} },
+        { orgId: ctx.orgId, userId: ctx.user.id, chatSessionId: "chs_1", runId: run.id },
+      );
+      if (!("model" in bound)) throw new Error("expected a model");
+      return Promise.allSettled(
+        [bound.model.binding, bound.model.titleBinding].map(async (binding) =>
+          binding.authMode === "oauth2" ? binding.requests.auth.current() : "proxied",
+        ),
+      );
+    };
+    const token = { status: "fulfilled", value: "test-access" };
+    expect(await tokenFor(own)).toEqual([token, token] as never);
+    const other = await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      providerId: TEST_OAUTH_PROVIDER_ID,
+      accessToken: "other-access",
+      expiresAt: Date.now() + 3_600_000,
+    });
+    const refused = { status: "rejected", reason: { status: 403 } };
+    expect(await tokenFor(other.id)).toMatchObject([refused, refused] as never);
   });
 
   it("serves a member-held model from that member's own subscription, never another's", async () => {

@@ -9,7 +9,7 @@ import type { AgentRun } from "./owed-runs.ts";
  * What a conversation's connection needs from it: the spaces a call may name (on the
  * organization endpoint, `/api/mcp/o/:org`, each space-acting tool takes a `space_id`; a
  * limited conversation's are its origin space alone), the record of the spaces the
- * conversation touched, and the runs it may continue.
+ * conversation touched, the runs it may continue, and whether its message is still being answered.
  */
 export interface TurnSpaces {
   /** Defaults apply only to the current turn and remain subject to its reachable spaces. */
@@ -28,6 +28,8 @@ export interface TurnSpaces {
   fileSpace(uri: string): Promise<string | undefined>;
   /** The last run the conversation launched of each agent named `agent`, saved or inline (`lastAgentRuns`). */
   lastRuns(agent: string): Promise<AgentRun[]>;
+  /** Rejects once `runId`, the message's run, is over: its tools then act no more. */
+  requireInFlight(runId: string): Promise<unknown>;
 }
 
 /**

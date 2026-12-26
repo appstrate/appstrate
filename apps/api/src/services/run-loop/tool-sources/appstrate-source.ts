@@ -12,12 +12,11 @@ import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import { isAppstrateToolName } from "@appstrate/core/integration";
 import { disclosedSpaces } from "@appstrate/core/mcp-spaces";
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import { createMcpHttpClient, type AppstrateMcpClient, type Tool } from "@appstrate/mcp-transport";
+import type { AppstrateMcpClient, Tool } from "@appstrate/mcp-transport";
 import { untilAborted, type ToolSource } from "@appstrate/runner-pi";
-import { getMcpOrgResourceUri } from "../../../lib/audiences.ts";
 import { openRunBearer } from "../../../lib/run-bearer.ts";
-import { platformFetch, withLaunchOrigin } from "../../run-launcher/platform-fetch.ts";
 import { requireAttributableRun } from "../../state/runs.ts";
+import { appstrateMcpAccess, callAppstrateTool, connectAppstrateMcp } from "./appstrate-client.ts";
 import { exposeSpecTools, upstreamTool } from "./exposure.ts";
 
 interface AppstrateRun {
@@ -57,19 +56,21 @@ export async function openAppstrateToolSource(input: {
   };
   let listed: Tool[];
   try {
-    client = await createMcpHttpClient(getMcpOrgResourceUri(run.orgId), {
-      clientInfo: { name: "appstrate-run", version: "1.0" },
-      era: "modern",
-      extraHeaders: { Authorization: bearer.authorization },
-      signal: opening,
-      fetch: platformFetch,
-    });
+    const access = appstrateMcpAccess(run.orgId, bearer.authorization);
+    client = await connectAppstrateMcp(access, "appstrate-run", opening);
     ({ tools: listed } = await untilAborted(client.listTools({ signal: opening }), opening));
   } catch (err) {
     await close();
     throw err;
   }
   const mcp = client;
+  const loop = {
+    runId: run.id,
+    requireInFlight: () =>
+      requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId }),
+    client: async () => mcp,
+    signal: input.signal,
+  };
   const served = new Map(
     listed.filter((tool) => isAppstrateToolName(tool.name)).map((tool) => [tool.name, tool]),
   );
@@ -89,19 +90,11 @@ export async function openAppstrateToolSource(input: {
       ready: Promise.resolve(exposure.definitions),
       finishResult: (result, call) =>
         input.finishResult(result, { ...call, toolName: servedName(call.toolName) }),
-      call: async (exposedName, args, callSignal, toolCallId) => {
+      call: async (exposedName, args, signal, toolCallId) => {
         const tool = served.get(servedName(exposedName));
         if (!tool) throw new Error(`Tool '${exposedName}' is not served by this run`);
-        const signal = callSignal ? AbortSignal.any([callSignal, input.signal]) : input.signal;
-        // A run no longer in flight calls nothing, as on every run door.
-        await requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId });
-        const received = await withLaunchOrigin(run.id, toolCallId, () =>
-          mcp.callTool(
-            { name: tool.name, arguments: args },
-            // Asking for progress keeps a long call from its idle timeout.
-            { signal, onProgress: () => {} },
-          ),
-        );
+        const call = { name: tool.name, arguments: args };
+        const received = await callAppstrateTool(loop, call, toolCallId, { signal });
         // The spaces a call acts in are recorded before the act (`beforeMcpSpaceAct`); the ones a
         // result alone tells it read, here, before the model reads it.
         const disclosed = disclosedSpaces(tool, args, received);

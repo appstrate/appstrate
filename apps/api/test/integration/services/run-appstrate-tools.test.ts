@@ -24,6 +24,7 @@ import {
 } from "@appstrate/db/schema";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { openRunBearer, type RunBearer } from "../../../src/lib/run-bearer.ts";
+import { openAppstrateToolSource } from "../../../src/services/run-loop/tool-sources/appstrate-source.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -53,7 +54,13 @@ import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
-import { seedPackageShare, seedSchedule, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
+import {
+  seedPackageShare,
+  seedRun,
+  seedSchedule,
+  seedSpace,
+  seedSpaceMember,
+} from "../../helpers/seed.ts";
 import { warningSteps } from "../../helpers/transcript.ts";
 
 const app = getTestApp();
@@ -576,6 +583,42 @@ describe("Appstrate's tools in a run", () => {
       });
       await expectGiven(launched.id, "bob");
     });
+  });
+
+  it("calls nothing once the run is over, on a connection it still holds", async () => {
+    const run = await seedRun({
+      packageId: await seedAssistant("alice"),
+      orgId: owner.orgId,
+      spaceId: personal,
+      userId: person.user.id,
+      status: "running",
+    });
+    const opened = await openAppstrateToolSource({
+      spec: {
+        integrationId: PLATFORM,
+        namespace: "platform",
+        sourceKind: "remote",
+        manifest: { name: PLATFORM, version: "1.0.0", server: { platformEndpoint: true } },
+        spawnEnv: {},
+        toolAllowlist: ["get_me"],
+      } as Parameters<typeof openAppstrateToolSource>[0]["spec"],
+      run: { id: run.id, orgId: owner.orgId, spaceId: personal, userId: person.user.id },
+      ceiling: { permissions: null, spaceIds: null, chatSessionId: null },
+      signal: new AbortController().signal,
+      connectDeadlineMs: 10_000,
+      finishResult: async () => ({ content: [], details: undefined }),
+    });
+    try {
+      expect(opened.source.announced.map(({ descriptor }) => descriptor.name)).toEqual([
+        "platform__get_me",
+      ]);
+      const getMe = () => opened.source.call("platform__get_me", {}, undefined, "call_1");
+      expect(JSON.stringify(await getMe())).toContain(person.user.email);
+      await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
+      await expect(getMe()).rejects.toThrow("no longer active");
+    } finally {
+      await opened.close();
+    }
   });
 
   describe("the credential of its calls", () => {

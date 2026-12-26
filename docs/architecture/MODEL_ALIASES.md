@@ -46,9 +46,10 @@ Both are written out under
 
 ## The run path
 
-An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`)
-builds its Pi model in the backing's own protocol and dialect, under the **alias
-id**, and sends every inference call, in process, to the run mount of the
+An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`) is
+given a Pi model in the backing's own protocol and dialect, under the **alias
+id** (`bindLoopModel`, `apps/api/src/services/run-loop/loop-model.ts`), and
+sends every inference call, in process, to the run mount of the
 platform LLM proxy (`/internal/llm-proxy/*`, `createRunLlmProxyRouter` in
 `apps/api/src/routes/llm-proxy.ts`). That mount answers only a request this
 process dispatched (`isInProcessDispatch`): the same path over a socket is a
@@ -79,12 +80,11 @@ the alias never reaches upstream. Two layers hide the backing from users:
    backing's (its set fingerprints the family — DeepSeek V4 takes
    `off/low/high/max`): a reasoning alias always offers Pi's default set
    `off, minimal, low, medium, high`, and that is what every surface validates
-   against (`/api/models`, `resolveModel`). The run
-   clamps the chosen level to the backing's nearest with Pi's
-   `clampThinkingLevel` (`clampToBackingLevel`, applied to the plan only — the
-   run row keeps the requested level); the chat's Pi session clamps against
-   the backing record it is given. A backing Pi keeps no record of (a gateway model) takes no
-   `minimal` (`buildPiModel`), so both send it `low`. Nor is `reasoning.off`
+   against (`/api/models`, `resolveModel`). An agent
+   run and a chat message send the backing's nearest to the chosen level, found
+   with Pi's `clampThinkingLevel` (`clampToBackingLevel`); the run row keeps the
+   requested level. A backing Pi keeps no record of (a gateway model) takes no
+   `minimal` (`buildPiModel`), so it is sent `low`. Nor is `reasoning.off`
    (what level `off` puts on the wire) projected: like the level set, it would
    fingerprint the backing. The temperature/reasoning support bits still narrow
    the set of possible backing models, an accepted limitation of making aliases
@@ -339,10 +339,8 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
 - **API-key credentials only.** A subscription run's loop calls the provider
   itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
   at creation and at update (`oauth_provider` violation — the `POST` and `PATCH`
-  handlers of `/api/models` share the same invariant check), fail-closed at run launch
-  (`assertOauthRunNotAliased`), and refused by the subscription chat resolver
-  (such a row falls to the LLM gateway, which rejects
-  oauth-subscription models with an alias-safe message).
+  handlers of `/api/models` share the same invariant check), and fail-closed when an agent
+  run or a chat message is bound to its model (`assertOauthRunNotAliased`).
 - **Explicit label required.** An alias must carry a label — the auto-derived
   label would name the backing model and survive the projection.
 

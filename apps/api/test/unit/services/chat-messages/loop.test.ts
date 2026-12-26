@@ -33,6 +33,7 @@ import {
   type MessageEnding,
   type MessageLoopInput,
 } from "../../../../src/services/chat-messages/loop.ts";
+import { writtenBy } from "../../../../src/services/run-launcher/run-history.ts";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
@@ -45,6 +46,7 @@ import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large
 import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
+import { withEnv } from "../../../helpers/env.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
@@ -579,6 +581,13 @@ async function runTurn(
       dispatch: fetch,
     })!;
 
+  const served = {
+    aliased: turn.aliased ?? false,
+    aliasId: "preset_live",
+    modelId: turn.modelName ?? "live-model",
+    cost: (turn.model ?? orgModel()).cost ?? null,
+  };
+
   /** What the message used, once it ended: one ending at most. */
   const endings: MessageEnding[] = [];
   const history = turn.history ?? [];
@@ -599,7 +608,7 @@ async function runTurn(
   const store = (entry: TranscriptEntryBody): number => {
     entries.push(entry);
     const id = Number(prompt.id) + entries.length;
-    stored.push({ ...entry, id: String(id) } as TranscriptEntry);
+    stored.push({ ...entry, id: String(id), turn_id: "trn_1" } as TranscriptEntry);
     return id;
   };
   const outcome = await runMessageLoop({
@@ -610,8 +619,10 @@ async function runTurn(
     userId: "user_live",
     chatSessionId: "chs_live",
     runId: "run_live",
-    modelName: turn.modelName ?? "live-model",
-    ...(turn.aliased ? { aliased: true } : {}),
+    model: served,
+    byRunningModel: writtenBy(served, [
+      { runId: "trn_1", modelId: "preset_live", modelCredentialId: null },
+    ]),
     ...(turn.requestId ? { requestId: turn.requestId } : {}),
     history,
     prompt,
@@ -794,6 +805,7 @@ function runPlatform({
       }
       return [...last.values()];
     },
+    requireInFlight: async () => {},
   };
   return { fetch: platformFetch, organization, launches, details, touched };
 }
@@ -926,7 +938,6 @@ describe("runMessageLoop against a stub provider", () => {
           modelId: "claude-sonnet-4-5",
           apiShape: "anthropic-messages",
           baseUrl: ORIGIN,
-          accessToken: "test-inline",
           input: ["text"],
           contextWindow: window,
           maxTokens: 8_192,
@@ -994,6 +1005,14 @@ describe("runMessageLoop against a stub provider", () => {
       });
       // 21,000 tokens at $1 a million, then 112,000 at $5: the second call is past the tier.
       expect(endings[0]!.cost).toBeCloseTo(0.021 + 0.56, 6);
+    }, 30_000);
+
+    it("records what a model without a price used, and no cost: 0 would read as a free answer", async () => {
+      anthropicCompletion = () => ({ input: 12, output: 4 });
+      const model = { ...orgModel(), apiShape: "anthropic-messages", cost: null };
+      const { endings } = await runTurn({ model });
+      expect(endings[0]!.usage).toMatchObject({ input_tokens: 12, output_tokens: 4 });
+      expect(endings[0]!.cost).toBeUndefined();
     }, 30_000);
 
     it("records a settled provider call when the session then throws", async () => {
@@ -1740,7 +1759,6 @@ describe("runMessageLoop against a stub provider", () => {
             modelId: "codex-test",
             apiShape: "openai-codex-responses",
             baseUrl: codex.url.origin,
-            accessToken: `test.${claims}.test`,
             cost: null,
             contextWindow: 128000,
             maxTokens: 4096,
@@ -1750,7 +1768,7 @@ describe("runMessageLoop against a stub provider", () => {
           { pi_provider: "openai-codex", pi_dialect: null },
         );
         const { entries } = await runTurn({
-          binding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+          binding: { ...binding, requests: subscriptionRequests(`test.${claims}.test`) },
           ...attaching("pdf"),
           readAttachment: readFiles,
         });
@@ -2488,11 +2506,8 @@ describe("runMessageLoop against a stub provider", () => {
         },
         live: {
           delta: () => calls.push("delta"),
-          endMessage: () => {
-            calls.push("endMessage");
-            return "live_1";
-          },
-          settled: (key) => calls.push(`settled:${key}`),
+          storeMessage: (entry, store) =>
+            store({ ...entry, message: "live_1" }).finally(() => calls.push("settled:live_1")),
           close: async () => {
             calls.push("close");
           },
@@ -2510,8 +2525,7 @@ describe("runMessageLoop against a stub provider", () => {
         ...base,
         live: {
           delta: () => {},
-          endMessage: () => "live_key",
-          settled: () => {},
+          storeMessage: (entry, store) => store({ ...entry, message: "live_key" }),
           close: async () => {},
         },
       }),
@@ -2519,6 +2533,13 @@ describe("runMessageLoop against a stub provider", () => {
     const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
     expect(assistant.length).toBeGreaterThan(0);
     for (const entry of assistant) expect(entry).toMatchObject({ message: "live_key" });
+  }, 30_000);
+
+  it("stores the assistant entry unstamped when nothing streams", async () => {
+    const { entries } = await runTurn();
+    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
+    expect(assistant.length).toBeGreaterThan(0);
+    for (const entry of assistant) expect(entry).not.toHaveProperty("message");
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {
@@ -2582,7 +2603,6 @@ describe("runMessageLoop against a stub provider", () => {
           modelId: "live-model",
           apiShape: "openai-completions",
           baseUrl: `${server.url.origin}/v1`,
-          accessToken: "tok",
           cost: null,
           contextWindow: 128_000,
           maxTokens: 4_096,
@@ -3280,6 +3300,87 @@ describe("runMessageLoop against a stub provider", () => {
       timers.restore();
     }
   }, 20_000);
+
+  describe("the instance's model settings", () => {
+    const UNAVAILABLE = { status: 503, message: "Service unavailable", type: "server_error" };
+
+    it.each([
+      { MODEL_RETRY_ENABLED: "true", requests: 2 },
+      { MODEL_RETRY_ENABLED: "false", requests: 1 },
+    ])(
+      "sends $requests requests to a provider that stays down with MODEL_RETRY_ENABLED=$MODEL_RETRY_ENABLED",
+      async ({ MODEL_RETRY_ENABLED, requests }) => {
+        capture.bodies.length = 0;
+        providerRefusal = () => UNAVAILABLE;
+        const { entries } = await withEnv({ MODEL_RETRY_ENABLED }, () => runTurn());
+        expect(capture.bodies).toHaveLength(requests);
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
+      },
+      30_000,
+    );
+
+    describe("with MODEL_COMPACTION_ENABLED=false", () => {
+      const uncompacted = <T>(act: () => Promise<T>) =>
+        withEnv({ MODEL_COMPACTION_ENABLED: "false" }, act);
+
+      it("goes on past the threshold without a summary", async () => {
+        const { entries } = await uncompacted(() => summarizedTurn(async () => {}));
+        // The call, then the answer: no request for a summary between them.
+        expect(capture.bodies).toHaveLength(2);
+        expect(stepsOf(entries, "compaction")).toEqual([]);
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      }, 30_000);
+
+      it("opens on the summary a conversation already holds", async () => {
+        const before = conversation(["user", "Summarized away"], ["assistant", "Old reply"]);
+        const history: TranscriptEntry[] = [
+          ...before,
+          userEntry("3", "Kept question"),
+          assistantEntry("4", "Kept reply"),
+          {
+            id: "5",
+            turn_id: "trn_1",
+            kind: "step",
+            type: "compaction",
+            level: "info",
+            data: {
+              summary: "Agreed on invoice 731",
+              kept_from_entry_id: "3",
+              tokens_before: 41_000,
+            },
+          },
+        ];
+        capture.bodies.length = 0;
+        const { entries } = await uncompacted(() => runTurn({ history }));
+        expect(capture.bodies).toHaveLength(1);
+        expect(capture.bodies[0]).toContain("Agreed on invoice 731");
+        expect(capture.bodies[0]).toContain("Kept question");
+        expect(capture.bodies[0]).not.toContain("Summarized away");
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      }, 30_000);
+
+      it("ends in its failure, asked once, when the context overflows", async () => {
+        capture.bodies.length = 0;
+        providerRefusal = () => ({
+          status: 400,
+          message: "prompt is too long: 210000 tokens > 200000 maximum",
+          type: "invalid_request_error",
+        });
+        // Long enough for a summary to have something to take out.
+        const history = conversation(["user", "x".repeat(82_000)], ["assistant", "Old reply"]);
+        const text = "y".repeat(82_000);
+        const { entries, endings } = await uncompacted(() => runTurn({ history, text }));
+        expect(capture.bodies).toHaveLength(1);
+        expect(errored(entries)).toBe(true);
+        expect(turnEnd(entries)).toMatchObject({
+          finish_reason: "error",
+          error_category: "invalid_request",
+          error_retryable: false,
+        });
+        expect(endings).toHaveLength(1);
+      }, 30_000);
+    });
+  });
 
   describe("the skills a summary took out of the context", () => {
     const URI = "skill://spc_live/acme/tone/tone/SKILL.md";

@@ -18,8 +18,11 @@
  * server (a skill's files, by `skill://` URI) through `resources/read`.
  */
 
-import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { connectPlatformMcp } from "./platform-connection.ts";
+import {
+  callAppstrateTool,
+  type AppstrateMcpAccess,
+} from "../run-loop/tool-sources/appstrate-client.ts";
 import { runToolSource } from "../run-loop/tool-sources/platform-source.ts";
 import type { RunToolsRun } from "../run-tools-mcp.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
@@ -89,13 +92,10 @@ interface PlatformMcpTools {
   close(): Promise<void>;
 }
 
-type BuildPlatformMcpToolsOptions = {
-  /** Platform MCP endpoint (`/api/mcp/o/:org?renders_cards=true`). */
-  url: string;
+/** The access (`platformMcpAccess`) serves the run tools' REST requests too. */
+type BuildPlatformMcpToolsOptions = AppstrateMcpAccess & {
   /** The spaces a call may name: each space-acting call takes its `space_id`. */
   organization: TurnSpaces;
-  /** Auth + org headers (the message's bearer, which ends with it, + org id). */
-  headers: Record<string, string>;
   /**
    * The parts of the message the turn answers, for `continue_run` to send its text; absent when
    * the turn answers none (the end of a run opened it).
@@ -105,8 +105,6 @@ type BuildPlatformMcpToolsOptions = {
   signal: AbortSignal;
   /** Turn deadline + step counter — bounds the run tools and feeds the budget note. */
   turnBudget: PiTurnBudget;
-  /** Transport of every platform hop made here (`platformFetch`). */
-  fetch: typeof fetch;
   /** The assistant's own tools for this message, and the run they act for. */
   own?: { run: RunToolsRun; tools: readonly AppstrateToolDefinition[] };
   surfaceKey?: string;
@@ -264,15 +262,17 @@ function refusalToolResult(
 function forwardedToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
-  turnSignal: AbortSignal,
-  runId: string,
+  opts: BuildPlatformMcpToolsOptions,
   callPresentations: CallPresentations,
-  skillDrafts: boolean,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
-  const announced = tools.map((tool) => ({
-    descriptor: { ...tool, description: tool.description ?? tool.name },
-    fingerprint: JSON.stringify(tool),
-  }));
+  const announced = servedAsAnnounced(tools);
+  const { runId } = opts.turnBudget;
+  const loop = {
+    runId,
+    requireInFlight: () => opts.organization.requireInFlight(runId),
+    client: getClient,
+    signal: opts.signal,
+  };
   const receivedByCall = new WeakMap<object, CallToolResult>();
   return {
     source: {
@@ -281,24 +281,15 @@ function forwardedToolSource(
       announced,
       ready: Promise.resolve(announced),
       async call(name, args, signal, toolCallId) {
-        const callSignal = signal ?? turnSignal;
-        const client = await untilAborted(getClient(), callSignal);
-        // A run the call launches records it as its origin.
-        const result = await withLaunchOrigin(runId, toolCallId, () =>
-          client.callTool(
-            { name, arguments: args },
-            {
-              signal: callSignal,
-              ...(skillDrafts && name === SEARCH_TOOL
-                ? { meta: { [SKILL_DEFINITION_META_KEY]: "draft" } }
-                : {}),
-              // Asking for progress is what has the platform announce the call's presentation.
-              ...(toolCallId !== undefined
-                ? { onProgress: (progress) => callPresentations.heard(toolCallId, progress) }
-                : {}),
-            },
-          ),
-        );
+        const result = await callAppstrateTool(loop, { name, arguments: args }, toolCallId, {
+          signal,
+          ...(opts.skillDrafts && name === SEARCH_TOOL
+            ? { meta: { [SKILL_DEFINITION_META_KEY]: "draft" } }
+            : {}),
+          ...(toolCallId !== undefined
+            ? { onProgress: (progress) => callPresentations.heard(toolCallId, progress) }
+            : {}),
+        });
         receivedByCall.set(args, result);
         return result;
       },
@@ -310,6 +301,13 @@ function forwardedToolSource(
     },
   };
 }
+
+/** `tools` as a source announces and serves them: one listing, whose fingerprints judge nothing. */
+const servedAsAnnounced = (tools: readonly Tool[]) =>
+  tools.map((tool) => ({
+    descriptor: { ...tool, description: tool.description ?? tool.name },
+    fingerprint: tool.name,
+  }));
 
 /** A chat message's sources serve what they announced, and none is required: neither hook is called. */
 const SERVED_AS_ANNOUNCED = {
@@ -328,14 +326,7 @@ function platformToolFactories(
   opts: BuildPlatformMcpToolsOptions,
   callPresentations: CallPresentations,
 ): ExtensionFactory[] {
-  const { source, received } = forwardedToolSource(
-    tools,
-    getClient,
-    opts.signal,
-    opts.turnBudget.runId,
-    callPresentations,
-    opts.skillDrafts === true,
-  );
+  const { source, received } = forwardedToolSource(tools, getClient, opts, callPresentations);
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const { factories } = toolSourceFactories<PiToolResult>([source], {
     ...SERVED_AS_ANNOUNCED,
@@ -366,10 +357,7 @@ function ownToolFactories(opts: BuildPlatformMcpToolsOptions): ExtensionFactory[
   const source = runToolSource({
     integrationId: PLATFORM_INTEGRATION_ID,
     run: own.run,
-    announced: own.tools.map(({ descriptor }) => ({
-      descriptor: { ...descriptor, description: descriptor.description ?? descriptor.name },
-      fingerprint: descriptor.name,
-    })),
+    announced: servedAsAnnounced(own.tools.map(({ descriptor }) => descriptor)),
     toolOf: (name) => own.tools.find(({ descriptor }) => descriptor.name === name),
     required: false,
     signal: opts.signal,
@@ -467,7 +455,8 @@ function endedRunOf(received: CallToolResult): string | undefined {
  * Anything else is `resources/read` on the platform MCP server, the only server it reaches —
  * how the model reads a skill's `SKILL.md` or one of its files by its `skill://` URI — read
  * whole. The same live projection serves embedded resources from `read` and governed connector
- * reads. Every result, a chunk of a kept result included, ends with the turn-budget note.
+ * reads. A message whose run is over reads nothing of the platform. Every result, a chunk of a kept
+ * result included, ends with the turn-budget note.
  */
 function makeReadResourceExtension(
   getClient: () => Promise<AppstrateMcpClient>,
@@ -484,6 +473,7 @@ function makeReadResourceExtension(
     finish: (result) => withTurnBudgetNote(result as PiToolResult, turnBudget),
     async render(uri, toolCallId, execSignal) {
       const callSignal = execSignal ?? signal;
+      await untilAborted(organization.requireInFlight(turnBudget.runId), callSignal);
       const skillSpace = parseSkillUri(uri)?.spaceId;
       if (skillSpace) {
         const refusal = spaceIdRefusal(organization.spaces, skillSpace);

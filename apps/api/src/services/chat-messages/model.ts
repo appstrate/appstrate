@@ -16,18 +16,20 @@ import { isModelSelectable } from "@appstrate/core/model-selectable";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
-import {
-  createPiOAuthModelBinding,
-  createPiProxyModelBinding,
-  type ResolvedPiChatModelBinding,
-} from "@appstrate/runner-pi/model-binding";
+import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 import { conflict, invalidRequest } from "../../lib/errors.ts";
 import { choosableModel } from "../assistant/settings.ts";
-import { loadModel, modelNeedsReconnection, requireBoundModel } from "../org-models.ts";
+import {
+  clampToBackingLevel,
+  loadModel,
+  modelNeedsReconnection,
+  requireBoundModel,
+  type BoundModel,
+} from "../org-models.ts";
 import { inProcessLlmProxy } from "../llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../llm-proxy/types.ts";
 import { inferenceRouteOf } from "../run-launcher/subscription-run-policy.ts";
-import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
+import { bindLoopModel } from "../run-loop/loop-model.ts";
 import { enforceSystemProxyAdmission } from "../system-proxy-admission.ts";
 import type { MessageClaim } from "./claim.ts";
 import type { ConversationModel } from "./conversation.ts";
@@ -150,13 +152,15 @@ export async function judgeModelChoice(
 }
 
 export interface MessageModel {
-  binding: ResolvedPiChatModelBinding;
+  /** The model that answers, its backing included. */
+  served: BoundModel;
+  /** The settings sent to it; `columns` keeps those asked for. */
+  generation: ModelGenerationSettings;
+  binding: LoopModelBinding;
   /** What the message's run records of what serves it. */
   columns: MessageClaim["model"];
   /** The binding the conversation's title is written with: its spend is the conversation's alone. */
-  titleBinding: ResolvedPiChatModelBinding;
-  /** The credential of a subscription's calls, for the usage row of the title. */
-  subscriptionCredentialId: string | null;
+  titleBinding: LoopModelBinding;
 }
 
 export type MessageModelOutcome = { rejection: UsageRejection } | { model: MessageModel };
@@ -187,7 +191,6 @@ export async function bindMessageModel(
   ]);
   if (rejection) return { rejection };
   if (!served) throw needsReconnection();
-  const { subscription, connectionLabel } = served;
   const columns: MessageClaim["model"] = {
     modelLabel: model.label,
     modelSource: credentialSource,
@@ -196,14 +199,14 @@ export async function bindMessageModel(
     modelCost: model.cost ?? null,
     // An alias hides its backing, its connection included.
     modelCredentialId: aliased ? null : (model.credentialId ?? null),
-    modelConnectionLabel: connectionLabel ?? null,
+    modelConnectionLabel: served.connectionLabel ?? null,
     payerUserId: model.payerUserId ?? null,
     generationConfig: generation,
   };
-  const proxied = (
+  const bind = (
     spender: Pick<Parameters<typeof inProcessLlmProxy>[0], "principal" | "runId" | "chatSessionId">,
-  ) =>
-    inProcessLlmProxy({
+  ) => {
+    const dispatch = inProcessLlmProxy({
       ...spender,
       payerUserId: columns.payerUserId ?? null,
       runCredentialId: columns.modelCredentialId ?? null,
@@ -216,30 +219,19 @@ export async function bindMessageModel(
           usageContext: { context: "chat" },
         }),
     });
-  const bind = (dispatch: typeof fetch): ResolvedPiChatModelBinding => {
-    if (subscription) {
-      const { accessToken, requests } = subscription;
-      return { ...createPiOAuthModelBinding({ ...model, accessToken }, listed), requests };
-    }
-    const origin = IN_PROCESS_PLATFORM_ORIGIN;
-    const binding = createPiProxyModelBinding({ model: listed, origin, dispatch });
-    if (!binding) {
-      throw invalidRequest(`Model family "${listed.apiShape}" is not supported by the chat.`);
-    }
-    return binding;
+    return bindLoopModel({ run: { id: runId, orgId }, model, proxy: { dispatch } });
   };
   return {
     model: {
-      binding: bind(proxied({ principal: { kind: "run", orgId }, runId, chatSessionId: null })),
+      served: model,
+      generation: clampToBackingLevel(model, generation),
+      binding: bind({ principal: { kind: "run", orgId }, runId, chatSessionId: null }),
       columns,
-      titleBinding: bind(
-        proxied({
-          principal: buildLlmProxyPrincipal({ apiKeyId: undefined, orgId, userId }),
-          runId: null,
-          chatSessionId,
-        }),
-      ),
-      subscriptionCredentialId: subscription?.credentialId ?? null,
+      titleBinding: bind({
+        principal: buildLlmProxyPrincipal({ apiKeyId: undefined, orgId, userId }),
+        runId: null,
+        chatSessionId,
+      }),
     },
   };
 }

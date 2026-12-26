@@ -390,6 +390,8 @@ export interface AppConfigFeatures {
    * local MCP server can actually run. The SPA flags those as unavailable here when false.
    */
   localIntegrations: boolean;
+  /** MODEL_COMPACTION_ENABLED — a loop summarizes a history that nears its model's window. */
+  modelCompaction: boolean;
   [key: string]: boolean;
 }
 

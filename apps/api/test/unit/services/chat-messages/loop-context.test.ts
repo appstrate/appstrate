@@ -143,7 +143,6 @@ async function turn(
       modelId: "claude-sonnet-4-5",
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.com",
-      accessToken: "oauth-secret-in-memory",
       input: readAttachment ? ["text", "image"] : ["text"],
       contextWindow,
       maxTokens: 16_384,
@@ -163,7 +162,7 @@ async function turn(
   };
   const outcome = await runMessageLoop(
     messageLoopInput({
-      modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+      modelBinding: { ...binding, requests: subscriptionRequests("oauth-secret-in-memory") },
       chatSessionId,
       history,
       prompt: promptEntry,

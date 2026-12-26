@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, it, expect } from "bun:test";
 import {
   assertOauthRunNotAliased,
   resolveCredentialDelivery,
-  OauthAliasedModelUnsupportedError,
   OauthProviderMissingCredentialError,
   inferenceRouteOf,
 } from "../../../src/services/run-launcher/subscription-run-policy.ts";
@@ -33,27 +32,23 @@ function fakeProvider(
 }
 
 describe("assertOauthRunNotAliased", () => {
-  it("rejects an aliased model on an oauth credential", () => {
-    expect(() =>
-      assertOauthRunNotAliased({
-        isOauthCredential: true,
-        aliased: true,
-        providerId: "claude-code",
+  it("refuses an aliased model on an oauth credential, as a request that cannot be served", () => {
+    expect(() => assertOauthRunNotAliased({ isOauthCredential: true, aliased: true })).toThrow(
+      expect.objectContaining({
+        status: 400,
+        code: "invalid_request",
+        message: expect.stringContaining("alias bound to a subscription"),
       }),
-    ).toThrow(OauthAliasedModelUnsupportedError);
+    );
   });
 
   it("allows an un-aliased oauth model and any api_key alias", () => {
-    expect(() =>
-      assertOauthRunNotAliased({
-        isOauthCredential: true,
-        aliased: false,
-        providerId: "claude-code",
-      }),
-    ).not.toThrow();
-    expect(() =>
-      assertOauthRunNotAliased({ isOauthCredential: false, aliased: true, providerId: "openai" }),
-    ).not.toThrow();
+    for (const allowed of [
+      { isOauthCredential: true, aliased: false },
+      { isOauthCredential: false, aliased: true },
+    ]) {
+      expect(() => assertOauthRunNotAliased(allowed)).not.toThrow();
+    }
   });
 });
 

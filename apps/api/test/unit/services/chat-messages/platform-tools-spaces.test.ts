@@ -23,7 +23,7 @@ import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
-import { platformMcpUrl } from "../../../../src/services/chat-messages/platform-connection.ts";
+import { platformMcpAccess } from "../../../../src/services/chat-messages/platform-connection.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { buildConversationHistory } from "./conversation-history.ts";
@@ -228,6 +228,7 @@ function organizationOf(
       return space ? `spc_${space}` : undefined;
     },
     lastRuns: async () => [],
+    requireInFlight: async () => {},
   };
 }
 
@@ -242,8 +243,7 @@ async function tools(
     actedSpaceIds?: readonly string[];
     terminate?: boolean;
   }>({
-    url: platformMcpUrl("org_1"),
-    headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
+    ...platformMcpAccess("org_1", "Bearer loopback"),
     organization: { ...organizationOf(transport, failingTouch), ...scope },
     fetch: transport.fetch,
     ...(skillDrafts !== undefined ? { skillDrafts } : {}),

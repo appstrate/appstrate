@@ -34,6 +34,7 @@ const POINTER_LINE_CHARS = 80;
 
 export interface ModelSizing {
   window: number;
+  /** The window itself when the instance summarizes no history: there is no threshold. */
   compactAt: number;
   /** The row declares no window: `window` is the engine's fallback. */
   windowAssumed?: true;
@@ -43,19 +44,24 @@ export interface ModelSizing {
  * The window and threshold the engine runs a model at, as `derivePiCompactionSettings` does from
  * `buildPiModel`'s defaults. `null` for an alias: the browser does not see its backing's limits.
  */
-export function modelSizing(model: {
-  aliased?: boolean;
-  contextWindow?: number | null;
-  maxTokens?: number | null;
-}): ModelSizing | null {
+export function modelSizing(
+  model: { aliased?: boolean; contextWindow?: number | null; maxTokens?: number | null },
+  compaction: boolean,
+): ModelSizing | null {
   if (model.aliased) return null;
   const window = model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   const reserve = deriveResponseReserveTokens(window, model.maxTokens ?? DEFAULT_MAX_TOKENS);
   return {
     window,
-    compactAt: window - reserve,
+    compactAt: compaction ? window - reserve : window,
     ...(model.contextWindow == null ? { windowAssumed: true as const } : {}),
   };
+}
+
+/** A measure may hold the threshold of a time when the instance summarized: it is dropped. */
+function againstWindow(measured: ConversationContext): ConversationContext {
+  const context = { ...measured, compactAt: measured.window };
+  return { ...context, ...contextReading(context) };
 }
 
 export interface SelectedReading {
@@ -68,10 +74,12 @@ export interface SelectedReading {
 
 /** The last measure, read against the selected model when it is another one whose sizing is known. */
 export function selectedModelReading(
-  measured: ConversationContext,
+  taken: ConversationContext,
   selectedId: string | null | undefined,
   selected: ModelSizing | null | undefined,
+  compaction: boolean,
 ): SelectedReading {
+  const measured = compaction ? taken : againstWindow(taken);
   const switched =
     measured.modelId !== null && selectedId != null && measured.modelId !== selectedId;
   if (!switched) return { context: measured, measuredWith: null, readAgainstSelected: false };
@@ -105,8 +113,14 @@ export function modelFit(
   const exceeded = (limit: number) =>
     tokens > limit && (!crossModelEstimate || tokens - limit >= Math.ceil(limit * 0.05));
   if (!sizing.windowAssumed && exceeded(sizing.window)) return "window";
-  if (exceeded(sizing.compactAt)) return "threshold";
+  if (sizing.compactAt < sizing.window && exceeded(sizing.compactAt)) return "threshold";
   return null;
+}
+
+/** The sentence that says `fit`. */
+export function fitSentenceKey(fit: ModelFit, compaction: boolean): string {
+  if (fit === "threshold") return "model.fit.threshold";
+  return compaction ? "model.fit.window" : "model.fit.windowNotSummarized";
 }
 
 export interface DraftFile {

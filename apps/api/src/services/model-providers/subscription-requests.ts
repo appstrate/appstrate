@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How a loop this process hosts sends the model requests of a subscription: a run's
- * (`run-launcher/in-process.ts`) and a chat message's (`chat-messages/model.ts`).
+ * How a loop this process hosts sends the model requests of a subscription
+ * (`run-loop/loop-model.ts`).
  */
 
 import { parseBearer } from "@appstrate/core/bearer";

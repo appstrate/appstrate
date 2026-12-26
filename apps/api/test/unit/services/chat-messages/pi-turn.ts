@@ -73,8 +73,14 @@ export const messageLoopInput = (
   userId: "user_live",
   chatSessionId: "chs_live",
   runId: "run_live",
-  modelName: "live-model",
+  model: {
+    aliased: false,
+    aliasId: "preset_live",
+    modelId: "live-model",
+    cost: orgModel().cost ?? null,
+  },
   history: [],
+  byRunningModel: () => false,
   prompt: {
     id: "1",
     turn_id: "trn_1",

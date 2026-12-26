@@ -13,7 +13,6 @@ import {
   loadPiCodingAgentSdk,
   piSessionId,
   PiRunner,
-  PLATFORM_MODEL_TRANSPORT,
   resolveSummaryCheckpoint,
   settledWithin,
   type ExtensionFactory,
@@ -38,7 +37,7 @@ import {
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
-import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 import {
   loadAttachmentImages,
   readPromptPdfs,
@@ -58,9 +57,11 @@ import type { TurnSpaces } from "./turn-spaces.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
-import { conversationHost, userModelText } from "./history.ts";
+import { conversationHost, userModelText, type ConversationHostOptions } from "./history.ts";
 import { afterSummary } from "./after-summary.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
+import { loopModelOptions } from "../run-loop/loop-model.ts";
+import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 
@@ -94,8 +95,10 @@ export interface MessageSink {
 }
 
 export interface MessageLoopInput {
+  /** The model that answers. */
+  model: Parameters<typeof loopModelOptions>[0];
   /** Resolved Pi model, authentication transport and metering ownership. */
-  modelBinding: ResolvedPiChatModelBinding;
+  modelBinding: LoopModelBinding;
   /** Appstrate preset id (org model row id). */
   presetId: string;
   /** The model's display name, frozen on the turn. */
@@ -107,13 +110,11 @@ export interface MessageLoopInput {
   chatSessionId: string;
   /** The message's run: what its entries, and the runs its calls launch, are recorded under. */
   runId: string;
-  /** The model's name its assistant messages record (`model`): the provider's id, an alias's own. */
-  modelName: string;
-  /** The preset is an alias: its backing may have been repointed since an earlier turn. */
-  aliased?: boolean;
   /** The chat request's `Request-Id`. */
   requestId?: string;
   history: readonly TranscriptEntry[];
+  /** Which messages of the history the model wrote itself (`writtenBy`). */
+  byRunningModel: ConversationHostOptions["byRunningModel"];
   prompt: TurnPrompt;
   sink: MessageSink;
   /** Read an explicitly attached file under this turn's file permissions and byte cap. */
@@ -124,16 +125,14 @@ export interface MessageLoopInput {
   shownSkills: ReadonlySet<string>;
   /** Whether the turn may load a skill. */
   readsSkills: boolean;
+  /** The settings sent to the model. */
   generation: ModelGenerationSettings;
   /** The tool the message asks the person with, whose call ends it. */
   question?: ClientTool;
   /** The platform MCP server the turn's tools come from. */
-  platformMcp: {
-    url: string;
+  platformMcp: AppstrateMcpAccess & {
     /** What the tools read and record of the conversation. */
     organization: TurnSpaces;
-    headers: Record<string, string>;
-    fetch: typeof fetch;
     own?: Parameters<typeof buildPlatformMcpTools>[0]["own"];
     surfaceKey?: string;
     /** The model the turn's inline runs launch on — see `BuildPlatformMcpToolsOptions`. */
@@ -347,16 +346,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         part.type === "text" && part.content ? [part.content] : [],
       );
       if (text.length) answerText = text.join("\n\n");
-      // The stored message carries the key its pieces streamed under: it replaces them.
-      const key = sink.live?.endMessage();
-      const keyed = key ? { ...entry, message: key } : entry;
-      try {
-        // A promise until the platform says how its calls are shown: the message keeps its place.
-        return await append(mcpTools ? presentedCalls(keyed, mcpTools.callPresentations) : keyed);
-      } finally {
-        // Stored or not: a failed write must not keep a bubble no entry will replace.
-        if (key) sink.live?.settled(key);
-      }
+      // A promise until the platform says how its calls are shown: the message keeps its place.
+      const storeAnswer = (answer: typeof entry) =>
+        append(mcpTools ? presentedCalls(answer, mcpTools.callPresentations) : answer);
+      return sink.live ? sink.live.storeMessage(entry, storeAnswer) : storeAnswer(entry);
     }
     if (entry.kind === "message" && entry.role === "tool") {
       const callId = entry.parts[0]?.id;
@@ -496,13 +489,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         if (message.role === "assistant") modelCalls += 1;
       });
     };
-    const { reasoning_level: thinkingLevel, temperature } = input.generation;
     const platform = prompt.kind === "step" ? platformPartOf(prompt) : undefined;
     const runner = new PiRunner({
       noWorkspace: true,
-      model,
-      modelName: input.modelName,
-      ...(modelBinding.runtimeApiKey ? { apiKey: modelBinding.runtimeApiKey } : {}),
+      ...loopModelOptions(input.model, modelBinding, input.generation),
       systemPrompt: system,
       task:
         prompt.kind === "message"
@@ -517,10 +507,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         host: conversationHost(input.history, {
           userText,
           ...(checkpoint ? { checkpoint } : {}),
-          // An alias's earlier messages are read as the unknown model they are.
-          ...(input.aliased
-            ? {}
-            : { running: { presetId: input.presetId, model: input.modelName } }),
+          byRunningModel: input.byRunningModel,
         }),
       },
       giveBack: ({ entries, checkpoint: found, ...room }) =>
@@ -534,15 +521,6 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       extensionFactories: [...tools.extensionFactories, countCalls],
       wireExtensionFactories: [pdfInput.extension],
       toolBudget: budget.tokenBudget,
-      ...(thinkingLevel ? { thinkingLevel } : {}),
-      ...(temperature != null ? { temperature } : {}),
-      ...(modelBinding.windowAssumed ? { contextWindowAssumed: true as const } : {}),
-      transport: PLATFORM_MODEL_TRANSPORT,
-      ...(modelBinding.authMode === "oauth2"
-        ? { modelRequests: modelBinding.requests }
-        : modelBinding.dispatch
-          ? { modelRequests: { fetch: modelBinding.dispatch } }
-          : {}),
       requestMeter: requests,
       resizeToolImages: false,
       // One retry: a person watches the wait; a failure that repeats should surface fast.

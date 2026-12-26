@@ -57,7 +57,6 @@ function oauthModel(overrides: Partial<SubscriptionChatModel> = {}): Subscriptio
     modelId: "claude-sonnet-4-5",
     apiShape: "anthropic-messages",
     baseUrl: "https://api.anthropic.com",
-    accessToken: "oauth-secret-in-memory",
     input: ["text", "image"],
     contextWindow: 200_000,
     maxTokens: 16_384,
@@ -201,19 +200,17 @@ describe("Pi chat model binding", () => {
     expect(anthropic).toMatchObject({
       authMode: "oauth2",
       provider: "anthropic",
-      runtimeApiKey: "oauth-secret-in-memory",
+      runtimeApiKey: "subscription",
       metering: { kind: "inline" },
       model: { id: "claude-sonnet-4-5", api: "anthropic-messages" },
     });
     expect(codex).toMatchObject({
       authMode: "oauth2",
       provider: "openai-codex",
-      runtimeApiKey: "oauth-secret-in-memory",
+      runtimeApiKey: "subscription",
       metering: { kind: "inline" },
       model: { id: "gpt-5.3-codex", api: "openai-codex-responses" },
     });
-    expect(JSON.stringify(anthropic.model)).not.toContain(anthropic.runtimeApiKey);
-    expect(JSON.stringify(codex.model)).not.toContain(codex.runtimeApiKey);
   });
 
   // claude-code resolves to Pi's `anthropic` records: the record's dialect
