@@ -302,6 +302,11 @@ export interface FetchApiCallOptions {
   logger?: ApiCallLogger;
 }
 
+export interface ApiCallAnswer extends GuardedFetchResult {
+  /** The status the upstream sent: a scrubbed `response` has {@link relayableStatus} of it. */
+  receivedStatus: number;
+}
+
 /**
  * Send one `api_call` upstream. Throws {@link ApiCallRefusedError} (the initial target or a hop
  * refused), {@link InvalidHeaderValueError} (nothing sent) or the scrubbed transport error. A
@@ -310,7 +315,7 @@ export interface FetchApiCallOptions {
  * `ReadableStream` body, which cannot be replayed. The answer to a call with a `queryCredential` or
  * a substituted field goes through {@link scrubbedResponse}.
  */
-export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFetchResult> {
+export async function fetchApiCall(opts: FetchApiCallOptions): Promise<ApiCallAnswer> {
   const { credentialFields: fields, queryCredential } = opts;
   const { authorizedUris, declaredUris, allowAllUris } = opts;
   if (!URL.canParse(opts.url)) throw new ApiCallRefusedError("ssrf", "Invalid target URL");
@@ -413,8 +418,9 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
         ...(opts.resolveHost ? { resolve: opts.resolveHost } : {}),
       },
     );
-    if (!queryCredential && !substitutesCredential) return result;
-    return { ...result, response: scrubbedResponse(result.response, scrubbed, queryCredential) };
+    const answer = { ...result, receivedStatus: result.response.status };
+    if (!queryCredential && !substitutesCredential) return answer;
+    return { ...answer, response: scrubbedResponse(result.response, scrubbed, queryCredential) };
   } catch (err) {
     if (err instanceof ApiCallRefusedError || err instanceof InvalidHeaderValueError) throw err;
     if (!(err instanceof SsrfBlockedError)) throw scrubTransportError(err, scrubbed);

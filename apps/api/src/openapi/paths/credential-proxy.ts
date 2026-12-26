@@ -40,7 +40,7 @@ const proxySharedDescription =
   "- `400 invalid_request`: a placeholder in a body of another, missing or templated `Content-Type`, or one header name written twice in different case. A body without placeholders is sent unchanged.\n" +
   "- `502 credential_unusable`: a value cannot go where it is placed (line break in a header, character not allowed in a cookie, `.` or `..` path segment), or leaves a path segment empty.\n\n" +
   "Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.\n\n" +
-  "Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.";
+  "Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.";
 
 const proxyParameters = [
   {
@@ -293,8 +293,9 @@ const proxyResponses = {
   },
   default: {
     description:
-      "An upstream response relayed verbatim at the upstream's own status (a status listed " +
-      "above included) with its headers and body, marked `Proxy-Status: appstrate; " +
+      "An upstream response relayed with its headers and body, at the upstream's own status (a " +
+      "status listed above included) or as a 502 when that is outside 200-599, marked " +
+      "`Proxy-Status: appstrate; " +
       "received-status=<n>` — which is how a caller tells it from the proxy's own problem " +
       "document. `Set-Cookie` is never relayed.",
     headers: PROXY_STATUS_HEADER,

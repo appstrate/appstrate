@@ -396,8 +396,9 @@ describe("runApiCall — a credential in the query", () => {
           fetchFn: undefined,
         });
         if (!outcome.ok) throw new Error("expected an answer");
-        const { response } = outcome.exchange;
+        const { response, receivedStatus } = outcome.exchange;
         expect(response.status).toBe(502);
+        expect(receivedStatus).toBe(999);
         expect(response.headers.get("x-why")).toBe("bot");
         expect(await response.text()).toBe("no");
       } finally {
