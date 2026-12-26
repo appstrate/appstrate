@@ -820,7 +820,8 @@ entry gains its run (`run_id`, and `turn_id` that names it) and keeps its positi
   role preview, the model of the one-off runs, the context of every space and what became of each pinned
   skill, which the next message goes on with.
 - **Launched runs** name the message that launched them (`runs.origin_run_id`). One whose call is in no
-  message is listed and stays the conversation's. An end still owed to the conversation stays owed.
+  message is listed and stays the conversation's: every run launched before `v1.0.0-beta.77` is, no
+  release before it recorded the call. An end still owed to the conversation stays owed.
 - **Left alone:** a run's notice (an entry of the conversation alone, no message), and the
   conversations of authors gone.
 
