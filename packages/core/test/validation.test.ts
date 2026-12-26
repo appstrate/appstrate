@@ -187,6 +187,34 @@ describe("validateManifest", () => {
     expect(skill).toContain('go in `skills_configuration["<package id>"]`');
   });
 
+  for (const placement of ["path", "body", undefined]) {
+    it(`names the accepted placements and the way out for delivery.http.in ${placement}`, () => {
+      const result = validateManifest({
+        type: "integration",
+        name: "@acme/keyed",
+        version: "1.0.0",
+        schema_version: "0.3",
+        display_name: "Keyed",
+        source: { kind: "none" },
+        auths: {
+          key: {
+            type: "api_key",
+            credentials: { schema: { type: "object", properties: { key: { type: "string" } } } },
+            authorized_uris: ["https://api.example.com/**"],
+            delivery: { http: { in: placement, name: "key", value: "{$credential.key}" } },
+          },
+        },
+        _meta: { "dev.appstrate/api": { auths: { key: {} } } },
+      });
+      expect(result.errors).toEqual([
+        expect.stringMatching(
+          /^auths\.key\.delivery\.http\.in: .*"header".*"query".*delivery\.env.*\{\{field\}\}/,
+        ),
+      ]);
+      expect(result.errors[0]).not.toContain("cookie");
+    });
+  }
+
   it("rejects every retired dependency key at once", () => {
     const result = validateManifest(
       validAgentManifest({ dependencies: { tools: {}, providers: {}, skills: {} } }),

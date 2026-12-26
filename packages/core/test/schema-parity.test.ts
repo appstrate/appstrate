@@ -12,7 +12,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { createAjv } from "../src/ajv.ts";
-import { buildAppstrateSchemas } from "../scripts/generate-schemas.ts";
+import { buildAppstrateSchemas, withAcceptedPlacements } from "../scripts/generate-schemas.ts";
 import { integrationManifestSchema } from "../src/integration.ts";
 import integrationJsonSchema from "../schema/integration.schema.json";
 
@@ -23,6 +23,42 @@ describe("schema/*.schema.json are generated", () => {
         Record<string, unknown> | undefined;
       expect({ filename, schema: committed }).toEqual({ filename, schema });
     }
+  });
+});
+
+describe("delivery.http.in of the integration JSON Schema", () => {
+  it("tells a manifest author which placement to pick and where a path or body key goes", () => {
+    const { description } =
+      integrationJsonSchema.properties.auths.additionalProperties.properties.delivery.properties
+        .http.properties.in;
+    for (const word of [
+      "`header`",
+      "`query`",
+      "`api_key`",
+      "`custom`",
+      "`delivery.env`",
+      "`{{field}}`",
+    ]) {
+      expect(description).toContain(word);
+    }
+    expect(description).not.toContain("`oauth2`");
+  });
+
+  it("refuses to generate from an AFPS schema without the enum it narrows", () => {
+    const http = (properties: Record<string, unknown>) => ({
+      properties: {
+        auths: {
+          additionalProperties: {
+            properties: { delivery: { properties: { http: { properties } } } },
+          },
+        },
+      },
+    });
+    expect(() => withAcceptedPlacements({ properties: {} })).toThrow("delivery.http.in");
+    expect(() => withAcceptedPlacements(http({ in: { enum: ["header"] } }))).toThrow(
+      "delivery.http.in",
+    );
+    expect(() => withAcceptedPlacements(http({ in: { enum: ["query", "header"] } }))).not.toThrow();
   });
 });
 
@@ -121,6 +157,21 @@ describe("integration JSON Schema ⇄ Zod parity", () => {
       },
       valid: true,
     },
+    ...["header", "query", "cookie", "path"].map((placement) => ({
+      label: `an api_key delivered in "${placement}"`,
+      manifest: {
+        ...base,
+        auths: {
+          key: {
+            type: "api_key",
+            credentials: { schema: { type: "object", properties: { key: { type: "string" } } } },
+            authorized_uris: ["https://api.example.com/**"],
+            delivery: { http: { in: placement, name: "key", value: "{$credential.key}" } },
+          },
+        },
+      },
+      valid: placement === "header" || placement === "query",
+    })),
     { label: "an empty auths map", manifest: { ...base, auths: {} }, valid: false },
     {
       label: "a none source without auths",

@@ -324,13 +324,29 @@ function parseWithSchema(
   if (!result.success) {
     const issues = result.error.issues.map((issue): ManifestIssue => ({
       path: issue.path.join("."),
-      message: issue.message + dependencyValueHint(issue.path),
+      message: unknownPlacementMessage(issue) ?? issue.message + dependencyValueHint(issue.path),
     }));
     const errors = issues.map((issue) => `${issue.path}: ${issue.message}`);
     return { valid: false, errors, issues };
   }
 
   return { valid: true, errors: [], manifest: result.data };
+}
+
+/**
+ * For a `delivery.http.in` AFPS does not know: its own message lists AFPS's placements, one of
+ * which {@link integrationManifestSchema} refuses.
+ */
+function unknownPlacementMessage({ code, path }: z.core.$ZodIssue): string | null {
+  const [root, , ...field] = path;
+  if (code !== "invalid_value" || root !== "auths" || field.join(".") !== "delivery.http.in") {
+    return null;
+  }
+  return (
+    'must be "header" or, on an api_key or custom auth, "query". A key the API wants in the URL ' +
+    "path or in the body is declared under delivery.env, and the call places it: write " +
+    "{{field}} in the api_call target or body."
+  );
 }
 
 /** Where a manifest configures the packages each `dependencies` table names. */

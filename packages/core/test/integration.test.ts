@@ -853,74 +853,88 @@ describe("integrationManifestSchema — credentials.schema $ref SSRF guard", () 
 // delivery.http.in install gate (§7.6)
 // ─────────────────────────────────────────────
 
+/** A manifest whose one auth, of `type`, is delivered over `http` and is otherwise valid. */
+function deliveredOver(type: string, http: Record<string, unknown>): Record<string, unknown> {
+  const m = baseManifest();
+  const oauth = (m.auths as Record<string, Record<string, unknown>>).oauth!;
+  const auth =
+    type === "oauth2"
+      ? oauth
+      : {
+          type,
+          credentials: { schema: { type: "object", properties: { key: { type: "string" } } } },
+          authorized_uris: ["https://api.example.com/**"],
+        };
+  return {
+    ...m,
+    auths: { key: { ...auth, delivery: { http: { value: "{$credential.key}", ...http } } } },
+  };
+}
+
+function issuesOf(raw: Record<string, unknown>): { path: string; message: string }[] {
+  const issues = integrationManifestSchema.safeParse(raw).error?.issues ?? [];
+  return issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+}
+
 describe("integrationManifestSchema — delivery.http.in install gate", () => {
-  it("rejects delivery.http.in = 'query' (runtime only supports 'header')", () => {
-    const m = baseManifest({
-      source: { kind: "none" },
-      auths: {
-        key: {
-          type: "api_key",
-          credentials: { schema: { type: "object", properties: {} } },
-          authorized_uris: ["https://api.example.com/**"],
-          delivery: {
-            http: {
-              in: "query",
-              name: "api_key",
-              value: "{$credential.api_key}",
-            },
-          },
-        },
-      },
+  const PLACEMENT = "auths.key.delivery.http.in";
+
+  for (const type of ["api_key", "custom", "oauth2", "basic"]) {
+    it(`accepts a header on ${type}`, () => {
+      expect(issuesOf(deliveredOver(type, { in: "header", name: "X-Api-Key" }))).toEqual([]);
     });
-    const r = integrationManifestSchema.safeParse(m);
-    expect(r.success).toBe(false);
-    if (!r.success) {
-      const onHttpIn = r.error.issues.find(
-        (i) => i.path.join(".") === "auths.key.delivery.http.in",
-      );
-      expect(onHttpIn).toBeDefined();
-      expect(onHttpIn!.message).toMatch(/only "header" is implemented/);
+  }
+
+  for (const type of ["api_key", "custom"]) {
+    it(`accepts a query parameter on ${type}`, () => {
+      expect(issuesOf(deliveredOver(type, { in: "query", name: "key" }))).toEqual([]);
+    });
+  }
+
+  it("refuses an access token in the query and gives the header to write", () => {
+    expect(issuesOf(deliveredOver("oauth2", { in: "query", name: "access_token" }))).toEqual([
+      {
+        path: PLACEMENT,
+        message: expect.stringContaining(
+          'RFC 9700 §4.3.2). Write in: "header", name: "Authorization", prefix: "Bearer "',
+        ),
+      },
+    ]);
+  });
+
+  it("refuses HTTP Basic in the query and gives the header to write", () => {
+    expect(issuesOf(deliveredOver("basic", { in: "query", name: "auth" }))).toEqual([
+      {
+        path: PLACEMENT,
+        message: expect.stringContaining(
+          'RFC 7617). Write in: "header", name: "Authorization", prefix: "Basic ", encoding: "base64"',
+        ),
+      },
+    ]);
+  });
+
+  for (const type of ["api_key", "custom", "oauth2", "basic"]) {
+    it(`refuses a cookie on ${type} and gives the same cookie as a header`, () => {
+      expect(issuesOf(deliveredOver(type, { in: "cookie", name: "sid" }))).toEqual([
+        {
+          path: PLACEMENT,
+          message: expect.stringContaining('Write in: "header", name: "Cookie", prefix: "sid="'),
+        },
+      ]);
+    });
+  }
+
+  it("keeps a declared prefix in the header it gives for a cookie", () => {
+    const [issue] = issuesOf(deliveredOver("custom", { in: "cookie", name: "sid", prefix: "v1." }));
+    expect(issue!.message).toContain('prefix: "sid=v1."');
+  });
+
+  it("leaves mtls to its own refusal, whatever the placement", () => {
+    for (const placement of ["header", "query", "cookie"]) {
+      expect(issuesOf(deliveredOver("mtls", { in: placement, name: "x" }))).toEqual([
+        { path: "auths.key.delivery.http", message: expect.stringContaining("delivery.files") },
+      ]);
     }
-  });
-
-  it("rejects delivery.http.in = 'cookie'", () => {
-    const m = baseManifest({
-      source: { kind: "none" },
-      auths: {
-        key: {
-          type: "api_key",
-          credentials: { schema: { type: "object", properties: {} } },
-          authorized_uris: ["https://api.example.com/**"],
-          delivery: {
-            http: { in: "cookie", name: "sid", value: "{$credential.api_key}" },
-          },
-        },
-      },
-    });
-    expect(integrationManifestSchema.safeParse(m).success).toBe(false);
-  });
-
-  it("accepts delivery.http.in = 'header'", () => {
-    // Sanity — the existing baseManifest declares delivery.http.in: "header"
-    // implicitly via the oauth2 default; assert explicit header still parses.
-    const m = baseManifest({
-      source: { kind: "none" },
-      auths: {
-        key: {
-          type: "api_key",
-          credentials: { schema: { type: "object", properties: {} } },
-          authorized_uris: ["https://api.example.com/**"],
-          delivery: {
-            http: {
-              in: "header",
-              name: "X-Api-Key",
-              value: "{$credential.api_key}",
-            },
-          },
-        },
-      },
-    });
-    expect(integrationManifestSchema.safeParse(m).success).toBe(true);
   });
 });
 
@@ -972,6 +986,11 @@ describe("integrationManifestSchema — delivery.http.prefix install gate", () =
 
   it("leaves a non-auth header's bare prefix alone — there it is a literal", () => {
     expect(integrationManifestSchema.safeParse(withPrefix("Cookie", "session")).success).toBe(true);
+  });
+
+  it("leaves a query parameter's prefix alone, even one named like an auth header", () => {
+    const http = { in: "query", name: "authorization", prefix: "Bearer" };
+    expect(issuesOf(deliveredOver("api_key", http))).toEqual([]);
   });
 });
 

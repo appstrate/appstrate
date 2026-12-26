@@ -10079,8 +10079,11 @@ export interface components {
                     };
                     delivery: ({
                         http?: {
-                            /** @enum {string} */
-                            in: "header" | "query" | "cookie";
+                            /**
+                             * @description Where each request carries the credential. `header`: the choice whenever the API accepts it, since servers and proxies write query strings in their logs. `query`: the URL parameter `name`, for an API that reads its key nowhere else; auth types `api_key` and `custom` only. A key the API wants in the URL path or in the body is not declared here: declare it under `delivery.env` and write `{{field}}` in the `api_call` target or body.
+                             * @enum {string}
+                             */
+                            in: "header" | "query";
                             name: string;
                             prefix?: string;
                             value: string;
