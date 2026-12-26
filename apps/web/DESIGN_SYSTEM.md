@@ -907,8 +907,8 @@ picks a model uses this component.
     messages on, their number (`MessagesPill`). From the first message on it opens the
     conversation's page, or the chat for a message of it, unfolds nothing and does not count its
     sub-runs (`isConversationLine`, `useRunLineLink`: a list's line goes through it, a link that
-    names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another filter than « Type »
-    (agent, inline).
+    names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
+    filter than « Type » (agent, inline).
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
     a `MessagesPill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.
