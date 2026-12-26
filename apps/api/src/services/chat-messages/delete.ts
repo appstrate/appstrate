@@ -108,8 +108,8 @@ async function deleteUnlessAnswering(orgId: string, chatSessionId: string): Prom
     if (!row) return null;
     if (row.headRunId) abortRun(row.headRunId);
     if (crossed) return "again" as const;
-    await detachOrDeleteContainedFiles({ chatSessionId, orgId }, tx);
     await deleteMessageRuns(tx, orgId, messageIds);
+    await detachOrDeleteContainedFiles({ chatSessionId, orgId }, tx);
     await tx.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
     return row;
   });
