@@ -10,6 +10,7 @@ import type { z } from "zod";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
+import type { AskedQuestion } from "@appstrate/core/question";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
   CredentialDeathCause,
@@ -336,6 +337,8 @@ export type EnrichedRun = RunWireDto & {
   origin_run: RelatedRun | null;
   /** `previous_response_id`'s run; null without one, and when the caller may not read that run. */
   previous_run: RelatedRun | null;
+  /** The run that answered this one's question; null until then, and when the caller may not read it. */
+  answered_by_run_id: string | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
   /**
@@ -353,7 +356,23 @@ export type EnrichedRun = RunWireDto & {
   final_message?: string | null;
   /** Detail read only — whether the caller may reply to this run of their assistant, in the chat. */
   can_reply?: boolean;
+  /** Detail read only — what the run asked before it ended; null for a run that ended on no question. */
+  question?: RunQuestion | null;
 };
+
+/** The question a run ended on, and who may still answer it. */
+export interface RunQuestion {
+  /** Null once the run's transcript was deleted. */
+  asked: { call_id: string; questions: AskedQuestion[] } | null;
+  /**
+   * Whom the run waits for: the person or the end-user it acts for, the run or the conversation that
+   * launched it. Null once it was answered or abandoned, or when nobody is left who may answer.
+   */
+  awaiting: "user" | "end_user" | "run" | "chat" | null;
+  /** Whether the caller is the one awaited, and may launch the run that answers. */
+  can_answer: boolean;
+  can_abandon: boolean;
+}
 
 // --- App Config Types ---
 

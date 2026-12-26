@@ -36,6 +36,7 @@ describe("resolveRunContinuation", () => {
       },
       previousRunId,
       mayContinue: () => true,
+      by: { actor: { type: "user", id: ctx.user.id }, runId: null },
     });
 
   it("gives the turns oldest first, as each run recorded them, and none of a fork", async () => {

@@ -47,6 +47,7 @@ import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   runs,
+  chatSessions,
   packages,
   packageVersions,
   profiles,
@@ -110,8 +111,11 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
+import { settleAskingRun } from "../run-answer.ts";
 import {
+  answerDoor,
   continuedRunId,
+  continuedTurn,
   previousContextUnavailable,
   type RunContinuation,
 } from "../run-continuation.ts";
@@ -140,7 +144,7 @@ import type {
   SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
-import { readRelatedRuns } from "./related-runs.ts";
+import { readAnsweringRuns, readRelatedRuns } from "./related-runs.ts";
 import { readConversations } from "./run-conversations.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 import { ofAssistantSql } from "../assistant/lock.ts";
@@ -516,11 +520,15 @@ function mapEnrichedRun(
   };
 }
 
-type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs" | "conversation">;
+type RunRelatives = Pick<
+  EnrichedRun,
+  "origin_run" | "previous_run" | "answered_by_run_id" | "sub_runs" | "conversation"
+>;
 
 /**
  * What the rows of a page say of other runs, only when `fields` selects it: one read for the runs
- * they name, one for those below them, one for their conversations.
+ * they name, one for those that answered them, one for those below them, one for their
+ * conversations.
  * `readable` = the runs the caller may read, whatever the list is filtered on.
  */
 async function readRunRelatives(
@@ -531,11 +539,18 @@ async function readRunRelatives(
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
   const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
-  const [relatedRuns, subRuns, conversationOf] = await Promise.all([
+  const [relatedRuns, answeringRuns, subRuns, conversationOf] = await Promise.all([
     readRelatedRuns(readable, [
       ...rowsFor("origin_run").map((row) => row.originRunId),
       ...rowsFor("previous_run").map((row) => row.previousRunId),
     ]),
+    readAnsweringRuns(
+      orgId,
+      readable,
+      rowsFor("answered_by_run_id").flatMap((row) =>
+        row.status === "input_required" ? [row.id] : [],
+      ),
+    ),
     readSubRuns(
       orgId,
       rowsFor("sub_runs").map((row) => row.id),
@@ -546,6 +561,7 @@ async function readRunRelatives(
   return (row) => ({
     origin_run: named(row.originRunId),
     previous_run: named(row.previousRunId),
+    answered_by_run_id: answeringRuns.get(row.id) ?? null,
     sub_runs: subRuns.get(row.id) ?? null,
     conversation: conversationOf(row),
   });
@@ -613,7 +629,8 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  packages row  →  organizations row  →  launching run row
- *                          →  files rows  →  parent run row  →  run_number:<org>:<space>:<package>
+ *                          →  launching conversation row  →  asking run row  →  files rows
+ *                          →  parent run row  →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order. A message's writers take
  * its conversation too: `docs/architecture/ASSISTANT.md` § "Lock order".)
@@ -920,6 +937,32 @@ async function assertTurnsStored(
   }
 }
 
+/**
+ * What a launch continues, judged again in the run's transaction. A run that asked is held, so that
+ * of two launches that answer it one alone goes through; the conversation that launches this run is
+ * held before it, as the INSERT would hold it after.
+ */
+async function holdContinuation(
+  tx: DbTx,
+  scope: SpaceScope,
+  { actor, launchOrigin }: Pick<CreateRunParams, "actor" | "launchOrigin">,
+  continuation: RunContinuation,
+  chatSessionId: string | null,
+): Promise<void> {
+  await assertTurnsStored(tx, scope, continuation);
+  const { runId, status } = continuedTurn(continuation);
+  if (status !== "input_required") return;
+  if (chatSessionId !== null) {
+    await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(eq(chatSessions.id, chatSessionId))
+      .for("key share");
+  }
+  const by = { actor, runId: launchOrigin?.runId ?? null };
+  await settleAskingRun(tx, scope, runId, answerDoor(by, continuation.replays));
+}
+
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
 interface ResolvedLaunchOrigin {
   /** The origin the run records; none when its row is gone, or belongs to another organization. */
@@ -1042,6 +1085,9 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
 
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+    if (params.continuation) {
+      await holdContinuation(tx, scope, params, params.continuation, origin.conversationId);
+    }
 
     const consumedFileIds = params.consumedFileIds ?? [];
     const inputFileIds = [...new Set([...consumedFileIds, ...(params.givenBackFileIds ?? [])])];
@@ -1062,8 +1108,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         );
       }
     }
-
-    if (params.continuation) await assertTurnsStored(tx, scope, params.continuation);
 
     const rootRunId = params.treeParentRunId
       ? await admitRunTreeChild(tx, scope, params.treeParentRunId)
@@ -2024,7 +2068,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Raw input snapshot (file fields keep their `upload://` URIs) — read
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
-      // Same path: a replayed turn continues the run it continued.
+      // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       conversationId: runs.conversationId,
       // Same path: only the application that declared them can replay the run.

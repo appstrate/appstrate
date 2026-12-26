@@ -8,7 +8,9 @@ import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
+import type { QuestionReply } from "@appstrate/core/question";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
+import { db } from "@appstrate/db/client";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
@@ -24,8 +26,10 @@ import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { resolveAgentRunManifest, resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { continuedManifest, keptOptions, type AskedRun } from "./asked-run.ts";
 import { recordAuditsFromContext } from "./audit.ts";
+import { assertAwaits } from "./run-answer.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
@@ -100,27 +104,37 @@ interface AgentRunLaunch {
    * it out, and may continue such a run without its calls answered.
    */
   application?: { tools: readonly ClientTool[]; results: readonly ClientToolResult[] };
+  /** The reply it gives the run it continues, whose options `body` then restates. */
+  answer?: QuestionReply;
 }
+
+/** Who the request continues a run as. */
+export const continuesAs = (c: Context<AppEnv>) => ({
+  actor: getActor(c),
+  runId: dispatchOrigin(c)?.runId ?? null,
+});
 
 /** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
 export async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
-  saved?: SavedAgentLaunch,
+  { saved, replays }: { saved?: SavedAgentLaunch; replays?: string | undefined } = {},
 ): Promise<RunContinuation | undefined> {
   if (previousRunId === undefined) return undefined;
   const permissions = callerPermissions(c);
-  const actor = getActor(c);
+  const by = continuesAs(c);
   return resolveRunContinuation(getSpaceScope(c), {
     saved,
     previousRunId,
-    mayContinue: (run) => continuesRun(permissions, actor, run),
+    mayContinue: (run) => continuesRun(permissions, by.actor, run),
+    by,
+    replays,
   });
 }
 
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
-  const { agent, version, body, inputFor, launchedBy, application } = launch;
+  const { agent, version, body, inputFor, launchedBy, application, answer } = launch;
 
   if (body.previous_response_id !== undefined && body.rerun_from !== undefined) {
     throw invalidRequest(
@@ -128,7 +142,8 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       "previous_response_id",
     );
   }
-  const options = await launchOptions(c, body);
+  if (!answer) await assertExplicitModelExists(c.get("orgId"), body.modelId);
+  const options = launchOptions(body);
   const { dependencyOverrides } = options;
 
   // Omitted ⇒ the latest PUBLISHED version. The working copy is
@@ -148,8 +163,8 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   // Replayed without the context it answered, a turn would mean something else.
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
-    agent,
-    overrideVersionLabel,
+    saved: { agent, overrideVersionLabel },
+    replays: replayed?.runId,
   });
   const openingEntries = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)
@@ -182,6 +197,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     input,
     replayed: replayed?.input,
     continuation,
+    answer: answer ?? replayed?.answer,
     launchedBy,
     // Empty for one that only answers calls: it is the application's to send again all the same.
     clientTools:
@@ -193,8 +209,13 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 }
 
 /** Launch the inline run of `body` for the request's caller, as {@link launchAgentRun} an agent's. */
-export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
-  const { modelIdOverride, generationConfigOverride } = await launchOptions(c, body);
+export async function launchInlineRun(
+  c: Context<AppEnv>,
+  body: InlineRunBody,
+  answer?: QuestionReply,
+) {
+  if (!answer) await assertExplicitModelExists(c.get("orgId"), body.modelId);
+  const { modelIdOverride, generationConfigOverride } = launchOptions(body);
   const continuation = await requestedContinuation(c, body.previous_response_id);
   const definition = await inlineDefinition(
     {
@@ -210,13 +231,48 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   return launchForRequest(c, requestLaunchedFrom(c), definition, {
     input: body.input,
     continuation,
+    answer,
   });
 }
 
+/**
+ * Launch the run that answers `asked` with `reply`, for the request's caller: what that run ran, as
+ * it ran it. `agent` is the saved agent the route's guards loaded; none for an inline run.
+ */
+export async function launchAnswer(
+  c: Context<AppEnv>,
+  asked: AskedRun,
+  agent: LoadedPackage | undefined,
+  {
+    reply,
+    connectionOverrides,
+  }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
+) {
+  const scope = getSpaceScope(c);
+  const by = continuesAs(c);
+  // Before what the launch asks for: whoever may not answer, or comes second, has nothing to fix.
+  await assertAwaits(db, scope.orgId, asked, by);
+  // A system agent ships its definition: it has no version to name.
+  const version = agent?.source === "system" ? undefined : asked.versionRef;
+  const manifest = agent
+    ? (await resolveAgentRunManifest(agent, version)).agent.manifest
+    : continuedManifest(asked.manifest);
+  const kept = await keptOptions(scope, by.actor, manifest, asked);
+  const body = {
+    ...kept,
+    connection_overrides: presentOrUndefined({
+      ...kept.connection_overrides,
+      ...connectionOverrides,
+    }),
+    previous_response_id: asked.id,
+  };
+  return agent
+    ? launchAgentRun(c, { agent, version, body, answer: reply })
+    : launchInlineRun(c, { ...body, manifest, prompt: asked.prompt }, reply);
+}
+
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
-async function launchOptions(c: Context<AppEnv>, body: RunRequestBody): Promise<LaunchOptions> {
-  // A stored model that is gone falls back to the default; one the caller names is a 404.
-  await assertExplicitModelExists(c.get("orgId"), body.modelId);
+function launchOptions(body: RunRequestBody): LaunchOptions {
   return {
     modelIdOverride: body.modelId ?? undefined,
     generationConfigOverride: presentOrUndefined(body.generation),

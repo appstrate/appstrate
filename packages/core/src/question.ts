@@ -38,11 +38,12 @@ const answerSchema = z.strictObject({
 });
 export type QuestionAnswer = z.infer<typeof answerSchema>;
 
-const replyShape = z.strictObject({
+/** The fields of a reply, for a body that takes it beside others: read by {@link questionReplySchema}. */
+export const questionReplyShape = z.strictObject({
   answers: z.array(answerSchema).optional(),
   skipped: z.literal(true).optional(),
 });
-type ReplyShape = z.infer<typeof replyShape>;
+type ReplyShape = z.infer<typeof questionReplyShape>;
 
 const saysOne = ({ answers, skipped }: ReplyShape): boolean =>
   (answers === undefined) !== (skipped === undefined);
@@ -55,10 +56,12 @@ const replyOf = ({ answers }: ReplyShape): QuestionReply =>
   answers ? { answers } : { skipped: true };
 
 /** A run asks one question at most, so a reply beside the run's id names no call. */
-export const questionReplySchema = replyShape.refine(saysOne, NEITHER_OR_BOTH).transform(replyOf);
+export const questionReplySchema = questionReplyShape
+  .refine(saysOne, NEITHER_OR_BOTH)
+  .transform(replyOf);
 
 /** A reply given on a card of the chat, which says which of the conversation's questions it is for. */
-export const chatQuestionReplySchema = replyShape
+export const chatQuestionReplySchema = questionReplyShape
   .extend({
     /** The message that asked. */
     turn_id: z.string().min(1),

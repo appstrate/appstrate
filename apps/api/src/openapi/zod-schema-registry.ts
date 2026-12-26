@@ -99,7 +99,7 @@ import { createSpaceRoleSchema, updateSpaceRoleSchema } from "../routes/roles.ts
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 
 // --- Run launch schemas (routes/runs.ts) ---
-import { runAgentBodySchema } from "../routes/runs.ts";
+import { runAgentBodySchema, runAnswerBodySchema } from "../routes/runs.ts";
 
 // --- Responses API schemas (services/responses/request.ts) ---
 import { createResponseBodySchema } from "../services/responses/request.ts";
@@ -251,6 +251,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   // preflight (`z.unknown()`, optional), so a field-by-field comparison against
   // a spec that declares both required and typed reports that deferral as
   // drift. The check compares shapes; that one is a division of labour.
+  {
+    method: "POST",
+    path: "/api/runs/{id}/answer",
+    jsonSchema: toJsonSchema(runAnswerBodySchema),
+    description: "Answer the question a run ended on",
+  },
   {
     method: "POST",
     path: "/api/agents/{scope}/{name}/run",

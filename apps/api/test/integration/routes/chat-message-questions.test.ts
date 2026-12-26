@@ -41,9 +41,11 @@ import {
   toolNames,
   useChatScript,
 } from "../../helpers/chat.ts";
+import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { hang, runEnded } from "../../helpers/scripted-model.ts";
 import { seedSchedule } from "../../helpers/seed.ts";
@@ -676,6 +678,48 @@ describe("a question of the assistant", () => {
       expect(platformTextOf(requests[1]!)).toContain(ended.id);
       expect(lastUserText(requests[1]!)).toEndWith("la Suisse");
     });
+  });
+
+  it("asked by a run the conversation launched is answered from that conversation alone, once", async () => {
+    const agentId = await seedServedAgent(ctx, "comptable");
+    script(() => "Bonjour.");
+    await chat.say(id, "bonjour");
+    const run = await seedAskingTurn(ctx, agentId, { originChatSessionId: id });
+    const [scope, name] = agentId.split("/");
+    const answering = { message: "Par mois.", answer_to: "you" };
+    /** What the tool gives the model that calls it, in a message of `conversation`. */
+    const told = async (conversation: string, call: Record<string, unknown>) => {
+      const { requests } = script(({ messages }) =>
+        messages.at(-1)!.role === "tool" ? "Bien." : (call as never),
+      );
+      await chat.say(conversation, "réponds-lui");
+      return textOf(requests.at(-1)!.messages.findLast(({ role }) => role === "tool"));
+    };
+    const start = {
+      name: "start_run",
+      arguments: {
+        kind: "agent",
+        scope,
+        name,
+        space_id: ctx.defaultSpaceId,
+        input: { message: "Par mois." },
+        previous_response_id: run.id,
+        answer_to: "you",
+      },
+    };
+    const answers = () =>
+      db
+        .select({ origin: runs.originChatSessionId })
+        .from(runs)
+        .where(eq(runs.previousRunId, run.id));
+
+    expect(await told(chat.newId(), start)).toContain("run_answer_not_yours");
+    expect(await answers()).toEqual([]);
+    const continuing = { name: "continue_run", arguments: { agent: name, ...answering } };
+    expect(await told(id, continuing)).toContain('"done":true');
+    expect(await answers()).toEqual([{ origin: id }]);
+    expect(await told(id, start)).toContain("run_already_answered");
+    expect(await answers()).toHaveLength(1);
   });
 
   describe("is asked by an assistant that has the tool", () => {

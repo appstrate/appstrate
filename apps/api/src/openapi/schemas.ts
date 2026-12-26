@@ -12,6 +12,7 @@ import {
 } from "@appstrate/db/schema";
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
+import { ANSWER_TEXT_MAX_CHARS } from "@appstrate/core/question";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
 import { API_ACCESS_PROPERTIES, assistantSchemas } from "./assistant-schemas.ts";
@@ -1008,6 +1009,26 @@ export const schemas = {
     },
     additionalProperties: false,
   },
+  QuestionAnswer: {
+    type: "object",
+    description: "The answer to one question; `{}` leaves that one without an answer.",
+    properties: {
+      choices: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string" },
+        description:
+          "The `label` of the choice taken, or of several when the question is `multiple`.",
+      },
+      text: {
+        type: "string",
+        minLength: 1,
+        maxLength: ANSWER_TEXT_MAX_CHARS,
+        description: "The answer in one's own words, beside a choice or instead of one.",
+      },
+    },
+    additionalProperties: false,
+  },
   AskedQuestion: {
     type: "object",
     required: ["question"],
@@ -1960,7 +1981,7 @@ export const schemas = {
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
     // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
-    // `final_message` (added by `getRunFull`) and `can_reply` are detail-only and stay optional. Keeping this
+    // `final_message` (added by `getRunFull`), `can_reply` and `question` are detail-only and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -2026,6 +2047,7 @@ export const schemas = {
       "file_counts",
       "origin_run",
       "previous_run",
+      "answered_by_run_id",
       "sub_runs",
       "conversation",
     ],
@@ -2291,6 +2313,35 @@ export const schemas = {
         description:
           "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module.",
       },
+      question: {
+        type: ["object", "null"],
+        description:
+          "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
+        required: ["asked", "awaiting", "can_answer", "can_abandon"],
+        properties: {
+          asked: {
+            type: ["object", "null"],
+            description: "Null once the run's transcript was deleted: it can only be abandoned.",
+            required: ["call_id", "questions"],
+            properties: {
+              call_id: { type: "string", description: "The `id` of its call in the transcript." },
+              questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
+            },
+          },
+          awaiting: {
+            type: ["string", "null"],
+            enum: ["user", "end_user", "run", "chat", null],
+            description:
+              "Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it. Null once it was answered or abandoned, and when nobody is left who may answer.",
+          },
+          can_answer: {
+            type: "boolean",
+            description:
+              "Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own.",
+          },
+          can_abandon: { type: "boolean" },
+        },
+      },
       unread: {
         type: "boolean",
         description:
@@ -2392,6 +2443,11 @@ export const schemas = {
         description:
           "The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set).",
         ...RELATED_RUN_SHAPE,
+      },
+      answered_by_run_id: {
+        type: ["string", "null"],
+        description:
+          "On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers.",
       },
       sub_runs: {
         type: ["object", "null"],
@@ -4179,6 +4235,7 @@ const {
   inline_prompt: _inlinePrompt,
   final_message: _finalMessage,
   can_reply: _canReply,
+  question: _question,
   ...runListRowProperties
 } = schemas.Run.properties;
 /** A run list row: `Run` without its detail-only fields, only `id` guaranteed (`?fields=`). */

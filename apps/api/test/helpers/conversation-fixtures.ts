@@ -4,7 +4,9 @@
 
 import type { InferSelectModel } from "drizzle-orm";
 import type { runs } from "@appstrate/db/schema";
+import type { AskedQuestion } from "@appstrate/core/question";
 import type { TestContext } from "./auth.ts";
+import { askedCall } from "./message-fixtures.ts";
 import { seedRun } from "./seed.ts";
 import { appendTranscriptEntry } from "../../src/services/state/transcript.ts";
 
@@ -46,5 +48,27 @@ export async function seedTurn(
       { kind: "message", role: "user", parts: [{ type: "text", content: `Task of ${run.id}` }] },
     );
   }
+  return run;
+}
+
+/** What {@link seedAskingTurn} asks unless told otherwise. */
+export const PERIOD: AskedQuestion = {
+  question: "Which period?",
+  choices: [{ label: "Monthly" }, { label: "Yearly" }],
+};
+
+/** A run that ended on a question: {@link seedTurn}, then the call `call_ask`. */
+export async function seedAskingTurn(
+  ctx: TestContext,
+  packageId: string,
+  overrides: Parameters<typeof seedTurn>[2] = {},
+  questions: readonly AskedQuestion[] = [PERIOD],
+): Promise<RunRow> {
+  const run = await seedTurn(ctx, packageId, { status: "input_required", ...overrides });
+  await appendTranscriptEntry(
+    { orgId: run.orgId },
+    { runId: run.id },
+    askedCall("call_ask", ...questions),
+  );
   return run;
 }

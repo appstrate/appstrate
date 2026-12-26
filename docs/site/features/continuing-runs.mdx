@@ -32,7 +32,7 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
 
 This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
 
-You can continue the same run several times. Each new run starts from that one and knows nothing of the others.
+You can continue the same run several times. Each new run starts from that one and knows nothing of the others. A run that asked a question is the exception: it is [answered once](#answer-a-run-that-asked).
 
 `previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). The web app has no control to continue a run by hand. In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
 
@@ -47,6 +47,8 @@ The new run is told the whole conversation, so you must be able to read all of i
 - An [end-user](/features/end-users) can continue their own runs.
 - An agent that launches [child runs](/features/child-runs) can also continue the runs it launched itself.
 
+A run that asked a question is continued by [whoever it waits for](#answer-a-run-that-asked) only, which is checked right after the first of these rules.
+
 The launch checks these rules in this order, before it creates a run:
 
 | Refusal                                | When                                                                                                                                                                                                                               |
@@ -58,6 +60,38 @@ The launch checks these rules in this order, before it creates a run:
 | `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may continue. Continue an earlier run, or start a new conversation. |
 
 A draft continues a run of the draft. When the draft is identical to the latest published version, it continues a run of either.
+
+## Answer a run that asked
+
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) waits for one answer (Preview). Send it to the run:
+
+```bash
+curl -X POST https://your-instance/api/runs/run_0194.../answer \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{ "answers": [{ "choices": ["Monthly"], "text": "from January" }] }'
+```
+
+`answers` holds one item per question, in their order: the `choices` taken, by their `label`, a `text` in the person's own words, both, or neither to leave that question blank. Send `{ "skipped": true }` instead to have the agent go on without an answer.
+
+This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model or a connection that is gone is chosen again as for a new launch. When the launch asks you to choose a connection (`409`), send the same answer with `connection_overrides`.
+
+**Who can answer.** The one the run waits for, and nobody else, whatever they can read:
+
+| The run was launched                   | It is answered by                                                                 |
+| -------------------------------------- | --------------------------------------------------------------------------------- |
+| For a person, by them or a schedule    | That person, signed in, with an API key they created, or through a run of theirs. |
+| For an [end-user](/features/end-users) | That end-user.                                                                    |
+| By another run                         | The run that launched it, or a later run of the same conversation as that one.    |
+| By a chat                              | That chat.                                                                        |
+
+Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`.
+
+**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer.
+
+**Abandon.** `POST /api/runs/{id}/abandon` ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, for an inline run whose details were deleted too, which can no longer be answered.
+
+A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. `answered_by_run_id`, in the lists too, names the run that answered, when you may read it.
 
 ## Continue an inline run
 
@@ -94,7 +128,7 @@ When the previous run failed, was cancelled or ran out of time, the text it had 
 
 A run launched by an application can end on a call to one of [the application's own tools](/api/responses-api#your-own-tools), which only that application can answer. Continued from anywhere else, by the run API or by a chat for example, the new run is told that the call has no result (Preview).
 
-A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) is continued like any other: the new run is told that its message answers the question (Preview). When the run also called an application's own tools, the results come with a message.
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) and is continued with a message, not [answered](#answer-a-run-that-asked) as such, tells the new run that its message answers the question (Preview). When the run also called an application's own tools, the results come with a message.
 
 ## The prompt cache
 
@@ -143,7 +177,7 @@ A message of your chat opens the chat instead. A run your [personal assistant](/
 
 ## Repeat a run with the same input
 
-Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again (Preview).
+Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview).
 
 A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, or launch a new run. **Re-run** is disabled on such a run (Preview).
 

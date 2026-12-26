@@ -37,6 +37,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   message_session_id: null,
   origin_run: null,
   previous_run: null,
+  answered_by_run_id: null,
   sub_runs: null,
   conversation: null,
   unread: false,

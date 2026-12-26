@@ -418,7 +418,9 @@ describe("client tools", () => {
       `${ANSWERED} and you asked the question this message answers`,
     );
 
-    // Another door owes no result, and answers the question all the same.
+    // Another door owes no result, and answers the question all the same: the first answer gone, the
+    // run waits again.
+    await db.delete(runs).where(eq(runs.previousRunId, first.id));
     await ended(await post(`/api/agents/${agent}/run`, message));
     expect(task(bodies[2]!)).toContain("where you asked the question this message answers");
     expect(task(bodies[2]!)).not.toContain(ANSWERED);

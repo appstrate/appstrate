@@ -113,7 +113,7 @@ To launch agents, select `start_run`: with these tools, it can also launch [in a
 
 An agent that selects `ask_user` can ask the person it works for what only they know or decide (Preview). It holds 1 to 4 questions, each with choices to pick from or left to answer freely. Selecting every tool of the integration does not select this one, a child run gets it only when its own manifest names it, and a space can block it like any other.
 
-The run ends on the question, with the [status](/features/runs) `input_required`, whatever launched it: a person, an API key, a schedule or another run. A structured output that the agent declares may then be missing. The questions are in the run's transcript, in the `run.input_required` [webhook](/features/webhooks) and, for a run launched by another run or a chat, in what it returns.
+The run ends on the question, with the [status](/features/runs) `input_required`, whatever launched it: a person, an API key, a schedule or another run. A structured output that the agent declares may then be missing. The questions are in the run's transcript, in the `run.input_required` [webhook](/features/webhooks) and, for a run launched by another run or a chat, in what it returns. The person, or what launched the run, then [answers it, skips the question or abandons the run](/features/continuing-runs#answer-a-run-that-asked).
 
 To answer, [continue the run](/features/continuing-runs#continue-a-run) with your answer as its input. In the chat, your assistant asks on [a card](/using-appstrate/chat#answer-the-assistants-questions).
 

@@ -37,5 +37,8 @@ export type ReportedRunStatus = (typeof reportedRunStatusValues)[number];
  */
 export const CANCELLED_BY_USER = "Cancelled by user";
 
+/** The `error` of a run that asked a question nobody will answer: it ended, `cancelled`, unanswered. */
+export const QUESTION_ABANDONED = "Its question was abandoned";
+
 /** Active (non-terminal) run statuses. */
 export const activeRunStatusValues = ["pending", "running"] as const;

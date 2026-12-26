@@ -27,7 +27,8 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest`, `inline_prompt`, `final_message` and `can_reply` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt`, `final_message`, `can_reply` and
+ * `question` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -91,11 +92,15 @@ const RUN_LIST_FIELD_FLAGS = {
   file_counts: true,
   origin_run: true,
   previous_run: true,
+  answered_by_run_id: true,
   sub_runs: true,
   conversation: true,
   package_ephemeral: true,
 } satisfies Record<
-  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message" | "can_reply">,
+  Exclude<
+    keyof EnrichedRun,
+    "inline_manifest" | "inline_prompt" | "final_message" | "can_reply" | "question"
+  >,
   true
 >;
 

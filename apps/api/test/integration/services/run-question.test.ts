@@ -311,14 +311,8 @@ describe("an agent that asks a question", () => {
       expect(said).toContain("where you asked the question this message answers");
       expect(said).toContain("France, of course");
       expect(said).not.toContain("the application answered your calls");
-      // The run that asked keeps its status, and can be continued again.
+      // The run that asked keeps its status.
       expect((await runEnded(first)).status).toBe("input_required");
-      const other = await launch(agentId, {
-        previous_response_id: first,
-        input: { message: "Canada" },
-      });
-      await runEnded(other);
-      expect(opening(await runTranscript(other))[0]).toMatchObject(IN_MESSAGE);
     });
 
     it("by an inline run, whose prompt is the message", async () => {

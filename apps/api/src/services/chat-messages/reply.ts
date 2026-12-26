@@ -13,11 +13,13 @@ import { runs, spaces } from "@appstrate/db/schema";
 import type { ReplyOrigin } from "@appstrate/core/module";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { readableSpaceIds } from "@appstrate/shared-types/chat/conversation-spaces";
+import { getActor } from "../../lib/actor.ts";
 import { conflict, notFound, type ApiError } from "../../lib/errors.ts";
 import { getModules } from "../../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../../lib/reachable-spaces.ts";
 import { isDashboardSession } from "../../middleware/require-dashboard-session.ts";
 import type { AppEnv } from "../../types/index.ts";
+import { answerRefusal, askingColumns } from "../run-answer.ts";
 import { isChatMessage } from "./is-chat-message.ts";
 
 /** What a reply to `runId` starts from, or the refusal of one. */
@@ -30,9 +32,8 @@ async function judgeReply(
   if (!getModules().has("chat") || !isDashboardSession(c) || c.get("viewAs")) return unknown;
   const [run] = await db
     .select({
-      status: runs.status,
+      ...askingColumns,
       ofAssistant: runs.ofAssistant,
-      messageSessionId: runs.messageSessionId,
       ownerUserId: spaces.ownerUserId,
       // What a message reads of it: a run always opens on its task.
       transcript: sql<boolean>`EXISTS (SELECT 1 FROM transcript_entries e
@@ -61,6 +62,11 @@ async function judgeReply(
   // Its author would not open the conversation.
   const readable = new Set(readableSpaceIds(reached));
   if (spaceIds.some((id) => !readable.has(id))) return unknown;
+  // A run that asked is answered once: the first message would be refused (`claim.ts`).
+  if (run.status === "input_required") {
+    const refusal = await answerRefusal(db, orgId, run, { actor: getActor(c), runId: null });
+    if (refusal) return refusal;
+  }
   return { headRunId: runId, spaceIds };
 }
 

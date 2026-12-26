@@ -65,7 +65,8 @@ async function readConversationEntries(
 }
 
 /** How `turn` ended, when it did not succeed. */
-function unfinished({ status }: ConversationTurn) {
+function unfinished({ status, abandoned }: ConversationTurn) {
+  if (abandoned) return undefined;
   return status === "cancelled" || status === "failed" || status === "timeout" ? status : undefined;
 }
 

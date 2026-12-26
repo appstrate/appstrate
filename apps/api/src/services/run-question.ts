@@ -6,8 +6,10 @@
  * continues it opens on the response.
  */
 
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
+import { transcriptEntries } from "@appstrate/db/schema";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
@@ -223,4 +225,18 @@ export function recordedOutcome(
 ): QuestionOutcome | undefined {
   const part = entry?.kind === "message" && entry.role === "tool" ? entry.parts[0] : undefined;
   return part?.name === ASK_USER_TOOL_NAME ? questionOutcome(part.response) : undefined;
+}
+
+/** How the run `runId` answered the one it continued, by its first entry. */
+export async function openingAnswer(
+  { orgId }: OrgScope,
+  runId: string,
+): Promise<QuestionOutcome | undefined> {
+  const [first] = await db
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(and(eq(transcriptEntries.runId, runId), eq(transcriptEntries.orgId, orgId)))
+    .orderBy(asc(transcriptEntries.id))
+    .limit(1);
+  return recordedOutcome(first?.entry);
 }

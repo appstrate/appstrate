@@ -114,8 +114,8 @@ continue a run of any tree, or of none.
 
 - **A run that ended on a question** (`input_required`) opens the run that continues it on the
   question's response, after the results above: `launchRun` writes it for every door, as answered by
-  the message of the new run (`in_message`). Results alone leave the question without an answer, and
-  are refused (400 on `input`).
+  the message of the new run (`in_message`) unless the launch brings the reply. Results alone leave
+  the question without an answer, and are refused (400 on `input`).
 
 ### A conversation in the run lists
 
@@ -474,7 +474,17 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   under its bare name, and ends the run on the call as on a client tool's. The other calls of the
   step answer first. The run is `input_required` and owes no `output`.
 - **What launched a child** reads its questions in the result of `start_run`.
-- **The answer** is what the run that continues it brings ("Continuing a run").
+- **The answer** is what the run that continues it brings ("Continuing a run"), or a reply sent to
+  the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`), launched under what the first one was
+  launched with (`services/asked-run.ts`). `answered` is stored nowhere: a run continues it.
+- **Who answers** is one rule, narrower than who may continue a run (`mayAnswer`,
+  `services/run-answer.ts`): the person or the end-user the run acts for; for a child, the exchange of
+  the run that launched it; for a run a conversation launched, that conversation. Every door that
+  continues a run passes it in `resolveRunContinuation`. What a launch comes from is the origin the
+  server set on the dispatch, never a field of the request.
+- **Once.** The run that asked is locked and judged again in the transaction that settles it
+  (`settleAskingRun`): a launch, a message of the chat, or an abandon (`run-abandon.ts`), which ends it
+  `cancelled` under `QUESTION_ABANDONED`. Only a replay of the run that answered continues it again.
 
 ## Waiting
 

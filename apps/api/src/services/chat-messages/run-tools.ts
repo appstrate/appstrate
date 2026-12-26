@@ -23,6 +23,7 @@ import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
+import { continuedManifest } from "../asked-run.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
@@ -198,13 +199,11 @@ function inlineLaunch(
   { manifest: composed, modelId, generation, connectionOverrides }: InlineComposition,
   { prompt, answerTo }: { prompt: string; answerTo: AnswerTo },
 ): Payload {
-  const dropped = answerTo === "user" ? ["input", "output"] : ["input"];
+  const { output, ...manifest } = continuedManifest(composed);
   const files = userParts.flatMap((part) => (part.type === "file" ? [part.uri] : []));
   const level = generation?.reasoning_level;
   return {
-    manifest: Object.fromEntries(
-      Object.entries(composed).filter(([field]) => !dropped.includes(field)),
-    ),
+    manifest: answerTo === "user" || output === undefined ? manifest : { ...manifest, output },
     prompt,
     ...(files.length > 0 ? { context_files: files } : {}),
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),

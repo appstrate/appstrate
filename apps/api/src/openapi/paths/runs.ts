@@ -47,6 +47,14 @@ const runConnectionOverrides = {
 const inlineRunPermission =
   "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
 
+/** Whom a run that asked waits for (`services/run-answer.ts`). */
+const ANSWERERS =
+  "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. A run launched by another run is answered by that run, and one launched from a chat in that chat: `403 run_answer_not_yours` here.";
+
+const ASKING_REFUSALS =
+  "- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n" +
+  "- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n";
+
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
 const runSinkUnauthorized = {
   description:
@@ -304,6 +312,7 @@ const runReadResponses = {
           file_counts: { input: 0, output: 0 },
           origin_run: null,
           previous_run: null,
+          answered_by_run_id: null,
           sub_runs: null,
           conversation: null,
         },
@@ -394,15 +403,16 @@ const canonicalRunsPaths = {
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
                     "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\n" +
-                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`.",
+                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again.",
                 },
                 previous_response_id: {
                   type: "string",
                   minLength: 1,
                   description:
-                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once; each continuation is its own branch.\n\n" +
+                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
+                    ASKING_REFUSALS +
                     "- `409 previous_run_agent_mismatch`: a run of another agent;\n" +
                     "- `409 previous_run_not_finished`;\n" +
                     "- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n" +
@@ -521,6 +531,7 @@ const canonicalRunsPaths = {
                 file_counts: { input: 0, output: 0 },
                 origin_run: null,
                 previous_run: null,
+                answered_by_run_id: null,
                 sub_runs: null,
                 conversation: null,
                 warnings: [],
@@ -572,7 +583,7 @@ const canonicalRunsPaths = {
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
             "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
-            "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
+            "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
             "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
             "- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
@@ -813,9 +824,10 @@ const canonicalRunsPaths = {
                   type: "string",
                   minLength: 1,
                   description:
-                    "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once; each continuation is its own branch.\n\n" +
+                    "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
+                    ASKING_REFUSALS +
                     "- `409 previous_run_agent_mismatch`: a run of a saved agent;\n" +
                     "- `409 previous_run_not_finished`;\n" +
                     "- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\n" +
@@ -931,6 +943,7 @@ const canonicalRunsPaths = {
                 file_counts: { input: 0, output: 0 },
                 origin_run: null,
                 previous_run: null,
+                answered_by_run_id: null,
                 sub_runs: null,
                 conversation: null,
                 inline_manifest: {
@@ -1572,6 +1585,175 @@ const canonicalRunsPaths = {
       },
     },
   },
+  "/api/runs/{id}/answer": {
+    post: {
+      operationId: "answerRun",
+      tags: ["Runs"],
+      summary: "Answer the question a run ended on",
+      description:
+        "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n" +
+        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, connection and dependency overrides. A model or a connection that is gone falls back as if it had not been chosen. No input is taken, and none is required.\n\n" +
+        "**Who.** " +
+        ANSWERERS +
+        " The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n" +
+        "**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.\n\n" +
+        "Counted in the launch rate limit of the agent, or of inline runs.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
+        { $ref: "#/components/parameters/IdempotencyKey" },
+        { $ref: "#/components/parameters/ConnectOffers" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              description: "Either `answers` or `skipped`.",
+              properties: {
+                answers: {
+                  type: "array",
+                  description:
+                    "One item per question asked (`question.asked.questions` of the run), in their order. At least one says something: send `skipped` to answer none.",
+                  items: { $ref: "#/components/schemas/QuestionAnswer" },
+                },
+                skipped: {
+                  type: "boolean",
+                  const: true,
+                  description: "The run goes on without an answer.",
+                },
+                connection_overrides: {
+                  ...runConnectionOverrides,
+                  description:
+                    "Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own.",
+                },
+              },
+              additionalProperties: false,
+            },
+            example: { answers: [{ choices: ["Monthly"] }, { text: "Send it to finance too" }] },
+          },
+        },
+      },
+      responses: {
+        "201": {
+          description: "The run that answers, created. Same body as a launch of the agent.",
+          headers: {
+            ...STD_RESPONSE_HEADERS,
+            "Idempotent-Replayed": { $ref: "#/components/headers/IdempotentReplayed" },
+            RateLimit: { $ref: "#/components/headers/RateLimit" },
+            "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
+          },
+          content: {
+            "application/json": {
+              schema: {
+                allOf: [
+                  { $ref: "#/components/schemas/Run" },
+                  { $ref: "#/components/schemas/LaunchWarnings" },
+                ],
+              },
+            },
+          },
+        },
+        "400": {
+          description:
+            "`validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "402": {
+          description:
+            "Usage refused by a billing module, as on `POST /api/agents/{scope}/{name}/run`.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+        "403": {
+          $ref: "#/components/responses/Forbidden",
+          description:
+            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included.",
+        },
+        "404": {
+          description:
+            "The run does not exist here or is not one the caller may continue. Or its agent is gone from this space (`agent_not_found`), switched off (`agent_not_active_in_space`), or no longer has that version.",
+          headers: REQUEST_ID_ONLY_HEADERS,
+          content: agentNotActiveContent,
+        },
+        "409": {
+          description:
+            "- `run_not_awaiting_answer`: the run did not end on a question, or was abandoned;\n" +
+            "- `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat;\n" +
+            "- `previous_run_context_unavailable`: the transcript or the inline definition of the run was deleted (`INLINE_RUN_LIMITS.retention_days`): it can only be abandoned;\n" +
+            "- `missing_integration_connection`: choose with `connection_overrides`;\n" +
+            "- any other 409 of `POST /api/agents/{scope}/{name}/run`.",
+          headers: REQUEST_ID_ONLY_HEADERS,
+          content: connectionConflictContent,
+        },
+        "422": {
+          description:
+            "Same Idempotency-Key used with a different body (`idempotency_conflict`), or the agent cannot be assembled from stored artifacts, as on `POST /api/agents/{scope}/{name}/run`.",
+          headers: REQUEST_ID_ONLY_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "503": { $ref: "#/components/responses/RunLaunchUnavailable" },
+      },
+    },
+  },
+  "/api/runs/{id}/abandon": {
+    post: {
+      operationId: "abandonRun",
+      tags: ["Runs"],
+      summary: "Abandon the question a run ended on",
+      description:
+        "Ends the wait of a run which ended `input_required`, without a run to answer it. Its status becomes `cancelled`; its end, duration and cost stay what they were, and `run.cancelled` is sent. Returns the run, in the shape of `GET /api/runs/{id}`. It works on a run whose transcript was deleted too.\n\n" +
+        "**Who.** " +
+        ANSWERERS,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: {
+        "200": {
+          description: "The run, `cancelled`.",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: { $ref: "#/components/schemas/Run" } } },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          $ref: "#/components/responses/Forbidden",
+          description:
+            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission.",
+        },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`run_not_awaiting_answer`: the run did not end on a question, or was abandoned already. `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+      },
+    },
+  },
   "/api/runs/{id}/cancel": {
     post: {
       operationId: "cancelRun",
@@ -1654,6 +1836,7 @@ const canonicalRunsPaths = {
                 file_counts: { input: 0, output: 0 },
                 origin_run: null,
                 previous_run: null,
+                answered_by_run_id: null,
                 sub_runs: null,
                 conversation: null,
               },

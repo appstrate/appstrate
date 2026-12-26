@@ -58,8 +58,8 @@ import {
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
 import { hang } from "../../helpers/scripted-model.ts";
-import { seedTurn } from "../../helpers/conversation-fixtures.ts";
-import { askedCall } from "../../helpers/message-fixtures.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { askedCall, seedConversation } from "../../helpers/message-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -708,6 +708,32 @@ describe("run trees", () => {
       expect(missing).toMatchObject({ status: 404, code: "not_found" });
       expect(await refusal(others.id)).toEqual(missing);
       expect(await refusal("run_\u0000")).toEqual(missing);
+    });
+
+    it("answers what a run of its parent's exchange was asked, once, and no run of another", async () => {
+      const opening = await seedTurn(ctx, agentId);
+      const parent = await hostedParent({
+        previousRunId: opening.id,
+        conversationId: opening.id,
+      });
+      const other = await seedTurn(ctx, agentId);
+      const by = (origin: { id: string }) =>
+        seedAskingTurn(ctx, agentId, { originRunId: origin.id, rootRunId: origin.id });
+      for (const asked of [await by(parent), await by(opening)]) {
+        const { runId } = await launch(parent.id, continuing(asked.id));
+        expect((await rowOf(runId)).previousRunId).toBe(asked.id);
+        expect(await refusalCode(launch(parent.id, continuing(asked.id)))).toBe(
+          "run_already_answered",
+        );
+      }
+      const elsewhere = await seedAskingTurn(ctx, agentId, {
+        originChatSessionId: await seedConversation(ctx),
+      });
+      for (const { id } of [await by(other), elsewhere]) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("run_answer_not_yours");
+      }
+      // The person's own run: its parent acts for them.
+      await launch(parent.id, continuing((await seedAskingTurn(ctx, agentId)).id));
     });
 
     it("asks of a member what the launch route asks, but not of the runs its parent launched", async () => {

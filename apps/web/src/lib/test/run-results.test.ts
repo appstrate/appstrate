@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import { classifyRunResults } from "../run-results";
 
 const classify = (overrides: Partial<Parameters<typeof classifyRunResults>[0]> = {}) =>
@@ -45,5 +46,8 @@ describe("run results classification", () => {
   it("marks retained output from failed and cancelled runs as partial", () => {
     expect(classify({ status: "failed", output: { step: 2 } }).isPartial).toBe(true);
     expect(classify({ status: "cancelled", hasRunMemory: true }).isPartial).toBe(true);
+    // It asked a question once its work was done.
+    const abandoned = { status: "cancelled", error: QUESTION_ABANDONED, hasRunMemory: true };
+    expect(classify(abandoned).isPartial).toBe(false);
   });
 });

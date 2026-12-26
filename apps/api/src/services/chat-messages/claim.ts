@@ -26,9 +26,11 @@ import { lockOrganizationRow, sendTogether, type Tx } from "../../lib/db-helpers
 import { notFound } from "../../lib/errors.ts";
 import { savedInteractionMode } from "../../lib/run-conversation.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { settleAskingRun } from "../run-answer.ts";
 import { appendTranscriptEntries } from "../state/transcript.ts";
 import { headOf } from "./path.ts";
 import { deleteMessageRuns } from "./delete.ts";
+import { isChatMessage } from "./is-chat-message.ts";
 
 /** What a launch read of the conversation and decided on: the claim compares the row against it. */
 export interface ReadConversation {
@@ -83,11 +85,30 @@ export type ClaimOutcome =
       reason: "in_flight" | "head_moved" | "moved";
     };
 
+/**
+ * Settle the run of the assistant's own a message goes on from, when it is one that asked. Another
+ * version of the message that answered it answers it again; no other conversation does. Of a message,
+ * the conversation says it all: only its head is answered.
+ */
+async function settleRepliedRun(
+  tx: Tx,
+  { scope, userId, chatSessionId }: MessageClaim,
+  runId: string,
+): Promise<void> {
+  await settleAskingRun(tx, scope, runId, {
+    actor: { type: "user", id: userId },
+    runId: null,
+    again: eq(runs.messageSessionId, chatSessionId),
+  });
+}
+
 interface LockedConversation {
   spaceId: string | null;
   restricted: boolean;
   headRunId: string | null;
   headStatus: (typeof runs.$inferSelect)["status"] | null;
+  /** The message goes on from a run that is no message, and that asked. */
+  answersRun: boolean;
 }
 
 /**
@@ -101,9 +122,9 @@ async function lockConversation(
   claim: MessageClaim,
   previousRunId: string | null,
 ): Promise<LockedConversation | null | "again"> {
-  const [held, [row]] = await sendTogether(
+  const [held, [conversation]] = await sendTogether(
     tx
-      .select({ id: runs.id, status: runs.status })
+      .select({ id: runs.id, status: runs.status, messageSessionId: runs.messageSessionId })
       .from(runs)
       .where(
         or(
@@ -129,7 +150,14 @@ async function lockConversation(
       )
       .for("update"),
   );
-  if (!row) return null;
+  if (!conversation) return null;
+  const answersRun = held.some(
+    (run) =>
+      run.id === previousRunId &&
+      !isChatMessage(run) &&
+      (run.status === "input_required" || claim.entries.length > 0),
+  );
+  const row = { ...conversation, answersRun };
   if (row.headRunId === null) return { ...row, headStatus: null };
   const head = held.find(({ id }) => id === row.headRunId);
   if (!head) return "again";
@@ -199,6 +227,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
     if (conversation.spaceId !== read.spaceId || conversation.restricted !== read.restricted) {
       return { claimed: false, reason: "moved" };
     }
+    if (conversation.answersRun) await settleRepliedRun(tx, claim, previousRunId!);
 
     const now = new Date();
     const message = tx.$with("message").as(

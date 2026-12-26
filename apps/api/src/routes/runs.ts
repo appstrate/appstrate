@@ -2,29 +2,44 @@
 
 import { z } from "zod";
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import {
   getRun,
   getRunFull,
+  runAgentIdentity,
   deletePackageRuns,
   listPackageRuns,
   listGlobalRuns,
   summarizeGlobalRuns,
 } from "../services/state/runs.ts";
 import {
+  continuesAs,
   launchAgentRun,
+  launchAnswer,
   launchInlineRun,
   readRunInRequestSpace,
   requestedContinuation,
 } from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
-import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
+import { readAskedRun, readRunQuestion, type AskedRun } from "../services/asked-run.ts";
+import { abandonRun } from "../services/run-abandon.ts";
+import {
+  rateLimit,
+  rateLimitAgentLaunch,
+  rateLimitInlineLaunch,
+} from "../middleware/rate-limit.ts";
+import { guardWhen } from "../middleware/handler-marker.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertRunVisible, messageReader, readNamedRun } from "../lib/named-run.ts";
-import { runReadCondition, runVisibilityFilter, requireRunsRead } from "../lib/run-visibility.ts";
+import {
+  continuesRun,
+  runReadCondition,
+  runVisibilityFilter,
+  requireRunsRead,
+} from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -68,6 +83,7 @@ import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
+import { questionReplySchema, questionReplyShape } from "@appstrate/core/question";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 import { canReply } from "../services/chat-messages/reply.ts";
@@ -143,7 +159,35 @@ const inlineRunBodySchema = z
   })
   .strict();
 
+/** Body of `POST /runs/{id}/answer`: the reply, and the connections to launch with instead. */
+export const runAnswerBodySchema = questionReplyShape
+  .extend({ connection_overrides: connectionOverridesSchema.optional() })
+  .transform(({ connection_overrides: connectionOverrides, ...fields }, ctx) => {
+    const { data: reply, error } = questionReplySchema.safeParse(fields);
+    if (reply) return { reply, connectionOverrides };
+    ctx.addIssue({ code: "custom", message: error.issues[0]!.message });
+    return z.NEVER;
+  });
+
 // --- Router ---
+
+/** The run each answer or abandon names, read ahead of the guards that judge its launch. */
+const askedRuns = new WeakMap<Context, AskedRun>();
+const askedOf = (c: Context) => askedRuns.get(c)!;
+
+/** A run its caller may not continue is a missing one, as at every door that continues one. */
+const readAsked: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const run = await readAskedRun(getSpaceScope(c), c.req.param("id")!);
+  if (!run || !continuesRun(callerPermissions(c), getActor(c), run))
+    throw notFound("Run not found");
+  askedRuns.set(c, run);
+  return next();
+};
+
+const ofSavedAgent = (guard: MiddlewareHandler<AppEnv>) =>
+  guardWhen((c) => !askedOf(c).inline, guard);
+const ofInlineRun = (guard: MiddlewareHandler<AppEnv>) =>
+  guardWhen((c) => askedOf(c).inline, guard);
 
 /** A launch body as the idempotency cache keeps it: no connect link on `warnings`. */
 function storedLaunchBody(body: Record<string, unknown>): Record<string, unknown> {
@@ -250,7 +294,8 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
 
   const row = await read();
   if (!row) throw notFound("Run not found");
-  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status)) return c.json(await withReply(c, row));
+  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status))
+    return c.json(await runDetail(c, row, grants));
 
   const apiKeyId = c.get("apiKeyId");
   await waitForRunTerminal({
@@ -269,14 +314,22 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   // The run can be deleted mid-wait (e.g. DELETE agent runs): the same 404.
   const fresh = await read();
   if (!fresh) throw notFound("Run not found");
-  return c.json(await withReply(c, fresh));
+  return c.json(await runDetail(c, fresh, grants));
 }
 
-/** A run as its page reads it: with whether its reader may reply to it. */
-const withReply = async (c: Context<AppEnv>, run: EnrichedRun): Promise<EnrichedRun> => ({
-  ...run,
-  can_reply: await canReply(c, run),
-});
+/** A run as its page reads it: with what its reader may do of it once it has ended. */
+async function runDetail(
+  c: Context<AppEnv>,
+  run: EnrichedRun,
+  grants: readonly SpaceGrant[] = [callerSpaceGrant(c)],
+): Promise<EnrichedRun> {
+  const permissions = grants.find((g) => g.spaceId === run.spaceId)?.permissions ?? new Set();
+  const [can_reply, question] = await Promise.all([
+    canReply(c, run),
+    readRunQuestion(run, continuesAs(c), permissions),
+  ]);
+  return { ...run, can_reply, question };
+}
 
 /**
  * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
@@ -445,7 +498,52 @@ export function createRunsRouter() {
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
   router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
-    c.json(await withReply(c, await cancelRequestedRun(c, c.req.param("id")!))),
+    c.json(await runDetail(c, await cancelRequestedRun(c, c.req.param("id")!))),
+  );
+
+  // POST /api/runs/:id/answer — launch the run that answers one that asked. Its guards are those of
+  // the launch it stands for: the agent's, or the inline one.
+  router.post(
+    "/runs/:id/answer",
+    requirePermission("agents", "run"),
+    requireRunsRead,
+    readAsked,
+    ofSavedAgent(rateLimitAgentLaunch((c) => runAgentIdentity(askedOf(c)))),
+    ofSavedAgent(requireAgent((c) => runAgentIdentity(askedOf(c)))),
+    // An exchange stays in its space: no other one could launch this run instead.
+    ofSavedAgent(requireActiveAgent(async () => [])),
+    ofInlineRun(rateLimitInlineLaunch(getInlineRunLimits().rate_per_min)),
+    ofInlineRun(requireInlineCompose()),
+    runLaunchIdempotency(),
+    async (c) => {
+      const body = await readJsonBody(c, runAnswerBodySchema);
+      const asked = askedOf(c);
+      const agent = asked.inline ? undefined : c.get("package");
+      const { run, warnings } = await launchAnswer(c, asked, agent, body);
+      return c.json({ ...run, warnings }, 201);
+    },
+  );
+
+  // POST /api/runs/:id/abandon — end the wait of a run that asked, with no run to answer it.
+  router.post(
+    "/runs/:id/abandon",
+    requirePermission("agents", "run"),
+    requireRunsRead,
+    readAsked,
+    async (c) => {
+      const { id, packageId } = askedOf(c);
+      await abandonRun(getSpaceScope(c), id, continuesAs(c));
+      await recordAuditFromContext(c, {
+        action: "run.abandoned",
+        resourceType: "run",
+        resourceId: id,
+        before: { status: "input_required" },
+        after: { status: "cancelled", packageId },
+      });
+      const run = await readRunInRequestSpace(c, id);
+      if (!run) throw notFound("Run not found");
+      return c.json(await runDetail(c, run));
+    },
   );
 
   // POST /api/runs/inline — execute an inline (no persisted package) agent.
@@ -460,7 +558,7 @@ export function createRunsRouter() {
     // Dedicated rate limit — the cap is loaded from INLINE_RUN_LIMITS
     // each time the middleware is constructed. We read it at route-build
     // time; changes to the env require a reboot.
-    rateLimit(getInlineRunLimits().rate_per_min),
+    rateLimitInlineLaunch(getInlineRunLimits().rate_per_min),
     // Composing: mirror of `canComposeInline` (@appstrate/core/permissions),
     // one guard per grant so a refusal names the one missing.
     requireInlineCompose(),

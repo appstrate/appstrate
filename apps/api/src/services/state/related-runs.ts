@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
 import type { RelatedRun } from "@appstrate/shared-types";
@@ -34,4 +34,26 @@ export async function readRelatedRuns(
   return new Map(
     named.map((run) => [run.id, { ...run, package_ephemeral: run.package_ephemeral ?? false }]),
   );
+}
+
+/**
+ * The run that answered each of `runIds`, runs that asked, where the caller may read it: the first
+ * that continues it, those after it being the same answer given again.
+ */
+export async function readAnsweringRuns(
+  orgId: string,
+  readable: SQL,
+  runIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (runIds.length === 0) return new Map();
+  const answers = await db
+    .selectDistinctOn([runs.previousRunId], {
+      asked: runs.previousRunId,
+      id: runs.id,
+      readable: sql<boolean>`coalesce(${readable}, false)`,
+    })
+    .from(runs)
+    .where(and(eq(runs.orgId, orgId), inArray(runs.previousRunId, [...runIds])))
+    .orderBy(asc(runs.previousRunId), asc(runs.startedAt), asc(runs.id));
+  return new Map(answers.flatMap((run) => (run.readable ? [[run.asked!, run.id]] : [])));
 }

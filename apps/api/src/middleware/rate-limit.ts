@@ -170,6 +170,13 @@ export function rateLimitAgentLaunch(agentId: (c: Context<AppEnv>) => string) {
   })(20);
 }
 
+/** The same of inline runs, which are of no agent. */
+export const rateLimitInlineLaunch = createRateLimitMiddleware({
+  category: "auth",
+  extractKey: (c) => `POST:/api/runs/inline:${authIdentity(c)}`,
+  emitHeaders: true,
+});
+
 /**
  * Rate limiter for the inbound MCP server (`/api/mcp/o/:org`).
  *

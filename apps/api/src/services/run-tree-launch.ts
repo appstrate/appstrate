@@ -421,6 +421,7 @@ async function childContinuation(
       // Beside what its actor may continue: the runs its parent launched itself.
       mayContinue: (run) =>
         run.originRunId === caller.runId || continuesRun(held, parent.actor, run),
+      by: { actor: parent.actor, runId: caller.runId },
     },
   );
 }

@@ -81,7 +81,7 @@ describe("loadRunHistory", () => {
       const answer = await append(previous.id, said(text));
       await ending({ at, runId: previous.id, answer });
       answers.push(answer);
-      turns.push({ ...previous, runId: previous.id, fileValues: [] });
+      turns.push({ ...previous, runId: previous.id, abandoned: false, fileValues: [] });
     }
     return { answers, turns: turns as unknown as RunContinuation["turns"] };
   }

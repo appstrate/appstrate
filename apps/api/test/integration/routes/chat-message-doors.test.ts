@@ -191,6 +191,14 @@ const REFUSED: Door[] = [
       }),
   },
   {
+    operations: ["answerRun"],
+    ask: ({ runId }, h) => send("POST", `/api/runs/${runId}/answer`, h, { skipped: true }),
+  },
+  {
+    operations: ["abandonRun"],
+    ask: ({ runId }, h) => send("POST", `/api/runs/${runId}/abandon`, h),
+  },
+  {
     // The journal's owner reads calls across organizations: it names no message to anyone.
     operations: ["listMyConnectionCalls"],
     unknown: "empty",
