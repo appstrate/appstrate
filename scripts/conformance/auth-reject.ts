@@ -7,14 +7,14 @@
  * `auth-live` needs a real credential in `CONFORMANCE_TOKENS`, so without one
  * a probed package used to report nothing but "skipped". This check sends
  * three requests and compares them, because a 401 on its own proves very
- * little: most providers answer 401 whether or not the credential header was
+ * little: most providers answer 401 whether or not the credential was
  * sent, and several authenticate before routing, so a retired path answers
  * 401 too. Measured on the seeded probes before this was written.
  *
  *   A. probe URL + an invalid credential rendered through the manifest's own
  *      `delivery.http` (the runtime's resolver, byte-for-byte what a run sends)
  *   B. a sibling path that cannot exist + the same credential
- *   C. probe URL with the credential header left out
+ *   C. probe URL with the credential left out
  *
  * A's status is read with the `identity-endpoint` table: 401/403 → live;
  * 404/405/410 → FAIL (API gone); 2xx → FAIL (invalid credential accepted);
@@ -23,8 +23,8 @@
  *
  *   - **delivery**: A must differ from C (status + body, JSON compared with
  *     sorted keys). A provider that answers "invalid key" to A and "no key" to
- *     C has read the header the manifest declares. If they are identical it
- *     never saw it — a wrong header name or prefix in the manifest → FAIL,
+ *     C has read the header or query parameter the manifest declares. If they are identical it
+ *     never saw it — a wrong name or prefix in the manifest → FAIL,
  *     unless the probe records `sameResponseWithoutCredential` (the provider
  *     answers both alike; then it is reported as unconfirmable).
  *   - **path**: if B is 404/405/410 while A is 401/403, the probe path itself

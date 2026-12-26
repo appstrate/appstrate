@@ -285,7 +285,7 @@ function resolvedApiCallTool(
 /**
  * Reserved Appstrate transport / credential headers (lowercased). The remote
  * resolver imposes these to route and authenticate the credential-proxy call;
- * the local resolver injects the integration's credential header itself. In
+ * the local resolver injects the integration's credential itself. In
  * either case an agent-supplied `req.headers` entry must NEVER override them —
  * HTTP header names are case-insensitive, so the comparison is done on
  * lowercased names — otherwise a tool call could redirect the call to a
@@ -404,7 +404,7 @@ interface LocalIntegrationResolverOptions {
 /**
  * {@link IntegrationApiCallResolver} that reads credentials from a local
  * JSON file and makes direct HTTP calls to the upstream API, injecting the
- * credential header itself. Intended for offline / air-gapped CLI runs —
+ * credential itself. Intended for offline / air-gapped CLI runs —
  * no refresh, no rotation. Tokens expire; dev re-authenticates manually.
  */
 export class LocalIntegrationResolver implements IntegrationApiCallResolver {

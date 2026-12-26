@@ -24,7 +24,7 @@
  *     `setSessionOutputs`. `bootIntegrations` creates it once and threads the
  *     SAME instance into every consumer.
  *   - Its consumers read from that one Source: the MITM listener (TLS-intercept
- *     header injection), the env/file delivery of a local runner, and the
+ *     injection), the env/file delivery of a local runner, and the
  *     connect-login hook. Sharing the Source is what makes a connect.tool
  *     session minted at run-start visible to the listener on the same authKey,
  *     and what keeps the refresh dedup / cooldown / re-login handler correct
@@ -157,7 +157,7 @@ export interface IntegrationCredentialsSource extends MitmCredentialSource {
    * injectable for the rest of the run. Replaces that auth's entry in
    * `payload.auths` and installs its rendered `plan` under
    * `deliveryPlans[auth.authKey]`. After this call the MITM listener injects
-   * the captured session header on every matching upstream request.
+   * the captured session on every matching upstream request.
    */
   setSessionOutputs(auth: ResolvedAuthCredentials, plan: HttpDeliveryPlan): void;
   /**

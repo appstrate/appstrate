@@ -14,7 +14,7 @@
  * that declare `delivery.http`: a per-run CA is minted on boot, each
  * such bound connection gets a credentials source (cache + refresh hook) +
  * listener bound on the adapter's preferred interface, and the listener
- * injects the configured header on outbound calls. The runner reaches
+ * injects the credential on outbound calls. The runner reaches
  * the listener via the URL the adapter computed.
  *
  * Boundaries this module deliberately does NOT cross:
@@ -299,7 +299,7 @@ export async function extractBundle(bytes: Uint8Array, namespace: string): Promi
  * Called after the integration's MCP client connected, its MITM source was
  * created, and `host.register(...)` ran. Drives `runConnectLogin` against the
  * integration's `login` tool with the decrypted login secret substituted
- * proxy-side. On success, the source now injects the captured session header
+ * proxy-side. On success, the source now injects the captured session
  * for the rest of the run.
  *
  * Throws when `spec.connectLogin` is set but no MITM source exists (the spec
@@ -1157,7 +1157,7 @@ export async function bootIntegrations(
       // Only the login secret was stored at dashboard connect; mint the
       // session now by running the integration's login tool. The secret is
       // substituted proxy-side (never handed to tool code) and the captured
-      // session header becomes injectable for the rest of the run via
+      // session becomes injectable for the rest of the run via
       // `source.setSessionOutputs` (called inside runConnectLogin).
       //
       // A failure here throws into the outer catch → the integration lands

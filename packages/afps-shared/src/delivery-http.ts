@@ -202,9 +202,17 @@ export class UnencodableParameterError extends UnsendableValueError {
   }
 }
 
+/**
+ * A surrogate outside a pair, which `u` reads as one code point. Not `isWellFormed()`: the web app
+ * type-checks this source against ES2020.
+ */
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
 /** Throws {@link UnencodableParameterError} unless {@link withQueryParameter} can write the pair. */
 export function assertEncodableParameter(name: string, value: string): void {
-  if (!name.isWellFormed() || !value.isWellFormed()) throw new UnencodableParameterError(name);
+  if (LONE_SURROGATE.test(name) || LONE_SURROGATE.test(value)) {
+    throw new UnencodableParameterError(name);
+  }
 }
 
 /** A credential the proxy writes as a query parameter; `value` is decoded. */

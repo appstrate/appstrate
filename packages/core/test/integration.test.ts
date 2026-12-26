@@ -1116,6 +1116,17 @@ describe("findCleartextInjectedCredentials — no plain-http entry for an inject
     ]);
   });
 
+  it("judges a credential injected in the query like one in a header", () => {
+    const delivery = { http: { in: "query", name: "key", value: "{$credential.token}" } };
+    const authorized_uris = ["https://api.example.com/**", "http://api.example.com/**"];
+    expect(paths({ type: "custom", authorized_uris, delivery })).toEqual(
+      paths({ type: "custom", authorized_uris, delivery: HTTP }),
+    );
+    expect(paths({ type: "custom", authorized_uris, delivery })).toEqual([
+      "auths.primary.authorized_uris.1",
+    ]);
+  });
+
   it("accepts http:// for a host the operator designated, and for an auth that injects nothing", () => {
     const authorized_uris = ["http://vault.internal/**", "http://api.example.com/**"];
     expect(
@@ -1147,6 +1158,20 @@ describe("findUnboundedInjectedCredentials — write-path allowlist bound", () =
     ]);
     for (const type of ["oauth2", "api_key", "basic"]) {
       expect(paths({ type, allow_all_uris: true })).toEqual(["auths.primary.allow_all_uris"]);
+    }
+  });
+
+  it("judges a credential injected in the query like one in a header", () => {
+    const delivery = { http: { in: "query", name: "key", value: "{$credential.token}" } };
+    const cases: [Record<string, unknown>, string[]][] = [
+      [{ authorized_uris: ["https://api.example.com/**"] }, []],
+      [{ allow_all_uris: true }, ["auths.primary.allow_all_uris"]],
+      [{}, ["auths.primary.authorized_uris"]],
+      [{ authorized_uris: ["https://**"] }, ["auths.primary.authorized_uris.0"]],
+    ];
+    for (const [bound, refused] of cases) {
+      expect(paths({ type: "custom", ...bound, delivery })).toEqual(refused);
+      expect(paths({ type: "custom", ...bound, delivery: HTTP })).toEqual(refused);
     }
   });
 

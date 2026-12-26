@@ -10,10 +10,10 @@
 import {
   API_META_KEY,
   AUTH_TYPE_HTTP_PLACEMENTS,
-  HTTP_DELIVERY_PLACEMENTS,
   acquiresByConnectLogin,
 } from "@appstrate/core/integration";
 import { parseUrlTemplate } from "@appstrate/afps-shared/connection-variables";
+import type { HttpDeliveryPlacement } from "@appstrate/afps-shared/delivery-http";
 
 type Rec = Record<string, unknown>;
 
@@ -335,8 +335,6 @@ export function setAuths(manifest: Rec, list: AuthState[]): Rec {
   }
   return setApiMeta({ ...manifest, auths }, list);
 }
-
-type HttpDeliveryPlacement = (typeof HTTP_DELIVERY_PLACEMENTS)[number];
 
 /** The name and prefix a placement starts from. */
 const DELIVERY_START: Record<

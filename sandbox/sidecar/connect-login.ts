@@ -64,9 +64,9 @@ interface RunConnectLoginOptions {
   authType: string;
   /** URL allowlist carried onto the captured session. */
   authorizedUris: readonly string[];
-  /** Manifest `delivery.http` block used to render the session header. */
+  /** Manifest `delivery.http` block used to render the session. */
   deliveryHttp: DeliveryHttp;
-  /** The connection's variables (AFPS §7.12), for `{$variable.<name>}` in the header value. */
+  /** The connection's variables (AFPS §7.12), for `{$variable.<name>}` in the value. */
   variables?: Readonly<Record<string, string>>;
 }
 

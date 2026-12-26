@@ -920,7 +920,7 @@ async function forwardInnerRequest(
   let headersForOutbound = req.headers;
 
   // Connect-login transient-input substitution (P1). Runs BEFORE
-  // `planMitmAction`, so the credential header only materialises for a
+  // `planMitmAction`, so the credential only materialises for a
   // request that will actually be forwarded. Fail-closed: an unresolved
   // placeholder refuses the request rather than forwarding a
   // half-substituted literal upstream.
@@ -1089,7 +1089,7 @@ async function forwardInnerRequest(
   //   - connect.tool re-login (P3): a status the manifest's `reauth_on`
   //     declares (default `[401]`) re-runs the login tool; `setSessionOutputs`
   //     updates the source's deliveryPlans so the rebuilt action injects the
-  //     fresh session header.
+  //     fresh session.
   const matchedAuthKey = action.matchedAuth?.authKey ?? null;
   const got401 =
     response.status === 401 && !!action.matchedAuth && action.injection.kind === "inject";

@@ -9,7 +9,6 @@
 import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { connectionCalls, integrationConnections } from "@appstrate/db/schema";
-import { integrationManifestSchema, type IntegrationManifest } from "@appstrate/core/integration";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import { getEnv } from "@appstrate/env";
@@ -36,38 +35,17 @@ const SENT = "key=qu3ry%2Fk%2By";
 const LEAK = /qu3ry/i;
 const ID = "@querykey/maps";
 
-/** `manifest` with its `api_key` auth delivered as `?key=`. */
-function keyInQuery(manifest: IntegrationManifest): IntegrationManifest {
-  const auth = manifest.auths!.api_key!;
-  return {
-    ...manifest,
-    auths: {
-      api_key: {
-        ...auth,
-        delivery: { http: { in: "query", name: "key", value: "{$credential.api_key}" } },
-      },
-    },
-  } as unknown as IntegrationManifest;
-}
-
-/** Reads a stored `in: "query"` whatever the write-side validator accepts: not under test here. */
-function readQueryDelivery() {
-  const parse = integrationManifestSchema.safeParse.bind(integrationManifestSchema);
-  return spyOn(integrationManifestSchema, "safeParse").mockImplementation((raw) => {
-    const manifest = structuredClone(raw) as IntegrationManifest;
-    const http = manifest.auths?.api_key?.delivery?.http as { in?: string } | undefined;
-    if (http?.in !== "query") return parse(raw);
-    http.in = "header";
-    const parsed = parse(manifest);
-    return parsed.success ? { ...parsed, data: keyInQuery(parsed.data) } : parsed;
-  });
-}
+/** An api_key auth delivered as `?key=`. */
+const keyInQuery = (authorizedUris: string[]) => ({
+  type: "api_key" as const,
+  authorizedUris,
+  delivery: { http: { in: "query", name: "key", value: "{$credential.api_key}" } },
+});
 
 describe("a key delivered in the query, through the credential proxy", () => {
   let ctx: TestContext;
   let apiKey: string;
   let restoreEgress: () => void;
-  let manifestRead: ReturnType<typeof readQueryDelivery>;
   let requested: string[] = [];
   let answer: (url: URL) => Response = () => new Response("ok");
   const upstream = Bun.serve({
@@ -84,11 +62,9 @@ describe("a key delivered in the query, through the credential proxy", () => {
 
   beforeAll(() => {
     restoreEgress = allowLoopbackOAuthEgress();
-    manifestRead = readQueryDelivery();
   });
   afterAll(() => {
     upstream.stop(true);
-    manifestRead.mockRestore();
     restoreEgress();
   });
 
@@ -125,12 +101,7 @@ describe("a key delivered in the query, through the credential proxy", () => {
   async function seedMaps(authorizedUris = [`${origin}/**`], key = KEY): Promise<string> {
     await seedProxyIntegration(
       ctx,
-      keyInQuery(
-        localIntegrationManifest({
-          name: ID,
-          auths: { api_key: { type: "api_key", authorizedUris } },
-        }),
-      ),
+      localIntegrationManifest({ name: ID, auths: { api_key: keyInQuery(authorizedUris) } }),
     );
     return seedProxyConnection(ctx, ID, "api_key", { api_key: key });
   }
@@ -155,7 +126,7 @@ describe("a key delivered in the query, through the credential proxy", () => {
     return (await db.select().from(connectionCalls)).map((row) => row.outcome);
   };
 
-  it("reaches an exact authorized_uris entry, over the caller's own parameter", async () => {
+  it("reaches an exact authorized_uris entry, matched without the key", async () => {
     await seedMaps([`${origin}/geocode`]);
     expect((await call(`${origin}/geocode`)).status).toBe(200);
     expect(requested).toEqual([`${origin}/geocode?${SENT}`]);
@@ -288,14 +259,12 @@ describe("a key delivered in the query, through the credential proxy", () => {
     try {
       await seedProxyIntegration(
         ctx,
-        keyInQuery(
-          remoteIntegrationManifest({
-            name: ID,
-            url: server.url,
-            tools_policy: { search: {} },
-            auths: { api_key: { type: "api_key", authorizedUris: [server.url] } },
-          }),
-        ),
+        remoteIntegrationManifest({
+          name: ID,
+          url: server.url,
+          tools_policy: { search: {} },
+          auths: { api_key: keyInQuery([server.url]) },
+        }),
       );
       await seedProxyConnection(ctx, ID, "api_key", { api_key: KEY });
       const listed = await getTestApp().request("/api/credential-proxy/tools", {

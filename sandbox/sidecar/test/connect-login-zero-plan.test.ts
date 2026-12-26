@@ -128,7 +128,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
       authKey: "primary",
       authType: "custom",
       authorizedUris: [],
-      deliveryHttp: { in: "query", name: "sid", value: "{$credential.access_token}" } as any,
+      deliveryHttp: { in: "query", name: "sid", value: "{$credential.access_token}" },
     });
     expect(source.deliveryPlans().primary).toEqual({
       in: "query",

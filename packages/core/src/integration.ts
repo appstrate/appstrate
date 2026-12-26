@@ -48,6 +48,7 @@ import {
   injectsHttpCredential,
   isBareAuthSchemePrefix,
   type AfpsHttpDelivery,
+  type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
 import { isPlainObject } from "./safe-json.ts";
@@ -660,11 +661,14 @@ export function findCleartextInjectedCredentials(
 type AuthMethod = NonNullable<AfpsIntegrationManifest["auths"]>[string];
 
 /** The `delivery.http.in` values (AFPS §7.6) the platform injects a credential at. */
-export const HTTP_DELIVERY_PLACEMENTS = ["header", "query"] as const;
+export const HTTP_DELIVERY_PLACEMENTS = [
+  "header",
+  "query",
+] as const satisfies readonly HttpDeliveryPlacement[];
 
 /** The {@link HTTP_DELIVERY_PLACEMENTS} each auth type may declare. */
 export const AUTH_TYPE_HTTP_PLACEMENTS: Readonly<
-  Record<AuthMethod["type"], readonly (typeof HTTP_DELIVERY_PLACEMENTS)[number][]>
+  Record<AuthMethod["type"], readonly HttpDeliveryPlacement[]>
 > = {
   api_key: HTTP_DELIVERY_PLACEMENTS,
   custom: HTTP_DELIVERY_PLACEMENTS,

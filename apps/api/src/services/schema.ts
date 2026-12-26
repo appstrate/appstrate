@@ -175,7 +175,7 @@ export const validateAgainstSchema = validateAgainstSchemaCore;
  * leaves the required field absent and fails validation. Without this gate
  * such a bag persists a healthy-looking connection whose `delivery.http`
  * injection silently resolves to an empty value at runtime (the credential
- * header is never injected, yet the run still "succeeds").
+ * is never injected, yet the run still "succeeds").
  *
  * No-op when the auth declares a schema that constrains nothing — there is
  * nothing to validate against, and forcing field shape on an undeclared schema
