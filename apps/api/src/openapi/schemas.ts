@@ -3117,7 +3117,7 @@ export const schemas = {
           type: "object",
           required: ["in", "name", "prefix", "value", "allow_server_override"],
           properties: {
-            in: { type: "string", enum: ["header"] },
+            in: { type: "string", enum: ["header", "query"] },
             name: { type: "string" },
             prefix: { type: "string" },
             value: { type: "string" },

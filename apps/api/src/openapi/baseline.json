@@ -54992,7 +54992,7 @@
               "properties": {
                 "in": {
                   "type": "string",
-                  "enum": ["header"]
+                  "enum": ["header", "query"]
                 },
                 "name": {
                   "type": "string"

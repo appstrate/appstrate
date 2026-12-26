@@ -8,7 +8,7 @@
  *
  * The AFPS `auths.{key}.delivery.http` block (snake_case) is:
  *
- *   { in: "header", name }              header channel + name
+ *   { in: "header" | "query", name }    placement + header or parameter name
  *   { prefix }                          value prefix, e.g. "Bearer "
  *   { value: "{$credential.<field>}" }  value template
  *   { value: "<template>", encoding }   base64-encoded template
@@ -24,7 +24,7 @@
  */
 
 /** Where the proxy writes a credential on the request. */
-export type HttpDeliveryPlacement = "header";
+export type HttpDeliveryPlacement = "header" | "query";
 
 /**
  * Resolver config consumed by `resolveHttpDelivery`
@@ -48,9 +48,9 @@ export interface HttpDeliveryConfig {
 export interface AfpsHttpDelivery {
   /** Where the credential goes. */
   in?: HttpDeliveryPlacement;
-  /** Header name. */
+  /** Header or query parameter name. */
   name?: string;
-  /** Header value prefix, e.g. `"Bearer "`. */
+  /** Value prefix, e.g. `"Bearer "`. */
   prefix?: string;
   /** Value template with `{$credential.<field>}` refs. */
   value?: string;
@@ -85,7 +85,10 @@ export function projectHttpDeliveryConfig(
   return cfg;
 }
 
-/** Auth-type defaults for `delivery.http` (AFPS §4.1.4), in manifest form. */
+/**
+ * Auth-type defaults for `delivery.http` (AFPS §4.1.4), in manifest form. Their `name` and `prefix`
+ * are a header's: a query delivery takes only the value template from them.
+ */
 export const AUTH_TYPE_HTTP_DEFAULTS: Readonly<
   Record<string, Required<Pick<HttpDeliveryConfig, "in" | "name" | "prefix">> & HttpDeliveryConfig>
 > = {
@@ -110,15 +113,26 @@ export const AUTH_TYPE_HTTP_DEFAULTS: Readonly<
 };
 
 /**
- * Whether an auth's HTTP delivery names a header the proxy fills with a credential
- * itself: an explicit `delivery.http.name`, else its type's default.
+ * Where an auth's HTTP delivery writes the credential: an explicit `delivery.http.name`, else its
+ * type's default header. Null when it names nowhere.
  */
+export function httpDeliveryTarget(
+  authType: string,
+  http: HttpDeliveryConfig | undefined,
+): Required<Pick<HttpDeliveryConfig, "in" | "name" | "prefix">> | null {
+  const placement = http?.in ?? "header";
+  const defaults = placement === "header" ? AUTH_TYPE_HTTP_DEFAULTS[authType] : undefined;
+  const name = http?.name ?? defaults?.name ?? "";
+  if (!name) return null;
+  return { in: placement, name, prefix: http?.prefix ?? defaults?.prefix ?? "" };
+}
+
+/** Whether the proxy itself adds a credential to the requests of an auth. */
 export function injectsHttpCredential(
   authType: string,
   http: AfpsHttpDelivery | undefined,
 ): boolean {
-  const name = projectHttpDeliveryConfig(http)?.name;
-  return (name ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.name ?? "").length > 0;
+  return httpDeliveryTarget(authType, projectHttpDeliveryConfig(http)) !== null;
 }
 
 /**
@@ -161,11 +175,14 @@ export function isHttpFieldValue(value: string): boolean {
   return HTTP_FIELD_VALUE.test(value);
 }
 
+/** A value the request cannot carry where the call places it. The message never quotes it. */
+export abstract class UnsendableValueError extends Error {}
+
 /**
  * A header value that is not an HTTP field value. Names the header, never the value: the
  * runtime's own `Headers` TypeError quotes the value in full, and a header value is often a secret.
  */
-export class InvalidHeaderValueError extends Error {
+export class InvalidHeaderValueError extends UnsendableValueError {
   constructor(readonly header: string) {
     super(`Header "${header}" is not a valid HTTP field value`);
     this.name = "InvalidHeaderValueError";
@@ -175,4 +192,106 @@ export class InvalidHeaderValueError extends Error {
 /** Throws {@link InvalidHeaderValueError} unless `value` is an HTTP field value. */
 export function assertHttpFieldValue(header: string, value: string): void {
   if (!isHttpFieldValue(value)) throw new InvalidHeaderValueError(header);
+}
+
+/** A query parameter percent-encoding cannot write (a lone surrogate). */
+export class UnencodableParameterError extends UnsendableValueError {
+  constructor(parameter: string) {
+    super(`Query parameter "${parameter}" cannot be percent-encoded`);
+    this.name = "UnencodableParameterError";
+  }
+}
+
+/** Throws {@link UnencodableParameterError} unless {@link withQueryParameter} can write the pair. */
+export function assertEncodableParameter(name: string, value: string): void {
+  if (!name.isWellFormed() || !value.isWellFormed()) throw new UnencodableParameterError(name);
+}
+
+/** A credential the proxy writes as a query parameter; `value` is decoded. */
+export interface QueryCredential {
+  name: string;
+  value: string;
+}
+
+/** Splits on the first `#` and `?` only: the pairs stay the bytes the caller wrote. */
+function splitQuery(url: string): { base: string; pairs: string[]; hash: string } {
+  const hashAt = url.indexOf("#");
+  const hash = hashAt < 0 ? "" : url.slice(hashAt);
+  const rest = hashAt < 0 ? url : url.slice(0, hashAt);
+  const queryAt = rest.indexOf("?");
+  const query = queryAt < 0 ? "" : rest.slice(queryAt + 1);
+  return {
+    base: queryAt < 0 ? rest : rest.slice(0, queryAt),
+    pairs: query === "" ? [] : query.split("&"),
+    hash,
+  };
+}
+
+function joinQuery({ base, pairs, hash }: ReturnType<typeof splitQuery>): string {
+  return `${base}${pairs.length > 0 ? "?" : ""}${pairs.join("&")}${hash}`;
+}
+
+function decodePair(pair: string): [name: string, value: string] {
+  // The leading `&` keeps a pair's own `?`, which the constructor would strip.
+  return [...new URLSearchParams(`&${pair}`)][0] ?? ["", ""];
+}
+
+/** The decoded parameter names of `url`, repeats included. */
+export function queryParameterNames(url: string): string[] {
+  return splitQuery(url).pairs.map((pair) => decodePair(pair)[0]);
+}
+
+/**
+ * `url` with `name` written once, last: every pair of that decoded name goes, the others keep their
+ * bytes and order (`searchParams.set` would re-serialize the whole query, which a signed one or a
+ * strict upstream does not survive).
+ */
+export function withQueryParameter(url: string, name: string, value: string): string {
+  const parts = splitQuery(url);
+  const pairs = parts.pairs.filter((pair) => decodePair(pair)[0] !== name);
+  pairs.push(`${encodeURIComponent(name)}=${encodeURIComponent(value)}`);
+  return joinQuery({ ...parts, pairs });
+}
+
+/** `url` without the pairs that repeat `credential`, name and value both. */
+export function withoutQueryCredential(url: string, credential: QueryCredential): string {
+  const parts = splitQuery(url);
+  const pairs = parts.pairs.filter((pair) => {
+    const [name, value] = decodePair(pair);
+    return name !== credential.name || value !== credential.value;
+  });
+  return joinQuery({ ...parts, pairs });
+}
+
+/** A regex source matching `text` raw or percent-encoded, whole or in part, at any nesting. */
+function anySpelling(text: string): string {
+  const utf8 = new TextEncoder();
+  return [...text]
+    .map((char) => {
+      const bytes = Array.from(utf8.encode(char), (byte) => {
+        const hex = byte.toString(16).padStart(2, "0");
+        const digits = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+        // The raw byte: how a header read as Latin-1 shows unencoded UTF-8.
+        return `(?:\\x${hex}|%(?:25)*${digits})`;
+      }).join("");
+      if (char === " ") return `(?:${bytes}|${anySpelling("+")})`;
+      return char > "\x7f" ? `(?:${char}|${bytes})` : bytes;
+    })
+    .join("");
+}
+
+/**
+ * `text` with the value of every `name=value` pair repeating `credential` replaced by `REDACTED`:
+ * what an upstream echoes of its own query string, nested in a `return_to=` included. The pair is
+ * matched, so a short value corrupts nothing else. A longer value starting with the credential
+ * still holds it, hence no right boundary.
+ */
+export function maskQueryCredential(text: string, credential: QueryCredential): string {
+  const { name, value } = credential;
+  if (value.length === 0) return text;
+  const pair = new RegExp(
+    `(?:(?<![\\w.~-])|(?<=%(?:25)*[\\dA-Fa-f]{2}))(${anySpelling(name)}${anySpelling("=")})${anySpelling(value)}`,
+    "g",
+  );
+  return text.replace(pair, "$1REDACTED");
 }

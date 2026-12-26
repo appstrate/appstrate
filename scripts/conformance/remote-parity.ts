@@ -18,6 +18,7 @@
  * probed pre-auth and, if that is rejected, reported as a skipped WARN.
  */
 
+import { maskQueryCredential } from "@appstrate/afps-shared/delivery-http";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import type { Finding } from "./types.ts";
@@ -62,20 +63,27 @@ export function allowsUndeclared(manifest: Record<string, unknown>): boolean {
 }
 
 /**
- * The credential header for `token`, delivered per the manifest's FIRST auth
- * (the auth-live probe's default) through the runtime's own resolver — so an
+ * `url` with `token` delivered per the manifest's FIRST auth (the auth-live
+ * probe's default) through the runtime's own resolver — so an
  * `X-Browser-Use-API-Key` api_key goes out bare in that header, an oauth2 as
- * `Authorization: Bearer`. Only the credential header: the MCP transport sets
- * its own `Accept`. Empty when that auth delivers no HTTP header.
+ * `Authorization: Bearer`, a query key on the URL. Of the headers, only the
+ * credential's: the MCP transport sets its own `Accept`. `redact` masks a query
+ * key in a message that quotes the URL.
  */
-export function credentialHeaders(
+export function authedEndpoint(
+  url: string,
   manifest: Record<string, unknown>,
-  token: string,
-): Record<string, string> {
+  token: string | undefined,
+): { url: string; headers: Record<string, string>; redact: (message: string) => string } {
   const authKey = firstAuthKey(manifest);
-  const request = authKey ? applyAuth("", manifest, token, authKey) : null;
-  if (!request) return {};
-  return { [request.credentialHeader]: request.headers[request.credentialHeader]! };
+  const request = authKey && token ? applyAuth(url, manifest, token, authKey) : null;
+  if (!request) return { url, headers: {}, redact: (message) => message };
+  const { credential } = request;
+  return {
+    url: request.url,
+    headers: credential.in === "header" ? { [credential.name]: credential.value } : {},
+    redact: (message) => maskQueryCredential(message, credential),
+  };
 }
 
 function isSsrfError(err: unknown): boolean {
@@ -127,21 +135,25 @@ export async function checkMcpRemoteParity(
     ];
   }
 
-  const cantTest = (detail: string): Finding => ({
-    packageId: entry.packageId,
-    check: CHECK,
-    severity: "warn",
-    message: token
-      ? `live check failed: ${detail}`
-      : `could not list tools (${detail}); no credential configured — skipped`,
-  });
+  const endpoint = authedEndpoint(url, manifest, token);
+  const cantTest = (err: unknown): Finding => {
+    const detail = endpoint.redact(err instanceof Error ? err.message : String(err));
+    return {
+      packageId: entry.packageId,
+      check: CHECK,
+      severity: "warn",
+      message: token
+        ? `live check failed: ${detail}`
+        : `could not list tools (${detail}); no credential configured — skipped`,
+    };
+  };
 
   let client: Awaited<ReturnType<typeof createMcpHttpClient>>;
   try {
-    client = await createMcpHttpClient(url, {
+    client = await createMcpHttpClient(endpoint.url, {
       fetch: ssrfGuardedFetch,
       defaultTimeoutMs: CONNECT_TIMEOUT_MS,
-      ...(token ? { extraHeaders: credentialHeaders(manifest, token) } : {}),
+      extraHeaders: endpoint.headers,
     });
   } catch (err) {
     if (isSsrfError(err)) {
@@ -154,7 +166,7 @@ export async function checkMcpRemoteParity(
         },
       ];
     }
-    return [cantTest(err instanceof Error ? err.message : String(err))];
+    return [cantTest(err)];
   }
 
   try {
@@ -192,7 +204,7 @@ export async function checkMcpRemoteParity(
         },
       ];
     }
-    return [cantTest(err instanceof Error ? err.message : String(err))];
+    return [cantTest(err)];
   } finally {
     await client.close().catch(() => {});
   }

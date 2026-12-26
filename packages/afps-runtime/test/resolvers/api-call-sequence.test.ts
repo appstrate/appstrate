@@ -2,7 +2,12 @@
 // Copyright 2026 Appstrate
 
 import { describe, it, expect } from "bun:test";
-import { runApiCall } from "../../src/resolvers/api-call-sequence.ts";
+import {
+  runApiCall,
+  type ApiCallCredentialSet,
+  type ApiCallSequence,
+} from "../../src/resolvers/api-call-sequence.ts";
+import { planHttpDeliveryInjection } from "../../src/resolvers/http-delivery.ts";
 
 describe("runApiCall — a call that substitutes a credential field", () => {
   it("scrubs the injected value too, which no field holds as such", async () => {
@@ -40,5 +45,258 @@ describe("runApiCall — a call that substitutes a credential field", () => {
     if (outcome.ok || outcome.stage !== "send") throw new Error("expected a transport failure");
     expect(outcome.failure.message).toStartWith("refused Basic ");
     expect(outcome.failure.message).not.toContain(injected);
+  });
+});
+
+const SECRET = "s3cr/et+K 9";
+const SENT = "key=s3cr%2Fet%2BK%209";
+
+const credentialSet = (
+  value: string,
+  overrides: Partial<ApiCallCredentialSet> = {},
+): ApiCallCredentialSet => ({
+  credentials: { api_key: value },
+  authorizedUris: ["https://api.acme.com/**"],
+  allowAllUris: false,
+  delivery: { in: "query", name: "key", prefix: "", value, allowServerOverride: false },
+  ...overrides,
+});
+
+/** A call whose credential goes in `?key=`, `answers` served in order. */
+async function callWithQueryKey(
+  answers: Array<Response | Error>,
+  overrides: Partial<ApiCallSequence<ApiCallCredentialSet>> = {},
+) {
+  const requested: string[] = [];
+  const credentials = overrides.credentials ?? credentialSet(SECRET);
+  const outcome = await runApiCall({
+    integrationId: "@acme/api",
+    target: "https://api.acme.com/v1",
+    headers: {},
+    body: null,
+    declaredUris: credentials.authorizedUris ?? [],
+    credentials,
+    injectsCredential: () => true,
+    attempt: (request, { delivery }) => ({
+      init: { method: "GET", headers: request.headers },
+      injection: planHttpDeliveryInjection(delivery!, { url: request.url, headerNames: [] }),
+    }),
+    internalHost: () => false,
+    resolveHost: async () => ["203.0.113.7"],
+    fetchFn: (async (url: string) => {
+      const answer = answers[requested.push(url) - 1];
+      if (answer instanceof Error) throw answer;
+      return answer ?? new Response("done");
+    }) as unknown as typeof fetch,
+    ...overrides,
+  });
+  return { outcome, requested };
+}
+
+const redirect = (location: string, status = 302) =>
+  new Response(null, { status, headers: { location } });
+
+/** Everything a log, a serializer or an inspector could show of `err`. */
+const shown = (err: unknown): string => {
+  const own = Object.fromEntries(
+    Object.getOwnPropertyNames(err).map((k) => [k, String((err as Record<string, unknown>)[k])]),
+  );
+  return `${JSON.stringify(own)} ${Bun.inspect(err)}`;
+};
+const LEAK = /s3cr/i;
+
+describe("runApiCall — a credential in the query", () => {
+  it("matches authorized_uris without the parameter, an exact entry included", async () => {
+    const url = "https://api.acme.com/v1/items";
+    const { outcome, requested } = await callWithQueryKey([], {
+      target: url,
+      credentials: credentialSet(SECRET, { authorizedUris: [url] }),
+    });
+    expect(requested).toEqual([`${url}?${SENT}`]);
+    expect(outcome).toMatchObject({ ok: true, exchange: { finalUrl: url } });
+  });
+
+  it("holds it to the allowlist's bound: a host-open one is refused, nothing sent", async () => {
+    const { outcome, requested } = await callWithQueryKey([], {
+      credentials: credentialSet(SECRET, { authorizedUris: ["https://**"] }),
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "credential_exfiltration_refused" });
+    expect(requested).toEqual([]);
+  });
+
+  it("drops it on a redirect that reaches a host past the wildcard's registrable domain", async () => {
+    const { requested } = await callWithQueryKey(
+      [redirect("https://sqs.us-east-1.amazonaws.com/q")],
+      {
+        target: "https://sts.amazonaws.com/v1",
+        credentials: credentialSet(SECRET, { authorizedUris: ["https://*.amazonaws.com/**"] }),
+      },
+    );
+    expect(requested).toEqual([
+      `https://sts.amazonaws.com/v1?${SENT}`,
+      "https://sqs.us-east-1.amazonaws.com/q",
+    ]);
+  });
+
+  it("replays a 401 with the refreshed value, on every hop of the replay", async () => {
+    const { outcome, requested } = await callWithQueryKey(
+      [new Response("no", { status: 401 }), redirect("/v2")],
+      { refresh: async () => credentialSet("fresh") },
+    );
+    expect(requested).toEqual([
+      `https://api.acme.com/v1?${SENT}`,
+      "https://api.acme.com/v1?key=fresh",
+      "https://api.acme.com/v2?key=fresh",
+    ]);
+    expect(outcome).toMatchObject({ ok: true, exchange: { response: { status: 200 } } });
+  });
+
+  it("judges no credential on a 401 the caller's own allowed parameter got", async () => {
+    let refreshed = false;
+    const credentials = credentialSet(SECRET);
+    const { outcome, requested } = await callWithQueryKey([new Response("no", { status: 401 })], {
+      target: "https://api.acme.com/v1?key=mine",
+      credentials: {
+        ...credentials,
+        delivery: { ...credentials.delivery!, allowServerOverride: true },
+      },
+      refresh: async () => {
+        refreshed = true;
+        return null;
+      },
+    });
+    expect(requested).toEqual(["https://api.acme.com/v1?key=mine"]);
+    expect(refreshed).toBe(false);
+    expect(outcome).toMatchObject({ ok: true, exchange: { answered: null } });
+  });
+
+  it("masks its echo in the URL-bearing headers only, everything else as sent", async () => {
+    const answer = new Response(`see ?${SENT}`, {
+      status: 200,
+      headers: {
+        "content-location": `/v1?${SENT}&page=1`,
+        link: `<https://api.acme.com/v1?page=2&${SENT}>; rel="next"`,
+        refresh: `5; url=/v1?${SENT}`,
+        "x-request-id": SENT,
+      },
+    });
+    answer.headers.append("set-cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
+    answer.headers.append("set-cookie", "b=2");
+    const { outcome } = await callWithQueryKey([answer]);
+    if (!outcome.ok) throw new Error("expected an answer");
+    const { response } = outcome.exchange;
+    expect(response.headers.get("content-location")).toBe("/v1?key=REDACTED&page=1");
+    expect(response.headers.get("link")).toBe(
+      '<https://api.acme.com/v1?page=2&key=REDACTED>; rel="next"',
+    );
+    expect(response.headers.get("refresh")).toBe("5; url=/v1?key=REDACTED");
+    expect(response.headers.get("x-request-id")).toBe(SENT);
+    expect(response.headers.getSetCookie()).toHaveLength(2);
+    expect(await response.text()).toBe(`see ?${SENT}`);
+  });
+
+  it("hands back a redirect off the allowlist, unfollowed, its Location masked", async () => {
+    const nested = encodeURIComponent(encodeURIComponent(`/v1?${SENT}`));
+    const { outcome, requested } = await callWithQueryKey([
+      redirect(`https://login.other.net/?${SENT}&next=${nested}`, 307),
+    ]);
+    expect(requested).toHaveLength(1);
+    if (!outcome.ok) throw new Error("expected an answer");
+    const { response, finalUrl } = outcome.exchange;
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(
+      "https://login.other.net/?key=REDACTED&next=%252Fv1%253Fkey%253DREDACTED",
+    );
+    expect(finalUrl).toBe("https://api.acme.com/v1");
+  });
+
+  it("still refuses that redirect to a call that substitutes a field, naming no value", async () => {
+    const { outcome } = await callWithQueryKey([redirect(`https://other.net/?${SENT}`)], {
+      headers: { "X-Key": "{{api_key}}" },
+    });
+    if (outcome.ok || outcome.stage !== "send") throw new Error("expected a refusal");
+    expect(outcome.failure).toMatchObject({ code: "unauthorized_target", redirect: true });
+    expect(shown(outcome.error)).not.toMatch(LEAK);
+  });
+
+  it("refuses a value percent-encoding cannot write, nothing sent", async () => {
+    const { outcome, requested } = await callWithQueryKey([], {
+      credentials: credentialSet("s3cr\ud800"),
+    });
+    expect(requested).toEqual([]);
+    expect(outcome).toMatchObject({
+      ok: false,
+      stage: "inject",
+      dispatched: false,
+      failure: { code: "credential_unusable" },
+    });
+    expect(shown((outcome as { error: unknown }).error)).not.toMatch(LEAK);
+  });
+
+  it("sends a value no header could carry", async () => {
+    const { requested } = await callWithQueryKey([], { credentials: credentialSet("a\r\nb€") });
+    expect(requested).toEqual(["https://api.acme.com/v1?key=a%0D%0Ab%E2%82%AC"]);
+  });
+
+  it("scrubs it from a transport error that quotes the URL, the pair or the value", async () => {
+    const url = `https://api.acme.com/v1?${SENT}`;
+    const thrown = Object.assign(new Error(`cannot open ${url} (${SENT}) with ${SECRET}`), {
+      code: "ConnectionRefused",
+      path: url,
+    });
+    const { outcome } = await callWithQueryKey([thrown]);
+    if (outcome.ok || outcome.stage !== "send") throw new Error("expected a transport failure");
+    expect(outcome.failure).toMatchObject({
+      code: "upstream_unreachable",
+      systemCode: "ConnectionRefused",
+    });
+    expect(outcome.failure.message).toContain("api.acme.com");
+    expect(shown(outcome.error)).not.toMatch(LEAK);
+  });
+
+  describe("over Bun's own transport", () => {
+    /** An upstream that resets the connection, after its headers when `answered`. */
+    async function reset(answered: boolean) {
+      const server = Bun.listen<undefined>({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(socket) {
+            if (answered) socket.write("HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\npart");
+            setTimeout(() => socket.terminate(), 20);
+          },
+        },
+      });
+      const origin = `http://127.0.0.1:${server.port}`;
+      try {
+        const { outcome } = await callWithQueryKey([], {
+          target: `${origin}/v1`,
+          credentials: credentialSet(SECRET, { authorizedUris: [`${origin}/**`] }),
+          internalHost: () => true,
+          fetchFn: undefined,
+        });
+        if (!answered) {
+          if (outcome.ok || outcome.stage !== "send") throw new Error("expected a failure");
+          return outcome.error;
+        }
+        if (!outcome.ok) throw new Error("expected an answer");
+        expect(outcome.exchange.response.url).not.toMatch(LEAK);
+        return await outcome.exchange.response.text().then(
+          () => null,
+          (err: unknown) => err,
+        );
+      } finally {
+        server.stop(true);
+      }
+    }
+
+    it.each([
+      ["a connection reset", false],
+      ["a body cut after its headers", true],
+    ])("throws nothing that holds it on %s", async (_label, answered) => {
+      const err = await reset(answered);
+      expect(err).toBeInstanceOf(Error);
+      expect(shown(err)).not.toMatch(LEAK);
+    });
   });
 });

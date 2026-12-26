@@ -9,7 +9,7 @@
  * outcome itself.
  */
 
-import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
+import { UnsendableValueError, type QueryCredential } from "@appstrate/afps-shared/delivery-http";
 import { prepareApiCallRequest, type PreparedApiCallRequest } from "./api-call-request.ts";
 import {
   classifyApiCallFailure,
@@ -20,7 +20,11 @@ import {
 } from "./api-call-engine.ts";
 import { URL_POLICY_REFUSAL_CODE, type ApiCallFailureCode } from "./api-call-failure-codes.ts";
 import type { CookieScope } from "./cookie-jar.ts";
-import type { HttpDeliveryInjectionDecision, HttpDeliveryPlan } from "./http-delivery.ts";
+import {
+  injectedQueryCredential,
+  type HttpDeliveryInjectionDecision,
+  type HttpDeliveryPlan,
+} from "./http-delivery.ts";
 import {
   credentialUrlPolicy,
   redactionFields,
@@ -41,8 +45,9 @@ export interface ApiCallCredentialSet {
 
 /** One attempt's request, as its caller writes it for a credential set. */
 export interface ApiCallAttempt {
-  /** Headers with the credential injected, body, signal, transport options. */
+  /** Headers with the credential a header carries, body, signal, transport options. */
   init: RequestInit;
+  /** A `query` one is not in `init`: the engine writes it on each request. */
   injection: HttpDeliveryInjectionDecision;
 }
 
@@ -76,7 +81,7 @@ export type ApiCallOutcome<C extends ApiCallCredentialSet> =
   | { ok: false; stage: "policy"; code: ApiCallFailureCode; message: string }
   | {
       ok: false;
-      /** `inject`: no header could carry the credential, nothing was sent. */
+      /** `inject`: the credential cannot be written where it goes, nothing was sent. */
       stage: "inject" | "send";
       error: unknown;
       failure: ApiCallFailureClass;
@@ -108,7 +113,7 @@ export interface ApiCallSequence<C extends ApiCallCredentialSet> extends Pick<
   credentials: C;
   /** The set makes the call carry a credential the URL policy must bound. */
   injectsCredential: (request: PreparedApiCallRequest, set: C) => boolean;
-  /** Throws {@link InvalidHeaderValueError} when no header can carry the credential. */
+  /** Throws an {@link UnsendableValueError} when no header can carry the credential. */
   attempt: (request: PreparedApiCallRequest, set: C) => ApiCallAttempt | Promise<ApiCallAttempt>;
   /** The call's cookie view, given the hosts sharing cookies (null: every host). */
   cookies?: (
@@ -179,16 +184,20 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
   ): Promise<ApiCallExchange<C> | Extract<ApiCallOutcome<C>, { stage: "inject" | "send" }>> => {
     checkpoint(replayOf);
     let attempt: ApiCallAttempt;
+    let queryCredential: QueryCredential | undefined;
     try {
       attempt = await call.attempt(request, set);
+      queryCredential = injectedQueryCredential(attempt.injection);
     } catch (error) {
-      if (!(error instanceof InvalidHeaderValueError)) throw error;
+      if (!(error instanceof UnsendableValueError)) throw error;
       const failure = classifyApiCallFailure(error);
       return { ok: false, stage: "inject", error, failure, dispatched: false, replayOf };
     }
     for (const name of request.credentialHeaders) credentialHeaders.add(name);
     const { injection } = attempt;
-    if (injection.kind !== "none") credentialHeaders.add(injection.name);
+    if (injection.kind !== "none" && injection.in === "header") {
+      credentialHeaders.add(injection.name);
+    }
     // Siblings share cookies only across hosts the manifest names literally, never a rendered one.
     cookies ??= Promise.resolve(call.cookies?.(policy.allowAllUris ? null : declaredUris));
     const jar = await cookies;
@@ -206,6 +215,7 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
         // The policy's, not the raw flag: a templated credential must not leave the allowlist.
         allowAllUris: policy.allowAllUris,
         credentialHeaders: [...credentialHeaders],
+        ...(queryCredential ? { queryCredential } : {}),
         internalHost,
         targetHost,
         credentialFields,

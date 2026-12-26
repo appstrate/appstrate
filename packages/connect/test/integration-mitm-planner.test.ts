@@ -281,3 +281,50 @@ describe("planMitmAction — dedup", () => {
     expect(auths.length).toBe(1);
   });
 });
+
+describe("planMitmAction — a credential in the query", () => {
+  const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+    in: "query",
+    name: "key",
+    prefix: "",
+    value: "secret",
+    allowServerOverride: false,
+    ...overrides,
+  });
+  const action = (p: HttpDeliveryPlan) =>
+    planMitmAction(
+      {
+        url: "https://api.maps.com/geocode",
+        headerNames: ["Authorization", "key"],
+        deliveryPlans: { maps: p },
+      },
+      payload(auth("maps", { authorizedUris: ["https://api.maps.com/geocode"] })),
+    );
+
+  it("injects under an exact entry, stripping the universal pair and no header of that name", () => {
+    expect(action(plan())).toMatchObject({
+      matchedAuth: { authKey: "maps" },
+      injection: { kind: "inject", in: "query", name: "key", value: "secret" },
+      strippedHeaderNames: ["Authorization", "Proxy-Authorization"],
+    });
+  });
+
+  it("keeps stripping Authorization for a parameter of that name the caller may override", () => {
+    const { injection, strippedHeaderNames } = action(
+      plan({ name: "Authorization", allowServerOverride: true }),
+    );
+    expect(injection.kind).toBe("inject");
+    expect(strippedHeaderNames).toContain("Authorization");
+  });
+
+  it("lets the caller's parameter win only where the manifest allows it", () => {
+    const uris = { authorizedUris: ["https://api.maps.com/**"] };
+    const decide = (p: HttpDeliveryPlan) =>
+      planMitmAction(
+        { url: "https://api.maps.com/v1?key=mine", headerNames: [], deliveryPlans: { maps: p } },
+        payload(auth("maps", uris)),
+      ).injection.kind;
+    expect(decide(plan())).toBe("inject");
+    expect(decide(plan({ allowServerOverride: true }))).toBe("caller_override");
+  });
+});

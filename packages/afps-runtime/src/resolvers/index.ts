@@ -42,6 +42,7 @@ export { resolvePackageRef } from "./bundle-adapter.ts";
 // Canonical `delivery.http` credential-injection resolver (shared with
 // `@appstrate/connect`, which re-exports these).
 export {
+  injectedQueryCredential,
   planHttpDeliveryInjection,
   resolveHttpDelivery,
   type HttpDeliveryConfig,
@@ -120,6 +121,7 @@ export {
   HOP_BY_HOP_HEADERS,
   mayHaveReachedUpstream,
   redactCredentialHost,
+  redactQueryCredential,
   RESPONSE_COOKIE_HEADERS,
   type ApiCallFailureClass,
 } from "./api-call-engine.ts";

@@ -37,7 +37,6 @@ import {
   cookieScope,
   credentialUnusableMessage,
   mayHaveReachedUpstream,
-  planHttpDeliveryInjection,
   runApiCall,
   templateHost,
   templateTarget,
@@ -111,7 +110,7 @@ type ProxyCallInput = {
   target: string;
   /**
    * Headers forwarded to upstream. Each `{{field}}` takes its credential field,
-   * encoded for its place; the proxy adds the credential header (e.g.
+   * encoded for its place; the proxy adds the credential (e.g.
    * `Authorization`) server-side.
    */
   headers?: Record<string, string>;
@@ -141,7 +140,7 @@ type ProxyCallInput = {
   upstreamProxy?: UpstreamProxy | null;
   substituteBody?: boolean;
   /**
-   * Headers go as written, no `{{field}}` substituted (the credential header is still injected).
+   * Headers go as written, no `{{field}}` substituted (the credential is still injected).
    * For a caller relaying another party's values, such as a protocol client echoing what the
    * upstream sent it, which must never name a credential field.
    */
@@ -347,11 +346,10 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       body: typeof input.body === "string" && input.substituteBody ? input.body : null,
       declaredUris,
       credentials: resolved,
-      injectsCredential: (_request, { delivery }) =>
-        delivery !== null && planHttpDeliveryInjection(delivery, []).kind === "inject",
+      injectsCredential: (_request, { delivery }) => delivery !== null && delivery.value.length > 0,
       attempt: (request, set) => {
         const headers = new Headers(literal ? input.headers : request.headers);
-        const injection = applyHttpDelivery(headers, set.delivery);
+        const injection = applyHttpDelivery({ url: request.url, headers }, set.delivery);
         const init: BunFetchRequestInit & { duplex?: string } = {
           method: input.method,
           headers,
@@ -482,7 +480,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     answer = outcome.replayOf;
   } else {
     await persistJar().catch(logJarFault);
-    // A refreshed credential no header can carry is the connection's fault, not transient.
+    // A refreshed credential the call cannot carry is the connection's fault, not transient.
     throw outcome.stage === "inject"
       ? unusableCredential(
           getErrorMessage(outcome.error),

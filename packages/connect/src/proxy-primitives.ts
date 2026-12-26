@@ -45,19 +45,21 @@ export interface ProxyCredentialsPayload {
 }
 
 /**
- * Apply `plan` onto `headers` in-place. The platform credential replaces a
- * case-insensitive caller match by default; a caller header is preserved only
- * when the manifest explicitly declares `allow_server_override: true`. A
- * credential that is no HTTP field value throws `InvalidHeaderValueError`
- * (`@appstrate/afps-shared/delivery-http`).
+ * Decide what `plan` injects in `request`, and write a header credential onto its
+ * `headers` in-place. The platform credential replaces what the caller wrote there
+ * by default; the caller's is preserved only when the manifest explicitly declares
+ * `allow_server_override: true`. A header credential that is no HTTP field value
+ * throws `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`). A query
+ * credential is only decided: `runApiCall` writes it on the requests it sends.
  */
 export function applyHttpDelivery(
-  headers: Headers,
+  request: { url: string; headers: Headers },
   plan: HttpDeliveryPlan | null,
 ): HttpDeliveryInjectionDecision {
   if (!plan) return { kind: "none" };
-  const decision = planHttpDeliveryInjection(plan, [...headers.keys()]);
-  if (decision.kind !== "inject") return decision;
+  const { url, headers } = request;
+  const decision = planHttpDeliveryInjection(plan, { url, headerNames: [...headers.keys()] });
+  if (decision.kind !== "inject" || decision.in !== "header") return decision;
   assertHttpFieldValue(decision.name, decision.value);
   headers.set(decision.name, decision.value);
   return decision;

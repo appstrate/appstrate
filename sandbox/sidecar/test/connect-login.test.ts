@@ -429,7 +429,7 @@ describe("runConnectLogin", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
 
     // The substitution window must still be closed after the rejection.
     expect(source.activeInputs()).toBeNull();

@@ -8,7 +8,13 @@ import {
   InvalidHeaderValueError,
   isBareAuthSchemePrefix,
   isHttpFieldValue,
+  maskQueryCredential,
   projectHttpDeliveryConfig,
+  queryParameterNames,
+  UnencodableParameterError,
+  assertEncodableParameter,
+  withoutQueryCredential,
+  withQueryParameter,
 } from "../src/delivery-http.ts";
 
 describe("projectHttpDeliveryConfig", () => {
@@ -86,6 +92,12 @@ describe("injectsHttpCredential", () => {
     expect(injectsHttpCredential("custom", { name: "X-Token" })).toBe(true);
     expect(injectsHttpCredential("api_key", { name: "" })).toBe(false);
   });
+
+  it("follows the declared parameter name in the query, never a default header's", () => {
+    expect(injectsHttpCredential("api_key", { in: "query", name: "key" })).toBe(true);
+    expect(injectsHttpCredential("custom", { in: "query", name: "key" })).toBe(true);
+    expect(injectsHttpCredential("api_key", { in: "query" })).toBe(false);
+  });
 });
 
 describe("isHttpFieldValue", () => {
@@ -142,5 +154,135 @@ describe("assertHttpFieldValue", () => {
 
   it("returns for a valid value", () => {
     expect(() => assertHttpFieldValue("Authorization", "Bearer tok")).not.toThrow();
+  });
+});
+
+describe("queryParameterNames", () => {
+  it("lists decoded names, in order, the fragment left out", () => {
+    expect(queryParameterNames("https://h/p?a=1&api%5Fkey=2&a+b=3&c&&=4#x?y=1")).toEqual([
+      "a",
+      "api_key",
+      "a b",
+      "c",
+      "",
+      "",
+    ]);
+    expect(queryParameterNames("https://h/p#?a=1")).toEqual([]);
+  });
+});
+
+describe("withQueryParameter", () => {
+  const cases: Array<[label: string, url: string, value: string, expected: string]> = [
+    ["no query", "https://h/p", "v", "https://h/p?key=v"],
+    ["an empty query", "https://h/p?", "v", "https://h/p?key=v"],
+    ["a fragment", "https://h/p?a=1#f?key=1", "v", "https://h/p?a=1&key=v#f?key=1"],
+    ["a fragment and no query", "https://h/p#f", "v", "https://h/p?key=v#f"],
+    [
+      "bytes no serializer would keep",
+      "https://h/p?q=a+b%20c&%7e=~&x=%zz&&flag&d=1:2/3",
+      "v",
+      "https://h/p?q=a+b%20c&%7e=~&x=%zz&&flag&d=1:2/3&key=v",
+    ],
+    ["duplicates", "https://h/p?key=1&a=2&key=3&key", "v", "https://h/p?a=2&key=v"],
+    ["an encoded spelling", "https://h/p?%6Bey=1&a=2&ke%79=3", "v", "https://h/p?a=2&key=v"],
+    ["another case", "https://h/p?KEY=1", "v", "https://h/p?KEY=1&key=v"],
+    ["a name after a stray ?", "https://h/p??key=1", "v", "https://h/p??key=1&key=v"],
+    ["an empty value", "https://h/p?key=1", "", "https://h/p?key="],
+    [
+      "reserved characters",
+      "https://h/p",
+      "a b+c&d=e#f%",
+      "https://h/p?key=a%20b%2Bc%26d%3De%23f%25",
+    ],
+    ["unicode", "https://h/p", "é😀", "https://h/p?key=%C3%A9%F0%9F%98%80"],
+  ];
+  it.each(cases)("writes the pair over %s", (_label, url, value, expected) => {
+    expect(withQueryParameter(url, "key", value)).toBe(expected);
+  });
+
+  it("encodes the name", () => {
+    expect(withQueryParameter("https://h/p?filter%5Bk%5D=1&a=1", "filter[k]", "v")).toBe(
+      "https://h/p?a=1&filter%5Bk%5D=v",
+    );
+  });
+});
+
+describe("withoutQueryCredential", () => {
+  const credential = { name: "key", value: "s+1 é" };
+  it("removes the pair however it is encoded, and nothing else", () => {
+    expect(
+      withoutQueryCredential(
+        "https://h/p?a=+1&key=s%2B1%20%C3%A9&k%65y=s%2b1+%c3%a9&b#f",
+        credential,
+      ),
+    ).toBe("https://h/p?a=+1&b#f");
+  });
+
+  it("leaves no dangling ?", () => {
+    expect(withoutQueryCredential("https://h/p?key=s%2B1%20%C3%A9", credential)).toBe(
+      "https://h/p",
+    );
+  });
+
+  it("keeps the same name with another value, and the same value under another name", () => {
+    const url = "https://h/p?key=other&page=s%2B1%20%C3%A9";
+    expect(withoutQueryCredential(url, credential)).toBe(url);
+  });
+});
+
+describe("maskQueryCredential", () => {
+  const credential = { name: "api_key", value: "s/3 c+é&t" };
+  const pair = `api_key=${encodeURIComponent(credential.value)}`;
+
+  it("masks the pair raw, encoded, and encoded once or twice more as a whole", () => {
+    const once = encodeURIComponent(pair);
+    const texts = [`api_key=${credential.value}`, pair, once, encodeURIComponent(once)];
+    for (const text of texts) {
+      const masked = maskQueryCredential(`https://h/p?next=x&${text}&z=1`, credential);
+      expect(masked).toContain("REDACTED&z=1");
+      expect(masked).toStartWith("https://h/p?next=x&api_key");
+      expect(masked).not.toContain("t&z");
+    }
+    expect(maskQueryCredential(`https://h/cb?next=%2Fp%3F${once}`, credential)).toBe(
+      "https://h/cb?next=%2Fp%3Fapi_key%3DREDACTED",
+    );
+  });
+
+  it("masks other spellings of the same pair: hex case, + for a space, unencoded sub-delims", () => {
+    for (const spelling of [
+      "s%2f3+c%2b%c3%a9%26t",
+      "s/3%20c%2B%C3%A9%26t",
+      "s/3 c+\u00c3\u00a9&t",
+    ]) {
+      expect(maskQueryCredential(`/p?api%5fkey=${spelling}`, credential)).toBe(
+        "/p?api%5fkey=REDACTED",
+      );
+    }
+  });
+
+  it("masks every occurrence of a Link header, its other parameters kept", () => {
+    const link = `<https://h/p?${pair}&page=2>; rel="next", <https://h/p?page=9&${pair}>; rel="last"`;
+    expect(maskQueryCredential(link, credential)).toBe(
+      '<https://h/p?api_key=REDACTED&page=2>; rel="next", <https://h/p?page=9&api_key=REDACTED>; rel="last"',
+    );
+  });
+
+  it("matches the pair, never the value or a longer name alone", () => {
+    const text = "https://h/p/1?page=1&monkey=1&x-key=1&KEY=1";
+    expect(maskQueryCredential(text, { name: "key", value: "1" })).toBe(text);
+  });
+});
+
+describe("assertEncodableParameter", () => {
+  it("refuses a lone surrogate, naming the parameter and never the value", () => {
+    let caught: unknown;
+    try {
+      assertEncodableParameter("key", "SECRET\ud800");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(UnencodableParameterError);
+    expect((caught as Error).message).toBe('Query parameter "key" cannot be percent-encoded');
+    expect(() => assertEncodableParameter("key", "\r\n\u0000 €😀")).not.toThrow();
   });
 });

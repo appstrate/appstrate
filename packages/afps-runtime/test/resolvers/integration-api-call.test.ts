@@ -2182,3 +2182,102 @@ describe("RemoteAppstrateIntegrationResolver", () => {
     }
   });
 });
+
+describe("LocalIntegrationResolver — a key delivered in the query", () => {
+  const KEY = "l0cal/k+y";
+  const SENT = "key=l0cal%2Fk%2By";
+
+  async function localTool(
+    opts: { authorizedUris?: string[]; allowServerOverride?: boolean; key?: string } = {},
+    answers: Array<Response | Error> = [],
+  ) {
+    const { integration } = apiKeyIntegrationManifest("@acme/api", opts);
+    const { value } = integration.auths.main.delivery.http;
+    Object.assign(integration.auths.main.delivery, {
+      http: {
+        in: "query",
+        name: "key",
+        value,
+        ...(opts.allowServerOverride ? { allow_server_override: true } : {}),
+      },
+    });
+    const sent: Array<{ url: string; headers: Headers }> = [];
+    const resolver = new LocalIntegrationResolver({
+      resolveHost: async () => ["203.0.113.7"],
+      creds: {
+        version: 1,
+        integrations: { "@acme/api": { fields: { api_key: opts.key ?? KEY } } },
+      },
+      fetch: (async (url: string, init?: RequestInit) => {
+        const answer = answers[sent.push({ url, headers: new Headers(init?.headers) }) - 1];
+        if (answer instanceof Error) throw answer;
+        return answer ?? new Response("{}");
+      }) as unknown as typeof fetch,
+    });
+    const bundle = makeBundle(makePackage("@acme/agent", "1.0.0", "agent", {}), [
+      makePackage("@acme/api", "1.0.0", "integration", {}, integration),
+    ]);
+    const [tool] = await resolver.resolve([{ name: "@acme/api", version: "^1" }], bundle);
+    return {
+      sent,
+      call: (target: string, headers?: Record<string, string>) =>
+        tool!.execute({ method: "GET", target, ...(headers ? { headers } : {}) }, makeCtx().ctx),
+    };
+  }
+
+  it("calls an exact authorized_uris entry, the key on the wire and in no header", async () => {
+    const url = "https://api.acme.com/v1/items";
+    const { call, sent } = await localTool({ authorizedUris: [url] });
+    await call(url, { key: "kept", Authorization: "Bearer mine" });
+    expect(sent.map((s) => s.url)).toEqual([`${url}?${SENT}`]);
+    expect(sent[0]!.headers.get("key")).toBe("kept");
+    expect(sent[0]!.headers.get("authorization")).toBeNull();
+    expect(JSON.stringify([...sent[0]!.headers])).not.toContain("l0cal");
+  });
+
+  it("replaces the caller's own parameter, unless allow_server_override lets it win", async () => {
+    const target = "https://api.acme.com/v1?key=mine&KEY=2&q=a+b";
+    const strict = await localTool();
+    await strict.call(target);
+    expect(strict.sent[0]!.url).toBe(`https://api.acme.com/v1?KEY=2&q=a+b&${SENT}`);
+    const open = await localTool({ allowServerOverride: true });
+    await open.call(target);
+    expect(open.sent[0]!.url).toBe(target);
+  });
+
+  it("hands the agent an off-allowlist redirect with the key masked", async () => {
+    const { call, sent } = await localTool({}, [
+      new Response(null, {
+        status: 302,
+        headers: { location: `https://files.other.net/x?${SENT}&sig=1` },
+      }),
+    ]);
+    const result = JSON.stringify(await call("https://api.acme.com/v1"));
+    expect(sent).toHaveLength(1);
+    expect(result).toContain("https://files.other.net/x?key=REDACTED&sig=1");
+    expect(result).not.toContain("l0cal");
+  });
+
+  it("throws a transport error that holds the key nowhere", async () => {
+    const url = `https://api.acme.com/v1?${SENT}`;
+    const { call } = await localTool({}, [
+      Object.assign(new Error(`cannot reach ${url}`), { code: "ECONNRESET", path: url }),
+    ]);
+    const err = await call("https://api.acme.com/v1").then(
+      () => null,
+      (e: unknown) => e as Error & { details: unknown },
+    );
+    expect(err).toMatchObject({ code: "upstream_unreachable" });
+    const own = Object.getOwnPropertyNames(err).map((k) => (err as never)[k]);
+    expect(`${JSON.stringify(own)} ${Bun.inspect(err)}`).not.toContain("l0cal");
+  });
+
+  it("refuses a key percent-encoding cannot write", async () => {
+    const { call, sent } = await localTool({ key: "l0cal\udfff" });
+    await expect(call("https://api.acme.com/v1")).rejects.toMatchObject({
+      code: "credential_unusable",
+      message: expect.not.stringContaining("l0cal"),
+    });
+    expect(sent).toEqual([]);
+  });
+});

@@ -36,7 +36,10 @@ import { activatePackage } from "../../../src/services/space-packages.ts";
 import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
-import { resolveLiveIntegrationCredentials } from "../../../src/services/integration-credentials-resolver.ts";
+import {
+  resolveLiveIntegrationCredentials,
+  serializeIntegrationCredentialsWire,
+} from "../../../src/services/integration-credentials-resolver.ts";
 import { resolveConnectionsForRun } from "../../../src/services/integration-connection-resolver.ts";
 import {
   clearUpstreamRejections,
@@ -1131,5 +1134,20 @@ describe("resolveLiveIntegrationCredentials", () => {
       status = (err as { status?: number }).status;
     }
     expect(status).toBe(404);
+  });
+});
+
+describe("serializeIntegrationCredentialsWire", () => {
+  it("names where each plan writes its credential", () => {
+    const plan = { name: "key", prefix: "", value: "k", allowServerOverride: false };
+    const wire = serializeIntegrationCredentialsWire({
+      auths: [],
+      deliveryPlans: { a: { in: "header", ...plan }, b: { in: "query", ...plan } },
+    });
+    const sent = { name: "key", prefix: "", value: "k", allow_server_override: false };
+    expect(wire.delivery_plans).toEqual({
+      a: { in: "header", ...sent },
+      b: { in: "query", ...sent },
+    });
   });
 });

@@ -62,7 +62,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         // to swallow. The runtime must now surface a clear error.
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
   });
 
   it("throws when delivery.http.name is whitespace-only (resolver collapses to null)", async () => {
@@ -86,7 +86,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
   });
 
   it("still installs the session when delivery.http resolves to a real plan", async () => {
@@ -117,6 +117,28 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
     expect(plans.primary?.value).toBe("TOK");
   });
 
+  it("installs a session delivered in the query, its prefix never the type's header one", async () => {
+    const source = makeSource();
+    await runConnectLogin({
+      client: fakeClientReturning({ outputs: { access_token: "TOK" } }) as any,
+      namespace: "ns",
+      toolName: "login",
+      inputs: {},
+      source,
+      authKey: "primary",
+      authType: "custom",
+      authorizedUris: [],
+      deliveryHttp: { in: "query", name: "sid", value: "{$credential.access_token}" } as any,
+    });
+    expect(source.deliveryPlans().primary).toEqual({
+      in: "query",
+      name: "sid",
+      prefix: "",
+      value: "TOK",
+      allowServerOverride: false,
+    });
+  });
+
   it("leaves the substitution window closed after the rejection", async () => {
     // The injection window MUST close even on the zero-plan reject path —
     // the secret can never linger past the primitive's `finally`.
@@ -135,7 +157,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authorizedUris: [],
         deliveryHttp: { in: "header", name: "" } as any,
       }),
-    ).rejects.toThrow(/no injectable header/i);
+    ).rejects.toThrow(/no injectable credential/i);
 
     expect(source.activeInputs()).toBeNull();
   });

@@ -19,6 +19,11 @@ import type { Finding } from "./types.ts";
 import { AUTH_PROBES } from "./probes.ts";
 import { resolveAccessToken } from "./creds.ts";
 import { ssrfGuardedFetch } from "./ssrf-fetch.ts";
+import {
+  maskQueryCredential,
+  withQueryParameter,
+  type HttpDeliveryPlacement,
+} from "@appstrate/afps-shared/delivery-http";
 import { resolveAfpsHttpDelivery, type AfpsHttpDelivery } from "@appstrate/connect/afps-delivery";
 
 const CHECK = "auth-live";
@@ -68,16 +73,25 @@ export function requiredCredentialFields(
   return Array.isArray(required) ? required.filter((f): f is string => typeof f === "string") : [];
 }
 
+/** A probe request carrying a credential where the manifest puts it. */
+interface AuthedRequest {
+  url: string;
+  headers: Record<string, string>;
+  /** The same request without the credential. */
+  bare: { url: string; headers: Record<string, string> };
+  credential: { in: HttpDeliveryPlacement; name: string; value: string };
+}
+
 /**
  * Apply the manifest's auth delivery to a probe request, with every credential
  * field set to `secret`. Rendered by the runtime's own resolver
- * (`resolveAfpsHttpDelivery`), so the probe sends the byte-for-byte header a
+ * (`resolveAfpsHttpDelivery`), so the probe sends the byte-for-byte credential a
  * real run sends: the declared prefix concatenated verbatim (AFPS §7.6), the
  * per-auth-type default when none is declared (`""` for api_key, never a
  * "Bearer " no run sends), and templated values such as Basic
  * `{$credential.account_sid}:{$credential.auth_token}` base64-encoded.
  *
- * Returns `null` when the auth delivers no HTTP header (a `custom` auth, an
+ * Returns `null` when the auth delivers no HTTP credential (a `custom` auth, an
  * env-only delivery) — there is nothing a probe could send.
  */
 export function applyAuth(
@@ -85,20 +99,21 @@ export function applyAuth(
   manifest: Record<string, unknown>,
   secret: string,
   authKey: string,
-): { url: string; headers: Record<string, string>; credentialHeader: string } | null {
+): AuthedRequest | null {
   const auth = manifestAuth(manifest, authKey);
   if (!auth?.type) return null;
   const fields = Object.fromEntries(credentialFieldNames(auth).map((f) => [f, secret]));
   const plan = resolveAfpsHttpDelivery(auth.type, fields, auth.delivery?.http);
   if (!plan || plan.value.length === 0) return null;
+  const { name } = plan;
+  const value = `${plan.prefix}${plan.value}`;
+  const bare = { url, headers: { Accept: "application/json", "User-Agent": "Appstrate" } };
   return {
-    url,
-    headers: {
-      Accept: "application/json",
-      "User-Agent": "Appstrate",
-      [plan.name]: `${plan.prefix}${plan.value}`,
-    },
-    credentialHeader: plan.name,
+    ...(plan.in === "query"
+      ? { url: withQueryParameter(url, name, value), headers: bare.headers }
+      : { url, headers: { ...bare.headers, [name]: value } }),
+    bare,
+    credential: { in: plan.in, name, value },
   };
 }
 
@@ -202,7 +217,10 @@ export async function checkAuthLiveness(
       },
     ];
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = maskQueryCredential(
+      err instanceof Error ? err.message : String(err),
+      request.credential,
+    );
     return [
       {
         packageId: entry.packageId,

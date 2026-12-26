@@ -51,7 +51,7 @@ export function credentialUrlPolicy(input: {
   declaredUris: readonly string[];
   /** The list rendered for the call's connection. */
   authorizedUris: readonly string[];
-  /** The proxy itself adds a credential header to the call. */
+  /** The proxy itself adds a credential to the call. */
   injectsCredential: boolean;
 }): CredentialUrlPolicy {
   let substitutesCredential = false;
@@ -82,6 +82,9 @@ export function beyondBoundReason(host: string): string {
   return `${host}'s registrable domain lies outside the literal part of every wildcard entry that matches it; list that host in authorized_uris`;
 }
 
+/** The injected value's key among the scrubbed ones: one no manifest field can have. */
+export const INJECTED_CREDENTIAL = "injected credential";
+
 /**
  * Values to scrub from an echoed host, the injected one included (`base64(user:password)` is no
  * field's value): none when untemplated, where scrubbing is an oracle.
@@ -92,8 +95,7 @@ export function redactionFields(
   delivery: HttpDeliveryPlan | null,
 ): Readonly<Record<string, string>> {
   if (!policy.substitutesCredential) return {};
-  // A key no manifest field can have: it never shadows one.
-  return delivery ? { ...fields, "injected credential": delivery.value } : fields;
+  return delivery ? { ...fields, [INJECTED_CREDENTIAL]: delivery.value } : fields;
 }
 
 /** The `credential_unusable` message of an `api_call`; `problem` names no value. */

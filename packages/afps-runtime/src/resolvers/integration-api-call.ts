@@ -19,7 +19,7 @@
  * credential-source-specific:
  *
  *   - {@link LocalIntegrationResolver} reads a JSON creds file keyed by
- *     integration id and injects the credential header itself (offline /
+ *     integration id and injects the credential itself (offline /
  *     air-gapped dev — no refresh, no rotation).
  *   - {@link RemoteAppstrateIntegrationResolver} forwards every call through
  *     a pinned Appstrate instance's `/api/credential-proxy/proxy` route, with
@@ -62,6 +62,7 @@ import {
 import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
 import { forwardableHeaders } from "./api-call-engine.ts";
 import type { ApiCallFailureCode } from "./api-call-failure-codes.ts";
+import type { PreparedApiCallRequest } from "./api-call-request.ts";
 import { runApiCall } from "./api-call-sequence.ts";
 import { cookieScope, type CookieJar } from "./cookie-jar.ts";
 import { ApiCallFailureError, ResolverError } from "../errors.ts";
@@ -128,7 +129,7 @@ interface ApiCallIntegrationMeta {
   authorizedUris: string[];
   /** When true, the call skips the URL allowlist (SSRF blocklist still applies upstream). */
   allowAllUris: boolean;
-  /** `auths.{key}.delivery.http`, when declared. Drives header injection in local mode. */
+  /** `auths.{key}.delivery.http`, when declared. Drives the injection in local mode. */
   http?: HttpDeliveryConfig;
 }
 
@@ -463,6 +464,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
       const deliveryPlan = resolveLocalDeliveryPlan(meta, entry);
       const allowsAuthorizationOverride =
         deliveryPlan?.allowServerOverride === true &&
+        deliveryPlan.in === "header" &&
         deliveryPlan.name.toLowerCase() === "authorization";
 
       // Strip Appstrate transport headers before substitution. Authorization
@@ -495,11 +497,11 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         },
         injectsCredential: (request) =>
           deliveryPlan !== null &&
-          planHttpDeliveryInjection(deliveryPlan, Object.keys(request.headers)).kind !== "none",
+          planHttpDeliveryInjection(deliveryPlan, writtenBy(request)).kind !== "none",
         attempt: async (request) => {
           const { headers } = request;
           const injection = deliveryPlan
-            ? applyDeliveryPlan(headers, deliveryPlan)
+            ? applyDeliveryPlan(request, deliveryPlan)
             : ({ kind: "none" } as const);
           const resolvedBody = await resolveBodyForFetch(request.body ?? req.body, {
             allowFromFile: true,
@@ -604,7 +606,7 @@ function headerInvalid(integration: string, message: string): ResolverError {
  *   2. the integration manifest's `delivery.http` plan (auth-type defaults
  *      applied) — mirrors `@appstrate/connect`'s `resolveHttpDelivery`.
  *
- * When neither yields a header (e.g. `custom` auth with no `delivery.http`),
+ * When neither yields a name (e.g. `custom` auth with no `delivery.http`),
  * returns `null` and the caller injects nothing.
  *
  * Both prefixes are concatenated verbatim downstream and neither is inspected
@@ -636,12 +638,18 @@ function resolveLocalDeliveryPlan(
   return resolveHttpDelivery(meta.authType, fields, meta.http, entry.variables);
 }
 
+function writtenBy(request: PreparedApiCallRequest) {
+  return { url: request.url, headerNames: Object.keys(request.headers) };
+}
+
+/** Writes a header credential on `request`; a query one is the sequence's to send. */
 function applyDeliveryPlan(
-  headers: Record<string, string>,
+  request: PreparedApiCallRequest,
   plan: HttpDeliveryPlan,
 ): HttpDeliveryInjectionDecision {
-  const decision = planHttpDeliveryInjection(plan, Object.keys(headers));
-  if (decision.kind !== "inject") return decision;
+  const { headers } = request;
+  const decision = planHttpDeliveryInjection(plan, writtenBy(request));
+  if (decision.kind !== "inject" || decision.in !== "header") return decision;
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === decision.name.toLowerCase()) delete headers[key];
   }

@@ -25,9 +25,13 @@ import { renderCredentialTemplate } from "@appstrate/afps-shared/credential-temp
 // consumers importing from `@appstrate/afps-runtime/resolvers` keep their path.
 export type { HttpDeliveryConfig } from "@appstrate/afps-shared/delivery-http";
 import {
+  assertEncodableParameter,
   AUTH_TYPE_HTTP_DEFAULTS,
+  httpDeliveryTarget,
+  queryParameterNames,
   type HttpDeliveryConfig,
   type HttpDeliveryPlacement,
+  type QueryCredential,
 } from "@appstrate/afps-shared/delivery-http";
 
 /**
@@ -75,21 +79,42 @@ export type HttpDeliveryInjectionDecision =
  * (`@appstrate/afps-shared/delivery-http:isBareAuthSchemePrefix`): a manifest
  * at install time (`@appstrate/core/integration`), a local creds file when it
  * is read ({@link ./integration-api-call.ts}). Nothing repairs it here.
+ *
+ * What the caller wrote is looked up where the plan writes: parameter names are
+ * case-sensitive (RFC 3986 §6.2.2.1), header names are not. A `query` decision
+ * is never applied to the URL the call is judged by, only to the request as it
+ * leaves (`guardedFetchChain`'s `queryCredential`, the MITM listener's send).
  */
 export function planHttpDeliveryInjection(
   plan: HttpDeliveryPlan,
-  callerHeaderNames: readonly string[],
+  request: { url: string; headerNames: readonly string[] },
 ): HttpDeliveryInjectionDecision {
   const { name } = plan;
   if (name.length === 0) return { kind: "none" };
 
-  const callerWroteIt = callerHeaderNames.some((h) => h.toLowerCase() === name.toLowerCase());
+  const callerWroteIt =
+    plan.in === "query"
+      ? queryParameterNames(request.url).includes(name)
+      : request.headerNames.some((h) => h.toLowerCase() === name.toLowerCase());
   if (plan.allowServerOverride && callerWroteIt) {
     return { kind: "caller_override", in: plan.in, name };
   }
   if (plan.value.length === 0) return { kind: "none" };
 
   return { kind: "inject", in: plan.in, name, value: `${plan.prefix}${plan.value}` };
+}
+
+/**
+ * The parameter `decision` has the sender write, if any. Throws `UnencodableParameterError`
+ * (`@appstrate/afps-shared/delivery-http`) when percent-encoding cannot write it.
+ */
+export function injectedQueryCredential(
+  decision: HttpDeliveryInjectionDecision,
+): QueryCredential | undefined {
+  if (decision.kind !== "inject" || decision.in !== "query") return undefined;
+  const { name, value } = decision;
+  assertEncodableParameter(name, value);
+  return { name, value };
 }
 
 /**
@@ -109,18 +134,15 @@ export function resolveHttpDelivery(
   http: HttpDeliveryConfig | undefined,
   variables: Readonly<Record<string, string>> = {},
 ): HttpDeliveryPlan | null {
-  const defaults = AUTH_TYPE_HTTP_DEFAULTS[authType];
-  const name = http?.name ?? defaults?.name ?? "";
-  if (!name) return null;
+  const target = httpDeliveryTarget(authType, http);
+  if (!target) return null;
 
-  const valueFrom = http?.valueFrom ?? defaults?.valueFrom;
+  const valueFrom = http?.valueFrom ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.valueFrom;
   let value = valueFrom ? renderCredentialTemplate(valueFrom.template, fields, { variables }) : "";
   if (valueFrom?.encoding === "base64") value = Buffer.from(value, "utf8").toString("base64");
 
   return {
-    in: http?.in ?? "header",
-    name,
-    prefix: http?.prefix ?? defaults?.prefix ?? "",
+    ...target,
     value,
     allowServerOverride: http?.allowServerOverride === true,
   };

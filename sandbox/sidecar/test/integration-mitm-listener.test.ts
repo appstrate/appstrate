@@ -416,6 +416,64 @@ describe("MITM listener — strip + inject end-to-end", () => {
 });
 
 describe("MITM listener — 401 refresh + retry", () => {
+  runIfOpenssl(
+    "carries a query credential through the tunnel, refreshed on the replay",
+    async () => {
+      const bundle = await makeCaBundle();
+      const minter = createCertMinter({
+        caCertPem: bundle.pems.caCertPem,
+        caKeyPem: bundle.pems.caKeyPem,
+      });
+      let value = "stale-k3y";
+      const { fetch: upstream, calls } = makeRecordingFetch(async (url) =>
+        url.includes("stale")
+          ? new Response("no", { status: 401 })
+          : new Response(null, { status: 302, headers: { location: `${url}&page=2` } }),
+      );
+      const events: MitmListenerEvent[] = [];
+      const listener = createIntegrationMitmListener({
+        journal: null,
+        minter,
+        credentials: {
+          current: () => payload("vendor", "api_key", ["https://api.test.local/v1/items"]),
+          deliveryPlans: () => ({ vendor: { ...plan("key", value, ""), in: "query" } }),
+          refreshOnUnauthorized: async () => {
+            value = "fresh-k3y";
+            return true;
+          },
+        },
+        ...permissiveEgress,
+        egressPolicy: runnerPolicy(["https://api.test.local/v1/items"]),
+        resolveHostFn: stubResolveHost,
+        fetch: upstream,
+        onEvent: (event) => events.push(event),
+      });
+      await listener.ready;
+      try {
+        const out = await drivenFetch({
+          listenerPort: listener.address().port,
+          sni: "api.test.local",
+          caCertPem: bundle.pems.caCertPem,
+          method: "GET",
+          path: "/v1/items",
+          headers: {},
+        });
+        expect(calls.map((call) => call.url)).toEqual([
+          "https://api.test.local/v1/items?key=stale-k3y",
+          "https://api.test.local/v1/items?key=fresh-k3y",
+        ]);
+        expect(out.status).toBe(302);
+        expect(out.headers.location).toBe("https://api.test.local/v1/items?key=REDACTED&page=2");
+        expect(JSON.stringify([out, events])).not.toContain("k3y");
+        expect(events).toContainEqual(
+          expect.objectContaining({ kind: "request-forwarded", status: 302, retried: true }),
+        );
+      } finally {
+        await listener.close();
+      }
+    },
+  );
+
   runIfOpenssl("retries once after refresh on upstream 401", async () => {
     const bundle = await makeCaBundle();
     const minter = createCertMinter({

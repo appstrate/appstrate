@@ -6,7 +6,7 @@
  *
  * The AFPS `auths.{key}.delivery.http` block (snake_case) is:
  *
- *   { in: "header", name }              header channel + name
+ *   { in: "header" | "query", name }    placement + header or parameter name
  *   { prefix }                          value prefix, e.g. "Bearer "
  *   { value: "{$credential.<field>}" }  value template ({$variable.<name>} too, §7.12)
  *   { value: "<template>", encoding }   base64-encoded template
@@ -33,8 +33,8 @@ import type { AfpsHttpDelivery } from "@appstrate/afps-shared/delivery-http";
 /**
  * Resolve an AFPS `delivery.http` declaration into a {@link HttpDeliveryPlan}.
  *
- * Returns `null` when no header can be injected (e.g. `custom` auth without an
- * explicit `delivery.http`, or a declaration with an empty header name) — the
+ * Returns `null` when nothing can be injected (e.g. `custom` auth without an
+ * explicit `delivery.http`, or a declaration with an empty name) — the
  * MITM planner treats that as "inject nothing for this auth".
  *
  * All behaviour (auth-type defaults, `basic → base64(user:pass)` fallback,

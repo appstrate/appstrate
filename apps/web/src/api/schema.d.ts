@@ -9770,7 +9770,7 @@ export interface components {
             delivery_plans: {
                 [key: string]: {
                     /** @enum {string} */
-                    in: "header";
+                    in: "header" | "query";
                     name: string;
                     prefix: string;
                     value: string;

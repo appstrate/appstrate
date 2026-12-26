@@ -112,16 +112,13 @@ export async function checkAuthRejection(
   if (!request)
     return finding("fail", "the manifest declares no HTTP credential delivery to probe with");
 
-  const bare = Object.fromEntries(
-    Object.entries(request.headers).filter(([name]) => name !== request.credentialHeader),
-  );
   const fetchImpl = opts.fetchImpl ?? ssrfGuardedFetch;
   let a: Observed, b: Observed, c: Observed;
   try {
     [a, b, c] = await Promise.all([
       observe(fetchImpl, request.url, request.headers),
       observe(fetchImpl, canaryUrl(request.url), request.headers),
-      observe(fetchImpl, request.url, bare),
+      observe(fetchImpl, request.bare.url, request.bare.headers),
     ]);
   } catch (err) {
     return finding("warn", `unreachable from this runner (${String(err)}) — NOT verified`);
@@ -143,16 +140,17 @@ export async function checkAuthRejection(
     );
   }
 
-  const header = request.credentialHeader;
+  const { credential } = request;
+  const carrier = `\`${credential.name}\` ${credential.in === "query" ? "query parameter" : "header"}`;
   let delivery: string;
   if (a.fingerprint !== c.fingerprint) {
-    delivery = `\`${header}\` read by the provider (answer differs from no credential)`;
+    delivery = `${carrier} read by the provider (answer differs from no credential)`;
   } else if (probe.sameResponseWithoutCredential) {
-    delivery = `\`${header}\` unconfirmable (provider answers alike without a credential)`;
+    delivery = `${carrier} unconfirmable (provider answers alike without a credential)`;
   } else {
     return finding(
       "fail",
-      `HTTP ${a.status}, but the response is identical to a request with no credential — the provider never read the \`${header}\` header the manifest delivers (wrong header name or prefix?)`,
+      `HTTP ${a.status}, but the response is identical to a request with no credential — the provider never read the ${carrier} the manifest delivers (wrong name or prefix?)`,
     );
   }
   const path = WRONG_PATH.has(b.status)

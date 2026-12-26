@@ -758,6 +758,23 @@ describe("fetchInitialIntegrationCredentials", () => {
     ).rejects.toThrow();
   });
 
+  it("reads a plan's placement off the wire", async () => {
+    const plan = { in: "query", name: "key", prefix: "", value: "k", allow_server_override: false };
+    const wire = { ...makeWireJson("k"), delivery_plans: { primary: plan } };
+    const payload = await fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      fetchFn: (async () => Response.json(wire)) as unknown as typeof fetch,
+    });
+    expect(payload.deliveryPlans.primary).toEqual({
+      in: "query",
+      name: "key",
+      prefix: "",
+      value: "k",
+      allowServerOverride: false,
+    });
+  });
+
   it("an EMPTY payload yields a source that injects NOTHING, and still accepts the minted session", async () => {
     // The other half of that justification: `200` + empty is not read as "we
     // have credentials". This is the EXACT wire the platform's connect branch

@@ -92,11 +92,12 @@ import {
   beyondBoundReason,
   credentialStaysWithinBound,
   HOP_BY_HOP_HEADERS,
+  injectedQueryCredential,
+  redactQueryCredential,
   RequestTemplateError,
   substituteRequest,
   UnencodableInputError,
   unresolvedPlaceholders,
-  type HttpDeliveryInjectionDecision,
 } from "@appstrate/afps-runtime/resolvers";
 import {
   isHostUnboundedUriPattern,
@@ -104,7 +105,13 @@ import {
   type EgressPolicy,
 } from "@appstrate/afps-shared/authorized-uris";
 import { guardedFetch, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
-import { isHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
+import {
+  assertHttpFieldValue,
+  UnencodableParameterError,
+  UnsendableValueError,
+  withQueryParameter,
+  type QueryCredential,
+} from "@appstrate/afps-shared/delivery-http";
 import { findCause } from "@appstrate/core/error-cause";
 import type { CertMinter } from "./integration-cert-minter.ts";
 import { connectRefusal, proxyStatus, type ProxyRefusal } from "./connect-tunnel.ts";
@@ -1007,21 +1014,26 @@ async function forwardInnerRequest(
   if ("refusal" in built) return refusedBy(built.refusal.body, "http_request_denied");
   const { action } = built;
 
-  const outboundHeaders = buildOutboundHeaders(
-    headersForOutbound,
-    authority,
-    action.strippedHeaderNames,
-    action.injection,
-  );
-  if (!outboundHeaders) return refuseInvalidCredential(url, emit);
+  const first = buildOutbound(headersForOutbound, authority, action);
+  if ("invalid" in first) {
+    emit({ kind: "request-refused", url, reason: first.invalid });
+    return new Response(`MITM listener: ${first.invalid}`, { status: 403 });
+  }
 
-  const send = (headers: Headers): Promise<Response> =>
-    fetchFn(targetUrl, {
+  // A query credential exists on the sent URL alone: `targetUrl`, which every check judges, is
+  // without it, and so is the response from here on.
+  const send = async ({ headers, queryCredential }: Outbound): Promise<Response> => {
+    const sentUrl = queryCredential
+      ? withQueryParameter(targetUrl, queryCredential.name, queryCredential.value)
+      : targetUrl;
+    const answer = await fetchFn(sentUrl, {
       method: req.method,
       headers,
       ...(body.byteLength > 0 ? { body } : {}),
       signal: AbortSignal.timeout(API_CALL_TIMEOUT_MS),
     });
+    return queryCredential ? redactQueryCredential(answer, queryCredential) : answer;
+  };
 
   // One row per forwarded request, its host as the runner addressed it (the tunnel's authority,
   // before any login substitution): the final attempt's outcome, a replay included.
@@ -1044,7 +1056,7 @@ async function forwardInnerRequest(
 
   let response: Response;
   try {
-    response = await send(outboundHeaders);
+    response = await send(first);
   } catch (err) {
     // The SNI host was checked at CONNECT; the guard re-checks the final URL (the connect-login
     // substitution can rewrite it) and the address it resolves to now. Its refusal, a failed
@@ -1108,14 +1120,9 @@ async function forwardInnerRequest(
     if ("refusal" in rebuilt) return null;
     const a = rebuilt.action;
     lastAction = a;
-    const outbound = buildOutboundHeaders(
-      headersForOutbound,
-      authority,
-      a.strippedHeaderNames,
-      a.injection,
-    );
-    if (!outbound) {
-      emit({ kind: "request-refused", url, reason: INVALID_CREDENTIAL });
+    const outbound = buildOutbound(headersForOutbound, authority, a);
+    if ("invalid" in outbound) {
+      emit({ kind: "request-refused", url, reason: outbound.invalid });
       return null;
     }
     try {
@@ -1172,7 +1179,6 @@ function refusedBy(body: string, error: ProxyRefusal): Response {
   return new Response(body, { status: 403, headers: { "Proxy-Status": proxyStatus(error) } });
 }
 
-const INVALID_CREDENTIAL = "credential is not a valid header value";
 const LOGIN_INPUT_NOT_CARRIED =
   "login input contains a character this request cannot carry where it is placed";
 
@@ -1197,12 +1203,6 @@ function credentialBoundRefusal(
     reason: "credential target beyond its wildcard's registrable domain",
     body: `MITM listener: ${beyondBoundReason(new URL(shownUrl).hostname)}`,
   };
-}
-
-/** A credential `Headers` would refuse in a TypeError quoting it: refused before it is set. */
-function refuseInvalidCredential(url: string, emit: (event: MitmListenerEvent) => void): Response {
-  emit({ kind: "request-refused", url, reason: INVALID_CREDENTIAL });
-  return new Response(`MITM listener: ${INVALID_CREDENTIAL}`, { status: 403 });
 }
 
 /** An error's class and code, never its message (a transport message may quote the URL). */
@@ -1270,13 +1270,18 @@ function upstreamAuthority(host: string, port: number): string {
 // Header plumbing
 // ─────────────────────────────────────────────
 
-function buildOutboundHeaders(
+interface Outbound {
+  headers: Headers;
+  queryCredential: QueryCredential | undefined;
+}
+
+/** `invalid`: why the credential cannot be written where the plan puts it; nothing may be sent. */
+function buildOutbound(
   incoming: Headers,
   authority: string,
-  strip: readonly string[],
-  injection: HttpDeliveryInjectionDecision,
-): Headers | null {
-  const stripLower = new Set(strip.map((s) => s.toLowerCase()));
+  { strippedHeaderNames, injection }: MitmAction,
+): Outbound | { invalid: string } {
+  const stripLower = new Set(strippedHeaderNames.map((s) => s.toLowerCase()));
   const out = new Headers();
   incoming.forEach((v, k) => {
     const lower = k.toLowerCase();
@@ -1287,9 +1292,20 @@ function buildOutboundHeaders(
     out.set(k, v);
   });
   out.set("Host", authority);
-  if (injection.kind === "inject") {
-    if (!isHttpFieldValue(injection.value)) return null;
-    out.set(injection.name, injection.value);
+  try {
+    if (injection.kind === "inject" && injection.in === "header") {
+      // `Headers` refuses it in a TypeError quoting the value.
+      assertHttpFieldValue(injection.name, injection.value);
+      out.set(injection.name, injection.value);
+    }
+    return { headers: out, queryCredential: injectedQueryCredential(injection) };
+  } catch (err) {
+    if (!(err instanceof UnsendableValueError)) throw err;
+    return {
+      invalid:
+        err instanceof UnencodableParameterError
+          ? "credential cannot be percent-encoded"
+          : "credential is not a valid header value",
+    };
   }
-  return out;
 }

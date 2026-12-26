@@ -77,7 +77,8 @@ export interface MitmRequestContext {
 
 /**
  * Action the listener applies. All fields are independent:
- *   - `injection` ⇒ an `inject` is written on the outbound request (after strip)
+ *   - `injection` ⇒ an `inject` is written on the outbound request (after strip);
+ *     one in the query, at each send: it is never part of the URL judged here
  *   - `strippedHeaderNames` ⇒ remove (case-insensitive) from outbound
  *   - `matchedAuth` ⇒ informational; the listener uses it to drive
  *     401-retry refresh against the correct credential
@@ -147,7 +148,7 @@ export function planMitmAction(
   const plan: HttpDeliveryPlan | undefined = ctx.deliveryPlans[matched.authKey];
   const stripped: string[] = [...universalStrip];
 
-  if (plan) {
+  if (plan?.in === "header") {
     // By default the proxy strips a caller-supplied header matching the
     // injection target (confused-deputy boundary — integration code must not
     // pre-empt the injected credential). The ONE exception is an explicit
@@ -178,7 +179,7 @@ export function planMitmAction(
   }
 
   const injection: HttpDeliveryInjectionDecision = plan
-    ? planHttpDeliveryInjection(plan, ctx.headerNames)
+    ? planHttpDeliveryInjection(plan, ctx)
     : { kind: "none" };
 
   return {
