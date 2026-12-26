@@ -2,10 +2,12 @@
 
 import type { ReactNode } from "react";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { Badge, type BadgeProps } from "../components/badge.tsx";
 import { Fact, FactGrid } from "../components/fact-grid.tsx";
 import { ActivityLead } from "./activity-line.tsx";
+import { AnswerLines } from "./answer-lines.tsx";
 import { JsonView } from "./json-view.tsx";
 import { showCall } from "./tool-presentation.ts";
 import {
@@ -64,9 +66,28 @@ function Arguments({ value }: { value: unknown }) {
   );
 }
 
+/** The person's answers, numbered as the questions, which the run that asked holds. */
+function Answered({ outcome }: { outcome: QuestionOutcome }) {
+  const { t } = useTranscriptText();
+  if ("skipped" in outcome) return <p>{t("question.skipped", { count: 1 })}</p>;
+  if ("in_message" in outcome) return <p>{t("question.inMessage")}</p>;
+  const { answers } = outcome;
+  if (answers.length === 1) return <AnswerLines answer={answers[0]!} />;
+  return (
+    <ol className="flex list-decimal flex-col gap-2 pl-5">
+      {answers.map((answer, index) => (
+        <li key={index}>
+          <AnswerLines answer={answer} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /**
  * A tool the platform does not execute, in the thread: the agent's call, which ends its run, or the
- * result that opens the next one. A frame of its own, never a step of an activity, its values in
+ * result that opens the next one; also the person's answer to a question, which opens it the same
+ * way. A frame of its own, never a step of an activity, its values in
  * view: neither is something the agent did here.
  */
 export function ExternalToolBlock({
@@ -79,9 +100,11 @@ export function ExternalToolBlock({
   const isResult = item.kind === "client_result";
   const status = isResult ? RECEIVED : awaited ? AWAITED : CALL_STATUS[item.state];
   const error = isResult ? undefined : toolCallOutcome(item).error;
+  const answered = isResult ? item.answer : undefined;
+  const answer = answered && t("transcript.question.answer");
   return (
     <section
-      aria-label={`${t("common:externalTool")} ${label}`}
+      aria-label={answer ?? `${t("common:externalTool")} ${label}`}
       className="my-2 flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm"
     >
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -90,15 +113,23 @@ export function ExternalToolBlock({
             <Icon aria-hidden />
           </ActivityLead>
           <span className="min-w-0 break-words">
-            {t("common:externalTool")} · <code className="text-foreground">{label}</code>
+            {answer ?? (
+              <>
+                {t("common:externalTool")} · <code className="text-foreground">{label}</code>
+              </>
+            )}
           </span>
         </div>
-        <Badge variant={status.variant} className="ml-auto">
-          {t(status.label)}
-        </Badge>
+        {answer ? null : (
+          <Badge variant={status.variant} className="ml-auto">
+            {t(status.label)}
+          </Badge>
+        )}
       </div>
       <div className="max-h-80 overflow-y-auto empty:hidden">
-        {isResult ? (
+        {answered ? (
+          <Answered outcome={answered} />
+        ) : isResult ? (
           <Value value={externalToolResult(item)} />
         ) : (
           <Arguments value={item.arguments} />

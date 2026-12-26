@@ -38,7 +38,7 @@ import {
 } from "../../../../../test/helpers/seed.ts";
 import { localIntegrationManifest } from "../../../../../test/helpers/integration-manifests.ts";
 import { readConnectToken } from "../../../../services/connect/connect-session.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   MCP_ACCEPT,
   mcpRpc,
@@ -391,13 +391,13 @@ describe("mcp org-wide connection", () => {
     expect(rows.map((row) => row.originSpaceId)).toEqual([personalId]);
   }
 
-  /** The chat's loopback bearer for the caller over their spaces, opened in `originSpaceId`. */
+  /** A message's bearer for the caller over their spaces, opened in `originSpaceId`. */
   const chatHeaders = (spaceIds: string[], originSpaceId?: string) =>
-    loopbackHeaders(caller, caller.orgId, {
-      orgRole: "member",
+    messageHeaders(caller, caller.orgId, {
       permissions: [
         "mcp:read",
         "mcp:invoke",
+        "chat:read",
         "chat:write",
         "agents:read",
         "agents:write",

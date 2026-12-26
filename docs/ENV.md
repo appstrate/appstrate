@@ -72,17 +72,16 @@ For contributors:
 
 ## Models
 
-| Variable                              | Required | Default                                   | Notes                                                                                                                                                         |
-| ------------------------------------- | -------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SYSTEM_PROVIDER_KEYS`                | No       | `"[]"`                                    | JSON array of model provider keys and models offered to every organization. See [System model keys](#system-model-keys).                                      |
-| `MODEL_CATALOG_URL`                   | No       | `https://get.appstrate.dev/model-catalog` | Where the signed list of new models is read from, at start and every hour. `off` disables it. See `docs/architecture/MODEL_CATALOG.md`.                       |
-| `MODEL_RETRY_ENABLED`                 | No       | `true`                                    | Retry a model call on a temporary 429 or 5xx: 4 retries, after 2, 4, 8 and 16 s. `false` turns it off.                                                        |
-| `MODEL_COMPACTION_ENABLED`            | No       | `true`                                    | Compact the model context when it fills up. `false` turns it off.                                                                                             |
-| `LLM_PROXY_LIMITS`                    | No       | `"{}"`                                    | JSON object capping the LLM proxy. Keys: `rate_per_min` (60), `max_request_bytes` (10 MiB). An unknown key fails boot. See [LLM proxy](#llm-proxy).           |
-| `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` | No       | `60000` (60 s)                            | How long a model provider may take to start a streamed answer. See [LLM proxy](#llm-proxy).                                                                   |
-| `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS`    | No       | `120000` (120 s)                          | Longest silence inside a streamed model answer. See [LLM proxy](#llm-proxy).                                                                                  |
-| `CHAT_PI_MAX_CONCURRENCY`             | No       | `6`                                       | Most chat turns one API process runs at once. Set it from measured capacity. See [Run and chat capacity](#run-and-chat-capacity). **[not in the Zod schema]** |
-| `CHAT_SELF_ORIGIN`                    | No       | `http://127.0.0.1:$PORT`                  | Origin the chat module uses to call its own API. It must be a loopback address, or boot fails. **[not in the Zod schema]**                                    |
+| Variable                              | Required | Default                                   | Notes                                                                                                                                               |
+| ------------------------------------- | -------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SYSTEM_PROVIDER_KEYS`                | No       | `"[]"`                                    | JSON array of model provider keys and models offered to every organization. See [System model keys](#system-model-keys).                            |
+| `MODEL_CATALOG_URL`                   | No       | `https://get.appstrate.dev/model-catalog` | Where the signed list of new models is read from, at start and every hour. `off` disables it. See `docs/architecture/MODEL_CATALOG.md`.             |
+| `MODEL_RETRY_ENABLED`                 | No       | `true`                                    | Retry a model call on a temporary 429 or 5xx: 4 retries, after 2, 4, 8 and 16 s. `false` turns it off.                                              |
+| `MODEL_COMPACTION_ENABLED`            | No       | `true`                                    | Compact the model context when it fills up. `false` turns it off.                                                                                   |
+| `LLM_PROXY_LIMITS`                    | No       | `"{}"`                                    | JSON object capping the LLM proxy. Keys: `rate_per_min` (60), `max_request_bytes` (10 MiB). An unknown key fails boot. See [LLM proxy](#llm-proxy). |
+| `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` | No       | `60000` (60 s)                            | How long a model provider may take to start a streamed answer. See [LLM proxy](#llm-proxy).                                                         |
+| `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS`    | No       | `120000` (120 s)                          | Longest silence inside a streamed model answer. See [LLM proxy](#llm-proxy).                                                                        |
+| `CHAT_PI_MAX_CONCURRENCY`             | No       | `6`                                       | Most chat messages one API process answers at once. Set it from measured capacity. See [Run and chat capacity](#run-and-chat-capacity).             |
 
 ## Integrations and outbound traffic
 

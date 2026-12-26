@@ -103,7 +103,7 @@ export const connectionUpdateEventSchema = z.object({
 export type ConnectionUpdateEvent = z.infer<typeof connectionUpdateEventSchema>;
 
 /**
- * `chat_session_update` — application-emitted by the chat module whenever a
+ * `chat_session_update` — application-emitted by the platform whenever a
  * session row changes (message persisted, read-marker advanced, rename,
  * delete, create, `generating` flip). A change SIGNAL, not event-carried
  * state: the payload identifies the owner for fan-out filtering and the

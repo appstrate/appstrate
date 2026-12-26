@@ -18,9 +18,10 @@ import { runs } from "./runs.ts";
 import { chatSessions } from "./chat.ts";
 
 /**
- * One transcript for runs and chat conversations (#2715): one row per entry, appended, owned by
- * exactly one run or one conversation. `id` is the entry's position — it orders, pages and
- * resumes a stream; `created_at` is for display only.
+ * One transcript for runs and chat conversations (#2715): one row per entry, appended. A run's
+ * entries name it, a conversation's name it, and those of a chat message (a run of a conversation)
+ * name both, so the same rows are read as either. `id` is the entry's position — it orders, pages
+ * and resumes a stream; `created_at` is for display only.
  */
 export const transcriptEntries = pgTable(
   "transcript_entries",
@@ -32,9 +33,8 @@ export const transcriptEntries = pgTable(
     runId: text("run_id"),
     chatSessionId: text("chat_session_id"),
     /**
-     * The turn the entry belongs to: the run id for a run's entries; in a conversation,
-     * `trn_<32 hex>` for a chat turn (one migrated from `chat_messages` by script 0074 hashes it
-     * from the conversation and message ids) and `run_notice_<run id>` for a run's notice.
+     * The turn the entry belongs to: the run id for a run's entries, a chat message's included;
+     * `run_notice_<run id>` for a run's notice, in a conversation alone.
      */
     turnId: text("turn_id").notNull(),
     kind: text("kind").notNull().$type<TranscriptEntryBody["kind"]>(),
@@ -70,7 +70,7 @@ export const transcriptEntries = pgTable(
       columns: [table.chatSessionId, table.orgId],
       foreignColumns: [chatSessions.id, chatSessions.orgId],
     }).onDelete("cascade"),
-    check("transcript_entries_one_owner", sql`(run_id IS NULL) <> (chat_session_id IS NULL)`),
+    check("transcript_entries_owned", sql`run_id IS NOT NULL OR chat_session_id IS NOT NULL`),
     check("transcript_entries_kind_valid", sql`kind IN ('message', 'step')`),
     // `kind` is the indexable copy of the entry's own discriminator; an entry without one fails.
     check(

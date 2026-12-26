@@ -15,8 +15,8 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { mcpModernRpc } from "../../helpers/mcp.ts";
+import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import {
   seedPackage,
@@ -70,16 +70,8 @@ beforeEach(async () => {
 
 describe("agent prompts over the agent routes", () => {
   it("launches a writer's drafts in their home, the published version elsewhere, from the chat", async () => {
-    const chat = loopbackHeaders(owner, owner.orgId, {
-      orgRole: "owner",
-      permissions: [
-        "mcp:read",
-        "mcp:invoke",
-        "agents:read",
-        "agents:run",
-        "agents:write",
-        "runs:read",
-      ],
+    const chat = messageHeaders(owner, owner.orgId, {
+      permissions: everyPermission(),
       spaceIds: [owner.defaultSpaceId, team.id],
       restricted: false,
     });

@@ -13,7 +13,7 @@
  * | ---------------------------------------- | ----------------------- | ----------------------------- | ------------------ | --------------------------- |
  * | member session                           | own + shared            | every actor                   | nothing            | nothing                     |
  * | owner session                            | every actor             | every actor                   | nothing            | every actor                 |
- * | member loopback bearer, `persistence:read` ceiling | own + shared  | own + shared                  | nothing            | nothing                     |
+ * | their message, `persistence:read` ceiling | own + shared           | own + shared                  | nothing            | nothing                     |
  *
  * A role preview reads with the persona's actor partition. The reach every org
  * read shares (pinned key, ceiling, end-user, …) is in `cross-space-reads.test.ts`.
@@ -30,7 +30,7 @@ import {
   seedSpaceGrant,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 import {
   addMemory,
   upsertPinned,
@@ -124,8 +124,8 @@ describe("GET /api/orgs/{orgId}/agents/{scope}/{name}/persistence", () => {
   const path = (agent = AGENT, query = "") =>
     `/api/orgs/${owner.orgId}/agents/${agent}/persistence${query}`;
 
-  async function read(headers: Record<string, string>, query = "") {
-    const res = await app.request(path(AGENT, query), { headers });
+  async function read(headers: Record<string, string>, query = "", env?: object) {
+    const res = await app.request(path(AGENT, query), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     const body = (await res.json()) as { object: string; pinned?: Row[]; memories?: Row[] };
     expect(body.object).toBe("agent_persistence");
@@ -248,12 +248,14 @@ describe("GET /api/orgs/{orgId}/agents/{scope}/{name}/persistence", () => {
   });
 
   describe("credentials", () => {
-    it("reads a delegated bearer without persistence:delete in its own actor partition", async () => {
+    it("reads a chat message without persistence:delete in its own actor partition", async () => {
       const { memories } = await read(
-        memberLoopbackHeaders(member, owner.orgId, ["persistence:read"]),
+        messageHeaders(member, owner.orgId, { permissions: ["persistence:read"] }),
+        "",
+        enteringSpace(s.deux),
       );
-      // The member holds `persistence:delete` in Deux; the bearer's ceiling does not.
-      expect(memories).toEqual([...ownAndShared("un"), ...ownAndShared("deux")].sort());
+      // The member holds `persistence:delete` in Deux; the message's ceiling does not.
+      expect(memories).toEqual(ownAndShared("deux"));
     });
 
     it("reads a role preview with the persona's actor partition", async () => {

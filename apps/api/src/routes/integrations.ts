@@ -256,6 +256,7 @@ import {
   csrfMatches,
   CONNECT_CSRF_HEADER,
 } from "../services/connect/connect-session.ts";
+import { agentWriter } from "../services/assistant/lock.ts";
 
 // ─────────────────────────────────────────────
 // Zod schemas
@@ -2210,11 +2211,16 @@ export function createIntegrationsRouter() {
       const agentPackageId = c.req.param("agentPackageId")!;
       const scope = getSpaceScope(c);
       const body = await readJsonBody(c, setPinSchema);
-      const { previous, pin, memberPinsCleared } = await upsertIntegrationPin(scope, packageId, {
-        agentPackageId,
-        connectionIds: body.connection_ids,
-        allowAdditionalConnections: body.allow_additional_connections,
-      });
+      const { previous, pin, memberPinsCleared } = await upsertIntegrationPin(
+        agentWriter(c),
+        scope,
+        packageId,
+        {
+          agentPackageId,
+          connectionIds: body.connection_ids,
+          allowAdditionalConnections: body.allow_additional_connections,
+        },
+      );
       await recordAuditFromContext(c, {
         action: "integration.pin.upserted",
         resourceType: "integration_pin",
@@ -2236,7 +2242,7 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const agentPackageId = c.req.param("agentPackageId")!;
       const scope = getSpaceScope(c);
-      const removed = await deletePin(scope, agentPackageId, packageId, null);
+      const removed = await deletePin(agentWriter(c), scope, agentPackageId, packageId, null);
       await removeScheduleJobs(removed.disabledScheduleIds);
       if (removed.previous) {
         await recordAuditFromContext(c, {

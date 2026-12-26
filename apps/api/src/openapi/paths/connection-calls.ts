@@ -84,19 +84,19 @@ const connectionCallSchema = {
       description:
         "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, " +
         "`session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), " +
-        "`chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. " +
+        "`run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. " +
         "An open set: a module may add strategies, so a client treats an unknown value as opaque.",
     },
     runId: {
       type: ["string", "null"],
       description:
-        "The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any.",
+        "The run that made the call, or that it declared (`X-Run-Id`), if any. A chat message is a run: " +
+        "it is named to the person who wrote it, and null for anyone else.",
     },
     chat_session_id: {
       type: ["string", "null"],
       description:
-        "The chat conversation that issued the call, if any. Null when the call declared a run " +
-        "(at most one of `runId` and `chat_session_id` is set).",
+        "The chat conversation whose message made the call, if any. `runId` is then that message.",
     },
     method: { type: "string", description: "The call's HTTP method." },
     host: {

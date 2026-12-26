@@ -6,6 +6,7 @@ import type { Versioned } from "../hooks/use-packages";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
 import { dropRetiredDependencyKeys } from "@appstrate/core/dependencies";
 import type { AgentDefinitionSection } from "../lib/settings-section-href";
+import { useIsAssistant } from "../hooks/use-library";
 import { EditorDirtyReportContext, type EditorState } from "../hooks/use-editor-state";
 import { FormField } from "../components/form-field";
 import {
@@ -70,6 +71,8 @@ function AgentEditorInner({
   readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
+  // It answers in the chat already: no conversation is opened on it.
+  const assistant = useIsAssistant(packageId);
 
   const editor = usePackageEditor({
     type: "agent",
@@ -168,7 +171,9 @@ function AgentEditorInner({
                 manifest={state.manifest}
                 onChange={updateManifest}
               />
-              <AgentInteractionField manifest={state.manifest} onChange={updateManifest} />
+              {!assistant && (
+                <AgentInteractionField manifest={state.manifest} onChange={updateManifest} />
+              )}
             </>
           }
         >
@@ -222,7 +227,7 @@ function AgentEditorInner({
           {...resourceTabs[resourceKey]}
           selectedEntries={getResourceEntries(state.manifest, resourceKey)}
           onChange={setResources(resourceKey)}
-          toolPolicySpaceId={homeSpaceId}
+          homeSpaceId={homeSpaceId}
         />
       )}
     </PackageEditorFrame>

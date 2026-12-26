@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import type { VersionStep } from "@appstrate/ui/transcript/version-step";
 import { ApiError } from "../api/errors";
 import { DetailBar } from "../components/detail-bar";
 import { ConversationThread, RunConversationSkeleton } from "../components/loading-skeletons";
@@ -64,8 +65,8 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
 
   const threadRef = useRef<HTMLDivElement>(null);
   const holdPlace = useThreadScroll(threadRef, named);
-  const choose = (from: string, to: string) => {
-    holdPlace(from, to);
+  const choose = (from: string, to: string, step: VersionStep) => {
+    holdPlace(from, to, step);
     setSearch(
       (current) => {
         const next = new URLSearchParams(current);
@@ -130,7 +131,7 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
                 following={messages.flatMap(({ id, previous_response_id }) =>
                   previous_response_id === turn.message.id ? id : [],
                 )}
-                onChoose={(to) => choose(turn.message.id, to)}
+                onChoose={(to, step) => choose(turn.message.id, to, step)}
               />
             ))}
           </ConversationThread>

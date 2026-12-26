@@ -3,11 +3,10 @@
 import { useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import { Button } from "@appstrate/ui/components/button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
@@ -15,6 +14,8 @@ import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
+import type { VersionStep } from "@appstrate/ui/transcript/version-step";
+import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
 import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
 import { useNearScreen } from "../../hooks/use-near-screen";
@@ -23,7 +24,7 @@ import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
 import { useRefreshPublishedFiles } from "../../hooks/use-run-transcript";
 import { useRun, useRunsRead } from "../../hooks/use-runs";
-import { BRANCH_STEP, threadMessageId } from "../../hooks/use-thread-scroll";
+import { threadMessageId } from "../../hooks/use-thread-scroll";
 import type { ConversationTurn } from "../../lib/conversation-thread";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import { shownRunNumber } from "../../lib/run-title";
@@ -62,7 +63,7 @@ export function ConversationMessage({
   first: boolean;
   /** The ids of the messages that continue this one, whichever branch is shown. */
   following: readonly string[];
-  onChoose: (messageId: string) => void;
+  onChoose: (messageId: string, step: VersionStep) => void;
 }) {
   const { t } = useTranslation("agents");
   const ref = useRef<HTMLElement>(null);
@@ -129,7 +130,18 @@ export function ConversationMessage({
           <UserTurnSkeleton width="w-2/5" />
         )}
         {choices.length > 1 && (
-          <BranchChooser ids={choices.map(({ id }) => id)} shown={row.id} onChoose={onChoose} />
+          <div className="mt-1">
+            <VersionSwitch
+              ids={choices.map(({ id }) => id)}
+              shown={row.id}
+              labels={{
+                previous: t("run.conversation.previousBranch"),
+                next: t("run.conversation.nextBranch"),
+                position: (at, total) => t("run.conversation.branchPosition", { at, total }),
+              }}
+              onShow={onChoose}
+            />
+          </div>
         )}
       </UserTurn>
       <AgentTurn>
@@ -169,39 +181,6 @@ export function ConversationMessage({
         )}
       </AgentTurn>
     </article>
-  );
-}
-
-function BranchChooser({
-  ids,
-  shown,
-  onChoose,
-}: {
-  ids: readonly string[];
-  shown: string;
-  onChoose: (messageId: string) => void;
-}) {
-  const { t } = useTranslation("agents");
-  const at = ids.indexOf(shown);
-  const step = (label: string, Icon: typeof ChevronLeft, to: string | undefined) => (
-    <Button
-      {...{ [BRANCH_STEP]: label }}
-      variant="ghost"
-      size="icon-sm"
-      className="desktop-pointer:size-7 size-11"
-      aria-label={label}
-      disabled={to === undefined}
-      onClick={() => to !== undefined && onChoose(to)}
-    >
-      <Icon />
-    </Button>
-  );
-  return (
-    <div className="text-muted-foreground mt-1 flex items-center text-xs">
-      {step(t("run.conversation.previousBranch"), ChevronLeft, ids[at - 1])}
-      <span className="tabular-nums">{`${at + 1} / ${ids.length}`}</span>
-      {step(t("run.conversation.nextBranch"), ChevronRight, ids[at + 1])}
-    </div>
   );
 }
 

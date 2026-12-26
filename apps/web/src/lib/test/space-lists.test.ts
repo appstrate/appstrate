@@ -181,6 +181,14 @@ describe("spanningRouteVerdict", () => {
     expect(opensInScope("/o/:org/s/:space/skills", spaces, "spc_a")).toBe(false);
   });
 
+  it("opens the reader's assistant from a space where they only read the chat", () => {
+    const spaces = [space("spc_team", ["chat:read"]), space("spc_me", ["chat:read", "chat:write"])];
+    expect(spanningRouteVerdict("/o/:org/s/:space/assistant", spaces, false)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/assistant", spaces.slice(0, 1), false)).toBe(
+      "denied",
+    );
+  });
+
   it("leaves a list to the working space outside « Tous les espaces »", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, false)).toBeUndefined();
   });

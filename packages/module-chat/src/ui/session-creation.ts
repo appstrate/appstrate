@@ -24,6 +24,18 @@ export function isSessionAwaitingCreation(id: string | null): boolean {
   return id !== null && awaited.has(id);
 }
 
+/** Settles once the server has answered the first turn of `id`; at once for any other. */
+export function sessionAnswered(id: string): Promise<void> {
+  if (!awaited.has(id)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsubscribe = subscribe(() => {
+      if (awaited.has(id)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

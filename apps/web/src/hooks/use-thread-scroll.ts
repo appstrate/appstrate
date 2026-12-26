@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/version-step";
 
 /** How far from the end still counts as at the end, in px. */
 const AT_END_SLACK = 40;
@@ -10,9 +11,6 @@ type Stand = "end" | { id: string; lead: number };
 
 /** The id of a message's element, which the scroll finds it by. */
 export const threadMessageId = (messageId: string) => `message-${messageId}`;
-
-/** Marks the controls that choose a branch, by which way they go. */
-export const BRANCH_STEP = "data-branch-step";
 
 const topIn = (thread: HTMLElement, el: Element) =>
   el.getBoundingClientRect().top - thread.getBoundingClientRect().top;
@@ -29,15 +27,14 @@ function standAt(thread: HTMLElement | null, stand: Stand | null) {
  * Scrolls the shell's `<main>` for a thread of messages, as its content loads and arrives: at the
  * message the address names until the reader scrolls, else at the end while they do not leave it.
  * Anywhere else nothing moves. Returns what to call before a message takes the place of another:
- * the new one then stands where the other was, and its control of the same name has the focus the
- * other's had (its first one that can, at an end).
+ * the new one then stands where the other was, the focus on the button that was pressed.
  */
 export function useThreadScroll(
   threadRef: RefObject<HTMLElement | null>,
   messageId: string | null,
-): (fromId: string, toId: string) => void {
+): (fromId: string, toId: string, step: VersionStep) => void {
   const stand = useRef<Stand | null>(null);
-  const focused = useRef<string | null>(null);
+  const pressed = useRef<VersionStep | null>(null);
 
   useLayoutEffect(() => {
     const held = stand.current;
@@ -46,13 +43,9 @@ export function useThreadScroll(
       stand.current = { id: messageId, lead: 0 };
     }
     standAt(threadRef.current, stand.current);
-    if (messageId === null || focused.current === null) return;
-    const chooser = `#${CSS.escape(threadMessageId(messageId))} [${BRANCH_STEP}`;
-    const control =
-      document.querySelector<HTMLElement>(`${chooser}="${focused.current}"]:enabled`) ??
-      document.querySelector<HTMLElement>(`${chooser}]:enabled`);
-    control?.focus({ preventScroll: true });
-    focused.current = null;
+    if (messageId === null || pressed.current === null) return;
+    focusVersionStep(document.getElementById(threadMessageId(messageId)), pressed.current);
+    pressed.current = null;
   }, [threadRef, messageId]);
 
   useLayoutEffect(() => {
@@ -93,12 +86,12 @@ export function useThreadScroll(
     };
   }, [threadRef]);
 
-  return (fromId, toId) => {
+  return (fromId, toId, step) => {
     const thread = threadRef.current;
     const page = thread?.closest("main");
     if (!page) return;
     const from = document.getElementById(threadMessageId(fromId));
     if (from) stand.current = { id: toId, lead: page.scrollTop - topIn(thread!, from) };
-    focused.current = document.activeElement?.getAttribute(BRANCH_STEP) ?? null;
+    pressed.current = step;
   };
 }

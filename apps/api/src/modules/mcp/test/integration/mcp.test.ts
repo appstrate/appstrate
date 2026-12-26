@@ -668,7 +668,7 @@ describe("mcp tool round-trip", () => {
     expect(instructions).toContain("report them instead of attempting a doomed mutation");
     // The generated operation index is appended under this exact heading; the
     // chat splits on the same literal to strip it for uncached/no-tool
-    // providers (see applyOperationIndexPolicy in module-chat). Keep in sync.
+    // providers (`applyOperationIndexPolicy`). Keep in sync.
     expect(instructions).toContain("## Operation index");
     // ...and the index actually lists operations under it (compact form:
     // comma-separated operationIds per tag, no per-op summary).

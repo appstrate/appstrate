@@ -143,6 +143,46 @@ describe("RunExecutionView", () => {
   });
 });
 
+describe("a run that opens on the answer to a question", () => {
+  /** The words of the block that holds `outcome`, the reader's alone. */
+  const answered = (outcome: object) => {
+    const content = [{ type: "text", text: "The user answered. Chosen: PDF" }];
+    const response = { content, ...outcome };
+    const part = { type: "tool_call_response", id: "c1", name: "ask_user", response };
+    const answer = { ...entries[0]!, role: "tool", parts: [{ ...part, is_error: false }] };
+    const html = journal(reading({ entries: [answer as PublicTranscriptEntry] }));
+    expect(html).not.toContain("The user answered");
+    const [, block] = /aria-label="Réponse à la question"[^>]*>(.*?)<\/section>/s.exec(html)!;
+    return block!
+      .replace(/<li>/g, "- ")
+      .replace(/<[^>]+>/g, "|")
+      .split("|")
+      .filter((word) => word.trim());
+  };
+
+  it("says each answer as it was given, in the reader's language", () => {
+    expect(answered({ answers: [{ choices: ["PDF"], text: "en A4" }] })).toEqual([
+      "Réponse à la question",
+      "PDF",
+      "en A4",
+    ]);
+    expect(answered({ answers: [{ choices: ["Mai", "Juin"] }, {}, { text: "Léa" }] })).toEqual([
+      "Réponse à la question",
+      "- ",
+      "Mai, Juin",
+      "- ",
+      "Sans réponse",
+      "- ",
+      "Léa",
+    ]);
+  });
+
+  it("says one passed, and one answered by a message", () => {
+    expect(answered({ skipped: true })).toContain("Vous avez passé cette question.");
+    expect(answered({ in_message: true })).toContain("Vous avez répondu par le message qui suit.");
+  });
+});
+
 describe("a run with external tools", () => {
   const message = (id: string, role: string, parts: unknown[]) =>
     ({ id, turn_id: "trn_1", kind: "message", role, parts }) as PublicTranscriptEntry;

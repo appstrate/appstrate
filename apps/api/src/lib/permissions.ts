@@ -591,6 +591,12 @@ export interface SpaceGrant {
   permissions: ReadonlySet<string>;
 }
 
+/**
+ * The grant the chat routes read (`/api/orgs/:orgId/chat/*`). A permission of
+ * `@appstrate/module-chat`, whose `ModuleResources` augmentation this package does not compile.
+ */
+export const CHAT_READ_PERMISSION = "chat:read" as Permission;
+
 /** The {@link SpaceGrant} of the space this request entered. */
 export function callerSpaceGrant(c: Context<AppEnv>): SpaceGrant {
   return { spaceId: getSpaceScope(c).spaceId, permissions: callerPermissions(c) };

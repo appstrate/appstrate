@@ -43,12 +43,7 @@ import { initRealtime } from "../../../src/services/realtime.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { collectModulePermissions } from "../../../src/lib/modules/module-loader.ts";
 import { getDiscoveredModules } from "../../helpers/test-modules.ts";
-// Reaching into the chat module's source on purpose: this is the one carrier
-// whose whole claim is that the persona survives a hop with no header, and the
-// minting secret is process-local to that file. Importing it by path gets the
-// SAME module instance the discovered chat module registered its strategy from,
-// so the token this test mints is one the running app actually verifies.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -774,87 +769,39 @@ describe("view as role", () => {
     });
   });
 
-  // ─── B2. The chat module's in-process loopback carries it ─────────
+  // ─── B2. A chat message carries it ─────────
 
-  describe("chat in-process loopback", () => {
-    /** What `chat-stream.ts` forwards: the caller's already-resolved set. */
-    const SCOPE = ["spaces:read", "agents:read", "skills:read"] as const;
-
-    function loopbackHeaders(orgRole: string, viewAs?: unknown): Record<string, string> {
-      const token = mintMcpLoopbackToken({
-        userId: owner.user.id,
-        email: owner.user.email,
-        name: owner.user.name,
-        orgId: owner.orgId,
-        orgRole,
-        permissions: [...SCOPE],
-        viewAs,
+  describe("a chat message's bearer", () => {
+    const chatHeaders = (viewAs?: string) =>
+      messageHeaders(owner, owner.orgId, {
+        permissions: ["spaces:read", "agents:read", "skills:read"],
+        ...(viewAs ? { viewAs } : {}),
       });
-      return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
-    }
 
-    it("reaches a closed space the persona is a member of, and only with the claim", async () => {
-      // A CLOSED space reaches nobody without a row, so what the hop sees there
-      // depends on the persona's overlay and on nothing else.
-      const closed = await space("Closed", "closed");
-      await seedAgent({ id: "@view-as/in-closed", homeSpaceId: closed.id, orgId: owner.orgId });
-      await seedSpacePackage(closed.id, "@view-as/in-closed");
-
-      const persona = {
-        orgId: owner.orgId,
-        orgRole: "member",
-        space: { spaceId: closed.id, role: { kind: "preset", preset: "builder" } },
-      };
-      // Asserted on the CLOSED space's OWN library: the package is homed there
-      // and placed in no other space, so what it proves is the persona's reach
-      // into that space and nothing about the default one.
-      expect(await libraryAgentIds(loopbackHeaders("member", persona), closed.id)).toContain(
-        "@view-as/in-closed",
-      );
-      // Strip it and the same token — same identity, same scope, same org role —
-      // does not enter the space at all: a `member` with no row is not in a
-      // closed one.
-      const denied = await app.request(`/api/spaces/${closed.id}/library`, {
-        headers: loopbackHeaders("member"),
-      });
-      expect(denied.status).toBe(403);
-    });
-
-    it("ignores a claim minted for another organization", async () => {
-      await seedAgent({ id: "@view-as/other-org-claim", orgId: owner.orgId });
-      const foreign = await createTestContext({ orgSlug: "view-as-elsewhere" });
-      // A persona applies in ONE org. Adopting this one would narrow nothing
-      // (every accessor is org-keyed) and stamp a marker no persona earned.
-      const response = await app.request("/api/library", {
-        headers: loopbackHeaders("owner", { orgId: foreign.orgId, orgRole: "member", space: null }),
-      });
-      expect(response.status).toBe(200);
-      expect(response.headers.get(ACTIVE)).toBeNull();
-    });
-
-    it("grades the ORGANIZATION map by the org role carried over the hop", async () => {
-      // `GET /api/library` lists the spaces whose library the caller reads, so
-      // a closed space shows for an owner and not for a `member`. What this
-      // pins is that the org role survives the hop: the same identity, the same
-      // scope, two different maps.
-      const closed = await space("Closed map", "closed");
-      await seedAgent({ id: "@view-as/mapped", orgId: owner.orgId, homeSpaceId: closed.id });
-      const map = async (orgRole: string) => {
-        const res = await app.request("/api/library", { headers: loopbackHeaders(orgRole) });
+    it("acts as the previewed role: what it reaches, and the spaces it lists", async () => {
+      const [closed, other] = [await space("Closed", "closed"), await space("Other", "closed")];
+      for (const [id, home] of [
+        ["@view-as/in-closed", closed],
+        ["@view-as/in-other", other],
+      ] as const) {
+        await seedAgent({ id, homeSpaceId: home.id, orgId: owner.orgId });
+        await seedSpacePackage(home.id, id);
+      }
+      const map = async (headers: Record<string, string>) => {
+        const res = await app.request("/api/spaces", { headers });
         expect(res.status).toBe(200);
-        return (await res.json()) as {
-          spaces: Array<{ id: string }>;
-          packages: { agent: Array<{ id: string }> };
-        };
+        return ((await res.json()) as { data: Array<{ id: string }> }).data.map((s) => s.id);
       };
+      // The control: the owner reads both, wherever the preview below does not.
+      expect(await map(chatHeaders())).toEqual(expect.arrayContaining([closed.id, other.id]));
 
-      const served = await map("owner");
-      expect(served.spaces.map((s) => s.id)).toContain(closed.id);
-      expect(served.packages.agent.map((pkg) => pkg.id)).toContain("@view-as/mapped");
-
-      const graded = await map("member");
-      expect(graded.spaces.map((s) => s.id)).not.toContain(closed.id);
-      expect(graded.packages.agent.map((pkg) => pkg.id)).not.toContain("@view-as/mapped");
+      const previewing = chatHeaders(`org_role=member; space=${closed.id}; role=preset:builder`);
+      expect(await libraryAgentIds(previewing, closed.id)).toContain("@view-as/in-closed");
+      const seen = await map(previewing);
+      expect(seen).toContain(closed.id);
+      expect(seen).not.toContain(other.id);
+      const denied = await app.request(`/api/spaces/${other.id}/library`, { headers: previewing });
+      expect(denied.status).toBe(404);
     });
   });
 

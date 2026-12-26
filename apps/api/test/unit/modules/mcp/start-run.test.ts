@@ -15,7 +15,7 @@ import {
   type AppstrateRequestExtra,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../../../src/lib/operation-index.ts";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { INLINE_MANIFEST_RULE } from "@appstrate/core/start-run-client";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
@@ -24,8 +24,6 @@ import {
   START_RUN_LOG_PROGRESS_INTERVAL_MS,
   START_RUN_LONG_POLL_RESUME,
   START_RUN_PROGRESS_INTERVAL_MS,
-  START_RUN_DEFAULT_WAIT_SECONDS,
-  START_RUN_MAX_WAIT_SECONDS,
   type Dispatch,
   type McpToolContext,
   type McpToolEvent,
@@ -41,8 +39,11 @@ import {
 } from "@appstrate/core/integration";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
+import {
+  START_RUN_DEFAULT_WAIT_SECONDS,
+  START_RUN_MAX_WAIT_SECONDS,
+} from "../../../../src/services/start-run-tool.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
-import { chatCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
 import { instructionsFor, toolsFor } from "./helpers.ts";
 
 // Both `buildMcpTools` (what this caller is shown) and the appended operation
@@ -169,7 +170,7 @@ function makeStartRun(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
-    ...(opts.chat ? { chatCaller: chatCallerKey("chat_1", { type: "user", id: "user_1" }) } : {}),
+    ...(opts.chat ? { audience: "chat" as const } : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],

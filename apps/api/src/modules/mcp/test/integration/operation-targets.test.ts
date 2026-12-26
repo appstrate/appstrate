@@ -15,7 +15,7 @@ import { inSpace, mcpRpc } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { seedSpace, seedSpaceGrant } from "../../../../../test/helpers/seed.ts";
 import { createWebhook } from "../../../webhooks/service.ts";
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 
 const rpc = mcpRpc(getTestApp());
 await registerTestPlatformApp();
@@ -222,12 +222,7 @@ describe("effective target of an MCP operation", () => {
   });
 
   it("does not ask for a space when the credential lacks the selected branch's grant", async () => {
-    const token = mintMcpLoopbackToken({
-      userId: owner.user.id,
-      name: owner.user.name,
-      email: owner.user.email,
-      orgId: owner.orgId,
-      orgRole: "owner",
+    const token = messageHeaders(owner, owner.orgId, {
       permissions: ["mcp:read", "mcp:invoke", "org-webhooks:write"],
       spaceIds: [owner.defaultSpaceId, teamId],
     });
@@ -241,13 +236,15 @@ describe("effective target of an MCP operation", () => {
   });
 
   it("reads organization and row targets across a chat bearer's allowed spaces", async () => {
-    const token = mintMcpLoopbackToken({
-      userId: owner.user.id,
-      name: owner.user.name,
-      email: owner.user.email,
-      orgId: owner.orgId,
-      orgRole: "owner",
-      permissions: ["mcp:read", "mcp:invoke", "spaces:read", "webhooks:read"],
+    const token = messageHeaders(owner, owner.orgId, {
+      permissions: [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "mcp:invoke",
+        "spaces:read",
+        "webhooks:read",
+      ],
       spaceIds: [owner.defaultSpaceId, teamId],
       originSpaceId: owner.defaultSpaceId,
       restricted: false,

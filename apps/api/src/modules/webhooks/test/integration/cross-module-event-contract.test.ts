@@ -128,6 +128,35 @@ describe("cross-module contract — onRunStatusChange → webhook delivery", () 
     expect(rows).toHaveLength(0);
   });
 
+  it("delivers nothing of a chat message, whose end is its conversation's alone", async () => {
+    const webhook = await createWebhook({
+      level: "space",
+      scope: { orgId, spaceId },
+      url: "https://no-such-domain-xyz123.test/hook",
+      events: ["run.success", "run.failed"],
+    });
+    const run = { orgId, packageId: "@scope/agent", spaceId, extra: {} };
+
+    await webhooksModule.events!.onRunStatusChange!({
+      ...run,
+      runId: "run_message",
+      status: "failed",
+      messageSessionId: "chs_1",
+    });
+    // The run after it is delivered: the message would have been by then.
+    await webhooksModule.events!.onRunStatusChange!({
+      ...run,
+      runId: "run_ordinary",
+      status: "success",
+    });
+    expect(await waitForDelivery(webhook.id, WAIT_TIMEOUT_MS)).not.toBeNull();
+    const rows = await db
+      .select({ eventType: webhookDeliveries.eventType })
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.webhookId, webhook.id));
+    expect(rows).toEqual([{ eventType: "run.success" }]);
+  });
+
   it("the onRunConnectionMissing handler persists a run.connection_missing delivery", async () => {
     const webhook = await createWebhook({
       level: "space",

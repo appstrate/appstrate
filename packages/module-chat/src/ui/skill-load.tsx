@@ -11,7 +11,7 @@ import { useId } from "react";
 import { PinIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
-import { SKILL_DIRECTIVE } from "../directives.ts";
+import { SKILL_DIRECTIVE } from "@appstrate/shared-types/chat/directives";
 import {
   effectiveSkills,
   exceedsBudget,

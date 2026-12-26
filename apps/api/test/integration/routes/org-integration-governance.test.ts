@@ -45,7 +45,7 @@ import {
   seedIntegrationConnection,
 } from "../../helpers/run-connection-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
@@ -1571,8 +1571,7 @@ describe("the resets, by credential", () => {
 
   it("answers 404 to a chat bearer bound to spaces, its own included", async () => {
     const conn = await orgConnection();
-    const headers = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const headers = messageHeaders(ctx, ctx.orgId, {
       permissions: [...orgPermissions("owner"), ...presetPermissions("admin")],
       spaceIds: [team],
     });

@@ -14,7 +14,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { DELETES, personalOf, type ListedSpace } from "../../helpers/personal-space.ts";
 import { seedSpaceRole } from "../../helpers/seed.ts";
 import { listSpaceMembers } from "../../../src/services/space-members.ts";
@@ -240,7 +240,7 @@ describe("member personal-space role override", () => {
       app.request(overrideUrl(owner, member.user.id), {
         method: "PUT",
         headers: {
-          ...loopbackHeaders(owner, owner.orgId, { orgRole: "owner", permissions }),
+          ...messageHeaders(owner, owner.orgId, { permissions }),
           ...json,
         },
         body: JSON.stringify({ preset_role: "viewer" }),
@@ -255,7 +255,7 @@ describe("member personal-space role override", () => {
 
   // A custom override, not `viewer`: every preset shows the Studio, so only a custom role
   // (`shows_studio: false`) can show it withheld.
-  it("an override hiding the Studio reads the same through the chat's loopback bearer", async () => {
+  it("an override hiding the Studio reads the same through a message's bearer", async () => {
     const role = await seedSpaceRole({
       orgId: owner.orgId,
       key: "reader",
@@ -266,8 +266,7 @@ describe("member personal-space role override", () => {
     const put = await putOverride(owner, member.user.id, { custom_role_id: role.id });
     expect(put.status, await put.clone().text()).toBe(200);
     const res = await app.request("/api/spaces", {
-      headers: loopbackHeaders(member, owner.orgId, {
-        orgRole: "member",
+      headers: messageHeaders(member, owner.orgId, {
         permissions: [...orgPermissions("member"), ...knownSpaceLevelPermissions()],
       }),
     });

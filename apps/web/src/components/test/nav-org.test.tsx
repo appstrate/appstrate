@@ -15,7 +15,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
-  __APP_CONFIG__: { features: { webhooks: true }, trustedOrigins: [] },
+  __APP_CONFIG__: { features: { webhooks: true, chat: true }, trustedOrigins: [] },
   location: { pathname: "/" },
 });
 
@@ -113,6 +113,34 @@ describe("the main navigation", () => {
     ]);
   });
 
+  const CHAT = ["chat:write", "chat:read", "mcp:read"];
+
+  it("opens Réglages on « Mon assistant » in every space, for who may write in the chat", () => {
+    // Webhooks is the one page of its settings a personal space keeps.
+    const own = testSpace("spc_a", [...EVERYTHING, ...CHAT, "webhooks:read"]);
+    const personal = [{ ...own, personal: true }];
+    for (const [spaces, overview, at] of [
+      [undefined, false, "spc_a"],
+      [undefined, true, "all"],
+      [personal, false, "spc_a"],
+    ] as const) {
+      const html = navFor([...EVERYTHING, ...CHAT], spaces && [...spaces], overview);
+      const groups = groupsOf(html);
+      expect(groups.slice(-1)).toEqual([["Réglages", "Mon assistant", "Espace", "Organisation"]]);
+      expect(groups[1]).not.toContain("Mon assistant");
+      expect(html).toContain(`href="/o/acme/s/${at}/assistant"`);
+    }
+    expect(navFor([...EVERYTHING, "chat:read"])).not.toContain("Mon assistant");
+  });
+
+  it("leads a role with the chat and nothing of the Studio to its assistant, marked where it is", () => {
+    const html = navFor(CHAT, undefined, false, "assistant");
+    expect(groupsOf(html).slice(-1)).toEqual([["Réglages", "Mon assistant", "Organisation"]]);
+    expect(html.match(/<a[^>]*data-active="true"[^>]*>/g)).toEqual([
+      expect.stringContaining('href="/o/acme/s/spc_a/assistant"'),
+    ]);
+  });
+
   it("opens the organization's catalogue, whatever the space", () => {
     for (const overview of [false, true]) {
       expect(navFor(["spaces:read"], undefined, overview)).toContain('href="/o/acme/catalogue"');
@@ -143,7 +171,7 @@ describe("the navigation while the permissions load", () => {
       .split('data-sidebar="group"')
       .slice(1)
       .map((group) => group.match(/data-sidebar="menu-skeleton"/g)?.length);
-    expect(rows).toEqual([3, 5, 2]);
+    expect(rows).toEqual([3, 5, 3]);
     expect(html).not.toContain('data-sidebar="group-label"');
   });
 });

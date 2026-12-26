@@ -29,7 +29,10 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 - **Level.** A run with no `root_run_id` is a root (a plain run, a tree's root, an MCP-launched run),
   every other run a sub-run. `level=root|sub` and `root_run_id=<root>` filter `GET /api/runs` and
   `GET /api/orgs/{orgId}/runs` on that (`lib/run-list-filters.ts`, `listGlobalRuns`), over what the
-  caller reaches. A tree has one actor and one space, so a reader of a run reads all of its tree.
+  caller reaches. A tree has one actor but may span several spaces (see "A child in another space"):
+  each row is read under the caller's grants in its own space, and a run whose root and parent the
+  caller does not read is a root to them (`runReadCondition` over the aliased row above it,
+  `readsAbove` in `services/state/runs.ts`).
 - **`sub_runs`.** Every run row carries what the runs below it add up to, at every depth and without
   itself: `total`, `active`, `failed`, `cost`, `cost_pricing_status`, `tool_call_count`; `null` when
   none is below. Below a root are the members naming it, so a run whose parent was deleted
@@ -58,7 +61,11 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   (`conversationRunIds`, `@appstrate/db/conversation-runs`): the files and integrations a
   conversation shows are read over them, and `context_chat_session_id` keeps them in the run lists.
   `chat_session_id` keeps the runs it launched only. Both answer the session's author alone
-  (`ownConversation`, `lib/own-conversation.ts`): to anyone else, no run matches.
+  (`ownConversation`, `lib/own-conversation.ts`): to anyone else, no run matches. The conversation's
+  own messages are runs too, and none of these (`CHAT.md`, "A message is a run").
+- **A run a message launched names both origins and is a root**: `origin_chat_session_id` and
+  `origin_run_id`, no `root_run_id` (CHECK `runs_two_origins_is_root`). It belongs to the
+  conversation, not to a tree under the message, so the message's end does not cancel it.
 - **The sum of a filter.** `GET /api/orgs/{orgId}/runs/summary` answers the figures of `sub_runs`
   over the runs the organization's list keeps for the same caller and filters
   (`summarizeGlobalRuns`), so a client needs no page of them to show a total. A matching sub-run
@@ -162,6 +169,8 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
+The images and PDFs given as input end the shared start too, where they stop being sent
+([FILES.md](FILES.md#what-a-loop-sends-its-model)).
 `run-continued-context.test.ts` holds the rule on the Anthropic, OpenAI (both), Mistral and Gemini wire
 formats.
 
@@ -171,8 +180,8 @@ formats.
   entry is skipped, and without any the whole conversation is read. The system instructions each turn
   recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
   from less than it says.
-- **Then the opening entries of the run itself**, read in the same query (`readEntries`): the calls and
-  their results follow each other, for this run and for every later one of the conversation.
+- **Then the opening entries of the run itself**, read in the same query
+  (`run-launcher/run-history.ts`): the calls and their results follow each other, for this run and for every later one of the conversation.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
@@ -232,8 +241,8 @@ agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the 
 run and records it. A launch refused as not ready has read no input file. A schedule's fire
 (`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
 
-The actor, space, payer and API key are the
-parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
+The actor, payer and API key are the parent's, and the space too unless the call names another; the
+actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
@@ -252,6 +261,8 @@ run, so a child of a run launched with one is judged on its actor's role alone.
 `startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
 (`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
 checks, the inline manifest's envelope and the result's shape are the MCP server's `start_run`'s.
+What a model is told of the tool comes from one module for its three doors (an MCP client, the chat,
+a run), `services/start-run-tool.ts`: one table of arguments, the differences being its options.
 The launch's `warnings` are part of that shape (`withLaunchWarnings`): on the launched child, on the
 end the call returns, and on the end the parent is told, for which the watch keeps them since the
 child's row does not. Both tools describe them in the same words (`lib/launch-warnings-text.ts`).
@@ -282,7 +293,8 @@ process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 ## Scope of an inline child
 
 An inline child whose manifest names no dependency holds what its parent holds (its integrations,
-their tools, the skills it is told of), except `start_run` and `cancel_run`; one that names any
+their tools, the skills it is told of), except `start_run`, `cancel_run` and the tools that act in
+Appstrate, which no inline run holds; one that names any
 holds those only, each integration with its parent's tools and configuration where its own sets none: the
 integration's `default_tools` may hold one its parent lacks, which would refuse the launch.
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
@@ -308,6 +320,71 @@ from the parent's resolved connections. So are `api_call` limits: `imposeApiAcce
 (`run-tree-launch.ts`) gives the child its parent's `methods` and `uris` where its manifest sets none,
 and a value it sets that the parent's list lacks is refused (`run_tree_api_access_not_held`). A
 named child runs with its own scope.
+
+## A child in another space
+
+A run that holds the Appstrate tools (below) may name a `space_id` in `start_run`; no other run is
+told of the argument, and it is refused to them as an unknown one. Without it the child runs in its
+parent's space. In another space (`otherSpace`, `services/run-tree-launch.ts`):
+
+- **The person's rights there, read now** under the run's ceiling (`ceilingReach`,
+  `lib/run-bearer.ts`). A space out of reach, one that does not exist and one whose role launches
+  nothing answer the same `forbidden`.
+- **Nothing is inherited but the model and generation settings**, the payer and the tree: the child
+  is no part of what its parent holds, so `childScopeRefusal`, the imposed connections and the
+  imposed `api_call` limits do not apply. Its connections come from the ordinary cascade in its
+  space, `connection_overrides` included. An inline child takes the right to compose one there, and
+  every package its manifest names must be placed there and readable by the person (`ownScope`).
+- **Its workspace is its own**: `workspace: "shared"` is refused, `separate` is the default.
+- **The space is recorded on the conversation** the run came from, if any, before the launch.
+- **Following, waiting for and cancelling a child** read each member in its own space
+  (`watchRunTree`, `cancelDescendantRun`). Admission, deadline, cascade and watchdog walk the parent
+  edge, which knows no space.
+
+## A run that acts in Appstrate
+
+The tools of `APPSTRATE_TOOL_NAMES` (`@appstrate/core/integration`) are the MCP server's own, offered
+in a run under `@appstrate/platform` when its agent selects them by name. `"*"` selects none.
+
+**Who holds them** is decided once per launch, in `prepareAndExecuteRun`, which every launch reaches,
+by `platformCeilingFor` (`services/platform-ceiling.ts`): a saved
+agent whose home is the personal space of the person launching it, launched in that space, by them,
+from the dashboard, from the chat, or from a run that holds them. An API key, a token, an MCP client,
+a schedule, the Responses API and a role preview give none, and neither does a launch that does not
+say what it comes from. The answer is stored as `runs.platform_ceiling`; `NULL` is no tools, and so is
+a value that does not parse. A replay and a continued run are judged anew. A run whose agent selects
+tools it is not given starts without them, with one `appstrate_tools_not_given` warning step (level
+`info` for a run of a personal assistant, which selects them for its conversations).
+
+**The ceiling** (`permissions`, `spaceIds`, `chatSessionId`, `viewAs`) only narrows. From the dashboard
+it is empty; from the chat it is the turn's; a child takes its parent's as it is, never a wider one.
+
+**The credential** is the platform's own bearer, which proves the person and is judged on their rights
+at each request: [RBAC, §7.4](RBAC_PERMISSIONS_SPEC.md#74-the-platforms-own-bearer).
+
+**The calls** (`run-loop/tool-sources/appstrate-source.ts`) go to `/api/mcp/o/{orgId}` in process,
+through one client opened beside the run's other tool sources, one listing for all the tools. The calls
+of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run is checked
+to be still in flight. The server knows the caller for a run (`issuingRun`): it offers no `start_run`,
+since the run has its own whose children join its tree, never closes the list of spaces in a schema
+the run reads once, and records a space on the conversation before the act. With the module absent, or
+its listing failed, the run goes on without the tools, with one `appstrate_tools_unavailable` step.
+The server's instructions become a section of the system prompt that holds nothing of the run, so it
+stays the same bytes while the person's rights and spaces do.
+
+**The results** go through the finisher the chat uses (`finishPlatformResult`,
+`packages/runner-pi/src/platform-result.ts`; `CHAT.md`, "One engine"), with a run's options. No screen:
+connect links are taken out and nobody is shown one, so the model is told to ask for the connection in
+its answer. The run's own large-result step: a link read with `read_resource`, or a file of its
+workspace, a text file it reads included. The images and PDFs it reads reach its model natively, a
+pointer standing for them in the transcript.
+
+A run launched by an operation called with these tools is no member of the tree: it names the run it
+comes from (`origin_run_id`) and, when it qualifies, holds the same ceiling.
+
+**A copy does not keep them.** A fork and an import, by any route, take the names out of an agent's
+selection (`services/appstrate-tools-import.ts`): someone else's agent would otherwise act as the
+person who took it in. An import says so in its `warnings`.
 
 ## Shared sandbox
 
@@ -507,7 +584,7 @@ A waiting parent gives its run-gate slot back (`RunSeat.whileWaiting`,
 `services/run-loop/run-gate.ts`): inside a waiting `start_run` call, and settled between turns until
 an end or an alert is ready, or nothing is left to wait for. When the last of its concurrent waits ends it takes
 a slot back through `RunGate.reacquire`, a priority acquire of the same gate
-(`createConcurrencyGate`'s `priority`), queued ahead of every run not yet started, before its next
+(the `priority` of `ConcurrencyGate.acquire`), queued ahead of every run not yet started, before its next
 model request. The loops reading a model stream never exceed `RUN_LOOP_MAX_CONCURRENCY`, and a gate
 full of waiting parents still starts their children. Each wait is given an abort signal: once it
 aborts, the wait ends without a slot, however full the gate is.

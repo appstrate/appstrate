@@ -184,7 +184,7 @@ The **Mode** filter keeps one kind of line (Preview): **Conversations**, or **Ta
 
 ## The run page
 
-Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, a **Conversation** link when the run is a message of [one](/features/continuing-runs#read-a-conversation) (Preview), and the **Re-run** and **Cancel** buttons. It has three tabs, and the URL hash (`#journal`, `#results`) selects one:
+Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, a **Conversation** link when the run is a message of [one](/features/continuing-runs#read-a-conversation) (Preview), and the **Re-run** and **Cancel** buttons. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). It has three tabs, and the URL hash (`#journal`, `#results`) selects one:
 
 - **Overview** (the default): trigger, start time, cost and duration, then the execution, activity, results, usage, input, connections used and metadata of the run. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
 - **Journal**: the run's transcript, described below.
@@ -193,7 +193,7 @@ Open a run from **Runs**, from an agent's runs tab or from a notification. The s
 In the **Journal**:
 
 - The system instructions are folded into one line at the top, and consecutive system steps into one line.
-- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text; the `log` call behind it shows only if it failed, or under a filter or a search.
+- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed, or under a filter or a search.
 - The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame right after the system instructions shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It opens on that run's own transcript. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
 - You can filter by kind, search, copy one entry or the whole transcript, and export it as JSON.
@@ -274,9 +274,11 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 | `in_conversation`         | `true` for the runs of a [conversation held with runs](/features/continuing-runs#following-the-conversation), `false` for the others (Preview). |
 | `conversation_id`         | The run that opened that conversation, and every run that continues it (Preview).                                                               |
 
+`include_messages=true` adds the messages of your own [chat](/using-appstrate/chat) conversations, each of which is a run of your assistant (Preview): they are left out otherwise, and their `message_session_id` names the conversation. Nobody but you, signed in to the dashboard, can read them, whatever their permissions. In the web app, set the **Chat messages** filter to **Show**: each of these lines links to its conversation.
+
 Three other lists exist:
 
-- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `in_conversation` and `conversation_id` (Preview for the last three).
+- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `include_messages`, `in_conversation` and `conversation_id` (Preview for the last four).
 - `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
 - `GET /api/orgs/{orgId}/runs/summary` takes those filters and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
 
@@ -286,7 +288,7 @@ Every run list, a schedule's included, accepts `fold=conversation` (Preview): on
 
 Every run list also accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads (`input` is still read when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
 
-Visibility follows [roles and permissions](/features/roles-and-permissions): `runs:read` shows the runs you launched, `runs:read-all` shows every run of the space. `DELETE /api/agents/{scope}/{name}/runs` deletes every run of an agent in the space and needs `runs:delete` plus `runs:read-all`. While one of them is still `pending` or `running`, it is refused (`409 run_in_progress`).
+Visibility follows [roles and permissions](/features/roles-and-permissions): `runs:read` shows the runs you launched, `runs:read-all` shows every run of the space. `DELETE /api/agents/{scope}/{name}/runs` deletes every run of an agent in the space and needs `runs:delete` plus `runs:read-all`. While one of them is still `pending` or `running`, it is refused (`409 run_in_progress`). Chat messages the agent answered are kept, and counted in `messages_kept`.
 
 ## Who launched it
 

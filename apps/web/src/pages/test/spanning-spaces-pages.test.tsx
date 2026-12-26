@@ -38,6 +38,7 @@ const { makeRun } = await import("../../test/run-fixture.ts");
 const { WorkingSpaceName } = await import("../../components/space-name.tsx");
 const { RunAgentButton } = await import("../../components/run-agent-button.tsx");
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
+const { useAgentFilter } = await import("../../hooks/use-agent-filter.tsx");
 const { useRuns } = await import("../../hooks/use-paginated-runs.ts");
 
 await i18nReady;
@@ -91,9 +92,16 @@ const agent = (space_ids: string[]) => ({
   running_runs: 0,
   unread_count: 0,
   published: true,
+  is_assistant: false,
   type: "agent" as const,
   forked_from: null,
 });
+const ASSISTANT = {
+  ...agent(["spc_a"]),
+  id: "@acme/assistant-1",
+  display_name: "Mon assistant",
+  is_assistant: true,
+};
 const AGENTS = [agent(["spc_a", "spc_b"])];
 
 const packageRow = (space_ids: string[], extra: Record<string, unknown> = {}) => ({
@@ -360,6 +368,37 @@ describe("the agent index across spaces", () => {
     );
     expect(html).toContain("Aucun agent actif dans vos espaces.");
     expect(html).toContain("Nouvel agent");
+  });
+
+  it("leaves the reader's assistant out of the list, its count and its search", () => {
+    const index = (overview: boolean, listed: unknown[], url = "/agents") =>
+      renderIn(overview, <PackageIndexPage type="agent" />, url, (qc) =>
+        qc.setQueryData(["agents", "org_1", overview ? "across-spaces" : "spc_a"], listed),
+      ).html;
+    for (const overview of [true, false]) {
+      const html = index(overview, [ASSISTANT, ...AGENTS]);
+      expect(rowsOf(html)).toHaveLength(1);
+      expect(html).toContain("1 élément");
+      expect(html).not.toContain("Mon assistant");
+      expect(index(overview, [ASSISTANT, ...AGENTS], "/agents?q=assistant")).not.toContain(
+        ASSISTANT.id,
+      );
+      expect(index(overview, [ASSISTANT])).toBe(index(overview, []));
+    }
+  });
+
+  it("keeps it wherever an agent is picked for work", () => {
+    function Choices() {
+      const { filter } = useAgentFilter(
+        { values: () => [], setValues: () => () => {} },
+        { label: "Agent", spanning: true },
+      );
+      return <p>{filter?.options.map(({ label }) => label).join(", ")}</p>;
+    }
+    const { html } = renderIn(true, <Choices />, "/runs", (qc) =>
+      qc.setQueryData(["agents", "org_1", "across-spaces"], [ASSISTANT, ...AGENTS]),
+    );
+    expect(html).toContain("Mon assistant, Rapporteur");
   });
 });
 
@@ -662,6 +701,39 @@ describe("the dashboard across spaces", () => {
   it("counts an agent once, though it runs in two spaces", () => {
     const { html } = renderIn(true, <DashboardPage />, "/", seed);
     expect(html).toMatch(/Agents disponibles<\/span><div><p[^>]*>1<\/p>/);
+  });
+
+  it("counts and lists every agent but the reader's assistant, whose runs keep their name", () => {
+    const withAssistant = (agents: unknown[], packageId: string | null) =>
+      renderIn(true, <DashboardPage />, "/", (qc) => {
+        seed(qc);
+        qc.setQueryData(["agents", "org_1", "across-spaces"], agents);
+        qc.setQueryData(
+          paginatedRunsKeys.list("org_1", "across-spaces", {
+            endpoint: "/runs",
+            level: "root",
+            fold: "conversation",
+            limit: 15,
+          }),
+          {
+            pages: [
+              {
+                object: "list",
+                hasMore: false,
+                data: packageId ? [makeRun({ id: "run_1", spaceId: "spc_a", packageId })] : [],
+                total: packageId ? 1 : 0,
+              },
+            ],
+            pageParams: [undefined],
+          },
+        );
+      }).html;
+    const html = withAssistant([ASSISTANT, ...AGENTS], ASSISTANT.id);
+    expect(html).toMatch(/Agents disponibles<\/span><div><p[^>]*>1<\/p>/);
+    expect(html).not.toContain(`href="/o/acme/s/all/agents/${ASSISTANT.id}"`);
+    expect(html).toContain("Mon assistant");
+    // With their assistant alone, what someone with no agent sees.
+    expect(withAssistant([ASSISTANT], null)).toBe(withAssistant([], null));
   });
 
   it("offers the assistant while the space listing has not answered, as once it has", () => {

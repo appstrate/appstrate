@@ -159,7 +159,7 @@ describe("organizations service", () => {
   // ── getCachedOrgApiVersion ────────────────────────────────
 
   // The api-version middleware resolves the `api_version` pin on every
-  // strategy-authenticated request (chat `chatloop_` hops, API keys), so the
+  // strategy-authenticated request (a message's own `apprun_` calls, API keys), so the
   // pin — and ONLY the pin — reads through a 10 s per-org cache
   // (`services/org-settings-cache.ts`). `getOrgSettings` itself stays
   // uncached (the oidc SSO gate depends on it reading fresh). These pin the

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
-import { AGENT_DIRECTIVE, serializeDirective } from "../directives.ts";
-import { startedByRuns } from "./chat-thread.ts";
+import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
+import { startedUnwritten } from "./chat-thread.ts";
 
 interface AgentChip {
   name: string;
@@ -58,7 +58,7 @@ export function agentOfTurn(
   messages: readonly (MessageLike & { id: string; role: string })[],
   failed: { id: string },
 ): AgentChip | null {
-  const asked = startedByRuns(failed) ? undefined : precedingUserMessage(messages, failed.id);
+  const asked = startedUnwritten(failed) ? undefined : precedingUserMessage(messages, failed.id);
   return asked ? agentPromptOf(asked) : null;
 }
 

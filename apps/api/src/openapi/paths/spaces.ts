@@ -4,6 +4,7 @@ import { packageTypeValues, RUN_SIZES } from "@appstrate/db/schema";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 import { APPEARANCE_COLORS, ICON_MAX_LENGTH } from "@appstrate/core/appearance";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
+import { ASSISTANT_DASHBOARD_ONLY } from "../responses.ts";
 import {
   CREDENTIAL_PROXY_OPEN_DESCRIPTION,
   EMOJI_ICON_WRITE_RULE,
@@ -360,11 +361,12 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Convert a personal space to a team space",
       description:
-        "Turns the personal space of somebody who left the organization into a team space, with everything in it. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.\n\n" +
+        "Turns the personal space of somebody who left the organization into a team space, with what it holds. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.\n\n" +
         "The space takes the `name` given in the body, stays `private`, and is no longer deleted at the end of the 30 days.\n\n" +
         "**Who may do this.** The caller needs `spaces:write` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n" +
         "**The organization's rules now apply in it.** The connections an administrator pinned for the whole organization, and its default connections, come into force where the space sets none. The former owner's own pins that they replace are deleted. The conversion is refused if one of these rules contradicts the space's own (`409 connection_additions_conflict`).\n\n" +
         "**A member's live personal space** cannot be converted: `409` for its owner, `404` for anybody else, so that nobody learns whose it is.\n\n" +
+        "**What was the person's alone is erased.** Their personal assistant with its memory and schedules, their chat conversations in the whole organization, the runs of both, and every inline run of the space, with their files. Runs of other agents stay.\n\n" +
         "The conversion is audited as `space.converted_to_team`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -407,6 +409,7 @@ export const spacesPaths = {
         "409": {
           description:
             "The space cannot be converted. The problem's `code` says why, and nothing is written:\n\n" +
+            "- `space_has_active_runs`: a run is in progress in it.\n" +
             "- `space_not_personal`: it is already a team space.\n" +
             "- `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member. Somebody else's answers `404`.\n" +
             "- `connection_additions_conflict`: for an agent active in the space, a pin that lets members add connections would meet an enforced default. One comes from the organization, the other from the space.",
@@ -426,7 +429,7 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Sweep an orphaned personal space now",
       description:
-        "Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it. Chat conversations started in it are kept, without their space.\n\n" +
+        "Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it, and so are the person's assistant and all their chat conversations in the organization.\n\n" +
         "A package whose home is that space moves to the organization's default space when another space has it, switched on or off, and is deleted otherwise.\n\n" +
         "**Who may do this.** The caller needs `spaces:delete` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n" +
         "The personal space of a current member answers `404` to anybody but its owner, so that nobody learns whose it is.\n\n" +
@@ -592,7 +595,7 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
+            "The package has no published version to place (`package_has_no_version`), or is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -684,8 +687,7 @@ export const spacesPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           $ref: "#/components/responses/Forbidden",
-          description:
-            "The caller lacks the package type's `configure` grant in this space — for a skill, `skills:write`.",
+          description: `The caller lacks the package type's \`configure\` grant in this space — for a skill, \`skills:write\`. ${ASSISTANT_DASHBOARD_ONLY}`,
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },

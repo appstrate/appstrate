@@ -5,7 +5,7 @@
  * `/api/mcp/o/:org` endpoint, and the rule they read by
  * (`resolveSkillReadAccess`):
  *
- *  1. a skill the chat turn injected (the chat bearer's signed claim, in the
+ *  1. a skill the chat message shows (what the platform keeps of its bearer, in the
  *     space its entry names, while the caller may chat there): the version injected, or
  *     the draft while unchanged — whatever the turn's `skills:*`;
  *  2. otherwise `skills:read`: the latest published version, and the draft to
@@ -44,20 +44,11 @@ import {
   AGENT_PACKAGES_BUCKET,
   versionZipKey,
 } from "../../../src/services/package-storage-keys.ts";
-// By path, as `chat-skill-discovery-ceiling.test.ts` does: the minting secret is
-// process-local to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
-import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
-import { Context } from "hono";
+import { turnPermissions } from "@appstrate/shared-types/chat/turn-permissions";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { eq } from "drizzle-orm";
-import {
-  CHAT_LOOPBACK_AUTH_METHOD,
-  INJECTED_SKILLS_AUTH_EXTRA,
-  type InjectedSkills,
-} from "@appstrate/core/chat-contract";
-import { resolveSkillRead } from "../../../src/services/skill-read.ts";
+import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { withPackageDraftLock } from "../../../src/services/package-locks.ts";
-import type { AppEnv } from "../../../src/types/index.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -218,56 +209,25 @@ function claimOf(skills: Record<string, ServedSkill>, spaceId: string): Injected
   };
 }
 
-/** The chat turn's MCP bearer, minted by the real loopback strategy. */
+/** What a chat message showing `skills` calls the organization's endpoint with. */
 function turnHeaders(
   skills: Record<string, ServedSkill>,
   opts: {
     permissions?: string[];
     spaceId?: string;
     user?: { id: string; email: string; name: string };
-    orgRole?: string;
+    viewAs?: string;
   } = {},
 ): Record<string, string> {
-  const spaceId = opts.spaceId ?? owner.defaultSpaceId;
-  const user = opts.user ?? owner.user;
-  const token = mintMcpLoopbackToken({
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    orgId: owner.orgId,
-    orgRole: opts.orgRole ?? "owner",
+  const { spaceId = owner.defaultSpaceId, user = owner.user, viewAs } = opts;
+  return messageHeaders({ user }, owner.orgId, {
     permissions: opts.permissions ?? ["mcp:read", "chat:write"],
-    injectedSkills: claimOf(skills, spaceId),
+    run: { id: "run_shown", injectedSkills: claimOf(skills, spaceId) },
+    ...(viewAs ? { viewAs } : {}),
   });
-  // The chat reaches the platform on the organization's endpoint, never a space URL.
-  return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
 }
 
 const PUBLISHED_1_0: ServedSkill = { definition: "published", version: "1.0.0" };
-
-/**
- * `resolveSkillRead` on a hand-built request context, to reach the service's
- * own parse of `authExtra` — a real chat bearer is re-validated by the strategy
- * before it gets there. The context carries no organization role, so a read the
- * claim does not answer reaches no space: the content read's 404.
- */
-function readThroughService(
-  authMethod: string,
-  permissions: string[],
-  injected: unknown,
-  packageId = TONE,
-) {
-  const c = new Context<AppEnv>(new Request("http://localhost/"));
-  c.set("orgId", owner.orgId);
-  c.set("authMethod", authMethod);
-  c.set("permissions", new Set(permissions));
-  c.set("authExtra", { [INJECTED_SKILLS_AUTH_EXTRA]: injected });
-  return resolveSkillRead(
-    c,
-    { orgId: owner.orgId, spaceId: owner.defaultSpaceId, permissions: new Set(permissions) },
-    packageId,
-  );
-}
 
 describe("skill:// — a skill the chat turn injected", () => {
   it("serves the entry, SKILL.md and each file at the version injected, without any skills:*", async () => {
@@ -365,7 +325,7 @@ describe("skill:// — a skill the chat turn injected", () => {
     const { user, roleId } = await customMember(["mcp:read", "chat:write"]);
     const headers = turnHeaders(
       { [TONE]: PUBLISHED_1_0 },
-      { user, orgRole: "guest", permissions: ["mcp:read", "chat:write"] },
+      { user, permissions: ["mcp:read", "chat:write"] },
     );
     expect((await readResource(headers, uriOf(TONE))).text).toContain("1.0.0");
 
@@ -468,56 +428,19 @@ describe("skill:// — a skill the chat turn injected", () => {
 describe("skill:// — a chat turn under a role preview", () => {
   it("honours the claim only if the persona may chat in the space", async () => {
     await publish(TONE, "1.1.0");
-    const headers = (preset: string) => {
-      const token = mintMcpLoopbackToken({
-        userId: owner.user.id,
-        email: owner.user.email,
-        name: owner.user.name,
-        orgId: owner.orgId,
-        orgRole: "owner",
-        permissions: ["mcp:read", "chat:write", "skills:read"],
-        viewAs: {
-          orgId: owner.orgId,
-          orgRole: "member",
-          space: { spaceId: owner.defaultSpaceId, role: { kind: "preset", preset } },
+    const headers = (preset: string) =>
+      turnHeaders(
+        { [TONE]: PUBLISHED_1_0 },
+        {
+          permissions: ["mcp:read", "chat:write", "skills:read"],
+          viewAs: `org_role=member; space=${owner.defaultSpaceId}; role=preset:${preset}`,
         },
-        injectedSkills: claimOf({ [TONE]: PUBLISHED_1_0 }, owner.defaultSpaceId),
-      });
-      return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
-    };
+      );
     const guide = uriOf(TONE, "references/guide.md");
     // A builder chats: the pinned version. A viewer does not: the claim is
     // ignored and its own skills:read serves the latest.
     expect(await readResource(headers("builder"), guide)).toEqual({ text: "guide 1.0.0" });
     expect(await readResource(headers("viewer"), guide)).toEqual({ text: "guide 1.1.0" });
-  });
-});
-
-describe("resolveSkillRead — the service's own reading of the claim", () => {
-  const claim = () => claimOf({ [TONE]: PUBLISHED_1_0 }, owner.defaultSpaceId);
-
-  it("trusts the claim from the chat loopback strategy only", async () => {
-    expect(
-      await readThroughService(CHAT_LOOPBACK_AUTH_METHOD, ["chat:write"], claim()),
-    ).toMatchObject({ version: "1.0.0" });
-    // Any other credential carrying the same extra is ignored: the ordinary read refuses it.
-    await expect(readThroughService("api_key", ["chat:write"], claim())).rejects.toMatchObject({
-      status: 404,
-    });
-  });
-
-  it("ignores a malformed claim", async () => {
-    for (const malformed of [
-      { skills: { [TONE]: { definition: "published", version: "1.0.0" } } },
-      { spaceId: owner.defaultSpaceId, ...claim() },
-      { skills: { [TONE]: { spaceId: owner.defaultSpaceId, definition: "latest" } } },
-      { ...claim(), extra: true },
-      "not a claim",
-    ]) {
-      await expect(
-        readThroughService(CHAT_LOOPBACK_AUTH_METHOD, ["chat:write"], malformed),
-      ).rejects.toMatchObject({ status: 404 });
-    }
   });
 });
 

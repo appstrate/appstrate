@@ -79,7 +79,7 @@ the alias never reaches upstream. Two layers hide the backing from users:
    backing's (its set fingerprints the family — DeepSeek V4 takes
    `off/low/high/max`): a reasoning alias always offers Pi's default set
    `off, minimal, low, medium, high`, and that is what every surface validates
-   against (`/api/models`, the loopback listing, `resolveModel`). The run
+   against (`/api/models`, `resolveModel`). The run
    clamps the chosen level to the backing's nearest with Pi's
    `clampThinkingLevel` (`clampToBackingLevel`, applied to the plan only — the
    run row keeps the requested level); the chat's Pi session clamps against
@@ -154,7 +154,7 @@ principal pays: `requestPayerUserId(c)` returns the caller's user id when
 `isUserPrincipal(c)` holds (`apps/api/src/lib/principal.ts`), `null` otherwise. Each
 door computes it once per request and passes it down.
 
-- a session, CLI, MCP instance token or chat loopback: that user;
+- a session, CLI, MCP instance token, or a run that acts for them (a chat message is one): that user;
 - an API key, a third-party OAuth token, an end user or an OIDC end-user token: nobody;
 - a schedule: nobody, whoever wrote it or is its actor, so it is served by an
   organization connection or refused;
@@ -194,7 +194,7 @@ to 30 seconds (`OAUTH_TOKEN_REREAD_MS`, `@appstrate/runner-pi`), as for a revoca
 A run resolves its model once, before the `beforeUsage` gate, and its context
 reuses that resolution. What a call costs the organization (`credential_source`)
 cannot change between admission and spend: a model's payer follows from the model
-itself, and a chat turn's proxy calls are resolved for the same session user.
+itself, and a chat message's proxy calls are resolved for the same user.
 
 `llm_usage.credential_id` (uuid, no foreign key) records the credential that
 served a call as a run pins it (NULL for a platform key or an alias); a written

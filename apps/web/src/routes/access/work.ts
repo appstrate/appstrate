@@ -164,7 +164,7 @@ export const STUDIO_ROUTES = {
   },
 } as const satisfies Record<string, StudioRouteAccess>;
 
-/** Not a Studio route: a role that hides the Studio keeps the chat (`grantsRoute`). */
+/** Not Studio routes: a role that hides the Studio keeps the chat and its assistant (`grantsRoute`). */
 export const CHAT_ROUTES = {
   "/o/:org/s/:space/chat": {
     feature: "chat",
@@ -177,5 +177,12 @@ export const CHAT_ROUTES = {
     spansSpaces: true,
     anyOf: ["chat:read"],
     operations: ["getChatSession"],
+  },
+  // The reader's own, the same from every space.
+  "/o/:org/s/:space/assistant": {
+    feature: "chat",
+    readsAcrossSpaces: true,
+    anyOf: ["chat:write"],
+    operations: ["getAssistant"],
   },
 } as const satisfies Record<string, RouteAccess>;

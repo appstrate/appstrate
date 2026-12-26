@@ -25,6 +25,7 @@ const agent = (integrations: AgentListIntegration[]): AgentListItem => ({
   running_runs: 0,
   unread_count: 0,
   published: true,
+  is_assistant: false,
   type: "agent",
   scope: "@acme",
   source: "local",

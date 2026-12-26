@@ -32,11 +32,14 @@ interface TurnFile {
   id: string | null;
   name: string;
   place: string;
+  /** The turn it was an input of; absent for a file a turn published. */
+  inputOf?: string;
 }
 
 interface PlacedFile {
   row: FileRow;
   place: string;
+  inputOf?: string;
 }
 
 interface GivenBackFiles {
@@ -77,7 +80,7 @@ export async function giveBackFiles(
   const { RUN_MAX_FILES, WORKSPACE_MAX_FILES_BYTES } = getEnv();
   let count = own.length;
   let bytes = own.reduce((sum, file) => sum + file.size, 0);
-  const judged = latest.map(({ id, name, place }): PlacedFile | LeftOutFile => {
+  const judged = latest.map(({ id, name, place, inputOf }): PlacedFile | LeftOutFile => {
     if (id === null) return { name, reason: "gone" };
     const row = readable.get(id);
     if (!row) return { name, reason: "refused" };
@@ -86,7 +89,7 @@ export async function giveBackFiles(
     }
     count += 1;
     bytes += row.size;
-    return { row, place };
+    return { row, place, ...(inputOf ? { inputOf } : {}) };
   });
 
   const placed = judged.filter((file) => "row" in file);
@@ -110,10 +113,13 @@ export async function giveBackFiles(
   };
 }
 
-async function tryCopy(runId: string, { row, place }: PlacedFile): Promise<FileReference | null> {
+async function tryCopy(
+  runId: string,
+  { row, place, inputOf }: PlacedFile,
+): Promise<FileReference | null> {
   try {
     const copy = await copyFileToRun(runId, row, place);
-    if (copy) return copy;
+    if (copy) return { ...copy, ...(inputOf ? { inputOf } : {}) };
     logger.warn("A file of an earlier turn has lost its content", { runId, fileId: row.id });
   } catch (err) {
     logger.warn("A file of an earlier turn could not be copied into the run", {
@@ -250,7 +256,7 @@ async function givenFiles(
     ...ids.filter((id) => byId.has(id)).map((id) => ({ id, name: known.get(id)! })),
   ];
   const places = assignWorkspaceNames(named.map(({ name }) => name));
-  return named.map((file, at) => ({ ...file, place: places[at]! }));
+  return named.map((file, at) => ({ ...file, place: places[at]!, inputOf: turn.runId }));
 }
 
 /** The names a turn's message gives its files, without those `left` and those sent `inline`. */

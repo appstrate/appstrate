@@ -22,7 +22,12 @@
 import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { emptyAndDeletePersonalSpace, listSweepablePersonalSpaces } from "./spaces.ts";
+import {
+  emptyAndDeletePersonalSpace,
+  listSweepablePersonalSpaces,
+  personalSpaceCutoff,
+} from "./spaces.ts";
+import { cancelRunsOfDeparted } from "./assistant/erase.ts";
 import { recordSharesRemoved } from "./connection-shares.ts";
 
 interface SweepResult {
@@ -52,7 +57,11 @@ export async function sweepOrphanedPersonalSpaces(
   for (const space of due) {
     if (stop?.aborted) break;
     try {
-      const { counts, removedShares } = await emptyAndDeletePersonalSpace(space.orgId, space.id);
+      const { counts, erased, removedShares } = await emptyAndDeletePersonalSpace(
+        space.orgId,
+        space.id,
+        personalSpaceCutoff(now),
+      );
       await recordSharesRemoved(null, space.orgId, removedShares, "space_deleted");
       sweptSpaces++;
       logger.info("Swept an orphaned personal space", {
@@ -60,6 +69,8 @@ export async function sweepOrphanedPersonalSpaces(
         orgId: space.orgId,
         ownerUserId: space.ownerUserId,
         ...counts,
+        erasedConversations: erased.conversations,
+        erasedRuns: erased.runs,
       });
     } catch (err) {
       failedSpaces++;
@@ -79,5 +90,9 @@ export const personalSpaceSweeperJob: PeriodicJob = {
   name: "personal-space-sweeper",
   schedulerId: "personal-space-sweeper-hourly",
   cron: "17 * * * *", // off the hour, away from the other schedulers.
-  run: (stop) => sweepOrphanedPersonalSpaces(new Date(), stop),
+  run: async (stop) => {
+    // What an exit left running holds its space against the sweep, whenever its window closes.
+    await cancelRunsOfDeparted();
+    await sweepOrphanedPersonalSpaces(new Date(), stop);
+  },
 };

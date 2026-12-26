@@ -240,6 +240,15 @@ describe("a line that stands for a conversation", () => {
     expect(text(row)).not.toContain("sous-run");
   });
 
+  it("of the reader's chat opens the chat", () => {
+    const { hrefs, buttons } = table({
+      runs: [{ ...TALK, message_session_id: "chs_1" }],
+      unfolded: [],
+    });
+    expect(new Set(hrefs)).toEqual(new Set(["/o/acme/s/all/chat/chs_1"]));
+    expect(buttons).toEqual([]);
+  });
+
   it("does so from the first message, uncounted, and once its agent is deleted", () => {
     const first = { ...TALK, id: "m1", conversation_id: null, packageId: null };
     const { labels, buttons, hrefs, html } = table({

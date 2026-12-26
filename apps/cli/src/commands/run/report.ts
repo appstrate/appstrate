@@ -389,11 +389,18 @@ function truncateSnapshot(snap: ReportContextSnapshot): Record<string, unknown> 
   return obj;
 }
 
-/** A 409 `missing_integration_connection`, one item per line at the snippet's indent. */
+/**
+ * What a problem body says: a 409 `missing_integration_connection`, one item per line at the
+ * snippet's indent; any other refusal, its detail and code.
+ */
 function refusalSummary(text: string | null): string | null {
   if (text === null) return null;
   try {
-    return connectionRefusalLines(JSON.parse(text))?.join("\n    ") ?? null;
+    const body = JSON.parse(text) as { detail?: unknown; code?: unknown } | null;
+    const lines = connectionRefusalLines(body);
+    if (lines) return lines.join("\n    ");
+    if (typeof body?.detail !== "string") return null;
+    return typeof body.code === "string" ? `${body.detail} (${body.code})` : body.detail;
   } catch {
     return null;
   }

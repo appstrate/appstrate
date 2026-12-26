@@ -5,7 +5,7 @@
  * `invoke_operation` tool result.
  *
  * Single channel: the typed `connectOffers` field the engine attaches to the
- * tool output ({@link ../connect-offer.ts}) — the only place the live URLs
+ * tool output (`@appstrate/core/connect-offer`) — the only place the live URLs
  * exist in a persisted result. The payload itself is never scraped; in the
  * model channel every connect URL is replaced by the redaction placeholder, and
  * scraping it rendered that placeholder as a relative href.
@@ -14,7 +14,7 @@
  */
 
 import type { IntegrationConnectCompletion } from "@appstrate/core/connect-handshake";
-import { readConnectOffers } from "../connect-offer.ts";
+import { readConnectOffers } from "@appstrate/core/connect-offer";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";

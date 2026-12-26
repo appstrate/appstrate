@@ -90,6 +90,7 @@ const CORE_TABLES = [
   // Chat tables (core schema, consumed by @appstrate/module-chat).
   // Children first: chat_messages → chat_sessions → (organizations, user).
   "chat_messages",
+  "assistant_proposals",
   "chat_sessions",
   "package_persistence",
   "package_version_dependencies",

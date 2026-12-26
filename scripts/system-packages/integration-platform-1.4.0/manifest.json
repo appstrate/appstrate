@@ -1,0 +1,48 @@
+{
+  "name": "@appstrate/platform",
+  "version": "1.4.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Appstrate Platform",
+  "description": "Run tools served by the runtime that executes the run: progress logs, persistent memory (archive notes and pinned slots, the `checkpoint` slot included), memory recall, the agent's past runs, the context of the run (what launched it, the person it acts for, its conversation), in-app notifications, and child runs (start and cancel). To an agent of your personal space that you launch there yourself, also the tools that act in Appstrate with your rights, each selected by name. To your assistant, in a conversation, also a proposal to change its own settings, which you alone apply, and a question it asks you before it goes on.",
+  "keywords": ["platform", "memory"],
+  "license": "Apache-2.0",
+  "icon": "lucide:server",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://platform.appstrate.invalid/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "tools_policy": {
+    "log": {},
+    "note": {},
+    "edit_note": {},
+    "pin": {},
+    "recall_memory": {},
+    "run_history": {},
+    "run_context": {},
+    "notify": {},
+    "start_run": {},
+    "cancel_run": {},
+    "propose_settings": {},
+    "ask_user": {},
+    "get_me": {},
+    "search": {},
+    "describe": {},
+    "invoke_operation": {},
+    "call_integration_tool": {},
+    "list_files": {},
+    "read": {},
+    "validate_package_file": {},
+    "import_package_file": {}
+  },
+  "default_tools": ["log", "note", "edit_note", "pin", "recall_memory", "run_history"],
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    },
+    "dev.appstrate/platform": {}
+  }
+}

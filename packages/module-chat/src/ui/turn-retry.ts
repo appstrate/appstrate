@@ -8,7 +8,6 @@
  * not be stored: its stored entry is looked for before sending it again.
  */
 
-import { createContext, useContext } from "react";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 
@@ -53,15 +52,4 @@ export function storedEntryOfTurn(
     if (textOf(stored) === text && filesOf(stored) === files) return record.id;
   }
   return null;
-}
-
-/** Sends the refused turn `localId` again; a no-op outside a conversation. */
-export type ResendTurn = (localId: string) => void;
-
-const TurnResendContext = createContext<ResendTurn>(() => {});
-
-export const TurnResendProvider = TurnResendContext.Provider;
-
-export function useResendTurn(): ResendTurn {
-  return useContext(TurnResendContext);
 }

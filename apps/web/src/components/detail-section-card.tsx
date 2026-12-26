@@ -16,6 +16,7 @@ const TARGET_CLASS =
  */
 export function DetailSectionCard({
   title,
+  as: Heading = "h2",
   icon: Icon,
   headerAction,
   aside,
@@ -24,6 +25,8 @@ export function DetailSectionCard({
   children,
 }: {
   title: string;
+  /** The title's rank: `h3` in a titled group of its page. */
+  as?: "h2" | "h3";
   icon?: LucideIcon;
   /** Makes the whole header lead somewhere; `label` names that destination. */
   headerAction?: { label: string } & ActionTarget;
@@ -37,9 +40,9 @@ export function DetailSectionCard({
   const heading = (
     <>
       {Icon && <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />}
-      <h2 id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
+      <Heading id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
         {title}
-      </h2>
+      </Heading>
       {aside && <div className="text-muted-foreground shrink-0 text-xs">{aside}</div>}
       {headerAction && <TargetArrow className="text-muted-foreground size-4" />}
     </>

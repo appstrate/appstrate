@@ -10,6 +10,7 @@
  */
 
 import * as React from "react";
+import { useRender } from "@base-ui/react/use-render";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
 import { cn } from "../cn.ts";
@@ -118,6 +119,15 @@ export const SheetMenuRow = React.forwardRef<HTMLButtonElement, React.ComponentP
   ),
 );
 SheetMenuRow.displayName = "SheetMenuRow";
+
+/** A row that leaves the panel for a page: `render` is the app's own link, without content. */
+export function SheetMenuLinkRow({ render, className, ...props }: useRender.ComponentProps<"a">) {
+  return useRender({
+    defaultTagName: "a",
+    render,
+    props: { className: cn(SHEET_ROW_CLASS, className), ...props },
+  });
+}
 
 /**
  * A row that opens a level of the panel in its place: its words, what is chosen there (`value`),

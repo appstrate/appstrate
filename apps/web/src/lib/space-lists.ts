@@ -175,7 +175,7 @@ const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
 
 /**
  * In « Tous les espaces » a route spanning spaces (the chat, a list, a row) opens where some space
- * admits it; a package's page (`readsAcrossSpaces`) does in a space too. `undefined` elsewhere and
+ * admits it; a page the same from every space (`readsAcrossSpaces`) does in a space too. `undefined` elsewhere and
  * before the listing answers: the working space decides.
  */
 export function spanningRouteVerdict(
@@ -212,7 +212,7 @@ export function connectionRowConfigures(
 
 /**
  * For a page whose address names no organization: judged by that organization's listing alone, in
- * any of its spaces for a package's page (`readsAcrossSpaces`).
+ * any of its spaces for a page the same from every one (`readsAcrossSpaces`).
  */
 export function opensInScope(
   path: RoutePath,

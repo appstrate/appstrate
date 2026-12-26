@@ -76,6 +76,7 @@ interface RunListFilters {
   kind?: string;
   status?: string;
   unread?: boolean;
+  messages?: boolean;
   period?: RunPeriod;
   spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;

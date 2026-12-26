@@ -5,7 +5,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./chat/*": "./src/chat/*.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -13,6 +14,8 @@
   "dependencies": {
     "@appstrate/core": "workspace:*",
     "@appstrate/db": "workspace:*",
+    "@assistant-ui/core": "^0.3.43",
+    "mdast-util-from-markdown": "2.1.0",
     "zod": "^4.6.7"
   }
 }

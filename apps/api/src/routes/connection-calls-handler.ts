@@ -16,6 +16,7 @@ import { getActor } from "../lib/actor.ts";
 import { CALL_ORIGINS } from "../lib/call-origin.ts";
 import { connectionPrincipal } from "../lib/connection-principal.ts";
 import { notFound } from "../lib/errors.ts";
+import { messageReader } from "../lib/named-run.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -122,11 +123,20 @@ function readSpaceFilters(
   };
 }
 
-/** `reader` over the spaces `?spaceId=` keeps: one outside its reach is no space, never a refusal. */
-function within(reader: CallReader, spaceId: string | undefined): CallReader {
+/** Who reads, over the spaces `?spaceId=` keeps: one outside its reach is no space, never a refusal. */
+async function callReader(
+  c: Context<AppEnv>,
+  orgId: string,
+  grants: readonly SpaceGrant[],
+  spaceId: string | undefined,
+): Promise<CallReader> {
   const picked = parseSpaceIdFilter(spaceId);
-  if (!picked) return reader;
-  return { ...reader, grants: reader.grants.filter((grant) => picked.includes(grant.spaceId)) };
+  return {
+    orgId,
+    grants: picked ? grants.filter((grant) => picked.includes(grant.spaceId)) : grants,
+    actor: getActor(c),
+    messages: await messageReader(c, orgId),
+  };
 }
 
 function readPage(c: Context<AppEnv>, query: { startingAfter?: string }): ConnectionCallPage {
@@ -179,7 +189,7 @@ export async function respondSpaceConnectionCalls(
     integrationId: query.integration_package_id,
     toolCallId: query.tool_call_id,
   };
-  const reader = within({ orgId, grants, actor: getActor(c) }, query.spaceId);
+  const reader = await callReader(c, orgId, grants, query.spaceId);
   return send(c, await listSpaceConnectionCalls(reader, filters, readPage(c, query)));
 }
 
@@ -193,7 +203,7 @@ export async function respondConnectionUsage(
   const query = parseStrictQuery(c, usageQuerySchema);
   return c.json(
     await readConnectionUsage(
-      within({ orgId, grants, actor: getActor(c) }, query.spaceId),
+      await callReader(c, orgId, grants, query.spaceId),
       { ...readSpaceFilters(query), integrationId },
       {
         start: new Date(query.start_date),

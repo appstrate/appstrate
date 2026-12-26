@@ -19,13 +19,14 @@
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, mock } from "bun:test";
 import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { llmUsage, runs, type InferenceRoute } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { AppstrateModule, RunStatusChangeParams } from "@appstrate/core/module";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { eventData } from "../../helpers/sse.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
@@ -87,8 +88,10 @@ describe("late proxy rows — the cached spend of a settled run", () => {
     });
   });
 
-  afterEach(() => {
+  const { holding, releaseAll } = heldTransactions();
+  afterEach(async () => {
     removeSubscriber(SUBSCRIBER);
+    await releaseAll();
   });
 
   afterAll(async () => {
@@ -168,6 +171,29 @@ describe("late proxy rows — the cached spend of a settled run", () => {
     });
     return send;
   }
+
+  it.skipIf(isEmbeddedDb)("a row landing as the run ends is in its cost", async () => {
+    const runId = await seedRun({ inferenceRoute: "proxy" });
+    const landing = await holding(
+      (tx) => tx.select().from(runs).where(eq(runs.id, runId)).for("update"),
+      (tx) =>
+        tx.insert(llmUsage).values({
+          source: "proxy",
+          orgId: ctx.orgId,
+          runId,
+          credentialSource: "system",
+          costUsd: 0.25,
+          pricingStatus: "priced",
+          requestId: "req_landing",
+        }),
+    );
+    const ending = finalizeWith(runId, "cancelled", { input_tokens: 0, output_tokens: 0 });
+    ending.catch(() => {});
+    await waitsOn(landing.pid);
+    await landing.release();
+    await ending;
+    expect(await runRow(runId)).toMatchObject({ status: "cancelled", cost: 0.25 });
+  });
 
   it("a late row on a cancelled proxy-served run re-caches cost, provenance and token_usage only", async () => {
     const runId = await seedRun({ inferenceRoute: "proxy" });

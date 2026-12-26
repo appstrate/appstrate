@@ -66,7 +66,8 @@ interface McpOperationInput {
   actor: Actor | null;
   integrationId: string;
   /** Who issued the exchanges: a platform request's caller, or a run's (no request). */
-  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId">;
+  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId"> &
+    Partial<Pick<ConnectionCall, "runId" | "toolCallId">>;
   deadline: AbortSignal;
   /**
    * The run a session open for its whole length belongs to: each of its operation exchanges is
@@ -255,8 +256,8 @@ function operationJournal(input: McpOperationInput, failed: AbortSignal) {
         spaceId: input.scope.spaceId,
         integrationId: input.integrationId,
         actor,
-        runId: runId ?? null,
-        toolCallId,
+        runId: runId ?? input.caller.runId ?? null,
+        toolCallId: toolCallId ?? input.caller.toolCallId ?? null,
       },
     ]);
   };
@@ -446,14 +447,15 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
-    const { runId, toolCallId } = input;
+    // The run whose loop holds the session, or the one the platform request making it comes from.
+    const runId = input.runId ?? input.caller.runId ?? null;
     // A run's exchange with this instance's own MCP endpoint is served in-process and carries what
     // it launches from (`own-mcp-endpoint.ts`).
     const inProcess =
-      runId !== undefined &&
+      runId !== null &&
       inProcessOwnOrgMcpFetch(href, input.scope.orgId, () => ({
         runId,
-        toolCallId: toolCallId?.() ?? null,
+        toolCallId: input.toolCallId?.() ?? input.caller.toolCallId ?? null,
       }));
     let result;
     try {

@@ -4,25 +4,19 @@
  * The model-binding seam of an in-process Pi loop.
  *
  * API-key models keep their provider secret behind llm-proxy. Pi sees the
- * id and URL of `llmProxyClientTarget` and the inert runtime key `proxy`; the
- * transport mints a fresh process-local bearer immediately before every model
- * request. OAuth subscriptions use Pi's native provider request shape with the
- * freshly resolved access token held only in the loop's in-memory credential
- * store.
+ * id and URL of `llmProxyClientTarget` and the inert runtime key `proxy`; a run's
+ * transport sends its token, a conversation's message is served without one. OAuth
+ * subscriptions use Pi's native provider request shape with the freshly resolved
+ * access token held only in the loop's in-memory credential store.
  */
 
-import type {
-  ChatUsageRecord,
-  SubscriptionChatModel,
-  SubscriptionModelRequests,
-  ChatModelResolution,
-} from "@appstrate/core/chat-contract";
 import type { ModelGenerationCapabilities } from "@appstrate/core/model-generation";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
-import type { PiModelDialect } from "@appstrate/core/sidecar-types";
+import type { ModelApiShape, PiModelDialect } from "@appstrate/core/sidecar-types";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import { llmProxyClientTarget } from "./llm-proxy-routes.ts";
 import { UNKNOWN_INPUT_MODALITIES } from "./model-input.ts";
+import type { SubscriptionModelRequests } from "./model-requests.ts";
 import {
   addRequestUsage,
   buildPiModel,
@@ -48,6 +42,17 @@ interface ListedModel {
   maxTokens?: number | null;
   reasoning?: boolean | null;
   cost?: ModelCost | null;
+}
+
+/** A subscription's model, called at its provider with the subscription's own token. */
+export interface SubscriptionChatModel extends Pick<
+  ListedModel,
+  "modelId" | "input" | "contextWindow" | "maxTokens" | "reasoning" | "cost"
+> {
+  apiShape: ModelApiShape;
+  /** Provider upstream base URL (`https://api.anthropic.com`, `https://chatgpt.com/backend-api`). */
+  baseUrl: string;
+  accessToken: string;
 }
 
 /**
@@ -77,8 +82,11 @@ export interface PiProxyModelBinding extends PiChatModelBindingBase {
    * Authorization header on every request, and llm-proxy never forwards it.
    */
   runtimeApiKey: "proxy";
-  /** Per-request bearer injection through Pi's provider-header lifecycle hook. */
-  authExtension: ExtensionFactory;
+  /**
+   * Per-request bearer injection through Pi's provider-header lifecycle hook. Absent when
+   * {@link dispatch} serves the call itself and reads no credential.
+   */
+  authExtension?: ExtensionFactory;
   /**
    * How the requests reach llm-proxy when it is this process's own route: the platform app,
    * re-entered in process (`routeModelRequests`). The bearer then never crosses a socket, nor an
@@ -103,6 +111,34 @@ export interface PiOAuthModelBinding extends PiChatModelBindingBase {
 /** A chat turn's binding: a subscription's carries how its requests are sent. */
 export type ResolvedPiChatModelBinding =
   PiProxyModelBinding | (PiOAuthModelBinding & { requests: SubscriptionModelRequests });
+
+/** The usage of a call that belongs to a conversation and to none of its messages, its title's. */
+export interface ChatUsageRecord {
+  orgId: string;
+  userId: string;
+  /** Stored as `llm_usage.chat_session_id`. */
+  chatSessionId: string;
+  /** Appstrate preset id (org model row id) — stored as `llm_usage.model`. */
+  presetId: string;
+  /** Real upstream model id — stored as `llm_usage.real_model`. */
+  modelId: string;
+  /** Pi `MODEL_API` shape — stored as `llm_usage.api`. */
+  apiShape: ModelApiShape;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  /** The turn's tier bands (`TokenUsage.tiers`): its summed counters lose which call hit a tier. */
+  tiers?: TokenUsage["tiers"];
+  /**
+   * Model's catalog per-1M-token rates, or null when the catalog has none: the ledger computes
+   * the cost from them, by the formula of every other row.
+   */
+  cost: ModelCost | null;
+  /** The credential that served the turn (`llm_usage.credential_id`), or null. */
+  credentialId: string | null;
+  durationMs: number;
+}
 
 /** The part of a binding its usage row is read from. */
 type MeteredBinding = Pick<PiProxyModelBinding | PiOAuthModelBinding, "model" | "metering">;
@@ -129,21 +165,6 @@ export function inlineUsageRecord(
     (total, request) => addRequestUsage(total, request, cost),
     {},
   );
-  return inlineUsageRecordOf(binding, owner, usage, durationMs);
-}
-
-/**
- * The usage row of a loop's summed usage (`TranscriptDriver.usage`, banded per request at the
- * binding's rates). Null when llm-proxy meters the binding itself, or when nothing was spent.
- */
-export function inlineUsageRecordOf(
-  binding: MeteredBinding,
-  owner: ChatUsageOwner,
-  usage: TokenUsage,
-  durationMs: number,
-): Omit<ChatUsageRecord, "credentialId"> | null {
-  if (binding.metering.kind !== "inline") return null;
-  const { cost } = binding.metering;
   const { input, output, cacheRead, cacheWrite } = piTokenCounts(usage);
   if (input + output + cacheRead + cacheWrite === 0) return null;
   return {
@@ -179,11 +200,6 @@ export function piChatModelRuntimeOptions() {
   } as const;
 }
 
-type PiChatModelBindingResolution =
-  | { status: "ready"; binding: ResolvedPiChatModelBinding }
-  | { status: "needs-reconnection" }
-  | { status: "unsupported" };
-
 /** Inject a fresh process-local bearer into every provider request. */
 export function createPiProxyAuthExtension(mintBearer: () => string): ExtensionFactory {
   return (pi) => {
@@ -196,7 +212,7 @@ export function createPiProxyAuthExtension(mintBearer: () => string): ExtensionF
 export function createPiProxyModelBinding(args: {
   model: ListedModel;
   origin: string;
-  mintBearer: () => string;
+  mintBearer?: () => string;
   /** Where llm-proxy is mounted for this bearer. Default: the API callers' mount. */
   mount?: Parameters<typeof llmProxyClientTarget>[2];
   dispatch?: typeof fetch;
@@ -207,7 +223,6 @@ export function createPiProxyModelBinding(args: {
   const support = args.model.generation?.reasoning.supported;
   const model = buildPiModel({
     ...target,
-    // The loopback listing is unprojected: an alias carries its backing's dialect.
     dialect: args.model.pi_dialect,
     apiShape: args.model.apiShape,
     piProvider: args.model.pi_provider,
@@ -228,7 +243,7 @@ export function createPiProxyModelBinding(args: {
       : {}),
     provider: model.provider,
     runtimeApiKey: "proxy",
-    authExtension: createPiProxyAuthExtension(args.mintBearer),
+    ...(args.mintBearer ? { authExtension: createPiProxyAuthExtension(args.mintBearer) } : {}),
     ...(args.dispatch ? { dispatch: args.dispatch } : {}),
     metering: { kind: "proxy" },
   };
@@ -258,24 +273,6 @@ export function createPiOAuthModelBinding(
       : {}),
     provider: piModel.provider,
     runtimeApiKey: model.accessToken,
-    metering: { kind: "inline", cost: model.cost },
+    metering: { kind: "inline", cost: model.cost ?? null },
   };
-}
-
-/** Resolve authentication and model shape before the engine-routing branch. */
-export function resolvePiChatModelBinding(args: {
-  model: ListedModel;
-  subscription: ChatModelResolution;
-  origin: string;
-  mintBearer: () => string;
-  dispatch?: typeof fetch;
-}): PiChatModelBindingResolution {
-  if (args.subscription.subscription) {
-    if ("needsReconnection" in args.subscription) return { status: "needs-reconnection" };
-    const { model, requests } = args.subscription;
-    const binding = { ...createPiOAuthModelBinding(model, args.model), requests };
-    return { status: "ready", binding };
-  }
-  const binding = createPiProxyModelBinding(args);
-  return binding ? { status: "ready", binding } : { status: "unsupported" };
 }

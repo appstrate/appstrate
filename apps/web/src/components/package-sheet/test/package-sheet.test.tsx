@@ -138,7 +138,7 @@ const agentRow = (over: Partial<LibraryPackageItem> = {}) =>
 
 describe("the sheet's tabs", () => {
   it("are the six for a skill or an integration, without « Utilisé par » for an agent", () => {
-    expect(sheetTabsOf("skill", { system: false })).toEqual([
+    expect(sheetTabsOf(skillRow())).toEqual([
       "overview",
       "definition",
       "files",
@@ -146,8 +146,8 @@ describe("the sheet's tabs", () => {
       "access",
       "used-by",
     ]);
-    expect(sheetTabsOf("integration", { system: false })).toContain("used-by");
-    expect(sheetTabsOf("agent", { system: false })).toEqual([
+    expect(sheetTabsOf(skillRow({ type: "integration" }))).toContain("used-by");
+    expect(sheetTabsOf(agentRow())).toEqual([
       "overview",
       "definition",
       "files",
@@ -157,7 +157,9 @@ describe("the sheet's tabs", () => {
   });
 
   it("drop the versions of a system package, which has no history of its own", () => {
-    expect(sheetTabsOf("integration", { system: true })).not.toContain("versions");
+    expect(sheetTabsOf(skillRow({ type: "integration", source: "system" }))).not.toContain(
+      "versions",
+    );
   });
 
   // The tabs, like the title block, are the Organization shell header's (`DetailBar` portals
@@ -350,6 +352,7 @@ function MenuProbe({ row, detail }: { row: LibraryPackageItem; detail: OrgPackag
   const { sections } = usePackageActions({
     packageId: row.id,
     type: row.type,
+    assistant: row.is_assistant,
     detail,
     isHistoricalVersion: false,
     downloadVersion: "1.1.0",

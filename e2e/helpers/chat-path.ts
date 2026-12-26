@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A saved conversation whose messages have several versions, answered here: the sends that edit, try
+ * again or answer a question, the switch between versions, and the transcript of the path on screen.
+ * No model call: each send is replied to by the text the spec gives.
+ */
+
+import type { Page } from "@playwright/test";
+import type { ApiClient } from "./api-client.ts";
+import { assistantText, turnEnd, type TranscriptEntry } from "./chat-transcript.ts";
+
+interface Turn {
+  id: string;
+  /** The message it follows. */
+  after: string | null;
+  entries: TranscriptEntry[];
+}
+
+export interface ChatSend {
+  head_turn_id?: string;
+  replaces_turn_id?: string;
+  message?: { parts: Array<Record<string, unknown>> };
+  answer?: Record<string, unknown> & { call_id: string };
+}
+
+const inTurn = (id: string, entries: TranscriptEntry[]) =>
+  entries.map((entry) => ({ ...entry, turn_id: id }));
+
+const problem = (status: number, code: string) => ({
+  status,
+  contentType: "application/problem+json",
+  json: { type: "about:blank", title: code, status, code },
+});
+
+/** The assistant's question, as the entry that asks it. */
+export const questionEntry = (id: number, questions: unknown[]): TranscriptEntry => ({
+  id: String(id),
+  turn_id: "trn_1",
+  kind: "message",
+  role: "assistant",
+  parts: [
+    {
+      type: "tool_call",
+      id: `call_${id}`,
+      name: "ask_user",
+      arguments: { questions },
+      question: true,
+    },
+  ],
+});
+
+/** A new conversation holding `turns`, one following the other, open on the last. */
+export async function stubConversation(
+  page: Page,
+  client: Pick<ApiClient, "get" | "post">,
+  orgId: string,
+  turns: TranscriptEntry[][],
+) {
+  const created = await client.post(`/orgs/${orgId}/chat/sessions`, { title: "Factures" });
+  const { id } = (await created.json()) as { id: string };
+  const read = await client.get(`/orgs/${orgId}/chat/sessions/${id}`);
+  const session = (await read.json()) as object;
+  const root = `/api/orgs/${orgId}/chat`;
+  const held: Turn[] = turns.map((entries, index) => {
+    const turn = `trn_${index + 1}`;
+    return {
+      id: turn,
+      after: index === 0 ? null : `trn_${index}`,
+      entries: inTurn(turn, entries),
+    };
+  });
+  let head = held.at(-1)!.id;
+  let nextEntry = 1_000;
+  const sends: ChatSend[] = [];
+  const switches: { turn_id: string; head_turn_id: string }[] = [];
+  /** What the next sends are refused with, in order; `null`: the connection is cut. */
+  const refusals: ([status: number, code: string] | null)[] = [];
+  let reply: TranscriptEntry[] = [assistantText(0, "C'est noté.")];
+
+  const turnOf = (turn: string | null) => held.find((one) => one.id === turn);
+  const path = () => {
+    const turns: Turn[] = [];
+    for (let at = turnOf(head); at; at = turnOf(at.after)) turns.unshift(at);
+    return turns;
+  };
+  const versions = () =>
+    path().flatMap((turn) => {
+      const turn_ids = held.filter((one) => one.after === turn.after).map((one) => one.id);
+      return turn_ids.length > 1 ? [{ turn_id: turn.id, turn_ids }] : [];
+    });
+  /** What the path holds past `after`; `null` when `after` is not on it. */
+  const entriesAfter = (after: string | null) => {
+    const entries = path().flatMap((turn) => turn.entries);
+    if (after && !entries.some((entry) => entry.id === after)) return null;
+    return entries.filter((entry) => Number(entry.id) > Number(after ?? 0));
+  };
+  const numbered = (entry: TranscriptEntry) => ({ ...entry, id: String(nextEntry++) });
+  /** Holds what `sent` opens, answered, as the conversation's last message. */
+  const store = (sent: ChatSend) => {
+    const turn = `trn_${held.length + 1}`;
+    const replaced = turnOf(sent.replaces_turn_id ?? null);
+    const opening = sent.message
+      ? [userEntryOf(sent.message)]
+      : sent.answer
+        ? answerEntries(sent.answer)
+        : replaced!.entries.filter((entry) => entry.role === "user" || entry.role === "tool");
+    const entries = inTurn(turn, opening).map(numbered);
+    const user_entry_id = entries.at(-1)!.id;
+    entries.push(...inTurn(turn, [...reply, turnEnd(0)]).map(numbered));
+    held.push({ id: turn, after: replaced ? replaced.after : head, entries });
+    head = turn;
+    return { turn_id: turn, user_entry_id };
+  };
+
+  await page.route(`**${root}/sessions/${id}`, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill({ json: { ...session, head_turn_id: head, versions: versions() } });
+  });
+  await page.route(`**${root}/sessions/${id}/transcript*`, (route) => {
+    const data = entriesAfter(new URL(route.request().url()).searchParams.get("after"));
+    return route.fulfill(
+      data ? { json: { object: "list", data, hasMore: false } } : problem(409, "chat_head_moved"),
+    );
+  });
+  await page.route("**/api/realtime/transcript*", (route) => {
+    const entries = entriesAfter(new URL(route.request().url()).searchParams.get("after"));
+    const frames = entries?.map((entry) => `event: entry\ndata: ${JSON.stringify(entry)}\n\n`);
+    return route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: frames
+        ? `event: ping\ndata: \n\n${frames.join("")}`
+        : "event: path_changed\ndata: {}\n\n",
+    });
+  });
+  await page.route(`**${root}/sessions/${id}/head`, (route) => {
+    const asked = route.request().postDataJSON() as (typeof switches)[number];
+    switches.push(asked);
+    if (asked.head_turn_id !== head) return route.fulfill(problem(409, "chat_head_moved"));
+    head = asked.turn_id;
+    // The last message written under that version.
+    for (;;) {
+      const next = held.filter((one) => one.after === head).at(-1);
+      if (!next) break;
+      head = next.id;
+    }
+    return route.fulfill({ json: { head_turn_id: head, versions: versions() } });
+  });
+  await page.route(`**${root}`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const sent = route.request().postDataJSON() as ChatSend;
+    sends.push(sent);
+    const refusal = refusals.shift();
+    if (refusal === null) return route.abort("connectionfailed");
+    if (refusal) return route.fulfill(problem(...refusal));
+    if (sent.head_turn_id !== head) return route.fulfill(problem(409, "chat_head_moved"));
+    return route.fulfill({ status: 202, json: { ...store(sent), uploads: [] } });
+  });
+
+  return {
+    id,
+    sends,
+    switches,
+    refusals,
+    /** What the assistant replies from now on. */
+    replies: (...entries: TranscriptEntry[]) => {
+      reply = entries;
+    },
+    /** Another tab sends `sent`. */
+    sentElsewhere: (sent: ChatSend) => void store(sent),
+    /** Another tab shows the conversation up to `turn`. */
+    moveTo: (turn: string) => {
+      head = turn;
+    },
+  };
+}
+
+function userEntryOf(message: NonNullable<ChatSend["message"]>): TranscriptEntry {
+  return {
+    id: "0",
+    turn_id: "",
+    kind: "message",
+    role: "user",
+    parts: message.parts.map((part) =>
+      part.type === "file"
+        ? { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename }
+        : { type: "text", content: part.text },
+    ),
+  };
+}
+
+function answerEntries({ call_id, answers, skipped }: NonNullable<ChatSend["answer"]>) {
+  const response = { content: [], ...(skipped ? { skipped } : { answers }) };
+  const answer: TranscriptEntry = {
+    id: "0",
+    turn_id: "",
+    kind: "message",
+    role: "tool",
+    parts: [
+      { type: "tool_call_response", id: call_id, name: "ask_user", response, is_error: false },
+    ],
+  };
+  const step: TranscriptEntry = {
+    id: "0",
+    turn_id: "",
+    kind: "step",
+    type: "reprompt",
+    level: "info",
+    data: { reason: "question_answered", text: "" },
+  };
+  return [answer, step];
+}

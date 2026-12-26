@@ -19,14 +19,18 @@ export function selectableNativeToolNames(
     .map((tool) => tool.name);
 }
 
-/** Stale names are dropped on purpose: a bulk action must not keep capabilities the catalog can no longer show. */
+/**
+ * `separateToolNames`: the tools the picker draws outside its table, which a bulk action leaves as
+ * they are. Stale names are dropped on purpose: it must not keep capabilities the catalog can no
+ * longer show.
+ */
 export function replaceNativeToolSelection(
   selection: readonly string[],
   nativeToolNames: readonly string[],
-  visibleSyntheticToolNames: ReadonlySet<string>,
+  separateToolNames: ReadonlySet<string>,
   selectAll: boolean,
 ): string[] {
-  const preserved = selection.filter((name) => visibleSyntheticToolNames.has(name));
+  const preserved = selection.filter((name) => separateToolNames.has(name));
   return selectAll ? [...preserved, ...nativeToolNames] : preserved;
 }
 

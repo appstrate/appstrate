@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { eq, ilike, inArray, not, or, type SQL } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import type { AppEnv } from "../types/index.ts";
@@ -18,7 +19,6 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import { likeContains } from "./like-pattern.ts";
 import { inConversation, runsOfConversation } from "./run-conversation.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
@@ -27,7 +27,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest`, `inline_prompt` and `final_message` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt`, `final_message` and `can_reply` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -75,6 +75,7 @@ const RUN_LIST_FIELD_FLAGS = {
   root_run_id: true,
   previous_response_id: true,
   conversation_id: true,
+  message_session_id: true,
   interaction_mode: true,
   tool_call_count: true,
   user_name: true,
@@ -94,7 +95,7 @@ const RUN_LIST_FIELD_FLAGS = {
   conversation: true,
   package_ephemeral: true,
 } satisfies Record<
-  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message">,
+  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message" | "can_reply">,
   true
 >;
 
@@ -225,7 +226,7 @@ type GlobalRunKind = (typeof GLOBAL_RUN_KINDS)[number];
 const SPACE_KINDS = ["team", "personal"] as const;
 type SpaceKind = (typeof SPACE_KINDS)[number];
 
-/** `?level=`: the runs with no `root_run_id`, or the members of a run tree. */
+/** `?level=`: the runs where a tree starts for the caller, or those below one it reads. */
 const RUN_LEVELS = ["root", "sub"] as const;
 type RunLevel = (typeof RUN_LEVELS)[number];
 
@@ -260,6 +261,12 @@ export interface GlobalRunFilters extends RunListFilters {
   spaceIds?: string[];
 }
 
+/**
+ * `?include_messages=`, on every run list a message can be in: those of the caller's own chat
+ * conversations, left out otherwise. Who has any to list: `messageReader` (`lib/named-run.ts`).
+ */
+export const includeMessagesFilter = closedSet(["true", "false"]);
+
 const runFilterQuerySchema = z
   .object({
     ...runListFilterParams,
@@ -268,6 +275,7 @@ const runFilterQuerySchema = z
     user: closedSet(["me"]),
     kind: closedSet(GLOBAL_RUN_KINDS),
     unread: closedSet(["true", "false"]),
+    include_messages: includeMessagesFilter,
     start_date: instant.optional(),
     end_date: instant.optional(),
     chat_session_id: z.string().optional(),
@@ -285,7 +293,10 @@ const runFilterQuerySchema = z
 
 const runListQuerySchema = runFilterQuerySchema.extend(runListPageParams);
 
-function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRunFilters {
+/** The filters a request asks for: whose messages `includeMessages` brings in is its caller's to say. */
+type RequestedRunFilters = GlobalRunFilters & { includeMessages: boolean };
+
+function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): RequestedRunFilters {
   return {
     ...parseRunListFilters(query),
     ids: parseIdFilter(query.id, "id"),
@@ -295,6 +306,7 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRu
     ownOnly: query.user === "me",
     kind: query.kind,
     unread: query.unread === "true",
+    includeMessages: query.include_messages === "true",
     startDate: query.start_date ? new Date(query.start_date) : undefined,
     endDate: query.end_date ? new Date(query.end_date) : undefined,
     chatSessionId: query.chat_session_id || undefined,
@@ -310,7 +322,7 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRu
 }
 
 /** The query of `GET /api/orgs/{orgId}/runs/summary`: the filters of the lists, no page. Strict. */
-export function parseGlobalRunFilterQuery(c: Context<AppEnv>): GlobalRunFilters {
+export function parseGlobalRunFilterQuery(c: Context<AppEnv>): RequestedRunFilters {
   return globalRunFilters(parseStrictQuery(c, runFilterQuerySchema));
 }
 
@@ -320,7 +332,9 @@ export function parseGlobalRunFilterQuery(c: Context<AppEnv>): GlobalRunFilters 
  * `startingAfter` is the last run id of the previous page; `limit` is 20 when
  * absent.
  */
-export function parseGlobalRunListQuery(c: Context<AppEnv>): GlobalRunFilters & RunListPageOptions {
+export function parseGlobalRunListQuery(
+  c: Context<AppEnv>,
+): RequestedRunFilters & RunListPageOptions {
   const query = parseStrictQuery(c, runListQuerySchema);
   return { ...globalRunFilters(query), ...parseRunListPage(c, query) };
 }

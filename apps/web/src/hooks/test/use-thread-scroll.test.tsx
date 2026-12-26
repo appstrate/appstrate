@@ -39,8 +39,22 @@ function elementOf(elementId: string) {
   const at = ids.findIndex((id) => threadMessageId(id) === elementId);
   if (at < 0) return null;
   const above = ids.slice(0, at).reduce((sum, id) => sum + heights[id]!, 0);
-  return { getBoundingClientRect: () => ({ top: above - scrollTop }) };
+  return {
+    getBoundingClientRect: () => ({ top: above - scrollTop }),
+    querySelectorAll: () => STEPS.filter(({ enabled }) => enabled),
+  };
 }
+
+/** The buttons of a message's version switch, and the one that has the focus. */
+let focused = "";
+const button = (step: string) => ({
+  enabled: true,
+  getAttribute: () => step,
+  focus: () => {
+    focused = step;
+  },
+});
+const STEPS = [button("previous"), button("next")];
 
 const realObserver = globalThis.ResizeObserver;
 beforeAll(() => {
@@ -73,7 +87,7 @@ async function open(named: string | null, messages: Record<string, number>) {
   const go = (messageId: string | null) => act(() => root.render(<Thread messageId={messageId} />));
   await go(named);
   leave = () => act(() => root.unmount());
-  return { hold: (from: string, to: string) => hold(from, to), go };
+  return { hold: (from: string, to: string) => hold(from, to, "next"), go };
 }
 const grow = (id: string, height: number) => {
   heights[id] = height;
@@ -146,5 +160,16 @@ describe("a message taking the place of another", () => {
     expect(scrollTop).toBe(1200);
     grow("a", 1100);
     expect(scrollTop).toBe(1300);
+  });
+
+  it("leaves the focus on the button pressed, or on the other at an end", async () => {
+    const { hold, go } = await open("b", { a: 1000, b: 700, c: 700 });
+    hold("b", "c");
+    await go("c");
+    expect(focused).toBe("next");
+    STEPS[1]!.enabled = false;
+    hold("c", "b");
+    await go("b");
+    expect(focused).toBe("previous");
   });
 });

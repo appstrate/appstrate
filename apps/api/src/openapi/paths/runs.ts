@@ -71,6 +71,15 @@ const continuedRunFilterParameter = {
     "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned.",
 };
 
+/** Of both global run lists, their summary and an agent's runs. */
+const includeMessagesParameter = {
+  name: "include_messages",
+  in: "query",
+  schema: { type: "boolean", default: false },
+  description:
+    "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`.",
+};
+
 /** The filters of both global run lists and of their summary (`parseGlobalRunFilterQuery`). */
 const runFilterQueryParameters = [
   {
@@ -136,7 +145,7 @@ const runFilterQueryParameters = [
     in: "query",
     schema: { type: "string", enum: ["root", "sub"] },
     description:
-      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
   },
   {
     name: "root_run_id",
@@ -146,6 +155,7 @@ const runFilterQueryParameters = [
       "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter.",
   },
   continuedRunFilterParameter,
+  includeMessagesParameter,
   {
     name: "space_kind",
     in: "query",
@@ -278,6 +288,7 @@ const runReadResponses = {
           root_run_id: null,
           previous_response_id: null,
           conversation_id: null,
+          message_session_id: null,
           interaction_mode: null,
           tool_call_count: 12,
           user_name: "Pierre",
@@ -494,6 +505,7 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
                 interaction_mode: null,
                 tool_call_count: 0,
                 user_name: null,
@@ -558,6 +570,7 @@ const canonicalRunsPaths = {
             "The launch conflicts with the current state:\n" +
             "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
+            "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
@@ -625,13 +638,14 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { $ref: "#/components/parameters/PackageScope" },
         { $ref: "#/components/parameters/PackageName" },
         continuedRunFilterParameter,
+        includeMessagesParameter,
         {
           name: "limit",
           in: "query",
@@ -671,7 +685,7 @@ const canonicalRunsPaths = {
       summary: "Delete all runs for an agent",
       description:
         "Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.\n\n" +
-        "Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. Answers `{ deleted_count }`.",
+        "Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. The messages of chat conversations are kept: they are deleted with their conversation. Answers `{ deleted_count, messages_kept }`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -686,11 +700,16 @@ const canonicalRunsPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["deleted_count"],
+                required: ["deleted_count", "messages_kept"],
                 properties: {
                   deleted_count: {
                     type: "integer",
                     description: "Number of runs deleted",
+                  },
+                  messages_kept: {
+                    type: "integer",
+                    description:
+                      "Number of messages of chat conversations this agent answered in the space, all kept",
                   },
                 },
               },
@@ -896,6 +915,7 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
                 interaction_mode: null,
                 tool_call_count: 0,
                 user_name: null,
@@ -1618,6 +1638,7 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
                 interaction_mode: null,
                 tool_call_count: 12,
                 user_name: "Pierre",
@@ -1878,7 +1899,7 @@ const canonicalRunsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created.",
+            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created. `assistant_not_launchable_here`: a personal assistant runs on the platform alone.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },

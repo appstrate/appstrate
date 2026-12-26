@@ -17,6 +17,7 @@ import type {
   ToolAnnotations,
 } from "@appstrate/mcp-transport";
 import { legacyMcpHandler, modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import type { OpenRunToolSourcesInput } from "../../src/services/run-loop/tool-sources/index.ts";
 
 /**
  * A name alone gets the description `Tool <name>` and no annotations. A call answers `result`,
@@ -34,6 +35,15 @@ export type FakeMcpTool =
       inputSchema?: Tool["inputSchema"];
       result?: CallToolResult;
     };
+
+/** What a run hands its model of a result: its texts, whatever tool answered it. */
+export const textOnly: OpenRunToolSourcesInput["finishResult"] = async (result) => ({
+  content: result.content.map((c) => ({
+    type: "text" as const,
+    text: (c as { text?: string }).text ?? "",
+  })),
+  details: undefined,
+});
 
 /** A 1×1 transparent PNG as an MCP `image` content block. */
 export const PNG_IMAGE_CONTENT = {

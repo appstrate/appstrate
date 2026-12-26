@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** An open conversation without its DOM: the page's own runtime over a scripted server and transcript. */
+
+import { afterEach } from "bun:test";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { AssistantRuntimeProvider, useAui } from "@assistant-ui/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { EMPTY_TRANSCRIPT } from "@appstrate/ui/transcript/state";
+import { chatSourceOf } from "../src/ui/chat-thread.ts";
+import { ConversationPathProvider } from "../src/ui/conversation-path.ts";
+import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
+import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
+import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
+import { transportOver } from "./fake-request.ts";
+import { conversationScope, testHost } from "./test-host.ts";
+
+export const SESSION = `chs_${"a".repeat(32)}`;
+export const CHAT = "/api/orgs/org_1/chat";
+
+export type Page = ReturnType<typeof useConversationRuntime> & { aui: ReturnType<typeof useAui> };
+type Entries = readonly PublicTranscriptEntry[];
+
+interface Opened {
+  entries: Entries;
+  /** The server, for what is not the conversation list. */
+  answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>;
+  host?: Partial<ChatHost>;
+  queryClient?: QueryClient;
+  reload?: () => Promise<Entries>;
+  /** Drawn inside the conversation. */
+  children?: (page: Page) => ReactNode;
+}
+
+/** Called once per test file, at its head: opens a conversation, closed after each test. */
+export function conversationHarness() {
+  const container = installPlainDocument();
+  let root: Root | undefined;
+  afterEach(async () => {
+    await act(async () => root?.unmount());
+    root = undefined;
+  });
+
+  return async ({ answer, host, children, reload, ...opened }: Opened) => {
+    let { entries } = opened;
+    const queryClient =
+      opened.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const transport = transportOver(async (path, init) =>
+      path.startsWith(`${CHAT}/sessions?`) || path === `${CHAT}/sessions`
+        ? Response.json({ object: "list", data: [], hasMore: false })
+        : answer(path, init),
+    );
+    const props = {
+      id: SESSION,
+      transport,
+      isPersisted: true,
+      uploadFile: async () => {
+        throw new Error("not uploaded here");
+      },
+      serverGenerating: undefined,
+      versions: [],
+      onCreated: () => {},
+      turnSkills: { takeForTurn: () => undefined },
+      choiceForTurn: () => ({}),
+      getCreation: () => undefined,
+    };
+    const page = {} as Page;
+    function Inside() {
+      page.aui = useAui();
+      return children?.(page);
+    }
+    function Conversation() {
+      const transcript = {
+        ...EMPTY_TRANSCRIPT,
+        entries,
+        status: "ready" as const,
+        error: null,
+        retrying: false,
+        retry: () => {},
+        reload: reload ?? (async () => entries),
+      };
+      Object.assign(page, useConversationRuntime({ ...props, transcript }));
+      return (
+        <ConversationPathProvider value={page.path}>
+          <AssistantRuntimeProvider runtime={page.runtime}>
+            <Inside />
+          </AssistantRuntimeProvider>
+        </ConversationPathProvider>
+      );
+    }
+    root = createRoot(container());
+    const settled = (run: () => void, wait = 5) =>
+      act(async () => {
+        run();
+        await Bun.sleep(wait);
+      });
+    /** The transcript as it now is, another path or a longer one. */
+    const show = (next: Entries) => {
+      entries = next;
+      return settled(() =>
+        root!.render(
+          <QueryClientProvider client={queryClient}>
+            <ChatHostProvider value={testHost(host)}>
+              <ConversationScopeProvider value={conversationScope()}>
+                <Conversation />
+              </ConversationScopeProvider>
+            </ChatHostProvider>
+          </QueryClientProvider>,
+        ),
+      );
+    };
+    await show(entries);
+    const messages = () => page.aui.thread().getState().messages;
+    return {
+      page,
+      messages,
+      sources: () => messages().map((message) => chatSourceOf(message)!),
+      running: () => page.aui.thread().getState().isRunning,
+      act: settled,
+      show,
+      receive: (...more: PublicTranscriptEntry[]) => show([...entries, ...more]),
+    };
+  };
+}

@@ -417,6 +417,11 @@ describe("GET /api/integrations/:packageId", () => {
       };
       expect(body.tool_catalog.map((tool) => tool.name)).toContain("log");
       for (const tool of body.tool_catalog) expect(tool.description).toBeTruthy();
+      // Who picks one of these for an agent reads that only an assistant is given it.
+      for (const name of ["propose_settings", "ask_user"]) {
+        const tool = body.tool_catalog.find((entry) => entry.name === name);
+        expect(tool!.description).toContain("any other agent");
+      }
     } finally {
       restore();
     }

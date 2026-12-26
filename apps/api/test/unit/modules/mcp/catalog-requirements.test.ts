@@ -32,7 +32,11 @@ import {
   canRunAgents,
 } from "@appstrate/core/permissions";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
-import { reaches, spaceActsInTurn, turnCapabilities } from "@appstrate/module-chat/capabilities";
+import {
+  reaches,
+  spaceActsInTurn,
+  turnCapabilities,
+} from "@appstrate/shared-types/chat/capabilities";
 import { deriveMcpSurface } from "../../../../src/modules/mcp/tools.ts";
 import { mcpSpaceActs } from "../../../../src/modules/mcp/spaces.ts";
 import { getCatalog, type CatalogOperation } from "../../../../src/modules/mcp/catalog.ts";
@@ -1019,6 +1023,14 @@ describe("hand-written predicates agree with the guards they stand for", () => {
       });
       expect(requirement.targetSpaceRequirements).toEqual([]);
     }
+  });
+});
+
+describe("a person's assistant in the catalog", () => {
+  it("keeps its page and the chat out", () => {
+    const paths = [...getCatalog().operations.values()].map(({ pathTemplate }) => pathTemplate);
+    expect(paths.length).toBeGreaterThan(100);
+    expect(paths.filter((path) => /\{orgId\}\/(chat|assistant)(\/|$)/.test(path))).toEqual([]);
   });
 });
 

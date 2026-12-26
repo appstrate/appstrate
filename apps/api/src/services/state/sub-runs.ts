@@ -41,7 +41,8 @@ export const runSums = sql`
  * A root's are the members naming it (`root_run_id`), so one whose parent was deleted still counts;
  * a member's are read down the parent edge. Only the trees of `above` are read, whole and once: a
  * run launched through the MCP server belongs to none, and is below no run. The caller has read
- * `above`: a sub-run has its parent's actor and space.
+ * `above`: a sub-run has its parent's actor, and its space unless a run of a personal space, which
+ * that actor alone reads, launched it in another.
  */
 export function subRunsOf(orgId: string, above: SQL): SQL {
   const members = db

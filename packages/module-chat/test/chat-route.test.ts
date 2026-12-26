@@ -10,7 +10,7 @@ import {
   submittedTurnOf,
   turnBody,
 } from "../src/ui/chat-route.ts";
-import { serializeDirective } from "../src/directives.ts";
+import { serializeDirective } from "@appstrate/shared-types/chat/directives";
 import {
   deleteSession,
   fetchSessionsPage,
@@ -127,9 +127,15 @@ describe("the origin space of a new conversation", () => {
 
   const base = {
     id: "chs_1",
-    message: { id: "msg_1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] },
-    modelId: null,
-    generation: {},
+    content: {
+      message: {
+        id: "msg_1",
+        role: "user" as const,
+        parts: [{ type: "text" as const, text: "hi" }],
+      },
+    },
+    headTurnId: null,
+    model: {},
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
     skills: undefined,
@@ -195,27 +201,49 @@ describe("the body of a turn", () => {
   };
   const base = {
     id: "chs_1",
-    message,
-    modelId: null,
-    generation: { temperature: 0.2 },
+    content: { message },
+    headTurnId: "trn_4",
+    model: { generation: { temperature: 0.2 } },
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
     skills: undefined,
     creation: undefined,
   };
 
-  it("carries the conversation, the new message and the generation settings", () => {
+  it("carries the conversation, the new message and the settings it changes", () => {
     expect(turnBody(base)).toEqual({
       id: "chs_1",
       message,
+      head_turn_id: "trn_4",
       generation: { temperature: 0.2 },
       inline_runs_use_chat_model: false,
     });
   });
 
-  it("names the model only when one is chosen", () => {
-    expect("modelId" in turnBody(base)).toBe(false);
-    expect(turnBody({ ...base, modelId: "mdl_opus" })).toMatchObject({ modelId: "mdl_opus" });
+  it("names no message before the first one", () => {
+    expect("head_turn_id" in turnBody({ ...base, headTurnId: null })).toBe(false);
+  });
+
+  it("says again, edits or answers with what each needs and nothing more", () => {
+    const settings = turnBody({ ...base, content: {} });
+    const answer = { turn_id: "trn_1", call_id: "call_1", skipped: true as const };
+    for (const content of [
+      { replaces_turn_id: "trn_2" },
+      { message, replaces_turn_id: "trn_2" },
+      { answer },
+      { answer, replaces_turn_id: "trn_2" },
+    ]) {
+      expect(turnBody({ ...base, content })).toEqual({ ...settings, ...content });
+    }
+  });
+
+  it("says nothing of a model the message does not change", () => {
+    const body = turnBody({ ...base, model: {} });
+    expect("modelId" in body).toBe(false);
+    expect("generation" in body).toBe(false);
+    expect(turnBody({ ...base, model: { model_id: "mdl_opus" } })).toMatchObject({
+      modelId: "mdl_opus",
+    });
   });
 });
 

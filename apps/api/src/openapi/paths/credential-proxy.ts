@@ -455,7 +455,7 @@ const PROXY_FORBIDDEN =
   "`credential-proxy:call`";
 const BEARER_ONLY_FORBIDDEN =
   ", or authenticates with a session cookie or another credential the bearer-only proxy " +
-  "refuses (the chat's MCP loopback bearer included)";
+  "refuses (the one a run or a chat message calls the platform with included)";
 const PROXY_CLOSED = "`credential_proxy_closed` — the space's `credential_proxy_open` is `false`";
 
 /**

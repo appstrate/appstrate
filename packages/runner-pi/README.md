@@ -31,29 +31,32 @@ through a subpath is therefore not in `.`.
 
 ### Subpaths
 
-| Subpath                | Content                                                                 |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `./harness-tools`      | The `output` and `publish_file` tools that `PiRunner` registers         |
-| `./large-result`       | A tool result too large for the context, kept aside and read in parts   |
-| `./read-resource-tool` | `read_resource`, the read tool of a loop with no file system            |
-| `./llm-proxy-routes`   | The route table of the LLM proxy                                        |
-| `./loopback-token`     | The bearer a loop uses to call its own server                           |
-| `./model-binding`      | How a loop is bound to its model and credential                         |
-| `./model-compat`       | The `model.compat` flags every priced model record carries              |
-| `./model-input`        | What a model of unknown modalities is sent. Safe to import in a browser |
-| `./pi-model`           | What a Pi `Model` is built from                                         |
-| `./pi-reasoning-off`   | What reasoning level `off` sends, per API shape                         |
-| `./provider-map`       | API shape to Pi provider, without loading the SDK                       |
-| `./loop-env`           | Strict reader of the Pi loop settings from the environment              |
+| Subpath                | Content                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `./harness-tools`      | The `output` and `publish_file` tools that `PiRunner` registers                   |
+| `./large-result`       | A tool result too large for the context, kept aside and read in parts             |
+| `./read-resource-tool` | `read_resource`, the read tool of a loop with no file system                      |
+| `./llm-proxy-routes`   | The route table of the LLM proxy                                                  |
+| `./model-binding`      | How a loop is bound to its model and credential                                   |
+| `./model-compat`       | The `model.compat` flags every priced model record carries                        |
+| `./model-input`        | What a model of unknown modalities is sent. Safe to import in a browser           |
+| `./pi-model`           | What a Pi `Model` is built from                                                   |
+| `./pi-reasoning-off`   | What reasoning level `off` sends, per API shape                                   |
+| `./platform-result`    | What the model reads of the platform's own tool results                           |
+| `./file-input`         | Which files a model is sent, and in what wire format. Safe to import in a browser |
+| `./attachment-inputs`  | The images and PDFs given with a message, within their limits                     |
+| `./pdf-input`          | The PDFs of a loop, encoded for its API                                           |
+| `./provider-map`       | API shape to Pi provider, without loading the SDK                                 |
+| `./loop-env`           | Strict reader of the Pi loop settings from the environment                        |
 
 ### From `.`
 
 | Area             | Main symbols                                                                            |
 | ---------------- | --------------------------------------------------------------------------------------- |
 | Run an agent     | `PiRunner`, `PiRunnerOptions`, `PiModelConfig`, `derivePiCompactionSettings`            |
-| Pi session       | `createPiSession`, `completeText`, `loadPiCodingAgentSdk`, the SDK types                |
-| Model requests   | `routeModelRequests`, `PLATFORM_MODEL_TRANSPORT`, `deriveProviderFromApi`               |
-| Transcript       | `createTranscriptDriver`, `buildTranscriptHistory`, `reconstructPiSession`              |
+| Pi session       | `completeText`, `loadPiCodingAgentSdk`, the SDK types                                   |
+| Model requests   | `PLATFORM_MODEL_TRANSPORT`, `deriveProviderFromApi`                                     |
+| Transcript       | `createTranscriptDriver`, `buildTranscriptHistory`                                      |
 | Tools            | `toolSourceFactories`, `mcpToolForwardFactory`, `buildApiCallExtensionFactory`          |
 | Workspace, files | `WorkspacePort`, `localWorkspacePort`, `createPortFileUploader`, `prepareBundleForPi`   |
 | Child runs       | `ChildRunPort` and related types                                                        |
@@ -71,7 +74,10 @@ The model input comes in two options:
 
 - `systemPrompt`: the system instructions. It is recorded once, as the first transcript entry, and
   is never sent as a user message.
-- `task`: the run's first user message.
+- `task`: the run's first user message. `attachments` go beside it, and are never recorded.
+
+A host that shows the loop to a person changes how it ends with `maxModelCalls`, `onDeadline` and
+`turnEnd` (`docs/architecture/CHAT.md`, "One engine").
 
 For an AFPS bundle, `renderPlatformPrompt` from `@appstrate/afps-runtime/bundle` returns both. A run
 that continues another also passes `history`, the earlier transcripts.

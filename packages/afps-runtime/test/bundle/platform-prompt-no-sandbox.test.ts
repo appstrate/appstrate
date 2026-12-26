@@ -114,7 +114,7 @@ describe("platform prompt without a sandbox", () => {
   it("lists input files by their URI, and a binary one as not readable", () => {
     expect(prompt).toContain("read one with the `read_resource` tool, by its URI");
     expect(prompt).toContain("→ `appstrate://run-input/brief.txt`");
-    expect(prompt).toMatch(/photo\.png.*not readable without a sandbox/);
+    expect(prompt).toMatch(/photo\.png.*no tool reads it without a sandbox/);
     expect(prompt).not.toContain("→ `photo.png`");
   });
 

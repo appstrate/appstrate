@@ -46,6 +46,7 @@ import {
   type WireCall,
   type WireFormat,
 } from "../../../../../packages/runner-pi/test/wire-answers.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -594,7 +595,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     const [team] = (await listPinnedSlots(agentId, ctx.defaultSpaceId, scope)).filter(
       ({ key }) => key === "team",
     );
-    await deletePinnedSlotById(team!.id, agentId, ctx.defaultSpaceId);
+    await deletePinnedSlotById(PLATFORM_WRITER, team!.id, agentId, ctx.defaultSpaceId);
     const count = bodies.length;
     const second = await turn("And in July?", { previous: first });
     const told = newest(bodies[count]!);

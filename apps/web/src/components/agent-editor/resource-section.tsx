@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { ListToolbar } from "../list-toolbar";
 import { Badge } from "@appstrate/ui/components/badge";
-import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
+import { EmptyState, EmptyStateAction, ErrorState, NoMatchState } from "../page-states";
 import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
 import { useSkillLoadingColumns } from "./skill-loading-columns";
@@ -45,6 +45,7 @@ import {
 import { DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "../table-row-actions";
 import { FormModal } from "../form-modal";
+import { Waiting } from "../loading-skeletons";
 import { Modal } from "../modal";
 import { PageActionsMenu } from "../page-actions-menu";
 import { DataTable, type DataColumn } from "../data-table";
@@ -65,7 +66,7 @@ import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 /** The version select's box, which the loading rows hold. */
 const VERSION_SELECT = "h-8 w-[100px] text-xs";
 
-type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
+export type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
 
 /**
  * An agent's skills or integrations: ONLY what the agent uses, in a table, and
@@ -82,7 +83,7 @@ export function ResourceSection({
   emptyLabel,
   selectedEntries,
   onChange,
-  toolPolicySpaceId,
+  homeSpaceId,
 }: {
   type: PackageType;
   title: string;
@@ -90,10 +91,10 @@ export function ResourceSection({
   selectedEntries: ResourceEntry[];
   onChange: (update: (prev: ResourceEntry[]) => ResourceEntry[]) => void;
   /**
-   * The agent's home space: its approvals and blocks are the ones a save judges against. Used
+   * The agent's home space: its approvals and blocks are the ones a save judges against, read
    * where the integration is placed there; elsewhere the row's own space reads it.
    */
-  toolPolicySpaceId: string | null;
+  homeSpaceId: string | null;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
   // The picker offers the index, what the working space runs (in « Tous les espaces », any space
@@ -137,8 +138,8 @@ export function ResourceSection({
   // row that proves it carries it.
   const toolsItem = toolsEntry ? byId.get(toolsEntry.id) : undefined;
   const toolsSpaceId = toolsEntry
-    ? toolPolicySpaceId && toolsItem?.space_ids?.includes(toolPolicySpaceId)
-      ? toolPolicySpaceId
+    ? homeSpaceId && toolsItem?.space_ids?.includes(homeSpaceId)
+      ? homeSpaceId
       : readSpace(toolsItem)
     : undefined;
 
@@ -419,6 +420,7 @@ export function ResourceSection({
           name={byId.get(toolsEntry.id)?.name || toolsEntry.id}
           entry={toolsEntry}
           spaceId={toolsSpaceId}
+          homeSpaceId={homeSpaceId}
           onClose={() => setToolsId(null)}
           onApply={(next) => {
             replaceEntry(toolsEntry.id, next);
@@ -463,12 +465,14 @@ function SkillsAtStartTotal({
 function ToolsModal({
   name,
   spaceId,
+  homeSpaceId,
   entry,
   onClose,
   onApply,
 }: {
   name: string;
   spaceId?: string;
+  homeSpaceId: string | null;
   entry: ResourceEntry;
   onClose: () => void;
   onApply: (entry: ResourceEntry) => void;
@@ -493,6 +497,7 @@ function ToolsModal({
       <div className="max-h-[60dvh] overflow-y-auto">
         <IntegrationToolPicker
           spaceId={spaceId}
+          homeSpaceId={homeSpaceId}
           packageId={entry.id}
           entry={draft}
           onChange={setDraft}
@@ -503,14 +508,23 @@ function ToolsModal({
 }
 
 /** The catalogue of what can be added, searched and ticked, in a modal. */
-function ResourcePicker({
+export function ResourcePicker({
   title,
   items,
+  isLoading = false,
+  error,
+  noMatch,
   onClose,
   onAdd,
 }: {
   title: string;
   items: CatalogItem[];
+  /** For a caller that reads the catalogue once the picker is open. */
+  isLoading?: boolean;
+  /** Why the catalogue could not be read. */
+  error?: unknown;
+  /** Said when nothing answers the search; the dependencies' by default. */
+  noMatch?: string;
   onClose: () => void;
   onAdd: (ids: string[]) => void;
 }) {
@@ -540,8 +554,16 @@ function ResourcePicker({
         }}
       />
       <div className="border-border max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
-        {shown.length === 0 ? (
-          <NoMatchState message={t("editor.resourceNoMatch")} onReset={list.reset} />
+        {isLoading ? (
+          <Waiting className="flex flex-col gap-4 p-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-5 w-2/3" />
+            ))}
+          </Waiting>
+        ) : error ? (
+          <ErrorState error={error} compact />
+        ) : shown.length === 0 ? (
+          <NoMatchState message={noMatch ?? t("editor.resourceNoMatch")} onReset={list.reset} />
         ) : (
           shown.map((item) => (
             <label

@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
+import type { ReactElement } from "react";
 import { Route, Routes } from "react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -26,6 +27,7 @@ const { ChatModulePage } = await import("./chat-page.tsx");
 const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
+const chatUi = await import("@appstrate/module-chat/ui");
 const crumbTitle = await import("./chat-crumb-title.ts");
 const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
@@ -105,8 +107,10 @@ function conversationPage(
     listed = [],
     detail,
     detailError,
+    permissions = ["chat:read", "chat:write"],
   }: {
     overview: boolean;
+    permissions?: string[];
     listed?: ReturnType<typeof row>[];
     detail?: ReturnType<typeof row>;
     /** The conversation's own read failed with it. */
@@ -122,8 +126,8 @@ function conversationPage(
   });
   try {
     const queryClient = memberSpaceClient([
-      space("spc_a", ["chat:read", "chat:write"]),
-      space("spc_b", ["chat:read", "chat:write"]),
+      space("spc_a", permissions),
+      space("spc_b", permissions),
     ]);
     queryClient.setQueryData(sessionsQueryKey("org_1", overview ? null : "spc_a"), {
       pages: [{ data: listed, hasMore: false }],
@@ -223,6 +227,34 @@ describe("a conversation and the address's scope", () => {
     const { html } = conversationPage(null, { overview: false });
     expect(html).not.toContain(NOT_FOUND);
     expect(html).not.toContain("Élément introuvable ou inaccessible.");
+  });
+});
+
+describe("the link to the assistant's settings", () => {
+  const linkFor = (overview: boolean, permissions: string[]) => {
+    let given: ReactElement<{ to: string }> | null | undefined;
+    const page = spyOn(chatUi, "ChatPage").mockImplementation(((props: {
+      assistantSettings: typeof given;
+    }) => {
+      given = props.assistantSettings;
+      return null;
+    }) as never);
+    const config = window.__APP_CONFIG__;
+    window.__APP_CONFIG__ = { ...config, features: { ...config.features, chat: true } };
+    try {
+      conversationPage(null, { overview, permissions });
+      return given && given.props.to;
+    } finally {
+      window.__APP_CONFIG__ = config;
+      page.mockRestore();
+    }
+  };
+
+  it("leads to My assistant in the page's scope, for who may write in the chat", () => {
+    const writer = ["chat:read", "chat:write", "mcp:read"];
+    expect(linkFor(false, writer)).toBe("/o/acme/s/spc_a/assistant");
+    expect(linkFor(true, writer)).toBe("/o/acme/s/all/assistant");
+    expect(linkFor(false, ["chat:read"])).toBeNull();
   });
 });
 

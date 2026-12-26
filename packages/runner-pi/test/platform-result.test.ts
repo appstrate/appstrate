@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** What a loop hands the model of the platform's own tool results, and what its options change. */
+
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "bun:test";
+import { RUN_REDACTED_CONNECT_LINK } from "@appstrate/core/connect-offer";
+import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
+import type { CallToolResult } from "@appstrate/mcp-transport";
+import { createLargeResultStore } from "../src/large-result/index.ts";
+import { largeResultStep } from "../src/read-resource-tool.ts";
+import { localWorkspacePort } from "../src/workspace-port.ts";
+import { finishPlatformResult, type PlatformResultOptions } from "../src/platform-result.ts";
+import type { ToolSourceFinishContext } from "../src/tool-source.ts";
+import { PIXEL } from "./helpers.ts";
+
+const CONNECT_URL = "https://app.example.com/connect/start?token=SECRET";
+const LINK = "appstrate://tool-output/run/1";
+
+const text = (value: string) => ({ type: "text" as const, text: value });
+
+/** Finishes `result` as the server sent it; `kept` collects what the budget step was given. */
+async function finish(
+  result: CallToolResult,
+  call: Partial<ToolSourceFinishContext> = {},
+  options: Partial<PlatformResultOptions> = {},
+) {
+  const kept: Array<{ result: CallToolResult; source: string }> = [];
+  const finished = await finishPlatformResult(
+    result,
+    {
+      toolCallId: "call_1",
+      integrationId: "@appstrate/platform",
+      toolName: "search",
+      args: {},
+      ...call,
+    },
+    {
+      link: (given, source) => {
+        kept.push({ result: given, source });
+        return { result: given, links: [] };
+      },
+      images: true,
+      ...options,
+    },
+  );
+  return { finished, kept };
+}
+
+/** A budget step that keeps every text behind a link. */
+const linkAll: PlatformResultOptions["link"] = (result) => ({
+  result: { ...result, content: [text(`Kept at ${LINK}`)] },
+  links: [LINK],
+});
+
+const screen = { linkedSummary: () => ({ outcome: "summarized" }) };
+
+describe("finishPlatformResult", () => {
+  const offering: CallToolResult = {
+    content: [text(JSON.stringify({ error: "not connected", connect_url: CONNECT_URL }))],
+  };
+
+  it("takes the connect links out before the budget step keeps anything", async () => {
+    const { finished, kept } = await finish(offering, {}, { screen });
+    expect(JSON.stringify(kept)).not.toContain("SECRET");
+    expect(finished.connectOffers).toEqual([{ connect_url: CONNECT_URL }]);
+    expect(JSON.stringify({ ...finished, connectOffers: [] })).not.toContain("SECRET");
+  });
+
+  it("shows neither an offer nor a linked outcome on a surface with no screen", async () => {
+    const alone = (await finish(offering, {}, { link: linkAll })).finished;
+    expect(JSON.stringify(alone)).not.toContain("SECRET");
+    expect((await finish(offering)).finished.content).toEqual([
+      text(JSON.stringify({ error: "not connected", connect_url: RUN_REDACTED_CONNECT_LINK })),
+    ]);
+    expect(alone).not.toHaveProperty("connectOffers");
+    expect(alone).not.toHaveProperty("outcome");
+    expect((await finish(offering, {}, { link: linkAll, screen })).finished).toMatchObject({
+      outcome: "summarized",
+      connectOffers: [{ connect_url: CONNECT_URL }],
+    });
+  });
+
+  it("says what a linked text left out, on the platform's word alone", async () => {
+    const noted = { [RESULT_NOTE_META_KEY]: "12 of 40 items shown." };
+    const own = await finish({ content: [text("long")], _meta: noted }, {}, { link: linkAll });
+    expect(own.finished.content).toEqual([text(`Kept at ${LINK}`), text("12 of 40 items shown.")]);
+    const relayed = await finish(
+      { content: [text("long")], _meta: { ...noted, "dev.appstrate/relayed": true } },
+      { toolName: "call_integration_tool" },
+      { link: linkAll },
+    );
+    expect(relayed.finished.content).toEqual([text(`Kept at ${LINK}`)]);
+  });
+
+  it("names the integration's tool to the store", async () => {
+    const { kept } = await finish(
+      { content: [text("x")] },
+      { toolName: "call_integration_tool", args: { tool: "gmail__api_call" } },
+    );
+    expect(kept.map(({ source }) => source)).toEqual(["gmail__api_call"]);
+  });
+
+  it("states the loop's budget only when it has one to state", async () => {
+    const result: CallToolResult = { content: [text("x")] };
+    expect((await finish(result)).finished.content).toEqual([text("x")]);
+    const budget = { deadlineAt: 90_000, stepCount: () => 5, now: () => 0 };
+    const { content } = (await finish(result, {}, { budget })).finished;
+    expect(content).toHaveLength(2);
+    expect(JSON.stringify(content[1])).toContain("1m30s left");
+  });
+
+  describe("an image a tool relays", () => {
+    const relay = (mimeType: string, options: Partial<PlatformResultOptions> = {}) =>
+      finish(
+        {
+          content: [{ type: "image", mimeType, data: PIXEL }],
+          _meta: { "dev.appstrate/relayed": true },
+        },
+        { toolName: "call_integration_tool" },
+        options,
+      );
+
+    it("reaches the model, and never the transcript", async () => {
+      const { finished } = await relay("image/png");
+      expect(finished.content).toEqual([{ type: "image", mimeType: "image/png", data: PIXEL }]);
+      expect(JSON.stringify(finished.persistedContent)).not.toContain(PIXEL);
+      expect(finished.persistedContent?.[0]?.text).toContain("[image image/png,");
+    });
+
+    it("is described when the model reads none, or when its bytes are not what it says", async () => {
+      expect((await relay("image/png", { images: false })).finished.content).toEqual([
+        text("The current model cannot read images."),
+      ]);
+      expect((await relay("image/webp")).finished.content).toEqual([
+        text("Invalid image data or image format does not match its declared MIME type."),
+      ]);
+    });
+  });
+
+  it("reads an embedded resource as a file only from a call that reads the platform's files", async () => {
+    const file: CallToolResult = {
+      content: [
+        text("meta"),
+        {
+          type: "resource",
+          resource: { uri: "file://f1", mimeType: "image/png", blob: PIXEL },
+        },
+      ],
+    };
+    const image = { type: "image" as const, mimeType: "image/png", data: PIXEL };
+    expect((await finish(file, { toolName: "read" })).finished.content).toContainEqual(image);
+    expect(
+      (
+        await finish(file, {
+          toolName: "call_integration_tool",
+          args: { arguments: { read_as_file: true } },
+        })
+      ).finished.content,
+    ).toContainEqual(image);
+    expect((await finish(file, { toolName: "search" })).finished.content).not.toContainEqual(image);
+  });
+
+  it("keeps the files a read embeds in the workspace too, an image shown once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "platform-result-"));
+    try {
+      const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+      const budget = store.open({ kind: "run", orgId: "org_1", spaceId: "spc_1", id: "run_1" });
+      const { finished } = await finish(
+        {
+          content: [
+            {
+              type: "resource",
+              resource: { uri: "appfile://f1", mimeType: "image/png", blob: PIXEL },
+            },
+            {
+              type: "resource",
+              resource: { uri: "appfile://f2", mimeType: "text/plain", text: "Bonjour" },
+            },
+          ],
+        },
+        { toolName: "read" },
+        {
+          link: largeResultStep(budget, { workspace: { port: localWorkspacePort(root) } }),
+          linksFiles: "all",
+        },
+      );
+      const image = { type: "image" as const, mimeType: "image/png", data: PIXEL };
+      expect(finished.content.filter(({ type }) => type === "image")).toEqual([image]);
+      const kept = await readdir(join(root, "resources"));
+      expect(kept).toHaveLength(2);
+      for (const file of kept) {
+        expect(JSON.stringify(finished.persistedContent)).toContain(`resources/${file}`);
+      }
+      expect(JSON.stringify(finished.persistedContent)).not.toContain(PIXEL);
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+});

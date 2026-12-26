@@ -15,8 +15,7 @@ import {
   type DispatchContext,
 } from "../../../../src/modules/mcp/api-call-batch.ts";
 import {
-  chatCallerKey,
-  chatCallersWithLargeCalls,
+  loopCallersWithLargeCalls,
   resultBounds,
 } from "../../../../src/modules/mcp/result-bounds.ts";
 import { noExtra } from "./helpers.ts";
@@ -54,15 +53,15 @@ function heldDispatch() {
   return { sent, dispatch };
 }
 
-/** The two chat callers of these tests: two conversations. */
-const A = chatCallerKey("chat_a", { type: "user", id: "user_a" });
-const B = chatCallerKey("chat_b", { type: "user", id: "user_b" });
+/** The two callers of these tests: the messages of two conversations. */
+const A = "run_a";
+const B = "run_b";
 
 const chat = (dispatch: DispatchContext["dispatch"], caller = A): DispatchContext => ({
   origin: "https://test.local",
   authHeaders: new Headers({ authorization: "Bearer tok" }),
   dispatch,
-  chatCaller: caller,
+  loopCaller: caller,
 });
 const external = (dispatch: DispatchContext["dispatch"]): DispatchContext => ({
   origin: "https://test.local",
@@ -130,7 +129,7 @@ describe("the chat's large integration calls in flight", () => {
       expect("code" in (await answered)).toBe(false);
       // Nor a remote tool's exchange of B's.
       let ran = false;
-      await resultBounds({ chatCaller: B }).admit("exchange", undefined, async () => {
+      await resultBounds({ loopCaller: B }).admit("exchange", undefined, async () => {
         ran = true;
       });
       expect(ran).toBe(true);
@@ -141,27 +140,19 @@ describe("the chat's large integration calls in flight", () => {
   });
 
   it("drops a caller's slots once none of its calls is held or waiting", async () => {
-    expect(chatCallersWithLargeCalls()).toBe(0);
+    expect(loopCallersWithLargeCalls()).toBe(0);
     const a = await holdEverySlot(A);
     const b = await holdEverySlot(B);
     const waiting = call(a.ctx);
-    expect(chatCallersWithLargeCalls()).toBe(2);
+    expect(loopCallersWithLargeCalls()).toBe(2);
     await b.release();
-    expect(chatCallersWithLargeCalls()).toBe(1);
+    expect(loopCallersWithLargeCalls()).toBe(1);
     a.sent[0]!.answer();
     await until(() => a.sent.length === SLOTS + 1);
     a.sent[SLOTS]!.answer();
     await waiting;
     await a.release();
-    expect(chatCallersWithLargeCalls()).toBe(0);
-  });
-
-  it("counts a conversation's large calls apart from its user's other conversations", () => {
-    const user = { type: "user" as const, id: "user_a" };
-    expect(chatCallerKey("chat_a", user)).not.toBe(chatCallerKey("chat_c", user));
-    // A bearer carrying no conversation counts for its user.
-    expect(chatCallerKey(null, user)).toBe(chatCallerKey(null, user));
-    expect(chatCallerKey(null, user)).not.toBe(chatCallerKey("chat_a", user));
+    expect(loopCallersWithLargeCalls()).toBe(0);
   });
 
   it("holds a slot for a batch whose bodies together may pass the inline cap", async () => {
@@ -243,14 +234,14 @@ describe("the chat's large integration calls in flight", () => {
     await until(() => after.sent.length === SLOTS);
     for (const request of after.sent) request.answer();
     await Promise.all(four);
-    expect(chatCallersWithLargeCalls()).toBe(0);
+    expect(loopCallersWithLargeCalls()).toBe(0);
   });
 
   it("holds a slot for a remote tool's call whatever it answers, never an external client's", async () => {
     const slots = await holdEverySlot();
     try {
       let ran = false;
-      const remote = resultBounds({ chatCaller: A }).admit("exchange", undefined, async () => {
+      const remote = resultBounds({ loopCaller: A }).admit("exchange", undefined, async () => {
         ran = true;
       });
       await Bun.sleep(50);
@@ -265,7 +256,7 @@ describe("the chat's large integration calls in flight", () => {
   });
 
   it("caps a chat batch's bodies at their share of the result, a single body at the limit", () => {
-    const bounds = resultBounds({ chatCaller: A });
+    const bounds = resultBounds({ loopCaller: A });
     expect(bounds.bodyCap(1, undefined)).toEqual({ cap: 2 * MIB, shared: false });
     expect(bounds.bodyCap(4, undefined)).toEqual({ cap: MIB / 2, shared: true });
     // Asked for more than its share, a batch body still gets its share.

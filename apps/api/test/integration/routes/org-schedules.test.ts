@@ -18,7 +18,7 @@
  * | member session                               | Fermé (`closed`, not joined) / Privé (not a member)   | none      | —              |
  * | owner session                                | every team space (preset `admin`)                     | all       | 2 everywhere   |
  * | API key pinned to Un, scopes `schedules:read`| Un only, ceiling applied                              | Un        | 1 (own run)    |
- * | chat loopback bearer (user, ceiling)         | the session's reach, capped by the ceiling            | ceiling without `runs:read-all` → Un counts own run only | |
+ * | message bearer (user, ceiling)         | the session's reach, capped by the ceiling            | ceiling without `runs:read-all` → Un counts own run only | |
  *
  * The reach every list shares is in `cross-space-reads.test.ts`; the MCP door
  * in `modules/mcp/test/integration/org-reads.test.ts`.
@@ -41,7 +41,7 @@ import {
   seedSpace,
   seedSpaceGrant,
 } from "../../helpers/seed.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 
@@ -128,8 +128,8 @@ describe("GET /api/orgs/{orgId}/schedules", () => {
   const path = (query = "") => `/api/orgs/${owner.orgId}/schedules${query}`;
 
   /** `running_runs` by schedule id. */
-  async function list(headers: Record<string, string>, query = "") {
-    const res = await app.request(path(query), { headers });
+  async function list(headers: Record<string, string>, query = "", env?: object) {
+    const res = await app.request(path(query), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     const body = (await res.json()) as { object: string; data: ListedSchedule[]; hasMore: boolean };
     expect(body.object).toBe("list");
@@ -190,15 +190,12 @@ describe("GET /api/orgs/{orgId}/schedules", () => {
     expect((await list(headers)).counters).toEqual(expected({ un: 1 }));
   });
 
-  it("caps the chat's loopback bearer with the permissions it carries", async () => {
-    const loopback = (permissions: string[]) =>
-      memberLoopbackHeaders(member, owner.orgId, permissions);
-    expect((await list(loopback(["schedules:read", "runs:read-all"]))).counters).toEqual(
-      expected({ un: 2, deux: 1, default: 1 }),
-    );
-    expect((await list(loopback(["schedules:read"]))).counters).toEqual(
-      expected({ un: 1, deux: 1, default: 1 }),
-    );
+  it("caps a chat message with the permissions it carries, in the space it enters", async () => {
+    const inUn = async (permissions: string[]) =>
+      (await list(messageHeaders(member, owner.orgId, { permissions }), "", enteringSpace(s.un)))
+        .counters;
+    expect(await inUn(["schedules:read", "runs:read-all"])).toEqual(expected({ un: 2 }));
+    expect(await inUn(["schedules:read"])).toEqual(expected({ un: 1 }));
   });
 
   describe("GET /api/orgs/{orgId}/schedules/{id}", () => {

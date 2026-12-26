@@ -108,8 +108,8 @@ import { createResponseBodySchema } from "../services/responses/request.ts";
 import { CreateRemoteRunBodySchema, ExtendSinkBodySchema } from "../routes/runs-remote.ts";
 import { CloudEventEnvelopeSchema } from "../routes/runs-events.ts";
 
-// --- Schedule schemas (routes/schedules.ts) ---
-import { createScheduleSchema, updateScheduleSchema } from "../routes/schedules.ts";
+// --- Schedule schemas (services/schedule-writes.ts) ---
+import { createScheduleSchema, updateScheduleSchema } from "../services/schedule-writes.ts";
 
 // --- Upload schemas (routes/uploads.ts) ---
 import { createUploadSchema } from "../routes/uploads.ts";
@@ -153,6 +153,7 @@ import {
   setToolAdmissionSchema,
   approveToolsSchema,
 } from "../routes/org-integrations.ts";
+import { patchAssistantMemorySchema, patchAssistantSchema } from "../routes/assistant.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -827,6 +828,20 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/connection-requests",
     jsonSchema: toJsonSchema(connectionRequestCreateSchema),
     description: "Ask members of the space to connect an integration auth with a scope set",
+  },
+
+  // ─── My assistant (routes/assistant.ts) ─────────────────────────────────
+  {
+    method: "PATCH",
+    path: "/api/orgs/{orgId}/assistant",
+    jsonSchema: toJsonSchema(patchAssistantSchema),
+    description: "Change the caller's assistant",
+  },
+  {
+    method: "PATCH",
+    path: "/api/orgs/{orgId}/assistant/memories/{id}",
+    jsonSchema: toJsonSchema(patchAssistantMemorySchema),
+    description: "Correct a memory of the caller's assistant",
   },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────

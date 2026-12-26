@@ -9,7 +9,9 @@
  */
 
 import { and, eq } from "drizzle-orm";
+import { db, type Db } from "@appstrate/db/client";
 import { packages } from "@appstrate/db/schema";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import { downloadPackageFiles, uploadPackageFiles } from "./package-items/storage.ts";
@@ -460,6 +462,41 @@ export async function readPackageSnapshot(
   return { files, snapshotId };
 }
 
+/** A draft's files, with the row they were read with. */
+export interface DraftSnapshot extends PackageFileSnapshot {
+  draftManifest: unknown;
+  lockVersion: number;
+}
+
+/**
+ * The draft at one instant: read under the lock a save holds across its row write, upload and
+ * commit (the one publication reads under), so the row and the files are the same draft.
+ */
+export function readDraftSnapshot(
+  pkg: Pick<PackageFileSource, "id" | "type" | "orgId">,
+  /** Judges the version before its files are fetched; what it throws ends the read. */
+  assertVersion?: (current: number) => void,
+): Promise<DraftSnapshot> {
+  return withPackageDraftLock(pkg.id, async (tx) => {
+    const [row] = await tx
+      .select({
+        draftManifest: packages.draftManifest,
+        draftContent: packages.draftContent,
+        lockVersion: packages.lockVersion,
+      })
+      .from(packages)
+      .where(eq(packages.id, pkg.id))
+      .limit(1);
+    if (!row) throw notFound(`Package '${pkg.id}' not found`);
+    assertVersion?.(row.lockVersion);
+    const snapshot = await readPackageSnapshot(
+      { id: pkg.id, type: pkg.type, orgId: pkg.orgId, ...row },
+      { kind: "draft", snapshotId: null },
+    );
+    return { ...snapshot, draftManifest: row.draftManifest, lockVersion: row.lockVersion };
+  });
+}
+
 /**
  * One file of a snapshot, by its exact archive key — `null` when absent.
  *
@@ -642,10 +679,11 @@ export type MutateDraftFilesInput = {
 export async function mutatePackageDraftFiles(
   target: { id: string; type: PackageType; orgId: string },
   input: MutateDraftFilesInput,
+  executor: DbOrTx = db,
 ): Promise<{ snapshot: PackageFileSnapshot; lockVersion: number }> {
   const label = CONFIG_BY_TYPE[target.type].labelSingular;
 
-  const written = await withPackageDraftLock(target.id, async (tx) => {
+  const write = async (tx: Db) => {
     const [row] = await tx
       .select({
         draftManifest: packages.draftManifest,
@@ -739,7 +777,8 @@ export async function mutatePackageDraftFiles(
       snapshot: { files, snapshotId: draftSnapshotId(files) },
       lockVersion: updated.lockVersion,
     };
-  });
+  };
+  const written = await withPackageDraftLock(target.id, write, executor);
   // Until a version is published, the draft says which tools are declared.
   if (target.type === "integration") await settleToolReviews({ packageId: target.id });
   return written;

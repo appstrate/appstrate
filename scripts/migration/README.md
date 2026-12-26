@@ -26,6 +26,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0075`](#0075-run-proxy-selection-retired)                          | Clears the run proxy selection               | `beta.77`, after migrations               | Yes               |
 | [`0076`](#0076-a-personal-space-for-every-member)                    | A personal space for every member            | Release after `beta.77`, after migrations | Yes               |
 | [`0077`](#0077-run_and_wait-calls-renamed-start_run)                 | `run_and_wait` calls renamed `start_run`     | Release after `beta.77`, app serving      | No                |
+| [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
 
 ## The upgrade floor
 
@@ -114,16 +115,21 @@ the key. `bun packages/db/src/migrate.ts` runs the same way for step 3.
 ## Upgrading from `v1.0.0-beta.77`
 
 For the release after `v1.0.0-beta.77`, in order. The root `CHANGELOG.md` (Operators) holds the rest
-of what the upgrade asks.
+of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, the scripts of
+[the section above](#upgrading-to-v100-beta77) run in the same window: `0073` before step 2, then
+`0071`, `0074` and `0075` before `0076`.
 
 1. Stop the app and `pg_dump` the database: drizzle `0140` is one-way.
 2. Migrate. `0140` refuses, changing nothing and saying what to do, while the database holds a
    `package_shares` row (script `0048`, at tag `v1.0.0-beta.75`), a model connection or organization
    model without `config_id` (script `0062`, same tag), a yanked package version, or a webhook delivery
    stored as `pending`.
-3. Start the release. It refuses to boot while a member has no personal space: run
-   [`0076`](#0076-a-personal-space-for-every-member), dry run then `--apply`, and start again.
-4. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
+3. With the app still stopped, run [`0076`](#0076-a-personal-space-for-every-member), then
+   [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
+   naming the script, while either has work left.
+4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
+   no older release reads a conversation `0078` converted, or that a new message was added to.
+5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
 
 ## Where each command runs
 
@@ -286,7 +292,7 @@ in a manifest tells which of them uses them, so each one declares it, required.
 
 In one transaction,
 each agent manifest (the package's `type` is `agent`; an inline run's shadow, `ephemeral`, is
-none) of `package_versions.manifest` and `packages.draft_manifest` not declaring
+none, nor is a personal assistant, which `0078` creates) of `package_versions.manifest` and `packages.draft_manifest` not declaring
 `@appstrate/sandbox` with `required: true`:
 
 - gains `dependencies.integrations."@appstrate/sandbox"` = `^1.0.0` (a string range already there
@@ -740,7 +746,7 @@ running.** The MCP tool `run_and_wait` is now `start_run`, with no
 alias, and every reader keys on the new name: the run card of a call (`isRunLaunchCall`,
 `@appstrate/ui/transcript/run-call`), its presentation, its connect-offer breakout and the redaction
 of its connect offers when the conversation is replayed to the model (`OFFER_SOURCES`,
-`packages/module-chat/src/connect-offer.ts`). Without `0077`, a call stored before the release
+`packages/core/src/connect-offer.ts`). Without `0077`, a call stored before the release
 shows as an unknown tool, its run card and connect offers gone, and is replayed to the model under a
 name it no longer offers. Nothing is refused, nothing is lost.
 
@@ -793,6 +799,79 @@ WHERE kind = 'message'
 ```
 
 Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
+
+## `0078`: chat messages as runs
+
+**Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after its migrations (drizzle
+`0151`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
+`0078` entry of `PENDING_DATA_SCRIPTS`). An instance with no conversation boots without it.** Staging
+applies it unattended.
+
+A message of the chat is a run of its author's personal assistant (`docs/architecture/ASSISTANT.md`).
+Each turn stored by `v1.0.0-beta.77` or a build since becomes one finished run in its author's
+personal space, linked to the one before it; the assistant is created for a member who has none. An
+entry gains its run (`run_id`, and `turn_id` that names it) and keeps its position, date and bytes.
+
+- **Status.** What the turn recorded: answered, stopped by its author, failed. A turn the platform cut,
+  or that was in flight when it stopped, is `failed`.
+- **Cost.** The ledger (`llm_usage`) is not written. The spend stays the conversation's, with the same
+  totals per conversation and per organization, and a converted message shows none of its own.
+- **Choices.** The conversation keeps the model it last ran on, and its last message the language, the
+  role preview, the model of the one-off runs, the context of every space and what became of each pinned
+  skill, which the next message goes on with.
+- **Launched runs** name the message that launched them (`runs.origin_run_id`). One whose call is in no
+  message is listed and stays the conversation's: every run launched before `v1.0.0-beta.77` is, no
+  release before it recorded the call. An end still owed to the conversation stays owed.
+- **Left alone:** a run's notice (an entry of the conversation alone, no message), and the
+  conversations of authors gone.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0078-chat-conversations-to-runs.ts [--apply] [--delete-departed]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+**Dry run** (default): reads, writes nothing, takes no lock. It prints how many conversations, messages
+and entries it would convert, then each kind of anomaly with its count and the first 50 ids: messages
+the platform cut or that lasted more than 24.8 days (the longest duration a run can tell, which they
+get), answers with no message before them, launched runs tied to no message, conversations of authors who
+left. None of these stops `--apply`. A `WARNING` says that a run gave a sign of life less than a minute
+ago: stop the platform. It needs the release's schema: to see the report before
+the window, run it on a restored dump that the release has migrated.
+
+**It refuses to start**, dry run included, exit 1 and nothing written, while `0074` or `0076` has work
+left, and on a turn no release wrote (`not known, nothing can be converted`, with the ids). Do not edit
+such rows: report them.
+
+**`--apply`** converts each conversation in a transaction of its own and prints a line per 1,000. At the
+end it compares every entry and every ledger row of the conversations with what they were, then reads
+each conversation with the function its next message reads its history with, which has to give every
+entry back, and prints `0078: APPLIED — committed.` Any other
+last line is `0078: FAILED`, exit 1, and says which of these it is:
+
+| What it says                               | State                                                       | What to do                                                             |
+| ------------------------------------------ | ----------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `conversation <id> could not be converted` | Those before it are whole, it is as it was                  | Fix the cause it names, run the script again: it goes on with the rest |
+| `got a message while the script ran`       | The platform was serving                                    | Stop the platform, run the script again                                |
+| `is not what it was`                       | A stored entry or a ledger row changed                      | Do not start the platform: restore the dump                            |
+| `not start from their whole history`       | All converted; the model would read less of the listed ones | Do not start the platform: restore the dump                            |
+
+Cut from outside (a lost connection, a killed process), it leaves no conversation half converted: run it
+again. Once done, another run finds nothing and only reads the conversations again.
+
+**Authors gone.** The conversations of someone who left the organization less than 30 days ago are
+converted: their space waits for them, and is erased with them. Those of an author with no personal space
+left cannot be runs of anyone: they are listed, kept, and read by no one. `--delete-departed` deletes
+them with their files (their spend stays); without it, a later run may still convert them if their author
+is back: no boot waits for that, and the dry run lists them apart. The next release's migrations delete
+those whose author is still gone.
+
+**Duration.** 20,000 conversations of 10 messages (1,000,000 entries, 853 MB) beside 100,000 other runs
+took 7 s for the dry run and 143 s for `--apply` (112 s to convert, 24 s to read each conversation back),
+on PostgreSQL 17 on a laptop, under 270 MB of memory. A conversation of 100,000 entries and 1.6 GB took
+10 s to convert, 12 s to read back and 390 MB. Plan free disk for a second copy of `transcript_entries`
+(853 MB became 1.3 GB): each entry is rewritten, and its former place is reused later, not given back.
+
+**Rollback: none by code.** `v1.0.0-beta.77` and earlier builds do not read a converted conversation: they
+would answer with no memory of it. Restore the dump taken before the migrations, which loses what was
+written since.
 
 ## Drizzle `0132` to `0134` (no data script)
 
@@ -932,3 +1011,4 @@ rows.
 | 0075 | 2026-12-21          | run proxy selection retired; boot guard ([section](#0075-run-proxy-selection-retired))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0076 | not yet             | a personal space for every member; boot guard ([section](#0076-a-personal-space-for-every-member))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0077 | not yet             | stored `run_and_wait` calls renamed `start_run`; display only ([section](#0077-run_and_wait-calls-renamed-start_run))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

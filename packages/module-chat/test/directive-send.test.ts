@@ -3,7 +3,7 @@
 /** What a send does with the agent a message names; its skills stay in the text. */
 
 import { describe, expect, it } from "bun:test";
-import { serializeDirective } from "../src/directives.ts";
+import { serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { namesAgent, namesSeveralAgents, sendWithDirectives } from "../src/ui/directive-send.ts";
 
 const skill = (name: string) =>

@@ -18,6 +18,12 @@ import {
   type PlacementAuthority,
 } from "../services/space-packages.ts";
 import { activeHereSql } from "../services/package-activation.ts";
+import {
+  agentWriter,
+  assertAssistantSkillWrite,
+  assertAssistantWrite,
+  assertNotAssistant,
+} from "../services/assistant/lock.ts";
 import type { BlockLifts } from "../services/package-settings.ts";
 import { parsePackageIdentity, type Bundle } from "@appstrate/afps-runtime/bundle";
 import {
@@ -701,7 +707,7 @@ export async function assertPackageShareAccessForPlacement(
 /** The caller as a placer: `shared_by` plus the share rule as a predicate `placePackage` re-asks against the locked home. */
 export async function callerPlacementAuthority(
   c: Context<AppEnv>,
-  pkg: Pick<PackageAccessRow, "type" | "homeSpaceId">,
+  pkg: Pick<PackageAccessRow, "id" | "type" | "homeSpaceId">,
   destination: {
     visibleSpaceId: string | null;
     record?: (ids: readonly string[]) => Promise<boolean>;
@@ -709,11 +715,16 @@ export async function callerPlacementAuthority(
 ): Promise<PlacementAuthority> {
   const accessible = await placementAccessSpaces(c);
   const permission = packagePermission(pkg.type, "share");
+  const holdsHome = holdsHomeAuthority(pkg, accessible, permission);
+  if (holdsHome) {
+    if (pkg.type === "agent") await assertAssistantWrite(agentWriter(c), pkg.id);
+    await assertNotAssistant(pkg.id, "Giving it to other spaces");
+  }
   // Import may ask whether the caller can place before it knows the answer. Only record an
   // authorized home.
   const record = destination.record ?? ((ids: readonly string[]) => recordDispatchSpaces(c, ids));
   const tracked =
-    holdsHomeAuthority(pkg, accessible, permission) &&
+    holdsHome &&
     (await record([pkg.homeSpaceId, destination.visibleSpaceId].filter((id) => id !== null)));
   return {
     sharedBy: c.get("user").id,
@@ -834,6 +845,7 @@ export async function assertPlacementRemovalAccess(
       `Withdrawing '${packageId}' from that space requires '${share}' in its home space, or '${spacePackagePermission(pkg.type, "deactivate")}' in that space.`,
     );
   }
+  if (pkg.type === "agent") await assertAssistantWrite(agentWriter(c), pkg.id);
   const tracked = await recordDispatchSpaces(c, [
     ...(authority === "home" && pkg.homeSpaceId ? [pkg.homeSpaceId] : []),
     ...(target ? [target.id] : []),
@@ -860,7 +872,11 @@ async function assertHomeAuthority(
 ): Promise<PackageAccessRow> {
   const { pkg, accessible } = await loadGovernedPackage(c, packageId, action, reach);
   const permission = packagePermission(pkg.type, action);
-  if (holdsHomeAuthority(pkg, accessible, permission)) return pkg;
+  if (holdsHomeAuthority(pkg, accessible, permission)) {
+    // `share` is also what reads the shares: its writes ask for themselves.
+    if (action !== "share") await assertAssistantLock(c, pkg);
+    return pkg;
+  }
   const verb = action === "share" ? "Sharing" : "Modifying";
   return refuseHomeAuthority(
     c,
@@ -870,6 +886,17 @@ async function assertHomeAuthority(
     permission,
     `${verb} '${packageId}' requires '${permission}' in its home space.`,
   );
+}
+
+/** What a caller with authority over `pkg` still may not write: their assistant, or a skill it loads. */
+async function assertAssistantLock(
+  c: Context<AppEnv>,
+  pkg: Pick<PackageAccessRow, "id" | "type">,
+): Promise<void> {
+  if (pkg.type === "agent") await assertAssistantWrite(agentWriter(c), pkg.id);
+  if (pkg.type === "skill") {
+    await assertAssistantSkillWrite(agentWriter(c), c.get("orgId"), pkg.id);
+  }
 }
 
 /** An organization package and the caller's reach — a system one is refused outright. */
@@ -1157,6 +1184,7 @@ export async function authorizeBundlePackages(c: Context<AppEnv>, bundle: Bundle
       .limit(1);
     if (existing?.orgId === c.get("orgId")) {
       await assertPackageMutationAccess(c, packageId, "write");
+      await assertNotAssistant(packageId, "Importing over it");
       if (identity === bundle.root)
         await assertExistingPackageActivationAccess(c, packageId, existing.type);
     }

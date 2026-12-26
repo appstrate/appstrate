@@ -11,6 +11,7 @@ import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
+import { useReplyToRun } from "../hooks/use-reply-to-run";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
@@ -80,10 +81,10 @@ export function RunDetailPage() {
 
 function RunDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
-  const listCrumb = usePackageListCrumb("agent");
   const studio = useStudioPath();
   const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
   const packageId = `${scope}/${name}`;
+  const listCrumb = usePackageListCrumb("agent", packageId);
   // Skip the agent detail fetch for inline shadow packages — the shadow is
   // filtered from catalog endpoints so the query would 404 on every view.
   const isInlinePath = packageId.startsWith("@inline/");
@@ -134,6 +135,7 @@ function RunDetailBody() {
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
+  const reply = useReplyToRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const resultsAlone = !!run && launchedOnResultsAlone(run, canReadAgent);
   const facts = useMemo(() => {
@@ -146,8 +148,12 @@ function RunDetailBody() {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(items),
-      handedOver: items.some((item) => item.kind === "tool" && item.state === "handed_over"),
-      externalResults: items.filter((item) => item.kind === "client_result"),
+      handedOver: items.some(
+        (item) => item.kind === "tool" && item.client && item.state === "handed_over",
+      ),
+      externalResults: items.flatMap((item) =>
+        item.kind === "client_result" && !item.answer ? [item] : [],
+      ),
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, status, resultsAlone]);
@@ -183,8 +189,8 @@ function RunDetailBody() {
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
-  // cache key. Terminal-status refetch is also already triggered
-  // globally via `invalidateRunAndNotificationQueries`.
+  // cache key and re-reads what the end of a run settles. A message's
+  // frames reach this stream alone, which then does both.
   useRunRealtime(isRunning ? runId : null, {
     onMetric: useCallback(
       (metric: RunMetricEvent) => {
@@ -240,7 +246,10 @@ function RunDetailBody() {
   const identity = isInlinePath ? undefined : (agent ?? knownAgent);
   const date = run.started_at ? formatDateField(run.started_at) : "";
   const isInline = enrichedRun.package_ephemeral;
-  const canRerun = !isRunning && !isInline && !!agent && permissionsReady && can("agents:run");
+  // A message is sent again from its conversation.
+  const conversationId = run.message_session_id;
+  const canRerun =
+    !isRunning && !isInline && !conversationId && !!agent && permissionsReady && can("agents:run");
   const rerunOpen = rerunRequested && canRerun && !rerunRefusal;
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
 
@@ -320,6 +329,8 @@ function RunDetailBody() {
         }
         actions={
           <RunHeaderActions
+            onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
+            replyPending={reply.isPending}
             canRerun={canRerun}
             rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
             // Hidden for remote-origin runs: the process runs on the caller's

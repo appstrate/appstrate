@@ -35,7 +35,7 @@ import {
   TEST_OAUTH_MODEL_ID,
   TEST_OAUTH_PROVIDER_ID,
 } from "../../helpers/test-oauth-provider.ts";
-import { mintLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 
@@ -198,10 +198,8 @@ describe("Models API", () => {
       expect(JSON.stringify(listBody)).not.toContain(realModelId);
     });
 
-    it("does NOT strip the alias backing for the first-party chat-loopback caller (chat routing)", async () => {
-      // The chat needs the real apiShape/modelId to route an aliased model to
-      // the right engine/proxy. The loopback is trusted server code — the
-      // backing it reads never reaches the browser. See models.ts GET handler.
+    it("strips the alias backing for a chat message like for its person", async () => {
+      // The message's own loop resolves its model in the process: its bearer is a caller of the API.
       const configId = await createGatewayConfig();
       const realModelId = "secret-backing-loopback-9q";
       const create = await app.request("/api/models", {
@@ -217,24 +215,18 @@ describe("Models API", () => {
       expect(create.status).toBe(201);
       const created = (await create.json()) as any;
 
-      const loopback = mintLoopbackToken({
-        userId: ctx.user.id,
-        email: ctx.user.email ?? "u@test",
-        name: ctx.user.name ?? "U",
-        orgId: ctx.orgId,
-        orgRole: "owner",
-      });
       const list = await app.request("/api/models", {
-        headers: { Authorization: `Bearer ${loopback}`, "X-Org-Id": ctx.orgId },
+        headers: messageHeaders(ctx, ctx.orgId, { permissions: everyPermission() }),
       });
       expect(list.status).toBe(200);
-      const row = ((await list.json()) as any).data.find((m: any) => m.id === created.id);
-      expect(row).toBeDefined();
-      expect(row.aliased).toBe(true);
-      // Real binding is present for the loopback (so the chat can route it).
-      expect(row.modelId).toBe(realModelId);
-      expect(row.apiShape).not.toBeNull();
-      expect(row.config_id).toBe(configId);
+      const body = (await list.json()) as { data: Array<Record<string, unknown>> };
+      expect(body.data.find((m) => m.id === created.id)).toMatchObject({
+        aliased: true,
+        modelId: null,
+        apiShape: null,
+        config_id: null,
+      });
+      expect(JSON.stringify(body)).not.toContain(realModelId);
     });
 
     it("exposes `pi_provider` and `pi_dialect` — the Pi key and the record's dialect, null for a gateway, withheld for an alias", async () => {
@@ -275,20 +267,6 @@ describe("Models API", () => {
       expect(projected(named.id).pi_dialect).toEqual(dialectOf(kimi!));
       expect(projected(gateway.id).pi_dialect).toBeNull();
       expect(projected(alias.id).pi_dialect).toBeNull();
-
-      const loopback = mintLoopbackToken({
-        userId: ctx.user.id,
-        email: ctx.user.email ?? "u@test",
-        name: ctx.user.name ?? "U",
-        orgId: ctx.orgId,
-        orgRole: "owner",
-      });
-      const firstParty = await rowsOf({
-        Authorization: `Bearer ${loopback}`,
-        "X-Org-Id": ctx.orgId,
-      });
-      expect(firstParty(alias.id).pi_provider).toBe("moonshotai");
-      expect(firstParty(alias.id).pi_dialect).toEqual(dialectOf(kimiAlias!));
     });
   });
 

@@ -4,7 +4,7 @@
  * The classification rules, tested where they now live.
  *
  * Unless it says otherwise, a case came verbatim from the chat module's own
- * `chat-error-classification.test.ts` — moving the rules must not move a single
+ * tests — moving the rules must not move a single
  * verdict, so both fields here are what was asserted before the move.
  *
  * The agent SDK's own retry verdict is deliberately absent: it is not an input

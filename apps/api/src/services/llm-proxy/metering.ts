@@ -405,11 +405,7 @@ export async function tapSseUsage(
 export interface RecordUsageInputs {
   principal: LlmProxyPrincipal;
   runId: string | null;
-  /**
-   * Chat session this call belongs to, propagated from the VALIDATED loopback
-   * bearer's claims (never a spoofable header). Only set for chat's built-in
-   * proxy-routed turns; null for headless/CLI proxy calls.
-   */
+  /** The conversation this call belongs to alone: see `chatSessionId` in `core.ts`. */
   chatSessionId: string | null;
   /** The Appstrate preset id (org model row id) — stored as `llm_usage.model`. */
   presetId: string;
@@ -482,11 +478,10 @@ export async function recordProxyUsage(
     // `principal.orgId` — the route validates the caller-supplied
     // `X-Run-Id` before the upstream call (`requireAttributableRun`), and
     // the composite FK `llm_usage(run_id, org_id) → runs(id, org_id)`
-    // enforces it structurally for every new row. A row is attributed to at
-    // most one context (ledger check `llm_usage_context_single`), so a
-    // run-pinned call never also carries a chat session id — runId wins.
+    // enforces it structurally for every new row. A run-pinned call names no
+    // conversation of its own: the ledger's writer reads it off the run.
     runId: inputs.runId,
-    chatSessionId: inputs.runId ? null : inputs.chatSessionId,
+    chatSessionId: inputs.chatSessionId,
     model: inputs.presetId,
     realModel: inputs.resolved.modelId,
     api: inputs.resolved.apiShape,
@@ -532,7 +527,7 @@ export function computeCostUsd(usage: UpstreamUsage, cost: ModelCost | null): nu
 export interface MeteredForwardContext {
   principal: LlmProxyPrincipal;
   runId: string | null;
-  /** Chat session (from the validated loopback token) — see {@link RecordUsageInputs.chatSessionId}. */
+  /** See {@link RecordUsageInputs.chatSessionId}. */
   chatSessionId: string | null;
   /** The Appstrate preset id (stored as `llm_usage.model`). */
   presetId: string;

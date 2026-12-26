@@ -49,6 +49,7 @@ import {
   httpHeaderDelivery,
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -833,6 +834,7 @@ describe("Agents API", () => {
         "@myorg/partial-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/partial-agent",
         {
@@ -873,6 +875,7 @@ describe("Agents API", () => {
         "@myorg/unknown-key-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/unknown-key-agent",
         { inputSettings: { values: { folder: "archive" }, locked: ["folder"] } },
@@ -1207,9 +1210,14 @@ describe("Agents API", () => {
       await seedNoteAgent(agentId);
 
       await expect(
-        updateSpacePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId, {
-          inputSettings: { values: overCapValues, locked: [] },
-        }),
+        updateSpacePackage(
+          PLATFORM_WRITER,
+          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          agentId,
+          {
+            inputSettings: { values: overCapValues, locked: [] },
+          },
+        ),
       ).rejects.toThrow(/max is 16384/);
 
       const stored = await storedSettings(agentId);
@@ -1810,6 +1818,23 @@ describe("Agents API", () => {
       expect(delRes.status).toBe(204);
     });
 
+    it("refuses an id no row can have", async () => {
+      const id = "@myorg/persist-del-id";
+      await seedActiveAgent({
+        id,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+      });
+      for (const kind of ["memories", "pinned"]) {
+        const res = await app.request(`/api/agents/${id}/persistence/${kind}/2147483648`, {
+          method: "DELETE",
+          headers: authHeaders(ctx),
+        });
+        expect(res.status, kind).toBe(400);
+      }
+    });
+
     it("returns 404 for unknown pinned slot id", async () => {
       await seedActiveAgent({
         id: "@myorg/persist-del-404",
@@ -1979,12 +2004,12 @@ describe("Agents API", () => {
     });
 
     it("refuses a size above the ceiling at the service, whatever the door", async () => {
-      await expect(updateSpacePackage(spaceScope(), AGENT, { runSize: "l" })).rejects.toMatchObject(
-        { status: 400, code: "invalid_request", param: "run_size" },
-      );
+      await expect(
+        updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: "l" }),
+      ).rejects.toMatchObject({ status: 400, code: "invalid_request", param: "run_size" });
       expect((await storedSettings(AGENT)).runSize).toBeNull();
       // Clearing is always allowed.
-      await updateSpacePackage(spaceScope(), AGENT, { runSize: null });
+      await updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: null });
     });
 
     it("refuses an invalid value, a missing field and an unknown field", async () => {
@@ -2145,6 +2170,7 @@ describe("Agents API", () => {
     it("reconciles persisted generation defaults when the model changes", async () => {
       await seedModelAgent();
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/model-agent",
         { generationConfig: { temperature: 0.7 } },

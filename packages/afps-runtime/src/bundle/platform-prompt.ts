@@ -188,6 +188,11 @@ export interface PlatformPromptOptions {
 
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
+  /**
+   * The agent holds tools that act on the platform itself: the namespace its tool list prefixes
+   * them with, and the manual their server gives, which names them without it.
+   */
+  appstrateManual?: { namespace: string; instructions: string };
 
   /** The names of the tools the application that launched it executes itself. */
   clientTools?: readonly string[];
@@ -459,6 +464,14 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       sections.push("  </integration>");
     }
     sections.push("</available_integrations>\n");
+  }
+  if (opts.appstrateManual) {
+    const { namespace, instructions } = opts.appstrateManual;
+    sections.push(
+      `## Tools of the ${platformName} platform\n`,
+      `What follows is the manual of your tools that act on the ${platformName} platform itself. It names them without the prefix your tool list gives them: \`search\` there is ${inlineCode(`${namespace}__search`)} here.\n`,
+      `${instructions}\n`,
+    );
   }
   if (opts.unavailableIntegrations && opts.unavailableIntegrations.length > 0) {
     sections.push("## Unavailable Integrations\n");
@@ -850,7 +863,7 @@ function renderSkills(
 }
 
 /**
- * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only
+ * A `SKILL.md` as authored, tagged like the chat's (`apps/api/src/services/chat-messages/skills-reading.ts`). Only
  * `<skill>` tags are escaped, so that the text can neither end its block nor open one; escaping it
  * all would corrupt the code it shows.
  */

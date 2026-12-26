@@ -75,7 +75,6 @@ const INTERNAL_ENV_VARS = new Set([
   'GIT_SHA',
   'RUN_WAIT_POLL_INTERVAL_MS',
   'REMOTE_RUN_BUFFER_FLUSH_MS',
-  'CHAT_SELF_ORIGIN',
 ]);
 
 /** Replaces ENV.md's own intro, which is written for contributors (the gate and its populations). */

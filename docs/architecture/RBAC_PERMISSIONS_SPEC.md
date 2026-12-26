@@ -266,7 +266,7 @@ custom-role validator: a preset listing an org-level string is a TypeScript erro
 | `api-keys`            | `read`, `create`, `revoke`                                                                       | preset `admin` only; a key is space-bound (§7.1) |
 | `credential-proxy`    | `call`, `call-own`                                                                               | below                                            |
 | `webhooks` (webhooks) | `read`, `write`, `delete`                                                                        | the `level = "space"` half                       |
-| `chat` (module-chat)  | `read`, `write`                                                                                  | the conversation is organization-scoped (§5)     |
+| `chat` (module-chat)  | `read`, `write`                                                                                  | organization-scoped (§5), dashboard session only |
 | `mcp` (mcp)           | `read`, `invoke`                                                                                 | `viewer` holds `read` only                       |
 
 A chat acts in a space only where `chat:write`, `chat:read` and `mcp:read` all hold (`SPACES.md`,
@@ -330,6 +330,8 @@ who hold it there. Never API-key-grantable. Creating and cancelling need a cooki
 - `read` shows the runs the principal launched, its own schedules' included. `read-all` widens to
   every run of the space: colleagues', end-users' and runs with no actor. `admin` and `builder` hold
   `read-all`; `operator` and `viewer` do not; a custom role may grant it.
+- Neither opens a chat message (a run with `message_session_id`), which its conversation's author alone
+  reads ([CHAT.md](./CHAT.md#a-message-is-a-run)).
 - `cancel` gates the action, and visibility gates which rows: a run the caller may not read is 404,
   never 403.
 - `delete` gates bulk deletion of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs`, which also
@@ -556,7 +558,9 @@ space (§6.9). Two audited acts exist, for an **orphaned** space only (its owner
 clears `owner_user_id` and `orphaned_at`. `visibility` stays `private` and no `space_members` row is
 written: the former owner is no member and has no standing. Organization defaults and pins the space
 lacks come into force there (`SPACES.md`, "Connections"). Nothing is withdrawn, since an orphaned
-personal space derives nothing, so converting only widens what its members reach.
+personal space derives nothing, so converting only widens what its members reach. The former owner's
+assistant, conversations and their runs are erased in the same transaction, and a run in progress
+refuses it ([`ASSISTANT.md`](./ASSISTANT.md#when-its-owner-leaves)).
 
 `DELETE`, `convert-to-team` and `sweep-now` share one decision (`assertSpaceAdminAct`,
 `services/spaces.ts`), which answers **404 before 409**, because a named 409 on someone else's live
@@ -657,7 +661,9 @@ homed there and placed elsewhere is **writable by nobody**, on purpose: the alte
 departed author's drafts to the organization the moment they leave.
 
 Then the hourly `personal-space-sweeper`, or `sweep-now`, empties and deletes the space
-(`emptyAndDeletePersonalSpace`). It refuses while a run is in progress. For each package homed there:
+(`emptyAndDeletePersonalSpace`). It refuses while a run is in progress. The former owner's assistant,
+conversations, their runs and the inline runs of the space are erased first ([`ASSISTANT.md`](./ASSISTANT.md#when-its-owner-leaves)).
+Then, for each package homed there:
 
 - **placed elsewhere** (`isPlacedElsewhere`: a `space_packages` row in another space that is not an
   offer's own decision, or an organization offer): it is re-homed to the **default space**. Every
@@ -690,8 +696,8 @@ configuration and is set by a `models:write` holder (`PATCH /api/model-configs/{
 key only goes to a host an administrator chose.
 
 **Who spends it.** Only a `user` principal (§7) pays with a personal credential, and only on a
-configuration with `provided_by = 'members'`: the session, CLI and MCP instance tokens, the chat
-loopback. `requestPayerUserId(c)` (`services/model-providers/credential-chain.ts`, over
+configuration with `provided_by = 'members'`: the session, CLI and MCP instance tokens, a run
+that acts for them (§7.4). `requestPayerUserId(c)` (`services/model-providers/credential-chain.ts`, over
 `isUserPrincipal`) is the one answer, read by every model door. API keys, third-party OAuth tokens
 (`delegate`), end-users and schedules spend organization credentials only, whatever the org role. The
 chain: `MODEL_ALIASES.md`, "Who pays".
@@ -1151,9 +1157,9 @@ The vocabulary is shared by every end (`@appstrate/core/permissions`):
 | `VIEW_AS_QUERY`         | `view_as`          | the same grammar on `/api/realtime/*`, where `EventSource` sends no header (header refused) |
 | `VIEW_AS_ACTIVE_HEADER` | `X-View-As-Active` | response marker `1`, on every response produced under a validated persona                   |
 
-`space` and `role` go together; `role` is `preset:<preset>` or `custom:<srl_ id>`. The chat module's
-in-process loopback carries the persona in its signed claims, so a tool call made under a preview
-reaches what the previewed role reaches.
+`space` and `role` go together; `role` is `preset:<preset>` or `custom:<srl_ id>`. The
+platform's in-process bearer (§7.4) carries the persona, read again at each call, so a tool call made
+under a preview reaches what the previewed role reaches.
 
 Only cookie sessions and the CLI/instance token may carry one, and only for a real `owner` or `admin`.
 A refusal refuses the **request**, never falls back to real permissions. `VIEW_AS_REFUSAL_CODES`:
@@ -1304,7 +1310,7 @@ that read is held.
 - `agents:run`, which lets a `runner` know an agent exists (§3.4), reads no content: the agent detail
   opens at sight level (`assertCatalogPackageAccess`) and returns everything only with `agents:read` in
   a placed space, the §3.4 summary otherwise.
-- A credential bound to one space keeps its pin. One bound to a set (the chat's loopback bearer) reads
+- A credential bound to one space keeps its pin. One bound to a set (a message's bearer) reads
   only from the space the request entered (§7.3). A `skill://` read enters the space its URI names when
   the set holds it (`callerReachableSpaces`, `lib/reachable-spaces.ts`), and serves a skill only where
   it is placed.
@@ -1382,8 +1388,9 @@ with a 403 naming the race. Placing checks authority **before** `share_target_is
 who no longer governs the package cannot learn whether that space is its home. Content writes (draft,
 publish, restore, delete) are checked once: they change bytes, not the graph the next check reads.
 
-The personal-space sweeper takes the lock order of the `services/oauth-clients.ts` header: the swept
-space's homed packages before the organization row, so it cannot deadlock with an activation.
+The personal-space sweeper takes the erasure's locks ([ASSISTANT.md](./ASSISTANT.md#lock-order)), then
+the order of the `services/oauth-clients.ts` header: the swept space's homed packages before the
+organization row, so it cannot deadlock with an activation.
 
 #### Read follows placement
 
@@ -2005,7 +2012,8 @@ way. Wire fields stay `home_*`.
 ### 6.11 A run's transcript
 
 A run's transcript follows the run's read rule: `runs:read` for the runs the caller launched,
-`runs:read-all` for the space's. `GET /api/runs/{id}/transcript`, `GET /api/realtime/transcript?runId=`
+`runs:read-all` for the space's, and a chat message's for its author alone, who is always shown the words
+they wrote. `GET /api/runs/{id}/transcript`, `GET /api/realtime/transcript?runId=`
 and the MCP follow all ask `runTranscriptWithheld` (`services/state/transcript.ts`) what to leave out.
 `GET /api/runs/{id}/progress` quotes `log` lines and tool names for the run and the runs below it, under
 the same rule asked of each run.
@@ -2043,11 +2051,11 @@ Every credential **declares** what it is: the required `principalKind` of the `A
 strategy returns (`@appstrate/core/module`). Every gate asking **who** the caller is reads it, through
 `isUserPrincipal(c)` (`lib/principal.ts`).
 
-| `principalKind` | Means                                                                                                                             | Declared by                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `user`          | the platform user by any transport: their personal spaces (§3.6), per-principal grants (§4.2), memberships in other organizations | cookie session; OIDC `oauth2-instance` (CLI device flow, MCP instance token); the chat loopback (§7.4) |
-| `delegate`      | the user's authority under its own ceiling, never their identity                                                                  | API key (`api_key`); OIDC `oauth2-dashboard` (third-party client)                                      |
-| `end_user`      | an external identity, not a member; `endUser` is set iff this kind                                                                | OIDC `oauth2-end-user`; API key with `Appstrate-User`                                                  |
+| `principalKind` | Means                                                                                                                             | Declared by                                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `user`          | the platform user by any transport: their personal spaces (§3.6), per-principal grants (§4.2), memberships in other organizations | cookie session; OIDC `oauth2-instance` (CLI device flow, MCP instance token); the bearer of a run that acts for them (§7.4) |
+| `delegate`      | the user's authority under its own ceiling, never their identity                                                                  | API key (`api_key`); OIDC `oauth2-dashboard` (third-party client)                                                           |
+| `end_user`      | an external identity, not a member; `endUser` is set iff this kind                                                                | OIDC `oauth2-end-user`; API key with `Appstrate-User`                                                                       |
 
 A scope filters permission strings and cannot withhold what only **being** someone reaches, which is why
 a delegate is not the user. A strategy that declares a missing or unknown kind, or `end_user`
@@ -2062,11 +2070,11 @@ organizations, another kind is bound to its organization (and pinned space) and 
 
 Three other inputs answer other questions, and none is an identity signal:
 
-| Input                      | Read where the question is                                                                                                                                                                                                                                                       |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `authMethod === "api_key"` | about the key object: its space or org binding (`apiKeyOrgScopeGuard`, the pin of `packageAccessSpaces`, revocation)                                                                                                                                                             |
-| `authMethod === "session"` | the first-party cookie itself: `requirePlatformRealm`, platform-admin storage deletion, org ownership and exit gates (§3.2), a person's invitations (`listMyInvitations`, `declineMyInvitation`, behind `requireDashboardSession`, which also refuses the MCP dispatch re-entry) |
-| `deferOrgResolution`       | **when** the pipeline resolves org and permissions (`viewAsTransportGuard` §6.7, §4.2)                                                                                                                                                                                           |
+| Input                      | Read where the question is                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authMethod === "api_key"` | about the key object: its space or org binding (`apiKeyOrgScopeGuard`, the pin of `packageAccessSpaces`, revocation)                                                                                                                                                                                                                                           |
+| `authMethod === "session"` | the first-party cookie itself: `requirePlatformRealm`, platform-admin storage deletion, org ownership and exit gates (§3.2), a person's invitations (`listMyInvitations`, `declineMyInvitation`, behind `requireDashboardSession`, which also refuses the MCP dispatch re-entry), the chat's routes and the page of one's own assistant, behind the same guard |
+| `deferOrgResolution`       | **when** the pipeline resolves org and permissions (`viewAsTransportGuard` §6.7, §4.2)                                                                                                                                                                                                                                                                         |
 
 ### 7.1 API keys
 
@@ -2123,8 +2131,8 @@ It is mounted on:
 The route table records these as `ceilingRequirements`, never `requirements`
 (`lib/route-requirements.ts`): a session without the permission still performs the act, so the MCP
 catalog filters no session on them. It does filter a delegated caller (`isGranted` asks its
-`scopeCeiling`), and `describe` shows them as `ceiling_permissions`. The chat loopback carries the
-user's resolved permissions as its ceiling (§7.4), so a `viewer`, who has no
+`scopeCeiling`), and `describe` shows them as `ceiling_permissions`. A message's bearer carries
+the user's permissions as its ceiling (§7.4), so a `viewer`, who has no
 `integrations:disconnect`, removes a connection from the dashboard but not through the assistant.
 
 #### Realtime streams
@@ -2196,37 +2204,37 @@ narrowing its ceiling. Organization-only permissions (`members:*`, `org:update`,
 and neither other spaces nor other organizations are listed. On the organization URL, an
 organization-bound bearer keeps the behaviour above.
 
-**The chat's loopback bearer** allowlists the turn's spaces (`credentialSpaceIds`), its origin space
+**A message's bearer** allowlists the message's spaces (`credentialSpaceIds`), its origin space
 alone when the conversation is limited. Each request reaches only the space it entered, so it reads a
 file by id and a package's content (§6.8) from there; a `skill://` read enters the space its URI names
 when the set holds it. It is a `user` principal, so personal-space access follows the caller's own. See
 [space resolution and conversation history](SPACES.md#resolving-the-space-on-the-wire).
 
-### 7.4 Module-minted loopbacks (chat module)
+### 7.4 The platform's own bearer
 
-The chat module mints its own bearers for the platform calls it makes on the caller's behalf. The
-minting and the strategy live in `@appstrate/runner-pi/loopback-token`; `module-chat` instantiates the
-strategy (`loopback-auth.ts`). The signing secret is generated in memory when the module loads and never
-leaves the process.
+A run that acts in Appstrate and a chat message, which is one, call the platform inside its own process
+with a bearer that names an entry of that process's memory (`lib/run-bearer.ts`). No HTTP client can
+mint or keep one: it is on no row, in no log and in no sandbox, and opens nothing once the run's tools
+are closed.
 
-| Bearer                                | Permissions                                             | Lifetime                       |
-| ------------------------------------- | ------------------------------------------------------- | ------------------------------ |
-| inference (`mintLoopbackToken`)       | `llm-proxy:call`, `models:read`                         | 60 s, minted per provider call |
-| platform MCP (`mintMcpLoopbackToken`) | the caller's resolved set over the turn's spaces (§7.3) | 30 minutes, spans the turn     |
-
-- A token carries the caller's identity and permissions, with no re-derivation or amplification. The
-  MCP bearer drops every `skills:*` when the conversation's skill discovery is off.
-- It carries the role preview in the signed claims, because the re-entered request builds its own
-  headers (§6.7).
-- It declares `principalKind: "user"`: the loopback is the caller by another transport, so personal
-  spaces and per-principal grants answer as they do for the chat request that minted it.
-- Every token declares `serverMinted` (`@appstrate/core/module`): it never reached a browser, so the
-  credential proxy accepts it like an allowlisted bearer (`lib/bearer-only.ts`). The chat thus gets the
+- **It proves the person alone.** Their membership, role and spaces are read at each request
+  (`personStanding`), under the ceiling stored on the run (`runs.platform_ceiling`): the permissions
+  the conversation leaves it, its spaces, the role preview. A right lost while the run goes is lost at
+  its next call, and nothing amplifies it. A conversation whose skill discovery is off holds no
+  `skills:*`.
+- It is always bound to one organization and to a set of spaces (`credentialSpaceIds`, §7.3): those of
+  the conversation, or every space the person acts in. Without a set it would span their connections of
+  every organization.
+- It is no dashboard session: `requireDashboardSession` refuses it.
+- It declares `principalKind: "user"`: it is the person by another transport, so personal spaces and
+  per-principal grants answer as they do for them.
+- It declares `serverMinted` (`@appstrate/core/module`): it never reached a browser, so the
+  credential proxy accepts it like an allowlisted bearer (`lib/bearer-only.ts`). The run thus gets the
   MCP integration tools on the same rule as any MCP client: `mcp:invoke`, a proxy permission and the
   space's `credential_proxy_open`. `call_integration_tool` re-enters the proxy routes with the same
-  token.
-- Only the **inference** bearer declares `firstPartyLoopback`, the one capability the LLM proxy admits
-  outside its allowlist. The MCP bearer never does, so it cannot be replayed there.
+  bearer.
+- The LLM proxy refuses it: a loop's own model calls enter the proxy inside the process, with no
+  credential to replay (`apps/api/src/services/llm-proxy/call.ts`).
 
 ---
 

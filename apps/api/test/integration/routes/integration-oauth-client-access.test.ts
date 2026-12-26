@@ -43,7 +43,7 @@ import {
   sharedSpaceIds as sharesOf,
 } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   auditEvents,
@@ -1076,19 +1076,9 @@ describe("creating a client with an organization axis, whatever the credential",
     string,
     { headers: () => Promise<Record<string, string>>; status: number }
   > = {
-    "the chat's loopback bearer of an administrator, bound to a space": {
-      headers: async () =>
-        loopbackHeaders(ctx, ctx.orgId, {
-          orgRole: "owner",
-          permissions: ADMIN,
-          spaceIds: [ctx.defaultSpaceId],
-        }),
+    "a chat message of an administrator": {
+      headers: async () => messageHeaders(ctx, ctx.orgId, { permissions: ADMIN }),
       status: 403,
-    },
-    "the chat's loopback bearer of an administrator, unbound": {
-      headers: async () =>
-        loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: ADMIN }),
-      status: 201,
     },
     "an MCP instance token of a space administrator": {
       headers: async () =>

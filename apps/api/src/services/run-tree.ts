@@ -21,14 +21,16 @@ import {
 import { describeApiAccess, type ApiAccess } from "@appstrate/core/api-access";
 import {
   API_META_KEY,
+  APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
   type ResolvedConnectionMap,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -186,7 +188,7 @@ export interface RunTreeScope {
 
 export interface RunTreeLaunch {
   /** The parent, and the `start_run` call. */
-  origin: Extract<LaunchOrigin, { runId: string }>;
+  origin: LaunchOrigin;
   parentDeadlineAt: number;
   /** What an inline child is judged against; null for a named agent, which has its own scope. */
   parentScope: RunTreeScope | null;
@@ -216,13 +218,21 @@ function namesNoDependency(dependencies: unknown): boolean {
   );
 }
 
-/** The platform tools a child holds only when its manifest selects them. */
-const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
+/**
+ * The platform tools a child holds only when its manifest selects them; an inline run never holds
+ * those that act in Appstrate (`platformCeilingFor`).
+ */
+const SELECTED_ONLY: ReadonlySet<string> = new Set([
+  "start_run",
+  "cancel_run",
+  ASK_USER_TOOL_NAME,
+  ...APPSTRATE_TOOL_NAMES,
+]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
  * their tools, the skills it is told of); one that names any holds those only. Either way it uses
- * an integration as its parent does: it takes its tools, except `start_run` and `cancel_run`, and
+ * an integration as its parent does: it takes its tools, except those of {@link SELECTED_ONLY}, and
  * the rest of its `integrations_configuration` (`scopes`, not `required`: what the parent cannot
  * run without, its child may), where a field its own sets wins: such a child selects `start_run`
  * there. A skill it inherits that its parent does not load whole is `on_demand`, unless its own

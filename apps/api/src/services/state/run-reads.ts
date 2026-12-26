@@ -64,7 +64,7 @@ function earlierMessages(runId: string): SQL {
  *    count.
  *
  * A null join (shadow package already gone) is not ephemeral. An ephemeral,
- * chat-launched or child run has the same recipients: what it skips is the
+ * chat-launched or child run and a chat message have the same recipients: what it skips is the
  * automatic fan-out (`recordRunFinished`), not a message its agent chose to send.
  *
  * Bounded race: a member removed between this read and the insert gets a row
@@ -160,7 +160,8 @@ export async function resolveRunRecipients(
  * when it finishes with no turn generating, and is itself unread then. Nor
  * does a child of a run tree: its end is told to its parent, and the end of the
  * tree's root is what the person is told. A run launched through the MCP server
- * from a run has no root: it is recorded.
+ * from a run has no root: it is recorded. A message of a conversation is read
+ * there: its close never calls this.
  *
  * The messages before it are read all the same: whoever continued them has seen them, in the chat
  * too. Not for a child, which its parent continued.

@@ -30,7 +30,7 @@ import {
   spaceClientChoice,
   WHOLE_ORG_ACCESS,
 } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { personalOf } from "../../helpers/personal-space.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
@@ -333,9 +333,8 @@ describe("while enforced", () => {
   /** Every credential that reaches a connect door, each holding the right to choose a client. */
   const CREDENTIALS: Record<string, () => Promise<Record<string, string>>> = {
     "a session": async () => authHeaders(ctx),
-    "the chat's loopback bearer": async () => ({
-      ...loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+    "a message's bearer": async () => ({
+      ...messageHeaders(ctx, ctx.orgId, {
         permissions: ["integrations:connect", "integrations:configure"],
         spaceIds: [ctx.defaultSpaceId],
       }),

@@ -48,13 +48,17 @@ const {
   formatBytes,
   lang,
   onPackagesChanged,
+  deleteMemory,
+  ProposalCard,
   renderSpaces,
   runHref,
   packageHref,
   orgHref,
+  assistantSettings,
   useSpaceLabelOf,
 } = testHost();
 const HOST_PROPS = {
+  assistantModel: null,
   onOpenFile: () => {},
   onOpenThreadItem: openThreadItem,
   modelConfigs,
@@ -62,12 +66,15 @@ const HOST_PROPS = {
   formatBytes,
   lang,
   onPackagesChanged,
+  deleteMemory,
+  ProposalCard,
   canIn,
   attachTarget,
   renderSpaces,
   runHref,
   packageHref,
   orgHref,
+  assistantSettings,
   useSpaceLabelOf,
 };
 

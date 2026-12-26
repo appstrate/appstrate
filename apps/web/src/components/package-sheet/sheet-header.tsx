@@ -2,9 +2,9 @@
 
 /**
  * A package sheet's header, in the Organization shell's header as a Studio page's is in the Work
- * shell's (`DetailBar`): the trail « Catalogue › <kind> › <package> [› <version>] », the identity
- * (icon, title, badges, id), the actions and the tabs. Its skeleton (`PackageSheetSkeleton`) fills
- * the same slots.
+ * shell's (`DetailBar`): the trail « Catalogue › <kind> › <package> [› <version>] » (« Mon
+ * assistant » for the reader's, which the catalogue leaves out), the identity (icon, title, badges,
+ * id), the actions and the tabs. Its skeleton (`PackageSheetSkeleton`) fills the same slots.
  */
 
 import type { ReactNode } from "react";
@@ -32,8 +32,9 @@ import {
 } from "../../lib/settings-section-href";
 import { CATALOGUE_TYPE_LABEL_KEY } from "../../lib/catalogue-link";
 import { sheetTrail } from "../../lib/catalogue-trail";
+import { useAssistantCrumb } from "../../hooks/use-package-list-crumb";
 import { useOrgSlug, useSheetPath } from "../../hooks/use-scope";
-import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
+import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
 import { sheetTabsOf } from "./sheet-tabs";
 import { AudienceSkeleton } from "../package-audience/audience-owner";
 
@@ -46,6 +47,7 @@ export function SheetHeader({
   version,
   historical,
   system,
+  assistant,
   provenance,
   tabs,
   actions,
@@ -59,6 +61,8 @@ export function SheetHeader({
   version?: string | null;
   historical: boolean;
   system: boolean;
+  /** The reader's own: no version, and nobody's but theirs. */
+  assistant: boolean;
   provenance: string;
   tabs: readonly DetailTab<SheetTab>[];
   actions: ReactNode;
@@ -66,36 +70,45 @@ export function SheetHeader({
   const { t } = useTranslation(["settings", "common"]);
   const org = useOrgSlug();
   const sheetPath = useSheetPath();
+  const assistantCrumb = useAssistantCrumb();
   const readVersion = historical ? version : null;
   return (
     <DetailBar
       icon={<PackageIcon type={type} id={packageId} name={title} icon={icon} color={color} />}
       title={title}
-      trail={sheetTrail({
-        t,
-        org,
-        type,
-        title,
-        sheetHref: sheetPath(packageId),
-        version: readVersion,
-      })}
+      trail={
+        assistant
+          ? [assistantCrumb]
+          : sheetTrail({
+              t,
+              org,
+              type,
+              title,
+              sheetHref: sheetPath(packageId),
+              version: readVersion,
+            })
+      }
       current={readVersion ? `v${readVersion}` : undefined}
       badge={
         <div className="flex flex-wrap items-center gap-1.5" data-testid="sheet-badges">
           <Badge variant="secondary">{t(CATALOGUE_TYPE_LABEL_KEY[type])}</Badge>
-          {historical ? (
-            <HistoricalVersionBadge version={version} />
-          ) : (
-            version && (
-              <Badge variant="secondary" className="font-mono">
-                v{version}
+          {!assistant && (
+            <>
+              {historical ? (
+                <HistoricalVersionBadge version={version} />
+              ) : (
+                version && (
+                  <Badge variant="secondary" className="font-mono">
+                    v{version}
+                  </Badge>
+                )
+              )}
+              <Badge variant="secondary" className="gap-1.5">
+                {system && <ShieldCheck className="size-3" aria-hidden />}
+                {provenance}
               </Badge>
-            )
+            </>
           )}
-          <Badge variant="secondary" className="gap-1.5">
-            {system && <ShieldCheck className="size-3" aria-hidden />}
-            {provenance}
-          </Badge>
         </div>
       }
       meta={<code className="truncate font-mono">{packageId}</code>}
@@ -203,28 +216,23 @@ function SheetPanelBlocks({ tab, type }: { tab: SheetTab; type: PackageType | un
 
 /**
  * The sheet while it loads: in the header, its trail, identity (icon, title, badges, id),
- * « Actions » and tabs; then the panel of the tab the address opens (`#definition`…). `type` and
- * `system`, once known, give the trail's kind and the tabs (`sheetTabsOf`); before, the most tabs
- * it draws.
+ * « Actions » and tabs; then the panel of the tab the address opens (`#definition`…). `row`, once
+ * known, gives the trail and the tabs (`sheetTabsOf`); before, the most tabs it draws.
  */
-export function PackageSheetSkeleton({
-  type,
-  system = false,
-}: {
-  type?: PackageType;
-  system?: boolean;
-}) {
+export function PackageSheetSkeleton({ row }: { row?: LibraryPackageItem }) {
   const { t } = useTranslation(["settings", "common"]);
   const org = useOrgSlug();
   const { hash } = useLocation();
-  const tabs = type ? sheetTabsOf(type, { system }) : SHEET_TABS;
+  const assistantCrumb = useAssistantCrumb();
+  const type = row?.type;
+  const tabs = row ? sheetTabsOf(row) : SHEET_TABS;
   const open = tabs.find((tab) => `#${tab}` === hash) ?? "overview";
   return (
     <div aria-hidden data-testid="package-sheet-skeleton">
       <DetailBarSkeleton
-        trail={sheetTrail({ t, org, type })}
+        trail={row?.is_assistant ? [assistantCrumb] : sheetTrail({ t, org, type })}
         tabCount={tabs.length}
-        badges={3}
+        badges={row?.is_assistant ? 1 : 3}
         actions={1}
       />
       <SheetPanelBlocks tab={open} type={type} />
@@ -240,6 +248,5 @@ export function PackageSheetSkeleton({
 export function PackageSheetAddressSkeleton() {
   const { scope, name } = useParams<{ scope: string; name: string }>();
   const { data } = useCatalogueLibrary();
-  const row = libraryRow(data, `${scope}/${name}`);
-  return <PackageSheetSkeleton type={row?.type} system={row?.source === "system"} />;
+  return <PackageSheetSkeleton row={libraryRow(data, `${scope}/${name}`)} />;
 }

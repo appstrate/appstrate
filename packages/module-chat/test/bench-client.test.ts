@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, it, expect } from "bun:test";
-import { chatStreamSchema } from "../src/chat-stream.ts";
+import { chatSendSchema } from "../src/routes.ts";
 import { newSessionId, sendTurn, type BenchUser } from "../../../scripts/bench/chat/client.ts";
 
 const USER: BenchUser = { cookie: "s=1", orgId: "org_1", orgSlug: "bench", spaceId: "spc_1" };
@@ -76,7 +76,7 @@ describe("sendTurn", () => {
     expect(t.firstReasoningMs).not.toBeNull();
     expect(t.firstVisibleMs).toBe(t.firstReasoningMs);
     expect(t.endMs!).toBeGreaterThanOrEqual(t.firstTextMs!);
-    expect(chatStreamSchema.safeParse(seen.body).error).toBeUndefined();
+    expect(chatSendSchema.safeParse(seen.body).error).toBeUndefined();
     expect(seen.stream?.searchParams.get("chat_session_id")).toBe(sessionId);
     expect(seen.stream?.searchParams.get("after")).toBe("7");
   });

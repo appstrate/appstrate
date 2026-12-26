@@ -22,6 +22,8 @@ describe("detail page header controls", () => {
       <>
         <HeaderActionButton>Run</HeaderActionButton>
         <RunHeaderActions
+          onReply={() => {}}
+          replyPending={false}
           canRerun
           canCancel
           rerunPending={false}
@@ -36,8 +38,8 @@ describe("detail page header controls", () => {
     );
     const classes = buttonClasses(html);
 
-    // A run bar's two deeds, the shared button, the Actions menu's trigger.
-    expect(classes).toHaveLength(4);
+    // A run bar's three deeds, the shared button, the Actions menu's trigger.
+    expect(classes).toHaveLength(5);
     for (const c of classes) {
       expect(hasClass(c, "h-8")).toBe(true);
       expect(hasClass(c, "h-9")).toBe(false);

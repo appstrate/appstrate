@@ -64,6 +64,11 @@ export interface TerminalRunResult extends RunResult {
    * runner's finalize body.
    */
   handedOver?: true;
+  /**
+   * The run succeeded with what it had written when its time ran out: the answer cut there may
+   * have reported no usage. Believed of the in-process loop alone, as {@link handedOver}.
+   */
+  cutAtDeadline?: true;
 }
 
 /**

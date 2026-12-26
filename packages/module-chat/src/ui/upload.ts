@@ -8,7 +8,7 @@
  */
 
 import type { UploadFile } from "./runtime-context.ts";
-import type { UploadResolution } from "../attachments.ts";
+import type { UploadResolution } from "@appstrate/shared-types/chat/attachments";
 
 /**
  * `upload://` URI → local object URL for images staged this session. A sent message's

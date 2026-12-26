@@ -5,7 +5,7 @@
 // directive carries no authority.
 
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
-import { AGENT_DIRECTIVE, directivesOf } from "../directives.ts";
+import { AGENT_DIRECTIVE, directivesOf } from "@appstrate/shared-types/chat/directives";
 
 /**
  * Whether a draft names more than one agent, which it cannot send. Skills never refuse a draft: a

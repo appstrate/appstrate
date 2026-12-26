@@ -36,6 +36,7 @@ const FILTER_PARAMS = [
   "status",
   "period",
   "read",
+  "messages",
   "q",
   "space",
 ] as const;
@@ -59,7 +60,7 @@ export function RunsPage() {
 
   const kinds = list.values("kind", KINDS);
   const { statuses, filter: statusFilter } = useRunStatusFilter(list);
-  const facets = useRunFacets(list, spanning ? shownSpaces : null);
+  const facets = useRunFacets(list, spanning ? shownSpaces : null, { withMessages: true });
   const agentFilter = useAgentFilter(list, { label: t("runs.filterAgent"), spanning });
   const search = list.search;
 
@@ -115,6 +116,7 @@ export function RunsPage() {
         status={statuses}
         period={facets.period}
         unread={facets.unread}
+        messages={facets.messages}
         spanning={spanning}
         spaces={spaceFilter.runs}
         levels={levels}

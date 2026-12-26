@@ -48,6 +48,7 @@ import { principalGrants } from "./principal-permissions.ts";
 import { getApiKeyAllowedScopes, toScopeCeiling } from "./permissions.ts";
 import { getClientIp, propagateRequestClientIp } from "./client-ip.ts";
 import { skipAuth } from "./auth-paths.ts";
+import { runBearerStrategy } from "./run-bearer.ts";
 import { logger } from "./logger.ts";
 import { withPublicAppOrigin } from "./public-url.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
@@ -157,110 +158,106 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
   app.use("*", async (c, next) => {
     if (skipAuth(c.req.path, publicPaths(), c.req.raw.headers)) return next();
 
-    // Module-contributed auth strategies run first (first-match-wins).
+    // Core's run bearer, then the module-contributed strategies (first-match-wins).
     // Strategies MUST return `null` fast when the request does not match
     // their signature (e.g. a JWT strategy only claims `Bearer ey…`,
     // never `Bearer apst_…`). A strategy claiming every request would
     // shadow core API key auth — documented in `apps/api/src/modules/README.md`.
-    const strategies = authStrategies();
-    if (strategies.length > 0) {
-      const strategyReq = {
-        headers: c.req.raw.headers,
-        method: c.req.method,
-        path: c.req.path,
-        request: c.req.raw,
-      };
-      for (const strategy of strategies) {
-        const resolution = await strategy.authenticate(strategyReq);
-        if (!resolution) continue;
-        // A strategy that misdeclares its principal is a programming error, not
-        // a client error: a plain `Error` (→ 500) rather than a default bucket.
-        if (!(PRINCIPAL_KINDS as readonly string[]).includes(resolution.principalKind)) {
-          throw new Error(
-            `auth strategy '${strategy.id}' declares no principal kind (got ${JSON.stringify(resolution.principalKind)})`,
-          );
-        }
-        if ((resolution.principalKind === "end_user") !== Boolean(resolution.endUser)) {
-          throw new Error(
-            `auth strategy '${strategy.id}': principal '${resolution.principalKind}' and endUser ${resolution.endUser ? "present" : "absent"} disagree`,
-          );
-        }
-        // `AuthResolution` keeps the two ceilings apart; this holds a strategy the
-        // compiler never saw to the same rule.
-        if (
-          resolution.deferOrgResolution
-            ? resolution.orgRole !== undefined || resolution.permissions.length > 0
-            : resolution.scopeCeiling !== undefined
-        ) {
-          throw new Error(
-            `auth strategy '${strategy.id}': a deferred resolution declares its ceiling in scopeCeiling alone (no orgRole, no permissions), an inline one in permissions alone`,
-          );
-        }
-        c.set("principalKind", resolution.principalKind);
-        c.set("user", resolution.user);
-        if (resolution.orgId !== undefined) {
-          c.set("orgId", resolution.orgId);
-          // A deferred resolution gets the organization's identity from org context.
-          if (!resolution.deferOrgResolution) await setOrgIdentity(c, resolution.orgId);
-        }
-        if (resolution.orgRole !== undefined) c.set("orgRole", resolution.orgRole);
-        // Before the permission write: `applyOrgPermissions` reads the persona.
-        adoptViewAs(c, resolution.orgId, resolution.extra);
-        // The strategy's list is the CEILING (a token's scope claim), not the
-        // grant: with an org role the grant is the role's org set narrowed by
-        // it, plus the space slice once `requireSpaceContext` runs. Written for
-        // an EMPTY list too — an undefined `scopeCeiling` would later hand an
-        // identity-only OIDC token the space preset's full set (RBAC spec §7.2).
-        if (resolution.orgRole !== undefined) {
-          const ceiling = toScopeCeiling(resolution.permissions);
-          c.set("scopeCeiling", ceiling);
-          c.set(
-            "permissions",
-            applyOrgPermissions(c, resolution.orgRole, await principalGrants(c, resolution.orgId)),
-          );
-        } else if (!resolution.deferOrgResolution) {
-          // No org role and not deferring: the strategy's list IS the whole
-          // answer (an OIDC end-user token's fixed allowlist), empty included.
-          const ceiling = toScopeCeiling(resolution.permissions);
-          c.set("scopeCeiling", ceiling);
-          c.set("permissions", new Set(ceiling));
-        } else if (resolution.scopeCeiling !== undefined) {
-          // Deferring: the grant arrives with the org role the org-context
-          // middleware resolves, under the ceiling the strategy declared.
-          c.set("scopeCeiling", toScopeCeiling(resolution.scopeCeiling));
-        }
-        // Deferring without a declared ceiling writes NONE: the OIDC instance
-        // token (CLI as the full user) picks its org via `X-Org-Id` like a
-        // cookie session. A strategy meaning "nothing" must not defer.
-        c.set("authMethod", resolution.authMethod);
-        c.set("credential", { kind: "token", expiresAt: resolution.expiresAt ?? null });
-        if (resolution.spaceId !== undefined) {
-          c.set("spaceId", resolution.spaceId);
-          c.set("credentialSpaceId", resolution.spaceId);
-        }
-        if (resolution.spaceIds !== undefined) {
-          c.set("credentialSpaceIds", resolution.spaceIds);
-          if (resolution.spaceIdsRestricted === false) c.set("credentialSpaceIdsRestricted", false);
-        }
-        if (resolution.endUser) {
-          c.set("endUser", resolution.endUser);
-        }
-        if (resolution.deferOrgResolution) {
-          c.set("deferOrgResolution", true);
-        }
-        // Declared capabilities of a server-minted bearer. The bearer-only proxy gates
-        // read these instead of matching a module's auth-method id: the credential
-        // proxy `serverMinted`, the LLM proxy `firstPartyLoopback`. See lib/bearer-only.ts.
-        if (resolution.serverMinted) c.set("serverMinted", true);
-        if (resolution.firstPartyLoopback) c.set("firstPartyLoopback", true);
-        if (resolution.extra && Object.keys(resolution.extra).length > 0) {
-          // Strategy-specific opaque metadata. Consumers cast to the
-          // shape they expect — keeping it untyped here avoids dragging
-          // every strategy's extension keys into core types.
-          c.set("authExtra", resolution.extra);
-        }
-        return next();
+    const strategies = [runBearerStrategy, ...authStrategies()];
+    const strategyReq = {
+      headers: c.req.raw.headers,
+      method: c.req.method,
+      path: c.req.path,
+      request: c.req.raw,
+    };
+    for (const strategy of strategies) {
+      const resolution = await strategy.authenticate(strategyReq);
+      if (!resolution) continue;
+      // A strategy that misdeclares its principal is a programming error, not
+      // a client error: a plain `Error` (→ 500) rather than a default bucket.
+      if (!(PRINCIPAL_KINDS as readonly string[]).includes(resolution.principalKind)) {
+        throw new Error(
+          `auth strategy '${strategy.id}' declares no principal kind (got ${JSON.stringify(resolution.principalKind)})`,
+        );
       }
+      if ((resolution.principalKind === "end_user") !== Boolean(resolution.endUser)) {
+        throw new Error(
+          `auth strategy '${strategy.id}': principal '${resolution.principalKind}' and endUser ${resolution.endUser ? "present" : "absent"} disagree`,
+        );
+      }
+      // `AuthResolution` keeps the two ceilings apart; this holds a strategy the
+      // compiler never saw to the same rule.
+      if (
+        resolution.deferOrgResolution
+          ? resolution.orgRole !== undefined || resolution.permissions.length > 0
+          : resolution.scopeCeiling !== undefined
+      ) {
+        throw new Error(
+          `auth strategy '${strategy.id}': a deferred resolution declares its ceiling in scopeCeiling alone (no orgRole, no permissions), an inline one in permissions alone`,
+        );
+      }
+      c.set("principalKind", resolution.principalKind);
+      c.set("user", resolution.user);
+      if (resolution.orgId !== undefined) {
+        c.set("orgId", resolution.orgId);
+        // A deferred resolution gets the organization's identity from org context.
+        if (!resolution.deferOrgResolution) await setOrgIdentity(c, resolution.orgId);
+      }
+      if (resolution.orgRole !== undefined) c.set("orgRole", resolution.orgRole);
+      // Before the permission write: `applyOrgPermissions` reads the persona.
+      adoptViewAs(c, resolution.orgId, resolution.extra);
+      // The strategy's list is the CEILING (a token's scope claim), not the
+      // grant: with an org role the grant is the role's org set narrowed by
+      // it, plus the space slice once `requireSpaceContext` runs. Written for
+      // an EMPTY list too — an undefined `scopeCeiling` would later hand an
+      // identity-only OIDC token the space preset's full set (RBAC spec §7.2).
+      if (resolution.orgRole !== undefined) {
+        const ceiling = toScopeCeiling(resolution.permissions);
+        c.set("scopeCeiling", ceiling);
+        c.set(
+          "permissions",
+          applyOrgPermissions(c, resolution.orgRole, await principalGrants(c, resolution.orgId)),
+        );
+      } else if (!resolution.deferOrgResolution) {
+        // No org role and not deferring: the strategy's list IS the whole
+        // answer (an OIDC end-user token's fixed allowlist), empty included.
+        const ceiling = toScopeCeiling(resolution.permissions);
+        c.set("scopeCeiling", ceiling);
+        c.set("permissions", new Set(ceiling));
+      } else if (resolution.scopeCeiling !== undefined) {
+        // Deferring: the grant arrives with the org role the org-context
+        // middleware resolves, under the ceiling the strategy declared.
+        c.set("scopeCeiling", toScopeCeiling(resolution.scopeCeiling));
+      }
+      // Deferring without a declared ceiling writes NONE: the OIDC instance
+      // token (CLI as the full user) picks its org via `X-Org-Id` like a
+      // cookie session. A strategy meaning "nothing" must not defer.
+      c.set("authMethod", resolution.authMethod);
+      c.set("credential", { kind: "token", expiresAt: resolution.expiresAt ?? null });
+      if (resolution.spaceId !== undefined) {
+        c.set("spaceId", resolution.spaceId);
+        c.set("credentialSpaceId", resolution.spaceId);
+      }
+      if (resolution.spaceIds !== undefined) {
+        c.set("credentialSpaceIds", resolution.spaceIds);
+        if (resolution.spaceIdsRestricted === false) c.set("credentialSpaceIdsRestricted", false);
+      }
+      if (resolution.endUser) {
+        c.set("endUser", resolution.endUser);
+      }
+      if (resolution.deferOrgResolution) {
+        c.set("deferOrgResolution", true);
+      }
+      // Declared capability of a server-minted bearer, which the credential proxy's bearer-only
+      // gate reads instead of matching a strategy's id. See lib/bearer-only.ts.
+      if (resolution.serverMinted) c.set("serverMinted", true);
+      if (resolution.extra && Object.keys(resolution.extra).length > 0) {
+        // Strategy-specific opaque metadata. Consumers cast to the
+        // shape they expect — keeping it untyped here avoids dragging
+        // every strategy's extension keys into core types.
+        c.set("authExtra", resolution.extra);
+      }
+      return next();
     }
 
     // Try Bearer API key

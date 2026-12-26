@@ -13,8 +13,8 @@
  *      regressing write is a no-op that returns null, an exact duplicate re-emits
  *      nothing, and the token columns move with the snapshot.
  *
- * The DB check constraint that forbids a row carrying BOTH a run and a chat
- * session (`llm_usage_context_single`) is asserted here too.
+ * A row that names a run names the conversation that run is a message of, and no
+ * other: asserted here too.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -137,73 +137,84 @@ describe("recordLlmUsage — plain insert (proxy / chat)", () => {
     expect(rows).toHaveLength(1);
   });
 
-  it("rejects a row attributed to BOTH a run and a chat session (llm_usage_context_single)", async () => {
+  it("names a message's conversation on its rows, and nothing of a conversation on another run's", async () => {
     await seedAgent({ id: "@ledgerwriter/agent", orgId: ctx.orgId, createdBy: ctx.user.id });
-    const run = await seedRun({
-      packageId: "@ledgerwriter/agent",
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      status: "success",
-    });
-    await db.insert(chatSessions).values({
-      id: "chs_ledger_both",
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-    });
-
-    // Positive controls: EACH context alone is a valid row (both FKs are
-    // satisfiable), so a rejection of the both-set row can only come from the
-    // single-context check constraint, not a bad foreign key.
-    const runOnly = await recordLlmUsage({
-      source: "proxy",
-      orgId: ctx.orgId,
-      runId: run.id,
-      credentialSource: "org",
-      inputTokens: 1,
-      outputTokens: 1,
-      costUsd: 0.0001,
-      pricingStatus: "priced" as const,
-      requestId: "req_ledger_run_only",
-    });
-    expect(typeof runOnly).toBe("number");
-    const chatOnly = await recordLlmUsage({
-      source: "proxy",
-      orgId: ctx.orgId,
-      chatSessionId: "chs_ledger_both",
-      credentialSource: "org",
-      inputTokens: 1,
-      outputTokens: 1,
-      costUsd: 0.0001,
-      pricingStatus: "priced" as const,
-      requestId: "req_ledger_chat_only",
-    });
-    expect(typeof chatOnly).toBe("number");
-
-    // A single row pinned to BOTH a run and a chat session is refused by the
-    // `llm_usage_context_single` check constraint — never silently stored.
-    let error: unknown;
-    try {
-      await recordLlmUsage({
-        source: "proxy",
+    const [asked, other] = ["chs_ledger_asked", "chs_ledger_other"] as const;
+    await db
+      .insert(chatSessions)
+      .values([asked, other].map((id) => ({ id, orgId: ctx.orgId, userId: ctx.user.id })));
+    const run = (messageSessionId: string | null) =>
+      seedRun({
+        packageId: "@ledgerwriter/agent",
         orgId: ctx.orgId,
-        runId: run.id,
-        chatSessionId: "chs_ledger_both",
-        credentialSource: "org",
-        inputTokens: 1,
-        outputTokens: 1,
-        costUsd: 0.0001,
-        pricingStatus: "priced" as const,
-        requestId: "req_ledger_both",
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "running",
+        messageSessionId,
       });
-    } catch (err) {
-      error = err;
+    const message = await run(asked);
+    const ordinary = await run(null);
+    const write = async (context: { runId?: string; chatSessionId?: string }, requestId: string) =>
+      rowById(
+        (await recordLlmUsage({
+          source: "proxy",
+          orgId: ctx.orgId,
+          ...context,
+          credentialSource: "org",
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0.0001,
+          pricingStatus: "priced" as const,
+          requestId,
+        }))!,
+      );
+
+    expect(await write({ chatSessionId: asked }, "req_chat")).toMatchObject({
+      runId: null,
+      chatSessionId: asked,
+    });
+    expect(await write({ runId: message.id }, "req_message")).toMatchObject({
+      runId: message.id,
+      chatSessionId: asked,
+    });
+    // The run decides: what a caller says of its conversation is not read.
+    for (const [runId, named] of [
+      [message.id, asked],
+      [ordinary.id, null],
+    ] as const) {
+      expect(await write({ runId, chatSessionId: other }, `req_both_${runId}`)).toMatchObject({
+        runId,
+        chatSessionId: named,
+      });
     }
-    expect(error).toBeDefined();
-    // The violation surfaces the constraint name somewhere in the error chain
-    // (message or cause) regardless of the driver's wrapping.
-    const cause = (error as { cause?: { message?: string; constraint?: string } }).cause;
-    const text = `${(error as Error).message} ${cause?.message ?? ""} ${cause?.constraint ?? ""}`;
-    expect(text).toContain("context_single");
+  });
+
+  it("keeps a proxy row whose run or conversation is gone, naming neither", async () => {
+    for (const [requestId, context] of [
+      ["req_no_run", { runId: "run_gone" }],
+      ["req_no_chat", { chatSessionId: "chs_gone" }],
+    ] as const) {
+      const id = await recordLlmUsage(
+        {
+          source: "proxy",
+          orgId: ctx.orgId,
+          ...context,
+          credentialSource: "system",
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: 0.002,
+          pricingStatus: "priced",
+          requestId,
+        },
+        { onConflict: "proxy-idempotent" },
+      );
+      expect(await rowById(id!)).toMatchObject({
+        orgId: ctx.orgId,
+        runId: null,
+        chatSessionId: null,
+        costUsd: 0.002,
+      });
+    }
   });
 
   it("stores a payer only on a row a member's own credential paid", async () => {

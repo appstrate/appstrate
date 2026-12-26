@@ -15,13 +15,15 @@ export function RunConversationLink({
   run,
   name,
 }: {
-  run: Pick<EnrichedRun, "id" | "spaceId" | "conversation_id"> & ConversationLine;
+  run: Pick<EnrichedRun, "id" | "spaceId" | "conversation_id" | "message_session_id"> &
+    ConversationLine;
   /** In a list, the listed run (`runReference`): its link is raised over the row's. */
   name?: string;
 }) {
   const { t } = useTranslation("agents");
   const href = useConversationPageLink()(run);
-  if (!href || !(isConversationLine(run) || run.conversation_id)) return null;
+  const inOne = isConversationLine(run) || run.conversation_id || run.message_session_id;
+  if (!href || !inOne) return null;
   return (
     <RunLine
       href={href}

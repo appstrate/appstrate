@@ -82,7 +82,7 @@ What an inline run was asked and did is kept 30 days by default. A conversation 
 
 The agent starts with the whole conversation: every message, every tool call and every tool result of the runs it continues, from the first one, or from the last summary when the conversation was summarized to fit the model's context window. Three things are not given back:
 
-- **Images** that a tool returned. The platform does not store them; the agent knows their type and size.
+- **Images** that a tool returned. The platform does not store them; the agent knows their type and size. Images given as input are sent again for the three most recent messages (Preview): see [What the model sees](/features/files#what-the-model-sees).
 - **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
 - **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
 
@@ -96,7 +96,9 @@ A run launched by an application can end on a call to one of [the application's 
 
 ## The prompt cache
 
-The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed. An image returned by a tool ends the reuse at the point where it appeared.
+The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed.
+
+An image returned by a tool, or a PDF given as input, ends the reuse at the point where it appeared. So does an image given as input once it is no longer among the three most recent messages.
 
 ## Following the conversation
 
@@ -106,7 +108,7 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, or when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch, or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 
@@ -115,7 +117,7 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 - `unread`: whether you have not read one of them (see [Unread runs](/features/notifications#unread-runs)).
 - `cost` and `cost_pricing_status`: what they cost with every run below them, each run counted once.
 
-It is `null` for a run that belongs to no conversation. A conversation held with runs is not a chat conversation: the runs a chat launched are listed with `chat_session_id`.
+It is `null` for a run that belongs to no conversation. The runs a chat launched are not messages of it: they are listed with `chat_session_id`.
 
 ## Read a conversation
 
@@ -134,6 +136,8 @@ The page opens on the message of the line you came from, else on the latest one.
 A role without `agents:read` reads the answers of a saved agent, and is told that the questions are out of its reach.
 
 The run's page keeps the rest: the other fields of the input, the earlier messages an application sent in `history`, the journal, and the usage. Its header has a **Conversation** link that leads back. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+
+A message of your chat opens the chat instead. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued there, with **Reply** on its page (Preview).
 
 ## Repeat a run with the same input
 

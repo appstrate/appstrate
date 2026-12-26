@@ -2,7 +2,7 @@
 
 /**
  * `GET /api/runs/{id}/progress` (#2775): the read rule of `GET /api/runs/{id}`, asked of the run
- * and of every run listed below it, over a session, the chat's loopback bearer and a real MCP
+ * and of every run listed below it, over a session, a message's bearer and a real MCP
  * instance token. What a run's entry holds is the service's
  * (`test/integration/services/run-progress.test.ts`).
  */
@@ -17,7 +17,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { invokeOperation, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { seedAgent, seedRun, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
@@ -120,8 +120,7 @@ describe("GET /api/runs/{id}/progress", () => {
       });
 
     const chatBearer = (permissions: string[]) =>
-      loopbackHeaders(operator, owner.orgId, {
-        orgRole: "member",
+      messageHeaders(operator, owner.orgId, {
         permissions,
         spaceIds: [owner.defaultSpaceId, otherSpaceId],
         restricted: false,
@@ -129,7 +128,10 @@ describe("GET /api/runs/{id}/progress", () => {
       }).Authorization!.slice("Bearer ".length);
 
     const bearers: Array<[string, () => string | Promise<string>]> = [
-      ["the chat's bearer", () => chatBearer(["mcp:read", "mcp:invoke", "runs:read"])],
+      [
+        "the chat's bearer",
+        () => chatBearer(["chat:read", "chat:write", "mcp:read", "mcp:invoke", "runs:read"]),
+      ],
       ["an MCP instance token", () => mintMcpInstanceToken(app, operator)],
     ];
     for (const [name, mint] of bearers) {

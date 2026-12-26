@@ -80,6 +80,7 @@ import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
   startBreakingEventStreamRelay,
   startFakeMcpServer,
+  textOnly,
   UNREADABLE_TOOL_ANSWERS,
   type FakeMcpServer,
   type FakeMcpServerOptions,
@@ -182,11 +183,13 @@ async function seedRunFor(
     versionRef: null,
     userId: withActor ? ctx.user.id : null,
     endUserId: null,
+    ofAssistant: false,
     runOrigin: origin,
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,
     resolvedConnections,
     resolvedIntegrationVersions: { [ID]: { source: "draft", version: null } },
+    platformCeiling: null,
   };
 }
 
@@ -230,13 +233,8 @@ async function open(
       }
     },
     connectDeadlineMs: 5_000,
-    finishResult: async (result) => ({
-      content: result.content.map((c) => ({
-        type: "text" as const,
-        text: (c as { text?: string }).text ?? "",
-      })),
-      details: undefined,
-    }),
+    finishResult: textOnly,
+    finishAppstrateResult: textOnly,
     onRequiredFailure: (integrationId, error) => {
       requiredFailures.push({ integrationId, error });
       notStarted.push({ integrationId, error: String(error) });
@@ -2343,6 +2341,30 @@ describe("an integration the run gets nothing callable from", () => {
       true,
     );
     expect(sibling).toEqual({ tools: ["docs__api_call"], stopped: [], told: [] });
+  });
+
+  /** The start of `toolAllowlist` on the platform's own integration, and what the run records missing. */
+  async function platformRun(toolAllowlist: string[], ofAssistant = false) {
+    host.ofAssistant = ofAssistant;
+    const verdict = await verdictOn([platformSpec(toolAllowlist)], true);
+    return { ...verdict, unavailable: await unavailableOf(host.id) };
+  }
+
+  it("goes without what only an assistant is given, untold, alone or beside another tool", async () => {
+    const untold = { stopped: [], told: [], unavailable: [] };
+    for (const name of ["propose_settings", "ask_user"]) {
+      expect(await platformRun([name])).toEqual({ tools: [], ...untold });
+      expect(await platformRun(["note", name])).toEqual({ tools: ["platform__note"], ...untold });
+    }
+  });
+
+  it("gives an assistant's run `propose_settings`, and never `ask_user`", async () => {
+    expect(await platformRun(["propose_settings", "ask_user"], true)).toEqual({
+      tools: ["platform__propose_settings"],
+      stopped: [],
+      told: [],
+      unavailable: [],
+    });
   });
 
   it("starts an every-tool selection with no server and no api_call", async () => {

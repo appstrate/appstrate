@@ -46,11 +46,15 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   child_run_alert: BellRingIcon,
 };
 
+/** The steps whose detail is one or more sentences to read whole, not cut at the line's end. */
+const WRAPPED_STEPS: ReadonlySet<string> = new Set(["deadline", "warning"]);
+
 /** A system step on its line: its label, what it says, in the colour of its level. */
 export function StepRow({ item }: { item: StepItem }) {
   const { t } = useTranscriptText();
   const { label, detail } = stepText(item.step, t);
   const level = item.step.level;
+  const wrapped = WRAPPED_STEPS.has(item.step.type);
   const Icon =
     STEP_ICONS[item.step.type] ??
     (level === "error" ? CircleAlertIcon : level === "warn" ? AlertTriangleIcon : InfoIcon);
@@ -58,17 +62,18 @@ export function StepRow({ item }: { item: StepItem }) {
     <ActivityLine
       lead={<Icon aria-hidden />}
       className={cn(
+        // As tall as its sentence, never less than a line.
+        wrapped && "desktop-pointer:h-auto desktop-pointer:min-h-8 h-auto min-h-10 py-1",
         level === "error" && "text-destructive",
         level === "warn" && "text-amber-600 dark:text-amber-500",
       )}
     >
       <ActivityLabel className={detail && "shrink-0"}>{label}</ActivityLabel>
       {detail ? (
-        // A deadline's guidance is several sentences: it is read whole, not cut.
         <span
           className={cn(
             "min-w-0 text-xs",
-            item.step.type === "deadline" ? "break-words whitespace-pre-line" : "truncate",
+            wrapped ? "break-words whitespace-pre-line" : "truncate",
           )}
         >
           {detail}

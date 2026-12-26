@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How a chat turn ended, read off its `turn_end` step (`pi-chat/engine.ts` writes it): the model
+ * How a chat turn ended, read off its `turn_end` step (`chat-messages/turn-end.ts` of the API writes it): the model
  * that answered, the failure behind it, the context measure. Lenient: a field that does not read
  * is left out, never the whole step.
  */
 
 import { z } from "zod";
 import { MODEL_ERROR_CATEGORIES, type ModelErrorCategory } from "@appstrate/core/model-error";
-import { runNoticeSchema, type RunNotice } from "../run-notice.ts";
+import { runNoticeSchema, type RunNotice } from "@appstrate/shared-types/chat/run-notice";
 
 const turnEndDataSchema = z.object({
   finish_reason: z.string().catch("stop"),

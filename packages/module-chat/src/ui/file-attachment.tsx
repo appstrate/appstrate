@@ -44,12 +44,17 @@ function LocalImageMedia({ file }: { file: File }) {
 export function PendingAttachmentChip({
   name,
   file,
+  mime = file?.type,
+  stored,
   preview,
   sizeLabel,
   remove,
 }: {
   name: string;
+  mime?: string;
+  /** The picked file; without one, the attachment is a file the server holds. */
   file: File | undefined;
+  stored?: { id: string; spaceId?: string };
   preview: { label: string; onActivate: () => void } | null;
   sizeLabel?: string;
   remove: ReactNode;
@@ -57,8 +62,14 @@ export function PendingAttachmentChip({
   return (
     <FileChip
       name={name || UNNAMED_FILE}
-      mime={file?.type}
-      media={file && isImageMime(file.type) ? <LocalImageMedia file={file} /> : undefined}
+      mime={mime}
+      media={
+        !mime || !isImageMime(mime) ? undefined : file ? (
+          <LocalImageMedia file={file} />
+        ) : stored ? (
+          <StoredImageMedia {...stored} mime={mime} />
+        ) : undefined
+      }
       action={preview}
       sizeLabel={sizeLabel}
       remove={remove}

@@ -2,36 +2,58 @@
 
 /**
  * A component mounted for real on the plain document (`installPlainDocument`), for what a static
- * render cannot reach: presses, typing, reads that answer. Nothing here waits for a read: each
- * suite settles as its own needs ask.
+ * render cannot reach: presses, typing, reads that answer. `mountNode` waits for no read: a suite
+ * calls `settle`, or mounts through `inAcme`, which does.
  */
 
+import { afterAll, afterEach, beforeAll } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { elementsOf, propsOf, type Drawn } from "../../../../packages/ui/test/plain-document.ts";
 import i18n from "../i18n.ts";
+import { orgSlugStore } from "../lib/request-scope.ts";
 import { memberSpaceClient } from "./space-context.ts";
-
-type Drawn = HTMLElement & Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
-
-/** Every element under `at`. */
-export function elementsOf(at: HTMLElement): Drawn[] {
-  return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
-    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
-  );
-}
 
 export const nameOf = (node: Drawn) => node.attributes.get("aria-label") ?? node.textContent ?? "";
 
-/** What React runs: the plain document dispatches nothing. */
-const propsOf = (node: Drawn) =>
-  node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-    "onClick" | "onChange",
-    (event: object) => void
-  >;
+interface Fiber {
+  type: unknown;
+  memoizedProps: unknown;
+  child: Fiber | null;
+  sibling: Fiber | null;
+}
+
+/** What every `Component` under `at` was last given, a closed menu's or dialog's included. */
+function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P[] {
+  const given: P[] = [];
+  const visit = (fiber: Fiber | null) => {
+    for (let now = fiber; now; now = now.sibling) {
+      if (now.type === component) given.push(now.memoizedProps as P);
+      visit(now.child);
+    }
+  };
+  const key = Object.keys(at).find((name) => name.startsWith("__reactContainer$"))!;
+  const root = (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]!;
+  visit(root.stateNode.current);
+  return given;
+}
+
+/** What an open dialog asks of the plain document besides: nothing to find in it, nothing to focus. */
+function admitDialogs(at: HTMLElement) {
+  const node = Object.getPrototypeOf(at) as object;
+  if (!("children" in node)) {
+    Object.defineProperties(node, {
+      children: { get: () => [] },
+      querySelectorAll: { value: () => [] },
+    });
+  }
+  Object.assign(window, { Node: node.constructor });
+  Object.assign(globalThis, { Node: node.constructor });
+}
 
 /** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
 export async function mountNode(
@@ -40,6 +62,7 @@ export async function mountNode(
   spaces: readonly unknown[],
   address = "/o/acme/s/spc_a/chat/chs_1",
 ) {
+  admitDialogs(at);
   const root = createRoot(at);
   const queryClient = memberSpaceClient(spaces);
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
@@ -62,10 +85,22 @@ export async function mountNode(
     queryClient,
     unmount: () => act(() => root.unmount()),
     elements,
+    propsOf: <P,>(component: (props: P) => ReactNode) => givenTo(at, component),
     buttons,
     field,
+    names: () => buttons().map(nameOf),
+    /** Lets the reads and writes land (bounded: one may never answer). */
+    settle: async () => {
+      for (let turn = 0, idle = 0; idle < 5 && turn < 100; turn += 1) {
+        await act(() => Bun.sleep(1));
+        idle = queryClient.isFetching() + queryClient.isMutating() ? 0 : idle + 1;
+      }
+    },
+    /** Where the router stands. */
+    address: () => router.state.location.pathname,
     text: () => at.textContent ?? "",
-    type: (value: string) => act(async () => propsOf(field()!).onChange({ target: { value } })),
+    type: (value: string, at = field()!) =>
+      act(async () => propsOf(at).onChange({ target: { value } })),
     /** Presses the first button whose name starts with `label`. */
     press: async (label: string) => {
       const button = buttons().find((candidate) => nameOf(candidate).startsWith(label))!;
@@ -75,4 +110,33 @@ export async function mountNode(
       );
     },
   };
+}
+
+/**
+ * Called once per file, at its head: its reader is in the organization `acme` (`org_1`). `mount` is
+ * `mountNode` in a root of `container`, settled as each of its presses is; after each test, what is
+ * mounted leaves and the `spies` added are restored.
+ */
+export function inAcme(container: () => HTMLElement) {
+  const slugs = orgSlugStore.getState();
+  const mounted: (() => void)[] = [];
+  const spies: { mockRestore: () => void }[] = [];
+  const unmount = () => mounted.splice(0).forEach((leave) => leave());
+  beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
+  afterAll(() => orgSlugStore.setState(slugs, true));
+  afterEach(() => {
+    unmount();
+    for (const spy of spies.splice(0)) spy.mockRestore();
+  });
+  const mount = async (node: ReactNode, spaces: readonly unknown[], address?: string) => {
+    const drawn = await mountNode(container(), node, spaces, address);
+    mounted.push(drawn.unmount);
+    await drawn.settle();
+    const press = async (label: string) => {
+      await drawn.press(label);
+      await drawn.settle();
+    };
+    return { ...drawn, press };
+  };
+  return { mount, unmount, spies };
 }

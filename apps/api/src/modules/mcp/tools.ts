@@ -51,10 +51,6 @@ import {
   enrichTerminalStartRunStep,
   launchStartRun,
   waitForStartRunCompletion,
-  continueRunRule,
-  INLINE_MANIFEST_RULE,
-  START_RUN_MAX_MS,
-  START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
   takeStartRunWait,
   type StartRunClientOptions,
@@ -69,12 +65,6 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { z } from "zod";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { getMeResultSchema } from "@appstrate/core/me-context";
-import {
-  DEFAULT_MODEL_REASONING_LEVEL,
-  MODEL_REASONING_LEVELS,
-} from "@appstrate/core/model-generation";
-import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
-import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
 import {
   CHUNK_REQUEST_PROPERTIES,
   ChunkRequestError,
@@ -193,12 +183,16 @@ import {
   recordOperationSpaces,
   spaceRef,
   NO_FALLBACK_HINT,
+  type McpAudience,
   type McpSpace,
   type OrgWideSpaces,
   type OrgWideToolSpaces,
 } from "./spaces.ts";
-import { connectionIdSetJsonSchema } from "../../openapi/paths/integrations.ts";
-import { START_RUN_WARNINGS_PHRASE } from "../../lib/launch-warnings-text.ts";
+import {
+  START_RUN_DEFAULT_WAIT_SECONDS,
+  START_RUN_MAX_WAIT_SECONDS,
+  startRunTool,
+} from "../../services/start-run-tool.ts";
 
 /** Issue an in-process request back through the platform app. */
 export type Dispatch = (req: Request) => Promise<Response>;
@@ -294,17 +288,19 @@ export interface McpToolContext {
   dispatch: Dispatch;
   /** Sink for audit and telemetry events from this request. */
   observe: McpObserver;
+  /** Who the connection serves; `client` when absent. */
+  audience?: McpAudience;
   /** Org-wide connection only: its spaces; `permissions` and `scope` are the entered one's. */
   orgSpaces?: OrgWideToolSpaces;
   /** The skills the connection reaches, through the Skills extension's reader (`./skills.ts`). */
   skills: McpSkillReader;
   /**
-   * Set when the request authenticated with the chat's loopback bearer (`CHAT_LOOPBACK_AUTH_METHOD`),
-   * by the router from the auth method and the bearer's own claims alone: the chat caller whose
-   * integration tool results are bounded by the chat's limits (`result-bounds.ts`). Absent, an
+   * Set when the request authenticated with the bearer of a loop of this process (a chat turn, a
+   * run), by the router from the auth method and the bearer's own claims alone: the caller whose
+   * integration tool results are bounded by the loops' limits (`result-bounds.ts`). Absent, an
    * external client.
    */
-  chatCaller?: string;
+  loopCaller?: string;
 }
 
 /** Never let an observer error affect the tool result. */
@@ -1800,15 +1796,6 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 
 /** Well under the SDK client's request timeout, which each progress notification resets. */
 export const START_RUN_PROGRESS_INTERVAL_MS = DEFAULT_REQUEST_TIMEOUT_MSEC / 4;
-/**
- * Wait budget, in seconds and launch included, of a call without `wait`: 10 s under the
- * 60 s per-call timeout that is the shortest one MCP clients commonly apply, whether or
- * not they send a progress token.
- */
-export const START_RUN_DEFAULT_WAIT_SECONDS = 50;
-/** Ceiling of the `wait` argument, in seconds: the fallback wait ceiling of `start_run`. */
-export const START_RUN_MAX_WAIT_SECONDS = START_RUN_MAX_MS / 1000;
-
 /** What a `done:false` result asks of any other caller, which nothing tells that the run ended. */
 export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
@@ -1916,86 +1903,6 @@ function startRunProgress(
   };
 }
 
-/**
- * `start_run` arguments that exist only for `kind:"inline"`. Declared only
- * to a caller whose surface `composes`; another caller sending one gets the
- * undeclared-argument refusal (`refuseUndeclaredArguments`), and the route's
- * 403 still owns the rule behind it.
- */
-const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
-  manifest: {
-    type: "object",
-    description:
-      `REQUIRED for kind:inline. ${INLINE_MANIFEST_RULE} Do NOT put the prompt inside the manifest — it goes in the ` +
-      "separate top-level `prompt` argument.",
-    properties: {
-      display_name: {
-        type: "string",
-        description:
-          "Concise human title, in the user's language, of the exact action or outcome of THIS " +
-          'run (for example "Analyse des 3 derniers e-mails"): the run card, run lists and run ' +
-          "page show it. Never an id or a generic name such as `one-shot` or `task`. When " +
-          "`name` is omitted the platform derives @inline/<slug> from it.",
-      },
-      name: {
-        type: "string",
-        description:
-          "Optional exact canonical @scope/name override. Usually omit and provide " +
-          "display_name.",
-      },
-      dependencies: {
-        type: "object",
-        description:
-          "Exact AFPS dependencies override. `integrations` maps each `@scope/name` to a version " +
-          "range: one your instructions already show, as it stands, else `version` from `get_me` " +
-          "(`integration_package_id`, `version`).",
-        additionalProperties: true,
-      },
-      integrations_configuration: {
-        type: "object",
-        description:
-          "Exact AFPS integration configuration override. Per integration, `tools` lists the " +
-          "exact tool names the task needs and no more (`api_call` covers most third-party REST " +
-          "calls; omit it only to take the integration's whole `default_tools`; `getIntegration` " +
-          "returns `default_tools` and the full `tool_catalog`). A declared integration is " +
-          "optional unless `required: true`.",
-        additionalProperties: true,
-      },
-      output: {
-        type: "object",
-        description: "Exact AFPS output contract override, including a deterministic JSON schema.",
-        additionalProperties: true,
-      },
-    },
-    additionalProperties: true,
-  },
-  prompt: {
-    type: "string",
-    description:
-      "REQUIRED for kind:inline. The inline run's system prompt, as a top-level argument " +
-      "alongside `manifest` (never nested inside it). Tell the run to call the `log` tool " +
-      "to report each meaningful step whenever it is selected — the chat shows only those " +
-      "lines, live.",
-  },
-  context_files: {
-    type: "array",
-    items: { type: "string" },
-    description:
-      "kind:inline ONLY. `appfile://` URIs only (an `upload://` one goes in a declared file " +
-      "field of `input`) — typically straight from a previous run's " +
-      "`files` result — mounted read-only into this run's `files/` directory and " +
-      "listed in its prompt. This is how you chain runs: to give a run the output of " +
-      "earlier runs, pass their `appfile://` URIs here VERBATIM. Never copy a previous " +
-      "run's content into `prompt`: re-typing it costs tokens twice, and every URL, figure " +
-      "and date you retype is one you can get wrong — the file itself cannot be. No " +
-      "manifest change is needed; the platform declares the input field for you. Naming a " +
-      "URI in `prompt` mounts nothing: a prompt naming a file the input does not mount is " +
-      "refused (400). For " +
-      "kind:agent this argument is rejected — a published agent's input schema is a " +
-      "versioned contract, so pass the URI through one of its declared file fields instead.",
-  },
-};
-
 /** Reaches a run's routes in-process, with the caller's auth, as `invoke_operation` does. */
 export function startRunClient(ctx: McpToolContext, signal?: AbortSignal) {
   return {
@@ -2032,169 +1939,19 @@ export async function startRunResult(
 
 function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolDefinition {
   // The route is the gate; this only decides what the model is told.
-  // Inline-only descriptor spans are absent, not contradicted, for a caller
-  // who cannot launch one.
-  const chat = ctx.chatCaller !== undefined;
   const descriptor: Tool = {
     name: "start_run",
-    description:
-      "Launch a run: starts " +
-      (inline
-        ? 'an agent run (`kind:"agent"`, by `scope`/`name`) or an inline run (`kind:"inline"`, ' +
-          "by `manifest`+`prompt`)"
-        : 'a run of an existing agent (`kind:"agent"`, by `scope`/`name`)') +
-      ", then waits for it within this call (" +
-      (chat ? "as long as your turn allows" : `${START_RUN_DEFAULT_WAIT_SECONDS} s`) +
-      " unless `wait` says otherwise; `wait: 0` returns right after the launch, for long or " +
-      "parallel work)" +
-      " and returns " +
-      "`{ id, packageId, status, done:true, result?, error?, warnings, files?" +
-      (ctx.orgSpaces ? ", space" : "") +
-      " }` when the run reaches a terminal status; `result` is the run's `{ output }` or, when it " +
-      "gave none, `{ message }`, its last message; `error` is the run's own failure" +
-      (ctx.orgSpaces ? " and `space` the space it ran in" : "") +
-      `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
-      `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
-      "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
-      "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
-      "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
-      (inline
-        ? " — when the " +
-          "goal is a downloadable file (report, CSV, image…), instruct the run's `prompt` to publish " +
-          "it with a descriptive, task-specific filename that remains understandable " +
-          `outside this run; never use context-free names such as ${CONTEXT_FREE_FILENAMES_PHRASE}. ` +
-          "For several files or an executable package, instruct the run to build a `.zip` or `.afps` " +
-          "archive with its normal shell tools, then publish that single archive with " +
-          "`publish_file`. "
-        : ". ") +
-      "Content merely returned in the output payload never becomes a file." +
-      (inline
-        ? " Chaining runs (kind:inline): feed earlier runs' deliverables to a later one by passing " +
-          "their `appfile://` URIs in `context_files` — never by copying their content into " +
-          "`prompt`. " +
-          "Prefer an existing agent over an inline manifest when one matches the intent."
-        : ""),
+    ...startRunTool({
+      audience: ctx.audience === "chat" ? "chat" : "client",
+      inline,
+      namesSpace: ctx.orgSpaces !== undefined,
+    }),
     annotations: {
       title: "Start run",
       readOnlyHint: false,
       destructiveHint: true,
       idempotentHint: false,
       openWorldHint: true,
-    },
-    inputSchema: {
-      type: "object",
-      properties: {
-        kind: {
-          type: "string",
-          enum: inline ? ["agent", "inline"] : ["agent"],
-          description: inline
-            ? "`agent` runs a published/draft agent by scope+name; `inline` runs a manifest."
-            : "`agent` runs a published/draft agent by scope+name.",
-        },
-        scope: {
-          type: "string",
-          description: "REQUIRED for kind:agent. Agent scope, keep the leading `@`.",
-        },
-        name: { type: "string", description: "REQUIRED for kind:agent. Agent name." },
-        version: {
-          type: "string",
-          description:
-            "Agent version selector (kind:agent). Omit to run the latest PUBLISHED version — " +
-            "404 `no_published_version` when the agent has none. `draft` runs the author's " +
-            "working copy and is reserved to callers who may write the agent " +
-            "(403 `draft_not_writable` otherwise).",
-        },
-        input: {
-          type: "object",
-          description:
-            "Run input, validated against the agent's input schema" +
-            (inline ? " (either kind — for kind:inline, against `manifest.input.schema`)" : "") +
-            ". File fields (typed `format: uri` " +
-            "with a `contentMediaType`) accept `appfile://` and `upload://` URIs directly — " +
-            "pass an attached file's `appfile://` URI verbatim and the file is streamed " +
-            "into the run's workspace.",
-          additionalProperties: true,
-        },
-        previous_response_id: {
-          type: "string",
-          description: continueRunRule(inline),
-        },
-        ...(inline ? INLINE_ONLY_START_RUN_PROPERTIES : {}),
-        wait: {
-          type: "integer",
-          minimum: 0,
-          description:
-            "Seconds this call waits for the run to end, launch included: " +
-            (chat
-              ? "as long as your turn allows when omitted, and never longer; `0` returns right " +
-                "after the launch. Leave it out when you need the result to go on. "
-              : `${START_RUN_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
-                `${START_RUN_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
-                "right after the launch. Set it only when you know your client keeps a tool call " +
-                "open longer than the default. ") +
-            "When the wait ends first, the call returns `done:false` and the run goes on.",
-        },
-        connection_overrides: {
-          type: "object",
-          additionalProperties: connectionIdSetJsonSchema,
-          description:
-            "Which connections to use per integration" +
-            (inline ? " (either kind)" : "") +
-            " — set it when the request names a connection, resolving its id from `get_me`'s " +
-            "`connections` before launching" +
-            ': `{ "@scope/integration": ' +
-            `["<connection_id>", ...] }\`, 0 to ${MAX_CONNECTIONS_PER_INTEGRATION} connection ids per ` +
-            "integration — always an ARRAY, even for a single one (a bare string is a 400). " +
-            "`[]` runs without that integration — only for one the agent does not mark " +
-            "`required` (`required_integration_unbound` otherwise, unless an admin imposes a set, " +
-            "where `[]` adds nothing). Connections an admin imposes on an integration stay " +
-            "bound whatever is passed: here the map only adds to them, and a connection outside " +
-            "an imposed set that allows no additions is a `409 override_outranked`. " +
-            "Naming several binds them all: the run's tools then take a " +
-            "required `connection` argument carrying the connection's label. This is also the " +
-            "retry path for a `409 must_choose_connection` launch error — that error lists the " +
-            "integration and its `candidate_connections`, each with a `label`, an " +
-            "`account_id`, `owned_by_actor`, `needs_reconnection`, `scopes_granted`, " +
-            "`missing_scopes`, `extra_scopes` and `refused_broader`; pick the candidates the task needs — " +
-            "never one with `needs_reconnection: true`, `refused_broader: true` or a non-empty " +
-            "`missing_scopes`, the run fails on it — and " +
-            "retry the SAME call with their `id`s here. Those fields are what tells the candidates " +
-            "apart, so read them rather than listing connections separately. Each key is the " +
-            "integration id itself (`@scope/integration`) — NOT the " +
-            "`integrations.<id>` field path the error reports it under. A key naming an " +
-            "integration the agent does not declare is refused (400). TOP-LEVEL argument, " +
-            (inline ? "alongside `manifest`/`input`" : "alongside `input`") +
-            " — pass the object itself; JSON-encoding it is " +
-            "refused before the launch.",
-        },
-        modelId: {
-          type: "string",
-          description:
-            "The model to run on: an `id` of `listModels`. Set it only when the user names a model " +
-            "or the task needs another than the one the run gets without it: a saved agent's own, " +
-            (inline
-              ? "and for kind:inline the organization's default"
-              : "else the organization's default") +
-            ". An unknown id is a 404.",
-        },
-        reasoning_level: {
-          type: "string",
-          enum: [...MODEL_REASONING_LEVELS],
-          description:
-            "How far the model goes: how much it thinks, and how many tool calls it makes. Right " +
-            "for most runs when omitted: a saved agent keeps its own level" +
-            `${inline ? " and an inline run gets" : ", else"} \`${DEFAULT_MODEL_REASONING_LEVEL}\`. ` +
-            (inline
-              ? "Set `high` on an inline run for an audit, a complete review or a long " +
-                "investigation, even when the run only splits the work: the runs it launches get " +
-                "its level. "
-              : "") +
-            "Set any other level, or a saved agent's, only when the user asks for it. A level the " +
-            "model does not take is a 400.",
-        },
-      },
-      required: ["kind"],
-      additionalProperties: false,
     },
     outputSchema: getStartRunOutputSchema(),
   };
@@ -3040,7 +2797,7 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
     origin: ctx.origin,
     authHeaders: ctx.authHeaders,
     dispatch: ctx.dispatch,
-    ...(ctx.chatCaller !== undefined ? { chatCaller: ctx.chatCaller } : {}),
+    ...(ctx.loopCaller !== undefined ? { loopCaller: ctx.loopCaller } : {}),
     observe: (event) => emit(ctx, event),
     runs: surface.runs,
   };
@@ -3058,8 +2815,8 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
   const { orgSpaces } = ctx;
   const pinned = orgSpaces === undefined;
   return presentTools(
-    (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces)) : tools).map((tool) =>
-      refuseUndeclaredArguments(tool, pinned),
+    (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces, ctx.audience)) : tools).map(
+      (tool) => refuseUndeclaredArguments(tool, pinned),
     ),
     ctx.requestId,
   );
@@ -3072,10 +2829,14 @@ const ORGANIZATION_LEVEL_SPACE_ID =
 /** `space_id`, listing the spaces itself: clients truncate server instructions. */
 function spaceIdProperty(
   spaces: OrgWideSpaces,
+  audience: McpAudience,
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
 ): { type: "string"; enum?: string[]; description: string } {
-  const reached = describeSpaceList(spaces.reachable);
+  const reached =
+    audience === "chat"
+      ? "one of the spaces your context lists"
+      : describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")
     description =
@@ -3091,12 +2852,13 @@ function spaceIdProperty(
     description =
       `The space this call acts in, by id: ${reached}. Choose it in the order given in the ` +
       "server instructions." +
+      (audience === "run" ? " A space you create during the run is accepted too." : "") +
       (perOperation ? ORGANIZATION_LEVEL_SPACE_ID : "");
-  // Above the cap the ids are not repeated in the schema: a space the call names is checked
-  // server-side, and the refusal lists the ids it accepts.
+  // Closed for a plain client under the cap alone; a space the call names is checked server-side
+  // whatever the schema says, and the refusal lists the ids it accepts.
   return {
     type: "string",
-    ...(spaces.reachable.length <= SPACE_LIST_INLINE_MAX
+    ...(audience === "client" && spaces.reachable.length <= SPACE_LIST_INLINE_MAX
       ? { enum: spaces.reachable.map((s) => s.id) }
       : {}),
     description,
@@ -3139,6 +2901,7 @@ function spaceActRefusal(
 function withSpaceArgument(
   tool: AppstrateToolDefinition,
   spaces: OrgWideSpaces,
+  audience: McpAudience = "client",
 ): AppstrateToolDefinition {
   const name = tool.descriptor.name as McpToolName;
   const declared = TOOL_SPACE_RULES[name];
@@ -3149,7 +2912,7 @@ function withSpaceArgument(
   const act = declared.grant;
   const holds = (need: keyof McpSurface | null) => (space: McpSpace) =>
     need === null || space.surface[need];
-  const granted = grantedSpaces(spaces, holds(act));
+  const granted = audience === "chat" ? undefined : grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
   const descriptor: AppstrateTool = {
     ...tool.descriptor,
@@ -3161,7 +2924,7 @@ function withSpaceArgument(
       ...schema,
       properties: {
         ...schema.properties,
-        space_id: spaceIdProperty(spaces, declared.kind, perOperation),
+        space_id: spaceIdProperty(spaces, audience, declared.kind, perOperation),
       },
     },
   };

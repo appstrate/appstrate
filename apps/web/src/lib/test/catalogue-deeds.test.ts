@@ -54,6 +54,7 @@ function packageRow(
     placements,
     activation: [],
     used_by_agents: 0,
+    is_assistant: false,
     ...overrides,
   };
 }
@@ -81,6 +82,15 @@ describe("catalogueDeeds", () => {
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_space_id: "spc_home" }), ctx()),
     ).toEqual(NO_CATALOGUE_DEEDS);
+  });
+
+  it("offers none on the reader's assistant, whose owner may still switch it and write it", () => {
+    const own = sharer({
+      allowed_actions: [],
+      activation: [{ spaceId: "spc_home", activate: "allowed", deactivate: "allowed" }],
+    });
+    expect(catalogueDeeds(own, ctx()).audience).toBe(true);
+    expect(catalogueDeeds({ ...own, is_assistant: true }, ctx())).toEqual(NO_CATALOGUE_DEEDS);
   });
 
   it("opens « Accès » where a space holding it lets the reader flip its switch, and only there", () => {

@@ -100,6 +100,7 @@ import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { spaceGenerationForModelPatch } from "../services/org-models.ts";
+import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 
 /**
  * The wire shape every space response carries: the row plus the CALLER's
@@ -126,6 +127,7 @@ function spaceWireForCaller(
     credentialProxyOpen: boolean;
     ownerUserId: string | null;
     orphanedAt: Date | null;
+    assistantPackageId: string | null;
   },
   role: SpaceRoleRef | null,
 ) {
@@ -148,7 +150,8 @@ function spaceWireForCaller(
  * `created_by` / `default_role` / `credential_proxy_open`; the Drizzle TS fields
  * are camelCase and the wire contract (SpaceObject) is snake_case for all three,
  * so they are renamed here. `ownerUserId` / `orphanedAt` are dropped and replaced
- * by what {@link spaceWireForCaller} computes from them.
+ * by what {@link spaceWireForCaller} computes from them. `assistantPackageId` is the owner's own
+ * business: an administrator reads an orphaned space.
  */
 function toSpaceWire<
   T extends {
@@ -157,10 +160,19 @@ function toSpaceWire<
     credentialProxyOpen: boolean;
     ownerUserId: string | null;
     orphanedAt: Date | null;
+    assistantPackageId: string | null;
   },
 >(
   space: T,
-): Omit<T, "createdBy" | "defaultRole" | "credentialProxyOpen" | "ownerUserId" | "orphanedAt"> & {
+): Omit<
+  T,
+  | "createdBy"
+  | "defaultRole"
+  | "credentialProxyOpen"
+  | "ownerUserId"
+  | "orphanedAt"
+  | "assistantPackageId"
+> & {
   created_by: string | null;
   default_role: SpaceRolePreset;
   credential_proxy_open: boolean;
@@ -171,6 +183,7 @@ function toSpaceWire<
     credentialProxyOpen,
     ownerUserId: _ownerUserId,
     orphanedAt: _orphanedAt,
+    assistantPackageId: _assistantPackageId,
     ...rest
   } = space;
   return {
@@ -370,6 +383,7 @@ async function gateSpacePackageWrite(
   // audit hook, the 403 body and the fail-closed semantics identical to every
   // other RBAC call site. An unmapped type fails CLOSED.
   if (!ownSpace) await makePermissionGuard(spacePackagePermission(type, op))(c, async () => {});
+  if (type === "agent") await assertAssistantWrite(agentWriter(c), packageId);
 }
 
 /** Counts go snake_case on the wire; `spaceId` is the universal-id carve-out. */
@@ -606,12 +620,16 @@ export function createSpacesRouter() {
     const spaceId = c.req.param("id")!;
     const { name } = await readJsonBody(c, convertSpaceToTeamSchema);
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const { space, memberPinsCleared } = await convertPersonalSpaceToTeam(orgId, spaceId, name);
+    const { space, memberPinsCleared, erased } = await convertPersonalSpaceToTeam(
+      orgId,
+      spaceId,
+      name,
+    );
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
-      after: { name, ...(memberPinsCleared.length > 0 ? { memberPinsCleared } : {}) },
+      after: { name, erased, ...(memberPinsCleared.length > 0 ? { memberPinsCleared } : {}) },
     });
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.
@@ -628,12 +646,12 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "sweep");
-    const { counts, removedShares } = await emptyAndDeletePersonalSpace(orgId, spaceId);
+    const { counts, erased, removedShares } = await emptyAndDeletePersonalSpace(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.swept",
       resourceType: "space",
       resourceId: spaceId,
-      after: counts,
+      after: { ...counts, erased },
     });
     await recordSharesRemoved(c, orgId, removedShares, "space_deleted");
     return c.json(toSweepWire(spaceId, counts));
@@ -944,7 +962,7 @@ export function createSpacesRouter() {
     };
     // An EXISTING placement only: a package not placed here (or not visible
     // to the org) is a 404, never an implicit activation via upsert.
-    await updateSpacePackage(scope, packageId, updates, { requirePlacement: true });
+    await updateSpacePackage(agentWriter(c), scope, packageId, updates, { requirePlacement: true });
     const updated = await getSpacePackage(scope, packageId);
     // This door writes settings and nothing else: one event for every setting the write moved.
     await recordSettingsChanges(c, [
