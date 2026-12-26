@@ -63,7 +63,7 @@ export async function callAppstrateTool(
   { onProgress = () => {}, ...options }: Pick<CallOptions, "signal" | "meta" | "onProgress">,
 ): Promise<CallToolResult> {
   const signal = options.signal ? AbortSignal.any([options.signal, loop.signal]) : loop.signal;
-  await loop.requireInFlight();
+  await untilAborted(loop.requireInFlight(), signal);
   const client = await untilAborted(loop.client(), signal);
   // A run the call launches records it as its origin.
   return withLaunchOrigin(loop.runId, toolCallId, () =>

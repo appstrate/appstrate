@@ -10,6 +10,7 @@ import {
   openTranscriptLive,
   subscribeTranscriptLive,
 } from "../../../src/services/transcript-live.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 
 const RUN = "run_order";
 
@@ -49,11 +50,16 @@ const step = (message: string) =>
 const message = (role: "system" | "user" | "assistant", content: string) =>
   transcriptEntryEvent(RUN, { kind: "message", role, parts: [{ type: "text", content }] });
 
-/** The live channel of a run, and the key of the first message it announces settled. */
+/**
+ * The live channel of a run, the key of the first message it announces settled, and every frame
+ * it publishes, as « event message ».
+ */
 async function openLive(onSettled: () => void = () => {}) {
   const owner = { runId: `run_${crypto.randomUUID()}` };
   const first = Promise.withResolvers<string>();
+  const frames: string[] = [];
   const stop = await subscribeTranscriptLive(owner, ({ event, data }) => {
+    frames.push(`${event} ${data.message}`);
     if (event !== "settled") return;
     onSettled();
     first.resolve(data.message);
@@ -63,7 +69,7 @@ async function openLive(onSettled: () => void = () => {}) {
     await live.close();
     await stop();
   };
-  return { live, settled: first.promise, close };
+  return { live, settled: first.promise, frames, close };
 }
 
 describe("orderedRunSink", () => {
@@ -124,6 +130,27 @@ describe("orderedRunSink", () => {
     await answer;
     await settled;
     expect(stored).toEqual(["user:go", "assistant:done", "settled"]);
+    await close();
+  });
+
+  it("hands an assistant message over at the call: the next piece is another message's", async () => {
+    const { sink, drain } = recordingSink();
+    const { live, settled, frames, close } = await openLive();
+    const ordered = orderedRunSink(sink, RUN, { live });
+
+    live.delta({ type: "text", index: 0, delta: "one" });
+    const answer = ordered.handle(message("assistant", "one"));
+    // The loop goes on writing without waiting for the store.
+    live.delta({ type: "text", index: 0, delta: "two" });
+    await Bun.sleep(0);
+    await drain();
+    await answer;
+    const first = await settled;
+    await waitUntil("the second message", () => frames.length === 3);
+
+    expect(frames.slice(0, 2)).toEqual([`delta ${first}`, `settled ${first}`]);
+    expect(frames[2]).toMatch(/^partial /);
+    expect(frames[2]).not.toContain(first);
     await close();
   });
 

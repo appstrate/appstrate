@@ -116,11 +116,10 @@ function seamFetch(forwarded: string[] = []) {
 /** One turn's tool layer over `transport`. */
 const buildTurn = (
   transport: ReturnType<typeof seamFetch>,
-  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel" | "surfaceKey"> & {
-    requireInFlight?: TurnSpaces["requireInFlight"];
-  },
+  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel" | "surfaceKey"> &
+    Partial<Pick<TurnSpaces, "requireInFlight" | "touch">>,
 ) => {
-  const { requireInFlight, ...options } = extra ?? {};
+  const { requireInFlight, touch, ...options } = extra ?? {};
   return platformToolsOf({
     ...options,
     url: MCP_URL,
@@ -135,6 +134,7 @@ const buildTurn = (
         },
       ]),
       ...(requireInFlight ? { requireInFlight } : {}),
+      ...(touch ? { touch } : {}),
     },
     fetch: transport.fetch,
   });
@@ -299,13 +299,26 @@ describe("buildPlatformMcpTools fetch seam", () => {
     }
   });
 
+  /** A forwarded tool, the two run tools, and the read of a resource. */
+  const EACH_KIND_OF_CALL = [
+    ["invoke_operation", { operation_id: "listAgents" }],
+    [
+      "start_run",
+      { kind: "agent", scope: "@acme", name: "demo", answer_to: "you", space_id: "spc_1" },
+    ],
+    ["continue_run", { agent: "demo", answer_to: "you" }],
+    ["read_resource", { uri: "skill://spc_1/acme/demo/demo/SKILL.md" }],
+  ] as const;
+
   it("sends nothing for a message whose run is over, not even the connection of a cached surface", async () => {
     const surfaceKey = `over:${crypto.randomUUID()}`;
     await (await buildTurn(seamFetch(["invoke_operation"]), { surfaceKey })).close();
     const transport = seamFetch(["invoke_operation"]);
     const asked: string[] = [];
+    const touched: string[] = [];
     const built = await buildTurn(transport, {
       surfaceKey,
+      touch: async (spaceId) => void touched.push(spaceId),
       requireInFlight: async (runId) => {
         asked.push(runId);
         throw new Error("the run is over");
@@ -313,17 +326,34 @@ describe("buildPlatformMcpTools fetch seam", () => {
     });
 
     try {
-      for (const [name, args] of [
-        ["invoke_operation", { operation_id: "listAgents" }],
-        [
-          "start_run",
-          { kind: "agent", scope: "@acme", name: "demo", answer_to: "you", space_id: "spc_1" },
-        ],
-        ["continue_run", { agent: "demo", answer_to: "you" }],
-      ] as const) {
+      for (const [name, args] of EACH_KIND_OF_CALL) {
         await expect(built.tool(name).execute("call_1", args)).rejects.toThrow("the run is over");
       }
-      expect(asked).toEqual([MESSAGE, MESSAGE, MESSAGE]);
+      expect(asked).toEqual(EACH_KIND_OF_CALL.map(() => MESSAGE));
+      expect(touched).toEqual([]);
+      expect(transport.seen).toEqual([]);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("lets go of a call aborted while its run is still being checked, and sends nothing", async () => {
+    const surfaceKey = `checked:${crypto.randomUUID()}`;
+    await (await buildTurn(seamFetch(["invoke_operation"]), { surfaceKey })).close();
+    const transport = seamFetch(["invoke_operation"]);
+    const built = await buildTurn(transport, {
+      surfaceKey,
+      requireInFlight: () => new Promise<never>(() => {}),
+    });
+
+    try {
+      for (const [name, args] of EACH_KIND_OF_CALL) {
+        const stop = new AbortController();
+        const call = built.tool(name).execute("call_1", args, stop.signal);
+        stop.abort(new Error("stopped"));
+        // Awaited outside `expect`, which would hold the test's own timeout back.
+        expect(await call.catch((error: unknown) => error)).toMatchObject({ message: "stopped" });
+      }
       expect(transport.seen).toEqual([]);
     } finally {
       await built.close();

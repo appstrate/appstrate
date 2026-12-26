@@ -455,7 +455,8 @@ function endedRunOf(received: CallToolResult): string | undefined {
  * Anything else is `resources/read` on the platform MCP server, the only server it reaches —
  * how the model reads a skill's `SKILL.md` or one of its files by its `skill://` URI — read
  * whole. The same live projection serves embedded resources from `read` and governed connector
- * reads. Every result, a chunk of a kept result included, ends with the turn-budget note.
+ * reads. A message whose run is over reads nothing of the platform. Every result, a chunk of a kept
+ * result included, ends with the turn-budget note.
  */
 function makeReadResourceExtension(
   getClient: () => Promise<AppstrateMcpClient>,
@@ -472,6 +473,7 @@ function makeReadResourceExtension(
     finish: (result) => withTurnBudgetNote(result as PiToolResult, turnBudget),
     async render(uri, toolCallId, execSignal) {
       const callSignal = execSignal ?? signal;
+      await untilAborted(organization.requireInFlight(turnBudget.runId), callSignal);
       const skillSpace = parseSkillUri(uri)?.spaceId;
       if (skillSpace) {
         const refusal = spaceIdRefusal(organization.spaces, skillSpace);
