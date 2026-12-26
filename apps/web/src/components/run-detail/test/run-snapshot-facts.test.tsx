@@ -8,6 +8,7 @@
 
 import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import agentsFr from "../../../locales/fr/agents.json";
@@ -27,6 +28,7 @@ const inspector = (
   run: EnrichedRun,
   turns: RunTurnRow[] = [],
   errorReason: ModelErrorReason | null = null,
+  answer?: QuestionOutcome,
 ) => (
   <RunSnapshotInspector
     run={run}
@@ -35,6 +37,7 @@ const inspector = (
     below={null}
     mcpLaunches={[]}
     externalResults={[]}
+    answer={answer}
     structuredOutput={null}
     journalLoading={false}
     memoryChangeCount={0}
@@ -62,6 +65,14 @@ describe("RunSnapshotInspector — the run's facts", () => {
     const html = overview(published({ scheduleId: "sch_1", schedule_name: "Rapport du lundi" }));
     expect(html).toContain('href="/o/acme/s/spc_a/schedules/sch_1"');
     expect(html).toContain("Rapport du lundi");
+  });
+
+  it("shows the answer it opens on, and who gave it, as what it was given", () => {
+    const run = published({ origin_run_id: null, origin_chat_session_id: null, input: null });
+    const html = overview(run, [], null, { answers: [{ text: "factures.pdf" }] });
+    expect(html).toContain("Réponse à la question");
+    expect(html).toContain("factures.pdf");
+    expect(html).toContain("Par Alice");
   });
 
   describe("the agent it executed", () => {

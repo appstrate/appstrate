@@ -8,6 +8,7 @@ import { RunStatusBadge } from "./status-badge";
 import { RunIdentity } from "./run-identity";
 import { useRunLineLink } from "../hooks/use-run-page-href";
 import { isLineUnread } from "../lib/run-conversation";
+import { shownRunStatus } from "../lib/shown-run-status";
 import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 
 /**
@@ -59,7 +60,7 @@ export function RunRow({
       )}
       {/* Over the link's cover, whose click it would take. */}
       <span id={statusId} className="pointer-events-none contents">
-        <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />
+        <RunStatusBadge status={shownRunStatus(run)} compact unread={isLineUnread(run)} />
       </span>
     </div>
   );

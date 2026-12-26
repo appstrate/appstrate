@@ -28,23 +28,10 @@ import {
 import { RadioGroup, RadioGroupItem } from "../components/radio-group.tsx";
 import { Spinner } from "../components/spinner.tsx";
 import { Textarea } from "../components/textarea.tsx";
+import { answersOf } from "./question-drafts.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 const EMPTY: QuestionAnswer = {};
-const says = ({ choices = [], text = "" }: QuestionAnswer) =>
-  choices.length > 0 || text.trim() !== "";
-
-/** The answers `drafts` give, one per question; `null` while they say nothing. */
-function answersOf(questions: readonly AskedQuestion[], drafts: readonly QuestionAnswer[]) {
-  if (!drafts.some(says)) return null;
-  return questions.map((_, index): QuestionAnswer => {
-    const { choices = [], text = "" } = drafts[index] ?? EMPTY;
-    return {
-      ...(choices.length > 0 ? { choices } : {}),
-      ...(text.trim() ? { text: text.trim() } : {}),
-    };
-  });
-}
 
 export function QuestionForm({
   questions,
@@ -56,6 +43,7 @@ export function QuestionForm({
   pending = false,
   note,
   error,
+  actions,
 }: {
   questions: readonly AskedQuestion[];
   /** What is filled in, one per question; empty at first. */
@@ -72,6 +60,8 @@ export function QuestionForm({
   note?: React.ReactNode;
   /** Why the last reply was refused; what was filled in stays. */
   error?: React.ReactNode;
+  /** After its own buttons. */
+  actions?: React.ReactNode;
 }) {
   const { t } = useTranscriptText();
   const locked = disabled || pending;
@@ -134,6 +124,7 @@ export function QuestionForm({
         >
           {t(onCancel ? "common:btn.cancel" : "question.skip")}
         </Button>
+        {actions}
         {pending && (
           <p role="status" className="text-muted-foreground flex items-center gap-2">
             <Spinner />

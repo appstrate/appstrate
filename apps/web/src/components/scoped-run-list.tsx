@@ -68,6 +68,7 @@ export function ScopedRunList({
         user: facets.user,
         period: facets.period,
         unread: facets.unread,
+        awaitingAnswer: facets.awaitingAnswer,
         messages: facets.messages,
         levels,
         inConversation: mode.inConversation,

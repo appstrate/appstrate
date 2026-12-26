@@ -18,6 +18,7 @@ import type { VersionStep } from "@appstrate/ui/transcript/version-step";
 import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
 import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
+import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
 import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
@@ -29,6 +30,7 @@ import type { ConversationTurn } from "../../lib/conversation-thread";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import { shownRunNumber } from "../../lib/run-title";
 import { transcriptOutput } from "../../lib/run-transcript-facts";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { MessageAnswerSkeleton } from "../loading-skeletons";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
@@ -94,7 +96,11 @@ export function ConversationMessage({
     reading === "ready" &&
     closing?.kind === "step" &&
     closing.step.type === "error";
-  const blocks = saidTwice ? work.blocks.slice(0, -1) : work.blocks;
+  // The answer the run opens on is said on the person's side.
+  const answer = openingAnswer(work.items);
+  const blocks = (saidTwice ? work.blocks.slice(0, -1) : work.blocks).filter(
+    (block) => !(block.kind === "client_result" && block.answer),
+  );
 
   // Whether a message brings the results of external tools is only on its run.
   const handedOver = work.items.some(
@@ -119,7 +125,13 @@ export function ConversationMessage({
       )}
       <UserTurn>
         {read ? (
-          <MessageQuestion run={read} files={files} saysRefusal={first} />
+          <MessageQuestion
+            run={read}
+            answer={answer}
+            answerUnread={read.previous_response_id !== null && reading === "loading" && !answer}
+            files={files}
+            saysRefusal={first}
+          />
         ) : query.error ? (
           <RunsReadError
             message={t("run.conversation.messageError")}
@@ -190,7 +202,7 @@ function MessageRunLine({ run }: { run: MessageRun }) {
   const number = shownRunNumber(run);
   return (
     <div className="text-muted-foreground mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
-      <RunStatusBadge status={run.status} />
+      <RunStatusBadge status={shownRunStatus(run)} />
       {(href || number !== null) && (
         <RunLine
           href={href}

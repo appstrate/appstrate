@@ -32,6 +32,7 @@ const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { Popover } = await import("@appstrate/ui/components/popover");
 const { NotificationBell, NotificationContent } = await import("../notification-bell.tsx");
 const { NotificationItem } = await import("../notification-item.tsx");
+const { TableRowActions } = await import("../table-row-actions.tsx");
 const { NotificationDetailPage } = await import("../../pages/notification-detail.tsx");
 const { HeaderSlotOutlet, ShellFrameProvider } = await import("../shell-header-slots.tsx");
 const { RunMessageNotice } = await import("../run-detail/run-message-notice.tsx");
@@ -96,12 +97,13 @@ describe("following a row", () => {
     handler: "onClick" | "onAuxClick",
     pressed: object,
     mounted: (row: Awaited<ReturnType<typeof mountNode>>) => void = () => {},
+    spaces = SPACES,
   ) {
     let left = 0;
     const row = await mountNode(
       container(),
       <NotificationItem notification={notification} onLeave={() => left++} />,
-      SPACES,
+      spaces,
     );
     unmount = row.unmount;
     mounted(row);
@@ -156,6 +158,40 @@ describe("following a row", () => {
     const read = makeNotification("run_failed", { read_at: READ_AT });
     expect(await follow(read, "onClick", {})).toBe(1);
     expect(written()).toEqual([]);
+  });
+
+  describe("of a question", () => {
+    const question = makeNotification("run_input_required");
+    const reader = (here: string[], there: string[] = []) => [
+      testSpace("spc_a", ["runs:read", ...here]),
+      testSpace("spc_b", ["runs:read", ...there]),
+    ];
+    /** Whether the row's menu lets `spaces`' reader mark it read. */
+    async function offersToRead(spaces: typeof SPACES) {
+      unmount();
+      const row = await mountNode(
+        container(),
+        <NotificationItem notification={question} menu />,
+        spaces,
+      );
+      unmount = row.unmount;
+      const [{ actions } = { actions: undefined }] = row.propsOf(TableRowActions);
+      return actions!.some(({ id, hidden }) => id === "mark-read" && !hidden);
+    }
+
+    it("leaves it unread for one who may answer: it asks until it is settled", async () => {
+      const answers = reader(["agents:run"]);
+      expect(await follow(question, "onClick", {}, undefined, answers)).toBe(1);
+      expect(written()).toEqual([]);
+      expect(await offersToRead(answers)).toBe(false);
+    });
+
+    it("reads it as any other for one who may launch nothing in its space", async () => {
+      const watches = reader([], ["agents:run"]);
+      await follow(question, "onClick", {}, undefined, watches);
+      expect(written()).toEqual([readIn("spc_a")]);
+      expect(await offersToRead(watches)).toBe(true);
+    });
   });
 });
 

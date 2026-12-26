@@ -20,6 +20,8 @@ const MESSAGE_FIELDS = [
   "package_ephemeral",
   "runNumber",
   "status",
+  "answered_by_run_id",
+  "interaction_mode",
   "started_at",
   "duration",
   "cost",

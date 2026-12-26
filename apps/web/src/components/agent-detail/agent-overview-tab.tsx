@@ -23,6 +23,7 @@ import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agen
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
@@ -181,7 +182,17 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               label={
                 <span className="flex flex-wrap items-center gap-2">
                   {t("detail.overview.lastRun")}
-                  {lastRun && <RunStatusBadge status={lastRun.status} compact />}
+                  {lastRun && (
+                    <RunStatusBadge
+                      // The run that answers one is later than it: the last run waits.
+                      status={shownRunStatus({
+                        status: lastRun.status,
+                        answered_by_run_id: null,
+                        interaction_mode: detail.interaction_mode,
+                      })}
+                      compact
+                    />
+                  )}
                 </span>
               }
               value={

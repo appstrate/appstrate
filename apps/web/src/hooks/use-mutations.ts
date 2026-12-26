@@ -7,9 +7,12 @@ import {
   type MutationMeta,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
+import type { QuestionReply } from "@appstrate/core/question";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
+import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -40,6 +43,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
+import { useConversationPageLink } from "./use-run-page-href";
 import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
@@ -64,10 +68,11 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
-function useRunAgent(packageId: string) {
+function useRunAgent(packageId: string, meta?: MutationMeta) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
+    meta,
     mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
       const { data } = await client.POST(
         "/api/agents/{scope}/{name}/run",
@@ -92,18 +97,18 @@ export function launchedRunSpace(
 }
 
 /**
- * The one way the SPA launches a run, in the space each launch names. A `409
- * missing_integration_connection` is a question: the refused launch is kept for
- * `RunLaunchRecovery`, and `retry` replays it there.
+ * The one way the SPA launches a run, in the space each launch names, one at a time: `start` sends
+ * the launch, and the slot is held until it settles. A `409 missing_integration_connection` is a
+ * question: the refused launch is kept for `RunLaunchRecovery`, and `retry` replays it there, as
+ * `again` makes it.
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-export function useRunLauncher(packageId: string) {
-  const runAgent = useRunAgent(packageId);
-  const studio = useStudioPath();
-  const allSpaces = useAllSpaces();
-  const navigate = useNavigate();
+function useLauncher<L>(
+  start: (launch: L, spaceId: string | null) => Promise<unknown>,
+  again: (launch: L, errors: LaunchRefusal["errors"]) => L,
+) {
   const [refusal, setRefusal] = useState<
     | (LaunchRefusal & {
         attempt: number;
@@ -113,10 +118,7 @@ export function useRunLauncher(packageId: string) {
       })
     | null
   >(null);
-  const replay = useRef<{ launch: RunLaunch; spaceId: string | null }>({
-    launch: {},
-    spaceId: null,
-  });
+  const replay = useRef<{ launch: L; spaceId: string | null } | null>(null);
   const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
@@ -135,23 +137,17 @@ export function useRunLauncher(packageId: string) {
       attempt: (previous?.attempt ?? 0) + 1,
     }));
 
-  const send = (launch: RunLaunch, spaceId: string | null) => {
-    flight.run(
-      () =>
-        runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-          navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
-        }),
-      {
-        onSuccess: () => setRefusal(null),
-        // The mutation cache reports every failure; this picks up the 409.
-        onError: (err) => {
-          const refused = launchRefusal(err);
-          if (!refused) return;
-          raise(refused, spaceId, false);
-          replay.current = { launch: retryLaunch(launch, refused.errors), spaceId };
-        },
+  const send = (launch: L, spaceId: string | null) => {
+    flight.run(() => start(launch, spaceId), {
+      onSuccess: () => setRefusal(null),
+      // The mutation cache reports every failure; this picks up the 409.
+      onError: (err) => {
+        const refused = launchRefusal(err);
+        if (!refused) return;
+        raise(refused, spaceId, false);
+        replay.current = { launch: again(launch, refused.errors), spaceId };
       },
-    );
+    });
   };
 
   return {
@@ -160,19 +156,19 @@ export function useRunLauncher(packageId: string) {
     /** The answer to the pending question is a step before the launch (the input form), not the launch. */
     resumes: refusal?.resumes ?? false,
     launch: send,
-    ask: (known: LaunchRefusal, next: RunLaunch | (() => void), spaceId: string | null) => {
+    ask: (known: LaunchRefusal, next: L | (() => void), spaceId: string | null) => {
       if (typeof next === "function") {
-        resume.current = next;
+        resume.current = next as () => void;
       } else {
         resume.current = null;
-        replay.current = { launch: retryLaunch(next, known.errors), spaceId };
+        replay.current = { launch: again(next, known.errors), spaceId };
       }
       raise(known, spaceId, true, typeof next === "function");
     },
     retry: () => {
       const next = resume.current;
       if (!next) {
-        send(replay.current.launch, replay.current.spaceId);
+        if (replay.current) send(replay.current.launch, replay.current.spaceId);
         return;
       }
       resume.current = null;
@@ -186,6 +182,21 @@ export function useRunLauncher(packageId: string) {
       setRefusal(null);
     },
   };
+}
+
+/** Launches a saved agent, and leaves for the run's page. */
+export function useRunLauncher(packageId: string) {
+  const runAgent = useRunAgent(packageId);
+  const studio = useStudioPath();
+  const allSpaces = useAllSpaces();
+  const navigate = useNavigate();
+  return useLauncher<RunLaunch>(
+    (launch, spaceId) =>
+      runAgent.mutateAsync({ launch, spaceId }).then((run) => {
+        navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
+      }),
+    retryLaunch,
+  );
 }
 
 export type RunLauncher = ReturnType<typeof useRunLauncher>;
@@ -301,14 +312,130 @@ export function useCancelRun() {
       });
       return data!;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: runKeys.all });
-      qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
-      void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
-      qc.invalidateQueries({ queryKey: runTreeKeys.all });
-      qc.invalidateQueries({ queryKey: runConversationKeys.all });
+    onSuccess: () => void refreshRuns(qc),
+  });
+}
+
+/** What a run a member settles moves; settled once what is on screen has read it. */
+function refreshRuns(qc: QueryClient): Promise<unknown> {
+  return Promise.all([
+    ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runConversationKeys.all].map(
+      (queryKey) => qc.invalidateQueries({ queryKey }),
+    ),
+    invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]),
+  ]);
+}
+
+type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
+
+/**
+ * Opens the exchange page on the run just launched in it, in place of an earlier message's address.
+ * Settled once that page has read the run: until then the one before still ends the exchange.
+ */
+function useOpenInExchange() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const conversationHref = useConversationPageLink();
+  return (launched: Parameters<typeof conversationHref>[0]) => {
+    const href = conversationHref(launched);
+    if (href) navigate(href, { replace: href.split("?")[0] === pathname });
+    return refreshRuns(qc);
+  };
+}
+
+/**
+ * Where what settles a question stands: on its way, taken (though the page may not have read it yet),
+ * or refused. Told even once the question has left the screen.
+ */
+export type SettleState = "sending" | "taken" | "refused";
+type OnSettle = { onSettle: (state: SettleState) => void };
+
+export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
+  const qc = useQueryClient();
+  const open = useOpenInExchange();
+  const toastWarnings = useLaunchWarningsToast();
+  const { mutateAsync, error } = useMutation({
+    // Said where the question is.
+    meta: { errorHandledByCaller: true },
+    mutationFn: async (reply: QuestionReply) => {
+      const { data } = await client.POST("/api/runs/{id}/answer", {
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+        body: reply,
+      });
+      return data!;
+    },
+    onMutate: () => onSettle("sending"),
+    onSuccess: (launched) => {
+      onSettle("taken");
+      if (run.packageId) {
+        toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
+      }
+      return open(launched);
+    },
+    onError: (err) => {
+      onSettle("refused");
+      refreshIfSettled(qc, err);
     },
   });
+  const launcher = useLauncher<QuestionReply>(
+    (reply) => mutateAsync(reply),
+    (reply) => reply,
+  );
+  return { ...launcher, error };
+}
+
+/** Somebody else answered or abandoned it first: the page reads what they did. */
+function refreshIfSettled(qc: QueryClient, err: Error) {
+  if (err instanceof ApiError && SETTLED_CODES.has(err.code)) void refreshRuns(qc);
+}
+const SETTLED_CODES: ReadonlySet<string> = new Set([
+  "run_already_answered",
+  "run_not_awaiting_answer",
+]);
+
+export function useAbandonRun({ onSettle }: OnSettle) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (run: ExchangeRun) => {
+      const { data } = await client.POST("/api/runs/{id}/abandon", {
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+      });
+      return data!;
+    },
+    onMutate: () => onSettle("sending"),
+    onSuccess: () => {
+      onSettle("taken");
+      return refreshRuns(qc);
+    },
+    onError: (err) => {
+      onSettle("refused");
+      refreshIfSettled(qc, err);
+    },
+  });
+}
+
+/** Goes on with the exchange `run` ends by a message, at the version `run` executed. */
+export function useSendMessage(
+  run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
+  { onSent }: { onSent: () => void },
+) {
+  const open = useOpenInExchange();
+  const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
+  const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
+    const launched = await runAgent.mutateAsync({ launch, spaceId });
+    onSent();
+    await open(launched);
+  }, retryLaunch);
+  return {
+    ...launcher,
+    error: runAgent.error,
+    send: (message: string) =>
+      launcher.launch(
+        { input: { message }, previous_response_id: run.id, version: run.version_ref },
+        run.spaceId,
+      ),
+  };
 }
 
 /** Deletes an agent's completed runs in `spaceId` (the route is per space). */

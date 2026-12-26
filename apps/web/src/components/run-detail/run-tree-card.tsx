@@ -19,6 +19,7 @@ import { formatNumber } from "../../lib/format-number";
 import { isQueryInFlight } from "../../lib/query-state";
 import { isInFlight, runBar, timelineAxis, type TimeAxis } from "../../lib/run-timeline";
 import { runReference, shownRunNumber } from "../../lib/run-title";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
@@ -196,7 +197,7 @@ function RunCell({
         {run.status === "success" ? (
           <span className="sr-only">{t("status.success", { ns: "common" })}</span>
         ) : (
-          <RunStatusBadge status={run.status} compact />
+          <RunStatusBadge status={shownRunStatus(run)} compact />
         )}
         {children}
         {level > 0 && <span className="sr-only">{t("runs.rowLevel", { level })}</span>}

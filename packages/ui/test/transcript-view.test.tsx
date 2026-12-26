@@ -145,7 +145,7 @@ describe("TranscriptView", () => {
     expect(answered).toContain("Quelle période ?");
     expect(answered).toContain("Mois");
     expect(answered).not.toContain("question.skipped");
-    expect(view({ skipped: true })).toContain("question.skipped:1");
+    expect(view({ skipped: true })).toContain("transcript.question.skipped");
   });
 
   it("draws what the agent told its user whole, as its text, outside any group", () => {

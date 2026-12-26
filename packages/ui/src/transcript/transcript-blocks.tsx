@@ -67,7 +67,7 @@ export interface BlockRendering {
   running: boolean;
   focusEntryId?: string | null | undefined;
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
-  /** What the host knows of an external tool's call or result; without it, its block says neither. */
+  /** What the host knows of an external tool's call or result, or of an answer; without it, its block says none of it. */
   externalTool?: ((item: ToolCallItem | ClientResultItem) => ExternalToolFacts) | undefined;
   agentGlyph?: AgentGlyph | undefined;
   slots?: TranscriptSlots | undefined;
@@ -120,10 +120,8 @@ export function blockRenderer(
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
 
-  const externalToolLine = (item: ToolCallItem | ClientResultItem) => {
-    const answer = item.kind === "client_result" && item.answer;
-    return line(item, <ExternalToolBlock item={item} {...(answer ? {} : externalTool?.(item))} />);
-  };
+  const externalToolLine = (item: ToolCallItem | ClientResultItem) =>
+    line(item, <ExternalToolBlock item={item} {...externalTool?.(item)} />);
 
   const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
     switch (item.kind) {

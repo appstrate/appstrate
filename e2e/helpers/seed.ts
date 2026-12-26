@@ -9,6 +9,7 @@
 
 import type { ApiClient } from "./api-client.ts";
 import type { APIRequestContext } from "@playwright/test";
+import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import { createOrgOnlyClient } from "./api-client.ts";
 import { E2E_BASE_URL } from "./base-url.ts";
 
@@ -129,6 +130,30 @@ export async function createSpace(
     throw new Error(`Create space failed (${res.status()}): ${await res.text()}`);
   }
   return res.json();
+}
+
+/**
+ * Invite `user` into `orgId` and have them accept, so the member exists with the
+ * space roles the caller names.
+ */
+export async function joinSpace(
+  request: APIRequestContext,
+  orgOnlyClient: ReturnType<typeof createOrgOnlyClient>,
+  orgId: string,
+  user: AuthResult,
+  spaceAssignments: Array<{ spaceId: string; preset_role: SpaceRolePreset }>,
+): Promise<void> {
+  const invited = await orgOnlyClient.post(`/orgs/${orgId}/members`, {
+    email: user.email,
+    role: "member",
+    space_assignments: spaceAssignments,
+  });
+  if (invited.status() !== 201) throw new Error(`Invite failed: ${await invited.text()}`);
+  const { token } = await invited.json();
+  const accepted = await request.post(`/invite/${token}/accept`, {
+    headers: { Cookie: user.cookie, Origin: E2E_BASE_URL },
+  });
+  if (accepted.status() !== 200) throw new Error(`Join failed: ${await accepted.text()}`);
 }
 
 // ─── Agents (Packages) ──────────────────────────

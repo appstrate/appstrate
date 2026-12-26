@@ -27,6 +27,7 @@ import {
   toolCallText,
   transcriptItems,
   TRANSCRIPT_FILTERS,
+  type ClientResultItem,
   type ToolCallItem,
   type TranscriptFilter,
   type TranscriptItem,
@@ -34,6 +35,7 @@ import {
 import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
+import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { useNextTurns } from "../../hooks/use-next-turns";
@@ -97,7 +99,6 @@ export function RunExecutionView({
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
-  const externalTool = useExternalToolFacts(run, useNextTurns(run));
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
@@ -105,6 +106,10 @@ export function RunExecutionView({
       transcriptItems(transcript.entries, transcript.live, { running, handsOver, resultsAlone }),
     [transcript.entries, transcript.live, running, handsOver, resultsAlone],
   );
+  const externalToolFacts = useExternalToolFacts(run, useNextTurns(run));
+  const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
+  const externalTool = (item: ToolCallItem | ClientResultItem) =>
+    item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item);
   const shown = useMemo(
     () =>
       filterTranscriptItems(items, {

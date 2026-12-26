@@ -144,7 +144,7 @@ describe("RunExecutionView", () => {
 });
 
 describe("a run that opens on the answer to a question", () => {
-  /** The words of the block that holds `outcome`, the reader's alone. */
+  /** The words of the block that holds `outcome`, the reader's alone; who gave it comes last. */
   const answered = (outcome: object) => {
     const content = [{ type: "text", text: "Answered.\n1. Which format?\nChosen: PDF" }];
     const response = { content, ...outcome };
@@ -165,6 +165,7 @@ describe("a run that opens on the answer to a question", () => {
       "Réponse à la question",
       "PDF",
       "en A4",
+      "Par Alice",
     ]);
     expect(answered({ answers: [{ choices: ["Mai", "Juin"] }, {}, { text: "Léa" }] })).toEqual([
       "Réponse à la question",
@@ -174,12 +175,13 @@ describe("a run that opens on the answer to a question", () => {
       "Sans réponse",
       "- ",
       "Léa",
+      "Par Alice",
     ]);
   });
 
   it("says one passed, and one answered by a message", () => {
-    expect(answered({ skipped: true })).toContain("Vous avez passé cette question.");
-    expect(answered({ in_message: true })).toContain("Vous avez répondu par le message qui suit.");
+    expect(answered({ skipped: true })).toContain("Question passée, sans réponse.");
+    expect(answered({ in_message: true })).toContain("Répondu par un message.");
   });
 });
 

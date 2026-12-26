@@ -175,7 +175,7 @@ export function runStatusLabel(
   status: RunStatus,
   facts?: Pick<RunFacts, "answered">,
 ): string {
-  if (status === "input_required" && facts?.answered) return t("transcript.run.asked");
+  if (status === "input_required" && facts?.answered) return t("common:status.answered");
   return t(status === "success" ? "transcript.run.ended" : `common:status.${status}`);
 }
 

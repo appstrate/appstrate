@@ -2,12 +2,12 @@
 
 import type { ReactNode } from "react";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
-import type { QuestionOutcome } from "@appstrate/core/question";
+import type { AskedQuestion } from "@appstrate/core/question";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { Badge, type BadgeProps } from "../components/badge.tsx";
 import { Fact, FactGrid } from "../components/fact-grid.tsx";
 import { ActivityLead } from "./activity-line.tsx";
-import { AnswerLines } from "./answer-lines.tsx";
+import { GivenAnswer } from "./answer-lines.tsx";
 import { JsonView } from "./json-view.tsx";
 import { showCall } from "./tool-presentation.ts";
 import {
@@ -23,7 +23,9 @@ import { useTranscriptText } from "./transcript-text.ts";
 export interface ExternalToolFacts {
   /** The call was handed over, and nobody has brought its result back yet. */
   awaited?: boolean;
-  /** Under its values: who executes the tool, the run its other half is in. */
+  /** The questions an answer is given to. */
+  questions?: readonly AskedQuestion[] | undefined;
+  /** Under its values: who executes the tool, the run its other half is in; who gave an answer. */
   note?: ReactNode;
 }
 
@@ -66,24 +68,6 @@ function Arguments({ value }: { value: unknown }) {
   );
 }
 
-/** The person's answers, numbered as the questions, which the run that asked holds. */
-function Answered({ outcome }: { outcome: QuestionOutcome }) {
-  const { t } = useTranscriptText();
-  if ("skipped" in outcome) return <p>{t("question.skipped", { count: 1 })}</p>;
-  if ("in_message" in outcome) return <p>{t("question.inMessage")}</p>;
-  const { answers } = outcome;
-  if (answers.length === 1) return <AnswerLines answer={answers[0]!} />;
-  return (
-    <ol className="flex list-decimal flex-col gap-2 pl-5">
-      {answers.map((answer, index) => (
-        <li key={index}>
-          <AnswerLines answer={answer} />
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /**
  * A tool the platform does not execute, in the thread: the agent's call, which ends its run, or the
  * result that opens the next one; also the person's answer to a question, which opens it the same
@@ -93,6 +77,7 @@ function Answered({ outcome }: { outcome: QuestionOutcome }) {
 export function ExternalToolBlock({
   item,
   awaited = false,
+  questions,
   note,
 }: ExternalToolFacts & { item: ToolCallItem | ClientResultItem }) {
   const { t } = useTranscriptText();
@@ -128,7 +113,7 @@ export function ExternalToolBlock({
       </div>
       <div className="max-h-80 overflow-y-auto empty:hidden">
         {answered ? (
-          <Answered outcome={answered} />
+          <GivenAnswer questions={questions} outcome={answered} />
         ) : isResult ? (
           <Value value={externalToolResult(item)} />
         ) : (

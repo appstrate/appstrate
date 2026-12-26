@@ -11,6 +11,7 @@ import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
+import { openingAnswer } from "../hooks/use-given-answer";
 import { useReplyToRun } from "../hooks/use-reply-to-run";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
@@ -35,9 +36,11 @@ import { launchedOnResultsAlone } from "../lib/run-external-tools";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import { agentsKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
+import { shownRunStatus } from "../lib/shown-run-status";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
+import { AgentQuestion, AnsweredQuestion } from "../components/agent-question/agent-question";
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
@@ -55,6 +58,7 @@ import {
   transcriptItems,
   type TranscriptFilter,
 } from "@appstrate/ui/transcript/rows";
+import { pendingQuestion } from "../lib/pending-question";
 import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
 import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
 import { isQueryInFlight } from "../lib/query-state";
@@ -155,11 +159,12 @@ function RunDetailBody() {
       externalResults: items.flatMap((item) =>
         item.kind === "client_result" && !item.answer ? [item] : [],
       ),
+      answer: openingAnswer(items),
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, status, resultsAlone]);
-  const { structuredOutput, turnRows, journalCounts, handedOver, externalResults, launches } =
-    facts;
+  const { structuredOutput, turnRows, journalCounts, handedOver } = facts;
+  const { externalResults, answer, launches } = facts;
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
@@ -314,7 +319,7 @@ function RunDetailBody() {
         badge={
           <>
             {/* No unread dot here: this page is the reading. */}
-            <RunStatusBadge status={enrichedRun.status} />
+            <RunStatusBadge status={shownRunStatus(enrichedRun)} />
             <RunProvenanceBadges run={enrichedRun} />
             <SubRunsPill subRuns={enrichedRun.sub_runs} />
             {isSubRun ? (
@@ -330,7 +335,12 @@ function RunDetailBody() {
         }
         actions={
           <RunHeaderActions
-            onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
+            // The card of a question that waits for one offers it.
+            onReply={
+              run.can_reply && !pendingQuestion(run, viewerId)
+                ? () => reply.mutate(run.id)
+                : undefined
+            }
             replyPending={reply.isPending}
             canRerun={canRerun}
             rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
@@ -370,6 +380,11 @@ function RunDetailBody() {
       />
 
       <RunMessageNotice runId={run.id} />
+      <AgentQuestion
+        run={runQuery.isPlaceholderData ? undefined : run}
+        className="not-empty:mb-6"
+      />
+      <AnsweredQuestion run={run} className="mb-6" />
 
       <div className="overflow-visible" data-run-detail-surface>
         <DetailTabPanel value="overview">
@@ -380,6 +395,7 @@ function RunDetailBody() {
             below={inTree.below}
             mcpLaunches={launched && launched.mcpRuns}
             externalResults={externalResults}
+            answer={answer}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
             journalLoading={transcriptLoading}

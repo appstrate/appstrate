@@ -18,6 +18,7 @@ import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
 import { isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
+import { shownRunStatus } from "../lib/shown-run-status";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
 import { RunConversationLink } from "./run-conversation-link";
@@ -89,7 +90,9 @@ export function useRunColumns({
       width: 194,
       // In a table under 32rem the compact badge is its icon alone: the column follows.
       narrowWidth: 40,
-      cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />,
+      cell: ({ run }) => (
+        <RunStatusBadge status={shownRunStatus(run)} compact unread={isLineUnread(run)} />
+      ),
     },
     {
       id: "run",

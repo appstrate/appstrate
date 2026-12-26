@@ -28,6 +28,8 @@ interface UseRunsOptions<Field extends keyof EnrichedRun = keyof EnrichedRun> {
   search?: string;
   /** The caller's unread runs only. */
   unread?: boolean;
+  /** Only the runs that wait for the caller's answer. */
+  awaitingAnswer?: boolean;
   /** Ignored for a schedule's list. */
   period?: RunPeriod;
   /** Every space the reader reaches (`GET /api/orgs/{orgId}/runs`); ignored for a schedule's list. */
@@ -73,6 +75,7 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
   status,
   search,
   unread,
+  awaitingAnswer,
   messages,
   period,
   spanning,
@@ -110,6 +113,7 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
     kind,
     status: statusKey,
     unread,
+    awaitingAnswer,
     messages,
     period,
     // The key carries these only where the request does.
@@ -135,6 +139,7 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
           status: statusQuery,
           search,
           unread,
+          awaitingAnswer,
           messages,
           period,
           acrossOrgId: scope.acrossOrgId,
@@ -219,6 +224,7 @@ export async function fetchRunPage<Row extends Partial<EnrichedRun> = EnrichedRu
     status,
     search,
     unread,
+    awaitingAnswer,
     messages,
     period,
     acrossOrgId,
@@ -241,6 +247,7 @@ export async function fetchRunPage<Row extends Partial<EnrichedRun> = EnrichedRu
     in_conversation: inConversation,
     fold,
     fields,
+    awaiting_answer: awaitingAnswer ? ("me" as const) : undefined,
   };
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {

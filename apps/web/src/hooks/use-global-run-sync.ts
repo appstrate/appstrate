@@ -16,6 +16,7 @@ import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { applyCacheEffects } from "../lib/cache-effects";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import { conversationKey } from "../lib/run-conversation";
 import { publishRunStreamOpen, publishRunUpdate } from "../lib/run-updates";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
@@ -341,6 +342,15 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
+/** The details held of the runs of a conversation that wait for an answer. */
+function waitingRunKeys(qc: QueryClient, orgId: string, spaceId: string, conversationId: string) {
+  return qc
+    .getQueriesData<EnrichedRun>({ queryKey: runKeys.inSpace(orgId, spaceId) })
+    .flatMap(([key, run]) =>
+      run?.question?.awaiting && conversationKey(run) === conversationId ? [key] : [],
+    );
+}
+
 /** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
 export function handleSSEMessage(
   qc: QueryClient,
@@ -367,6 +377,11 @@ export function handleSSEMessage(
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
   // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
   broad.schedule(runConversationKeys.inOrg(orgId));
+
+  if (evt.conversationId) {
+    // It may answer the question an earlier run waits on: no frame of that run says so.
+    for (const key of waitingRunKeys(qc, orgId, spaceId, evt.conversationId)) broad.schedule(key);
+  }
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });

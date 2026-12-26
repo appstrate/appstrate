@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import type { RunUpdateEvent } from "@appstrate/shared-types";
+import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -12,7 +12,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { client } = await import("../../api/client.ts");
 const { handleSSEMessage } = await import("../use-global-run-sync.ts");
 const { runConversationQuery } = await import("../use-run-conversation.ts");
-const { runConversationKeys } = await import("../../lib/query-keys.ts");
+const { runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 
 let get: ReturnType<typeof spyOn>;
@@ -47,13 +47,14 @@ describe("a conversation's read", () => {
     }
   });
 
-  /** The conversations a frame has read again, the messages of `run_1` being on screen. */
-  function moved(over: Partial<RunUpdateEvent>) {
+  /** What a frame has read again, the messages of `run_1` and the details `held` being on screen. */
+  function moved(over: Partial<RunUpdateEvent>, held: readonly EnrichedRun[] = []) {
     const queryClient = new QueryClient();
     queryClient.setQueryData(runConversationQuery("org_1", "run_1").queryKey, [
       makeRun({ id: "run_2" }),
       makeRun({ id: "run_1" }),
     ]);
+    for (const run of held) queryClient.setQueryData(runKeys.detail("org_1", "spc_b", run.id), run);
     const scheduled: (readonly unknown[])[] = [];
     const frame: RunUpdateEvent = {
       operation: "INSERT",
@@ -77,12 +78,38 @@ describe("a conversation's read", () => {
     };
     const broad = { schedule: (key: readonly unknown[]) => scheduled.push(key), dispose() {} };
     handleSSEMessage(queryClient, broad, "org_1", JSON.stringify(frame));
-    return scheduled.filter(([family]) => family === runConversationKeys.all[0]);
+    return scheduled;
   }
+  const conversationsMoved = (over: Partial<RunUpdateEvent>) =>
+    moved(over).filter(([family]) => family === runConversationKeys.all[0]);
 
   it("is read again for its messages and for the runs below them, whose frames name their root alone", () => {
     const held = [runConversationKeys.inOrg("org_1")];
-    expect(moved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(held);
-    expect(moved({ rootRunId: "run_other" })).toEqual(held);
+    expect(conversationsMoved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(
+      held,
+    );
+    expect(conversationsMoved({ rootRunId: "run_other" })).toEqual(held);
+  });
+
+  it("reads again the run that waits there for the answer the frame may be, and no other", () => {
+    const question = {
+      asked: null,
+      awaiting: "user",
+      can_answer: true,
+      can_abandon: true,
+    } as const;
+    const run = (id: string, over: Partial<EnrichedRun>) =>
+      makeRun({ id, conversation_id: "run_1", ...over });
+    const details = [
+      run("run_2", { status: "input_required", question }),
+      run("run_3", { status: "success" }),
+      run("run_4", { status: "input_required", question, conversation_id: "run_0" }),
+    ];
+    const frame = { previousResponseId: "run_2", conversationId: "run_1" };
+    const read = moved(frame, details).map((key) => JSON.stringify(key));
+    const detail = (id: string) => JSON.stringify(runKeys.detail("org_1", "spc_b", id));
+    expect(read).toContain(detail("run_2"));
+    expect(read).not.toContain(detail("run_3"));
+    expect(read).not.toContain(detail("run_4"));
   });
 });

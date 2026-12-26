@@ -12,6 +12,7 @@ import { ConversationThread, RunConversationSkeleton } from "../components/loadi
 import { PackageIcon } from "../components/package-icon";
 import { lineCost } from "../components/run-cost";
 import { ConversationMessage } from "../components/run-conversation/conversation-message";
+import { ExchangeEnd } from "../components/run-conversation/exchange-end";
 import { SpendReadout } from "../components/run-total-cost";
 import { SkeletonLine } from "../components/skeleton-line";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -29,8 +30,9 @@ import { conversationThread } from "../lib/conversation-thread";
 import { isQueryInFlight } from "../lib/query-state";
 
 /**
- * A run conversation, read-only: its messages drawn as the chat draws an exchange. It is held in one
- * space, its messages': the page reads in it, and the run that opened it is never looked up.
+ * A run conversation: its messages drawn as the chat draws an exchange, then what its reader may add
+ * to it (`ExchangeEnd`). It is held in one space, its messages': the page reads in it, and the run
+ * that opened it is never looked up.
  */
 export function RunConversationPage() {
   const { conversationId = "" } = useParams<{ conversationId: string }>();
@@ -77,7 +79,8 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
     );
   };
 
-  useReadShownRun(useRun(leaf).data);
+  const leafQuery = useRun(leaf);
+  useReadShownRun(leafQuery.data);
 
   const latest = messages[0]!;
   // The whole conversation's cost is only on its runs, not on the rows of its messages.
@@ -134,6 +137,10 @@ function Conversation({ messages }: { messages: readonly MessageRun[] }) {
                 onChoose={(to, step) => choose(turn.message.id, to, step)}
               />
             ))}
+            <ExchangeEnd
+              run={leafQuery.isPlaceholderData ? undefined : leafQuery.data}
+              agentName={agentName}
+            />
           </ConversationThread>
         </NestedRunHostContext>
       </TranscriptTextContext>

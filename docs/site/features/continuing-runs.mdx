@@ -34,7 +34,7 @@ This creates a new run, with its own status, timeout, usage and cost. The run yo
 
 You can continue the same run several times. Each new run starts from that one and knows nothing of the others. A run that asked a question is the exception: it is [answered once](#answer-a-run-that-asked).
 
-`previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). The web app has no control to continue a run by hand. In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
+`previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). In the web app, you continue your own exchange with a saved agent from [the conversation's page](#read-a-conversation). In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
 
 ## What can be continued
 
@@ -95,7 +95,9 @@ A run read by its id says all this in `question`: what was `asked`, whom the run
 
 **From a tool.** An agent or an MCP client that launched the run with `start_run` reads the questions in its result, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
 
-**Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter.
+**Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter, which the web app calls **To do**.
+
+**In the web app.** The question stands on the run's page and at the end of [the conversation's page](#read-a-conversation) (Preview). The one it waits for answers there, skips it or abandons it; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question. When someone answers first, the page says that what you were writing was not sent, and shows it with the answer that was kept.
 
 ## Continue an inline run
 
@@ -161,13 +163,15 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 ## Read a conversation
 
-In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the conversation's page (Preview). The page is read-only. Each message is a run, and shows:
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the conversation's page (Preview). Each message is a run, and shows:
 
-- **what was asked**, with the files sent. It is the text of the `message` field or, without one, the values of the input; for an inline run, its prompt;
+- **what was asked**, with the files sent. It is the text of the `message` field or, without one, the values of the input; for an inline run, its prompt; for a run that [answers a question](#answer-a-run-that-asked), the question, the answer and who gave it;
 - **the run**: its status, duration, tool calls and cost, its child runs' included, and a link to [its page](/features/runs#the-run-page);
 - **what the agent did**, folded, then its answer, its structured output and the files it published. A message that failed says why there.
 
 The page opens on the message of the line you came from, else on the latest one. Messages, and an answer being written, appear as they come. Opening the page reads the messages it shows, as opening a run does (see [Unread runs](/features/notifications#unread-runs)).
+
+**Go on with it.** Under the last message of an exchange you hold with a saved agent, a box sends the next one, at the version that run executed. It is there when the agent takes a `message` and needs no other input, and waits while a run is in progress. A run launched from the chat links to its conversation instead.
 
 **Several runs continue the same one.** The page shows one branch at a time. A **1 / 2** under a message says that others compete for its place, and its arrows switch to them.
 

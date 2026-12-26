@@ -6,11 +6,14 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { RunStatusBadge } from "../status-badge.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
+import { shownRunStatus } from "../../lib/shown-run-status.ts";
 import { render } from "../../test/render.tsx";
+import { makeRun } from "../../test/run-fixture.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -23,12 +26,18 @@ describe("RunStatusBadge", () => {
     expect(html).not.toMatch(/text-(success|destructive)/);
   });
 
+  it("draws a question that was answered as over, neither a success nor a failure", () => {
+    const html = render(<RunStatusBadge status="answered" />);
+    expect(html).toContain("question posée");
+    expect(html).not.toMatch(/text-(warning|success|destructive)/);
+  });
+
   it("gives every status a glyph of its own, and one to a status it does not know", () => {
     const glyph = (status: string) => {
       const [svg] = render(<RunStatusIcon status={status} />).match(/<svg.*<\/svg>/s) ?? [];
       return svg;
     };
-    const ended = [...terminalRunStatusValues, "later"].map(glyph);
+    const ended = [...terminalRunStatusValues, "answered", "later"].map(glyph);
     expect(ended).not.toContain(undefined);
     expect(new Set(ended).size).toBe(ended.length);
   });
@@ -47,4 +56,16 @@ describe("RunStatusBadge compact", () => {
   it("names the status for a screen reader when only the icon shows", () => {
     expect(html).toMatch(/<span class="sr-only">succès<\/span>/);
   });
+});
+
+it("shownRunStatus: an answered question waits no more, a turn that went well says nothing", () => {
+  const shown = (over: Partial<EnrichedRun>) => shownRunStatus(makeRun(over));
+  expect(shown({ status: "input_required" })).toBe("input_required");
+  expect(shown({ status: "input_required", answered_by_run_id: "run_2" })).toBe("answered");
+  expect(shown({ status: "success" })).toBe("success");
+  const turn = { interaction_mode: "conversation" } as const;
+  expect(shown({ ...turn, status: "success" })).toBeNull();
+  for (const status of ["running", "failed", "cancelled", "input_required"] as const) {
+    expect(shown({ ...turn, status })).toBe(status);
+  }
 });

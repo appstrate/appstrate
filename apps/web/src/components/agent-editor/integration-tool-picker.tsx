@@ -412,7 +412,7 @@ function IntegrationToolPanel({
             <span className="text-xs font-semibold">
               {t("agentEditor.integrations.tools.title")}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1">
               <Button
                 type="button"
                 variant="ghost"

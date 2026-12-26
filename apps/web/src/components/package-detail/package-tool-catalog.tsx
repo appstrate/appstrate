@@ -73,13 +73,11 @@ export function ToolName({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-foreground font-mono text-sm font-medium break-words">{name}</span>
+    // An address in a description gives way to the cell: `break-words` would keep its width.
+    <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+      <span className="text-foreground font-mono text-sm font-medium">{name}</span>
       {description && (
-        <span
-          className="text-muted-foreground line-clamp-2 text-xs break-words"
-          title={description}
-        >
+        <span className="text-muted-foreground line-clamp-2 text-xs" title={description}>
           {description}
         </span>
       )}

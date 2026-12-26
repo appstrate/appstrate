@@ -29,6 +29,8 @@ export const RUN_TREE_FIELDS = [
   "runNumber",
   "runOrigin",
   "status",
+  "answered_by_run_id",
+  "interaction_mode",
   "unread",
   "metadata",
   "started_at",

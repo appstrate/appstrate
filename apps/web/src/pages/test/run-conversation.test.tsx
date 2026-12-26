@@ -44,8 +44,6 @@ const message = (n: number, after: number | null, over: Partial<EnrichedRun> = {
     runNumber: n,
     spaceId: "spc_a",
     runOrigin: "platform",
-    origin_run_id: null,
-    origin_run: null,
     root_run_id: null,
     agent_name: "reporter",
     input: { message: `Question ${n}` },
@@ -584,5 +582,60 @@ describe("where a conversation opens", () => {
       );
       expect(page.reads).toEqual([]);
     }
+  });
+});
+
+describe("a question between two messages", () => {
+  const ASKED = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
+  const question = (over: object = {}) => ({
+    asked: { call_id: "c1", questions: ASKED },
+    awaiting: "user",
+    can_answer: false,
+    can_abandon: false,
+    ...over,
+  });
+  const asking = (over: object = {}) =>
+    message(1, null, {
+      status: "input_required",
+      userId: "usr_me",
+      question: question(),
+      ...over,
+    } as Partial<EnrichedRun>);
+  const answered = (response: object) => ({
+    ...said(""),
+    role: "tool",
+    parts: [{ type: "tool_call_response", id: "c1", name: "ask_user", response, is_error: false }],
+  });
+
+  it("is followed by its answer and who gave it, in place of the message there is none of", async () => {
+    const first = asking({ answered_by_run_id: "run_2", question: question({ awaiting: null }) });
+    const next = message(2, 1, { input: null });
+    const response = { answers: [{ choices: ["PDF"] }] };
+    const page = await view([first, next], {
+      transcripts: { run_2: [answered(response), { ...said("Réponse 2"), id: "2" }] },
+    });
+    expect(page.text()).toMatch(/question posée.*Quel format \?PDFPar Alice.*Run #2.*Réponse 2/);
+    expect(page.text()).not.toContain("Aucun message n’a été enregistré");
+    expect(page.text().match(/PDF/g)).toHaveLength(1);
+  });
+
+  it("ends the page on what its reader may do: the form for who is expected, nobody else", async () => {
+    const expected = await view([asking({ question: question({ can_answer: true }) })]);
+    expect(expected.names()).toEqual(expect.arrayContaining(["Répondre", "Passer"]));
+    expect(expected.text()).toContain("ne répondez jamais par un mot de passe");
+    const other = await view([asking({ userId: "usr_other" })]);
+    expect(other.text()).toContain("En attente de la réponse de Alice");
+    expect(other.names()).not.toContain("Répondre");
+    expect(other.names()).not.toContain("Abandonner");
+  });
+
+  it("at rest, ends on the conversation that launched the run, for its author alone", async () => {
+    const launched = { origin_chat_session_id: "chs_1", message_session_id: null };
+    const hrefs = async (userId: string) =>
+      (await view([message(1, null, { ...launched, userId })]))
+        .links()
+        .map((link) => link.attributes.get("href"));
+    expect(await hrefs("usr_me")).toContainEqual(expect.stringContaining("/chat/chs_1"));
+    expect(await hrefs("usr_other")).not.toContainEqual(expect.stringContaining("/chat/chs_1"));
   });
 });

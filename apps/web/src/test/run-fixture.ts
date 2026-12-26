@@ -37,8 +37,14 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
       cache_read_input_tokens: 30,
       cache_creation_input_tokens: 4,
     },
+    origin_run_id: null,
+    origin_run: null,
+    origin_chat_session_id: null,
     sub_runs: null,
     conversation: null,
+    interaction_mode: null,
+    question: null,
+    answered_by_run_id: null,
     ...overrides,
   } as unknown as EnrichedRun;
 }

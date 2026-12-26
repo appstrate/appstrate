@@ -230,7 +230,7 @@ describe("runCallOf", () => {
       ]);
       const answered = facts({ answered: true });
       expect(runSummary(TEXT, { ...base, status: "input_required", facts: answered })).toEqual([
-        "transcript.run.asked",
+        "common:status.answered",
       ]);
     });
 

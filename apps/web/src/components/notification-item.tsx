@@ -14,7 +14,7 @@ import { SpaceNameOf } from "./space-name";
 import { TableRowActions } from "./table-row-actions";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useCopyNotificationLink } from "../hooks/use-notification-link";
-import { useReadNotification } from "../hooks/use-notifications";
+import { useIsNotificationHeld, useReadNotification } from "../hooks/use-notifications";
 import { useStudioScope } from "../hooks/use-scope";
 import type { StudioScope } from "../lib/addresses";
 import {
@@ -108,8 +108,8 @@ export function NotificationTile({
 type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
 
 /**
- * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
- * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
+ * A row's handlers: `onRead` runs however the row is followed, and `onLeave` only when this tab goes
+ * there. A keyboard activation and a click with a modifier both fire `click`;
  * a middle click fires `auxclick`, as does a right click, which follows nothing.
  */
 function followHandlers(onRead: () => void, onLeave?: () => void) {
@@ -126,7 +126,8 @@ function followHandlers(onRead: () => void, onLeave?: () => void) {
 
 /**
  * A notification in a list (the bell, the history): one link to where it is answered, which marks
- * it read however it is followed. `onLeave`: this tab goes there (a panel closes), not a new one.
+ * it read however it is followed, unless it is held unread (`useIsNotificationHeld`). `onLeave`: this
+ * tab goes there (a panel closes), not a new one.
  */
 export function NotificationItem({
   notification,
@@ -222,6 +223,7 @@ function NotificationMenu({
 }) {
   const { t } = useTranslation("common");
   const read = useReadNotification({ background: false });
+  const isHeld = useIsNotificationHeld();
   const copyLink = useCopyNotificationLink();
   return (
     <div className={MENU_CLASS}>
@@ -239,7 +241,7 @@ function NotificationMenu({
             id: "mark-read",
             label: t("notifications.markRead"),
             icon: Check,
-            hidden: notification.read_at !== null,
+            hidden: notification.read_at !== null || isHeld(notification),
             onSelect: () => read(notification),
           },
         ]}

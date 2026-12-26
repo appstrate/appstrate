@@ -31,6 +31,7 @@ import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { isInFlight } from "../../lib/run-timeline";
 import { runReference, shownRunNumber } from "../../lib/run-title";
 import { describePreviousTurn } from "../../lib/run-turns";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { describeSubRuns } from "../../lib/sub-runs";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { LARGE_LIST, PanelGroups, PanelListFooter, PanelListToolbar } from "./panel-list-toolbar";
@@ -96,17 +97,18 @@ export function AgentFacts({
   const words = useTranscriptWords();
   const { status, sub_runs: below } = run;
   const failed = isFailedRunStatus(status);
+  const answered = shownRunStatus(run) === "answered";
   const word = (
     <span
       className={cn(
         "inline-block first-letter:uppercase",
-        onPage ? PAGE_TONE[status] : failed && "text-destructive",
+        onPage ? !answered && PAGE_TONE[status] : failed && "text-destructive",
         !onPage && status === "success" && "sr-only",
       )}
     >
       {status === "timeout"
         ? t("context.agents.timedOut")
-        : runStatusLabel(words.t, status, { answered: !!run.answered_by_run_id })}
+        : runStatusLabel(words.t, status, { answered })}
     </span>
   );
   const parts: [string, ReactNode][] = [];
@@ -298,7 +300,7 @@ export function AgentLine({
           </div>
         </div>
         <span className="relative flex shrink-0">
-          <RunStatusIcon status={run.status} className="size-4" />
+          <RunStatusIcon status={shownRunStatus(run) ?? run.status} className="size-4" />
           {run.unread ? (
             <span className="bg-destructive absolute -top-1 -right-1 size-1.5 rounded-full" />
           ) : null}

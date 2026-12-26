@@ -918,12 +918,11 @@ picks a model uses this component.
     d’exécution ») carries « Conversation » (`RunConversationLink`), a link of its own over the row's;
     a line that already opens the conversation never does. `RunLine` is the one line that ties a run
     to another page.
-- **A conversation's page** (`pages/run-conversation.tsx`): read-only, drawn as the chat's exchange
-  and never as a second one: the thread's column (`THREAD_WIDTH_CLASS`), one article per run, 32px
-  apart.
+- **A conversation's page** (`pages/run-conversation.tsx`): drawn as the chat's exchange and never as
+  a second one: the thread's column (`THREAD_WIDTH_CLASS`), one article per run, 32px apart.
   - The person's side is `UserTurn`: files, then `UserBubble`. A question past its retention or never
     recorded is said in words in its place; one the reader's role does not show, once, on the first
-    message.
+    message. A run opened by an answer shows it there (`GivenAnswer`), who gave it underneath.
   - Under it the run's line, muted, breaking between two figures: status, « Run #42 » (the one link to
     the run's page), duration, tools, cost with its sub-runs'. Then the work, folded, and the answer
     (`RunWork`), on the column's edge without an icon as in the chat, the output, the files, and a
@@ -936,6 +935,12 @@ picks a model uses this component.
     over (`useThreadScroll`). Until a message comes near the screen its run's line is drawn over a
     skeleton.
   - A table or a code block wider than the column scrolls in its own box.
+  - Its end (`ExchangeEnd`) is one block: the question that waits, else the box where the reader goes on
+    with an exchange of theirs (`MessageBox`), else the way to the chat that launched the run.
+- **A question that waits** (`components/agent-question/agent-question.tsx`) is one card, on the run's
+  page and at the end of its conversation: `pendingQuestion` says which of its cases the reader is in,
+  the form (`QuestionForm` of `packages/ui`) or a sentence and at most one way on. « Abandonner » is
+  confirmed. Settled elsewhere, it says what was being written was not sent, and shows it.
 
 ### Model configurations
 
@@ -1020,8 +1025,9 @@ picks a model uses this component.
     the kind's glyph on its corner in the kind's tone, a short title, two lines of detail, then the
     space and the name of what the row opens. The date ends the title's line on a wide row and
     follows the space on a narrow one. An unread row has a dot and the foreground colour, a read one
-    `text-muted-foreground`; a screen reader hears the kind and « non lue ». The whole row is one
-    link; the history's « … » menu stands beside it, never inside.
+    `text-muted-foreground`; a screen reader hears the kind and « non lue ». A question stays unread
+    until it is settled (`useIsNotificationHeld`). The whole row is one link; the history's « … » menu
+    stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one list:
   `components/package-collection.tsx`, with `PackageCard` and `packages-table.tsx`. Do not build
   another.
@@ -1095,7 +1101,9 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
 - **Status badge**: `RunStatusBadge` from `components/status-badge.tsx` maps a run status (success,
   input_required, failed, running, pending, timeout, cancelled) to the `packages/ui` `Badge` variant,
   icon and translated label; `input_required` asks for something, so it takes the warning tone, with a
-  border that tells it from a timeout; `compact` is a bare icon on a phone, `unread` adds the dot.
+  border that tells it from a timeout. What a run shows is `shownRunStatus`: `answered`, neutral, once
+  its question was; nothing for a conversation's message that went well. `compact` is a bare icon on a
+  phone, `unread` adds the dot.
   Other statuses have their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
   `ModelUnavailableBadge`, `HealthIssueBadge`; an integration's tool wears one badge from
   `toolStatusBadge` (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn

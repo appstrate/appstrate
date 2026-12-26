@@ -458,6 +458,7 @@
   "externalTool": "External tool",
   "status.success": "success",
   "status.input_required": "waiting for an answer",
+  "status.answered": "question asked",
   "status.failed": "failed",
   "status.running": "running",
   "status.pending": "pending",

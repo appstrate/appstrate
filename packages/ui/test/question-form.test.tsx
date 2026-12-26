@@ -6,10 +6,10 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { act, useState, type ComponentProps } from "react";
+import { act, useState, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AskedQuestion, QuestionAnswer, QuestionReply } from "@appstrate/core/question";
-import { QuestionAnswers } from "../src/transcript/answer-lines.tsx";
+import { GivenAnswer, QuestionAnswers } from "../src/transcript/answer-lines.tsx";
 import { QuestionForm } from "../src/transcript/question-form.tsx";
 import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
 
@@ -141,6 +141,19 @@ describe("QuestionForm", () => {
       expect(isDisabled(form.button(name))).toBe(true);
   });
 
+  it("draws what its owner adds after its own buttons, and never sends for it", () => {
+    let abandoned = 0;
+    const actions = (
+      <button type="button" onClick={() => (abandoned += 1)}>
+        abandon
+      </button>
+    );
+    const form = open([FORMAT], { actions });
+    expect(form.text()).toMatch(/question\.submit.*question\.skip.*abandon/);
+    form.press("abandon");
+    expect([abandoned, form.replies]).toEqual([1, []]);
+  });
+
   it("sends once: pending, it says so and keeps its buttons in reach of the focus", () => {
     const form = open([FORMAT, NAME]);
     form.type(1, "invoices.pdf");
@@ -168,13 +181,17 @@ describe("QuestionForm", () => {
   });
 });
 
+function draw(node: ReactNode) {
+  const at = container();
+  const root = createRoot(at);
+  mounted.push(() => act(() => root.unmount()));
+  act(() => root.render(node));
+  return at;
+}
+
 describe("QuestionAnswers", () => {
   const read = (outcome?: ComponentProps<typeof QuestionAnswers>["outcome"]) => {
-    const at = container();
-    const root = createRoot(at);
-    mounted.push(() => act(() => root.unmount()));
-    act(() => root.render(<QuestionAnswers questions={[FORMAT, NAME]} outcome={outcome} />));
-    return elementsOf(at)
+    return elementsOf(draw(<QuestionAnswers questions={[FORMAT, NAME]} outcome={outcome} />))
       .filter(({ tagName }) => tagName === "DT" || tagName === "DD")
       .map(({ textContent }) => textContent);
   };
@@ -189,5 +206,30 @@ describe("QuestionAnswers", () => {
     const unanswered = ["Which format?", "PDF", "Word", "Which name?"];
     expect(read()).toEqual(unanswered);
     expect(read({ skipped: true })).toEqual(unanswered);
+  });
+});
+
+describe("GivenAnswer", () => {
+  const text = (props: ComponentProps<typeof GivenAnswer>) =>
+    draw(<GivenAnswer {...props} />).textContent;
+
+  it("reads the questions with the reply, a skipped one included", () => {
+    const answers = { answers: [{ choices: ["PDF"] }, { text: "x.pdf" }] };
+    expect(text({ questions: [FORMAT, NAME], outcome: answers })).toBe(
+      "Which format?PDFWhich name?x.pdf",
+    );
+    expect(text({ questions: [NAME], outcome: { skipped: true } })).toBe(
+      "Which name?transcript.question.skipped",
+    );
+    expect(text({ outcome: { in_message: true } })).toBe("transcript.question.inMessage");
+  });
+
+  it("numbers several answers whose questions are not known, never a single one", () => {
+    const items = (answers: QuestionAnswer[]) =>
+      elementsOf(draw(<GivenAnswer outcome={{ answers }} />))
+        .filter(({ tagName }) => tagName === "LI")
+        .map(({ textContent }) => textContent);
+    expect(items([{ text: "a" }, {}])).toEqual(["a", "question.noAnswer"]);
+    expect(items([{ text: "a" }])).toEqual([]);
   });
 });
