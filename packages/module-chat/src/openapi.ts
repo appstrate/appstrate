@@ -8,6 +8,7 @@
 
 import { catalogueSources } from "@appstrate/shared-types/chat/commands";
 import { SESSION_ID_PATTERN } from "./session-id.ts";
+import { ANSWER_TEXT_MAX_CHARS } from "@appstrate/core/question";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -85,6 +86,73 @@ const submittedMessage = {
     },
   },
   additionalProperties: true,
+} as const;
+
+/** What the person answered to a question of the assistant, on its card. */
+const questionReply = {
+  type: "object",
+  required: ["turn_id", "call_id"],
+  additionalProperties: false,
+  description:
+    "The answer to the question the last message ended on (its `tool_call` part marked `question`), in place of `message`. Either `answers` or `skipped`. Writing a plain `message` instead answers the whole question in one's own words.",
+  properties: {
+    turn_id: { type: "string", minLength: 1, description: "The message that asked." },
+    call_id: { type: "string", minLength: 1, description: "The `id` of its call." },
+    answers: {
+      type: "array",
+      description:
+        "One item per question, in their order, `{}` for one left without an answer; one of them at least says something.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          choices: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            description: "Labels the question offers; one, unless it is `multiple`.",
+          },
+          text: {
+            type: "string",
+            minLength: 1,
+            maxLength: ANSWER_TEXT_MAX_CHARS,
+            description: "The person's own words, alone or beside their choices.",
+          },
+        },
+      },
+    },
+    skipped: { type: "boolean", enum: [true], description: "The person chose not to answer." },
+  },
+} as const;
+
+/** Which path of a conversation is on screen, and where it has others. */
+const chatPath = {
+  type: "object",
+  required: ["head_turn_id", "versions"],
+  properties: {
+    head_turn_id: {
+      type: ["string", "null"],
+      description:
+        "The last message of the current path, from which the next one goes on. Null before the first message.",
+    },
+    versions: {
+      type: "array",
+      description:
+        "The messages of the current path that have other versions, in the order of the path.",
+      items: {
+        type: "object",
+        required: ["turn_id", "turn_ids"],
+        properties: {
+          turn_id: { type: "string", description: "The version on the current path." },
+          turn_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: "Every version, itself included, oldest first.",
+          },
+        },
+      },
+    },
+  },
 } as const;
 
 /** The model settings a conversation keeps, `null` when it has none of its own. */
@@ -457,7 +525,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session",
       description:
-        "One conversation, with the tokens and cost of its own messages. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
+        "One conversation, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -472,6 +540,7 @@ export const chatPaths = {
               schema: {
                 allOf: [
                   { $ref: "#/components/schemas/ChatSession" },
+                  chatPath,
                   {
                     type: "object",
                     required: ["usage", "cost", "cost_pricing_status"],
@@ -704,6 +773,59 @@ export const chatPaths = {
       },
     },
   },
+  "/api/orgs/{orgId}/chat/sessions/{id}/head": {
+    put: {
+      operationId: "showChatMessageVersion",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Chat"],
+      summary: "Show another version of a message",
+      description:
+        "Goes back to another version of a message (`versions` of `getChatSession`), and to what followed it: the most recent message under it becomes the conversation's last. The next message goes on from there. Nothing is deleted nor undone. A message already on the current path changes nothing.",
+      parameters: [
+        { $ref: "#/components/parameters/OrgIdPath" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["turn_id", "head_turn_id"],
+              additionalProperties: false,
+              properties: {
+                turn_id: { type: "string", minLength: 1, description: "The version to show." },
+                head_turn_id: {
+                  type: "string",
+                  minLength: 1,
+                  description: "The conversation's last message, as the caller holds it.",
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "The conversation's current path.",
+          headers: stdHeaders,
+          content: { "application/json": { schema: chatPath } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`chat_head_moved`: the conversation goes on from another message than `head_turn_id`. Or `chat_turn_in_flight`: a message is being answered. RFC 9457 problem+json.",
+          content: problem,
+        },
+        "429": {
+          $ref: "#/components/responses/RateLimited",
+          description: "Rate limited (120/min per caller)",
+        },
+      },
+    },
+  },
   "/api/orgs/{orgId}/chat/sessions/{id}/transcript": {
     get: {
       operationId: "getChatSessionTranscript",
@@ -712,7 +834,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session's transcript",
       description:
-        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the person, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. A conversation that replies to a run (`reply_to_run_id`) opens on that run\'s own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider\'s signature.\n\nLong values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call\'s arguments or a step\'s value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.\n\nPass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
+        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). A conversation that replies to a run (`reply_to_run_id`) opens on that run\'s own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider\'s signature.\n\nLong values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call\'s arguments or a step\'s value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.\n\nPass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -764,6 +886,11 @@ export const chatPaths = {
         },
         "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`chat_head_moved`: `after` is no entry of the current path. Read it again from its start. RFC 9457 problem+json.",
+          content: problem,
+        },
         "429": {
           $ref: "#/components/responses/RateLimited",
           description: "Rate limited (120/min per caller)",
@@ -822,6 +949,8 @@ export const chatPaths = {
       description: [
         "Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
         "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
+        "**Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.",
+        "**Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.",
         "**Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
         "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
         "**Visibility.** Every space a call acts in, or a result discloses, is recorded on the conversation, which stays openable only while the caller reaches all of them with `chat:read`.",
@@ -852,8 +981,10 @@ export const chatPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["id", "message"],
+              required: ["id"],
               additionalProperties: false,
+              description:
+                "Exactly one of `message` and `answer`, or neither with `replaces_turn_id`.",
               properties: {
                 id: {
                   type: "string",
@@ -862,6 +993,19 @@ export const chatPaths = {
                     "Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it.",
                 },
                 message: submittedMessage,
+                answer: questionReply,
+                replaces_turn_id: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "The message this one takes the place of, by its `turn_id`: one of the current path that the person opened (else a 400 naming the field). Needs `head_turn_id`.",
+                },
+                head_turn_id: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "The conversation's last message, as the caller holds it. With `replaces_turn_id` it must still be the last; else it must still be on the current path.",
+                },
                 modelId: {
                   type: "string",
                   description:
@@ -905,6 +1049,34 @@ export const chatPaths = {
         },
       },
       responses: {
+        "200": {
+          description:
+            "The question was answered already, by the message `turn_id`. Nothing was stored.",
+          headers: stdHeaders,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["turn_id", "answered"],
+                additionalProperties: false,
+                properties: {
+                  turn_id: { type: "string" },
+                  answered: {
+                    type: "object",
+                    additionalProperties: false,
+                    description:
+                      "How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message.",
+                    properties: {
+                      answers: questionReply.properties.answers,
+                      skipped: { type: "boolean", enum: [true] },
+                      in_message: { type: "boolean", enum: [true] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         "202": {
           description: "The message is stored and its answer started.",
           headers: stdHeaders,
@@ -922,7 +1094,8 @@ export const chatPaths = {
                   },
                   user_entry_id: {
                     type: "string",
-                    description: "The id of the stored `user` entry.",
+                    description:
+                      "The id of the last entry the message opens on: its `user` entry, or the step that follows an answer given on a card.",
                   },
                   uploads: {
                     type: "array",
@@ -950,7 +1123,7 @@ export const chatPaths = {
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
+            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
         },
         "402": {
           description:
@@ -961,7 +1134,7 @@ export const chatPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the message was starting; nothing was written, and sending it again starts it with the new scope. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.",
+            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.\n\nOr `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.",
           content: problem,
         },
         "429": {

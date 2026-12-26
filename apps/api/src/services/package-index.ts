@@ -120,6 +120,7 @@ export async function listAgentIndex(
       // The draft manifest's `version` above says nothing about publication:
       // `published` is whether omitting the version selector at launch resolves.
       published: isPublished(row),
+      is_assistant: row.isAssistant,
       type: row.type,
       ...(inactive ? { inactive_required_integrations: requiredIds(inactive[i]!) } : {}),
     };

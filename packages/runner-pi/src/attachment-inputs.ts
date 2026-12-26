@@ -15,10 +15,8 @@ export type AttachmentImages = ReadonlyMap<string, ReadonlyMap<string, PiImageCo
 /**
  * Base64 bytes of binary input one model request may carry, in all: under the llm-proxy's default
  * request cap (`LLM_PROXY_LIMITS.max_request_bytes`, 10 MiB) with room left for the text of the
- * conversation. The three kinds of binary share it, each bounded on its own path:
- * - tool-result images: {@link INLINE_IMAGE_BUDGET_BYTES}, by the runner's `inlineImageBudgetExtension`;
- * - PDFs: {@link TURN_PDF_MAX_BYTES} raw per turn, by `createTurnPdfInput`;
- * - attachment images: what is left, {@link ATTACHMENT_IMAGE_BUDGET_BYTES}.
+ * conversation. Tool-result images and PDFs are bounded on their own paths; attachment images get
+ * what those leave.
  */
 export const REQUEST_BINARY_BUDGET_BYTES = 7 * 1024 * 1024;
 

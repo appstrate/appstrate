@@ -163,9 +163,9 @@ export function isSheetAddress(address: Address): boolean {
   return address.level === "organization" && address.rest.startsWith("packages/");
 }
 
-/** A page of the chat product: the conversations, and My assistant. */
+/** A page of the chat product. */
 export function isChatAddress(address: Address): address is Extract<Address, { level: "work" }> {
-  return address.level === "work" && /^(chat|assistant)(\/|$)/.test(address.rest);
+  return address.level === "work" && /^chat(\/|$)/.test(address.rest);
 }
 
 /**

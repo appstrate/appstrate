@@ -70,6 +70,16 @@ describe("the settings in force", () => {
     expect(selectedModelOf(MODELS, on("mine"), on(null, high)).generation).toEqual({});
   });
 
+  it("are never those chosen for another model", () => {
+    const high = { reasoning_level: "high" as const };
+    const generation = (...choices: Parameters<typeof selectedModelOf>[1][]) =>
+      selectedModelOf(MODELS, choices[0]!, choices[1]!).generation;
+    expect(generation(on("org"), on("assistant", high))).toEqual({});
+    expect(generation(on("dead", high), on("assistant"))).toEqual({});
+    expect(generation(on("dead"), on("assistant", high))).toEqual(high);
+    expect(generation(on(null), on("dead", high))).toEqual({});
+  });
+
   it("follow a pick, without what the picked model refuses", () => {
     const own = on("org", { reasoning_level: "high", temperature: 0.2 });
     expect(pickChange(MODELS, own, "mine")).toEqual({

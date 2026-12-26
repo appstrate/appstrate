@@ -43,19 +43,25 @@ Without an origin space, a new connection goes to your personal space. For other
   **My assistant** and the assistant's memory are not yet in the latest release.
 </Callout>
 
-The assistant that answers you is yours alone. Open **My assistant** above your conversations, or under **Build** in your personal space. Only you can read or change it, whatever the role of others.
+The assistant that answers you is yours alone. Open **Assistant settings** in the settings menu of the message box (the **+** on a phone), or **My assistant** under **Settings** in the Studio. Only you can read or change it, whatever the role of others.
 
-| Setting                  | What it does                                                                                                                             |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Instructions**         | What it follows in every conversation                                                                                                    |
-| **Model**                | The model it uses when a conversation has none of its own                                                                                |
-| **Skills always loaded** | The [skills](/features/skills) it reads in full each time, with the space of each                                                        |
-| **Memory**               | What it keeps from one conversation to the next. The list says who wrote each memory. Correct or delete one, or clear them all           |
-| **Without you**          | The integrations it has when a [schedule](/features/scheduling) starts it, and its schedules. In the chat, it can use everything you can |
+| Setting                  | What it does                                                                                                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instructions**         | What it follows in every conversation                                                                                                                                            |
+| **Model**                | The model it uses when a conversation has none of its own                                                                                                                        |
+| **Skills always loaded** | The [skills](/features/skills) it reads in full each time, with the space of each                                                                                                |
+| **Memory**               | What it keeps from one conversation to the next. The list says who wrote each memory. Correct or delete one, or clear them all                                                   |
+| **Without you**          | The integrations it has when a [schedule](/features/scheduling) starts it, and its schedules. Such a run can send you a notification. In the chat, it can use everything you can |
 
 Turned off, the memory is neither read nor written, and what it holds is kept. It holds 100 notes at most.
 
-**Open in the Studio** shows the assistant in the ordinary agent editor. **Delete** erases its instructions, skills, memory and schedules. Your conversations stay. Your next message, or the next time you open **My assistant**, creates an empty one. It cannot be deleted while it is answering.
+Each agent has its own memory. A schedule of the assistant starts the assistant itself, so its runs use this one. An agent the assistant creates for you has another, whoever starts it.
+
+**View the agent page** shows the assistant in the ordinary agent editor. The Studio's list of agents and the dashboard leave it out. **Delete** erases its instructions, skills, memory and schedules. Your conversations stay. Your next message, or the next time you open **My assistant**, creates an empty one. It cannot be deleted while it is answering.
+
+**Fork** copies the instructions, skills and integrations it holds now into an ordinary agent, under the name you give. The copy is yours to share, publish or move to a team. It has neither the memory, the schedules nor the model you chose, and its access to Appstrate is off until you select it in the editor. The assistant itself has no version, cannot be shared or given to another owner, and is not in the [catalog](/using-appstrate/webapp#spaces-and-the-catalog).
+
+On its page in the Studio, **Deactivate** stops its launches and schedules. The chat still answers.
 
 **In a conversation.** When the assistant writes, changes or deletes a memory, the conversation says so on one line. **Delete** stands beside a memory it just wrote.
 
@@ -63,7 +69,7 @@ The assistant never changes its own settings: it proposes a change on a card. Th
 
 **After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, and the assistant goes on from there.
 
-While you preview a role, **My assistant** and the cards are hidden.
+While you preview a role, your assistant's settings and the cards are hidden.
 
 ## What the assistant can do
 
@@ -76,7 +82,30 @@ You can leave while the assistant is answering and read the saved answer when yo
 
 The assistant shows its reasoning in a collapsible row, and names the model that answered. One turn (your message and everything done to answer it) lasts 10 minutes at most and makes at most 30 model calls. Runs keep going past that limit.
 
-When a turn fails, the message says why and offers **Retry**: a refused key, a rate limit, no credit left, a connection to renew. If the server returned a request ID, an administrator can look it up in the logs.
+When a turn fails, the message says why and offers **Retry**: a refused key, a rate limit, no credit left, a connection to renew, or a chat already answering as many messages as it can. If the server returned a request ID, an administrator can look it up in the logs.
+
+### Answer the assistant's questions
+
+When it needs a detail from you, the assistant can ask 1 to 4 questions on a card in the conversation, then waits (Preview).
+
+- **Answer on the card.** Pick a choice, write your own answer, or both, then press **Answer**. For a single question with one choice to make, a click on the choice is enough. You can leave some of the questions blank.
+- **Skip** lets the assistant go on without an answer.
+- **Or just write.** What you type in the message box answers the card too.
+
+If you answer in another tab, what you were typing on the card moves to the message box.
+
+**Change the answer**, on the answered card, sends another one and starts again from there. A card takes no answer any more once the message that asked it was stopped or failed.
+
+### Go back to an earlier message
+
+Under each of your messages (Preview):
+
+- **Edit the message** opens it in place, with its files. Sending it starts the conversation again from there.
+- **Try again** sends the same message once more.
+
+The former version is kept. **1 / 2** under the message shows how many versions there are, and its arrows bring back each one with everything that followed it. Your next message follows the version on screen.
+
+Going back changes the conversation, not what was done in it: a file created, an email sent or a run launched since stays. The chat reminds you of it when something was done after that message. Neither action is offered while the assistant is answering.
 
 ### Follow a run
 

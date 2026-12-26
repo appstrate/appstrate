@@ -21,11 +21,13 @@ import { readChatCommands } from "./commands.ts";
 import { deleteConversation } from "./delete.ts";
 import { judgeModelChoice } from "./model.ts";
 import { launchingSession, livingRunCounts } from "./owed-runs.ts";
+import { pathOf, readMessageTree } from "./path.ts";
 import { connectPlatformMcp, platformMcpAccess } from "./platform-connection.ts";
 import { openAuthorBearer, reachOf } from "./reach.ts";
 import { replyOrigin } from "./reply.ts";
 import { warnIfDefaultChatConcurrency } from "./seats.ts";
 import { sendMessage } from "./send.ts";
+import { showVersion } from "./show-version.ts";
 import { stopConversation } from "./stop.ts";
 import { startWakes, wakeConversation } from "./wake.ts";
 
@@ -97,7 +99,7 @@ export const chatMessageServices: PlatformServices["chatMessages"] = {
       });
     });
     warnIfDefaultChatConcurrency();
-    await startWakes();
+    startWakes();
   },
   send: (c, body) => sendMessage(c as Context<AppEnv>, body),
   stop: (orgId, sessionId) => stopConversation({ orgId, sessionId }),
@@ -105,10 +107,17 @@ export const chatMessageServices: PlatformServices["chatMessages"] = {
   commands: (c, spaceId) => chatCommands(c as Context<AppEnv>, spaceId),
   transcript: (orgId, chatSessionId, page) =>
     listServedEntries({ orgId }, { chatSessionId }, page, NOTHING_WITHHELD),
+  path: async (orgId, chatSessionId) => {
+    const tree = await readMessageTree(orgId, chatSessionId);
+    return tree ? pathOf(tree) : { head_turn_id: null, versions: [] };
+  },
+  showVersion: (orgId, sessionId, choice) => showVersion({ orgId, sessionId }, choice),
   states: conversationStates,
   judgeModelChoice,
   replyOrigin: (c, orgId, runId) => replyOrigin(c as Context<AppEnv>, orgId, runId),
-  runStatusChanged: async ({ orgId, runId, status }) => {
+  runStatusChanged: async ({ orgId, runId, status, messageSessionId }) => {
+    // No conversation launched its own message.
+    if (messageSessionId) return;
     const session = await launchingSession(orgId, runId);
     if (!session) return;
     // The list counts the runs that go (`active_runs`): one just started or ended.

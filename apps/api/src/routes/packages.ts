@@ -192,9 +192,7 @@ import {
   internalError,
 } from "../lib/errors.ts";
 import { isManifestTextFallback } from "../lib/manifest-utils.ts";
-import { endAssistantRole } from "../services/assistant/assistant.ts";
-import { assertNotAssistant, assistantOwner } from "../services/assistant/lock.ts";
-import { lockIdleAgent } from "../services/state/runs.ts";
+import { assertNotAssistant } from "../services/assistant/lock.ts";
 
 // ═══════════════════════════════════════════════
 // Shared helpers for package CRUD routes
@@ -1642,6 +1640,7 @@ export function createPackagesRouter() {
     // reach at all, 403 when they can see it but do not govern it. It hands
     // back the row, so the type and the old home are not read twice.
     const pkg = await assertPackageMutationAccess(c, packageId, "write");
+    await assertNotAssistant(packageId, "Moving it to another space");
 
     const body = await readJsonBody(c, packageHomeSpaceSchema);
     const target = body.home_space_id;
@@ -1731,11 +1730,6 @@ export function createPackagesRouter() {
         if (refusal !== null) {
           reportPermissionDenial(c, "integrations:configure");
           throw forbidden(refusal);
-        }
-        // Another space's people will edit it: it stops being an assistant, once its runs are over.
-        if ((await assistantOwner(packageId, tx)) !== null) {
-          await lockIdleAgent(tx, { orgId }, packageId);
-          await endAssistantRole(tx, orgId, packageId);
         }
         await tx
           .update(packages)
@@ -1866,6 +1860,8 @@ export function createPackagesRouter() {
         switch (result.code) {
           case "ALREADY_OWNED":
             throw invalidRequest("You already own this package");
+          case "NAME_REQUIRED":
+            throw invalidRequest("Name the copy of your assistant: send `name`", "name");
           case "NOT_FOUND":
             throw notFound("Package not found");
           case "NAME_COLLISION":

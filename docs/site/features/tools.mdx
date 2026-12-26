@@ -69,6 +69,8 @@ Excerpt of the agent manifest:
 }
 ```
 
+The integration also lists `ask_user`, which asks the person a question on a card and waits for their answer (Preview). Only your personal assistant gets it, in a [chat conversation](/using-appstrate/chat#answer-the-assistants-questions). Any other agent that selects it goes without it, and so does the assistant in a run you launch or schedule. An agent that lacks a detail says so in its answer, and you [continue its run](/features/continuing-runs).
+
 `note`, `edit_note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
 On a run the platform hosts, an agent that declares no `output` answers with its last message (Preview): the user reads it in the run's **Results** tab, and a run launched by another run ([child run](/features/child-runs)) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. Anything else reaches the user through a tool: `output`, `log`, or a file. An application that calls the agent through the [Responses API](/api/responses-api) receives every message (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.

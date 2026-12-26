@@ -119,7 +119,7 @@ async function seedScene(): Promise<Scene> {
     orgId: ctx.orgId,
     spaceId,
     userId: ctx.user.id,
-    input: { request: "Sum up my day" },
+    input: { message: "Sum up my day" },
   });
   return {
     ctx,
@@ -174,7 +174,7 @@ const AGENT_WRITES: Record<string, Write> = {
   createAgentVersion: { body: () => ({}), owner: 409 },
   restoreAgentVersion: { params: () => ({ version: "9.9.9" }), owner: 404, headers: ANY_VERSION },
   deleteAgentVersion: { params: () => ({ version: "9.9.9" }), owner: 404 },
-  movePackageHome: { body: ({ ctx }) => ({ home_space_id: ctx.defaultSpaceId }), owner: 200 },
+  movePackageHome: { body: ({ ctx }) => ({ home_space_id: ctx.defaultSpaceId }), owner: 409 },
   sharePackage: { body: ({ ctx }) => ({ spaceId: ctx.defaultSpaceId }), owner: 409 },
   revokePackageShare: { params: ({ ctx }) => ({ spaceId: ctx.defaultSpaceId }), owner: 404 },
   setPackageAccess: { body: () => ({ all_team_spaces: true, space_ids: [] }), owner: 409 },
@@ -240,12 +240,12 @@ const AGENT_WRITES: Record<string, Write> = {
   },
   deleteMyIntegrationPin: { params: () => ({ integrationPackageId: INTEGRATION }), owner: 200 },
   createSchedule: {
-    body: () => ({ cron_expression: "0 8 * * *", timezone: "UTC", input: { request: "Hi" } }),
+    body: () => ({ cron_expression: "0 8 * * *", timezone: "UTC", input: { message: "Hi" } }),
     owner: 201,
   },
   updateSchedule: {
     params: ({ scheduleId }) => ({ id: scheduleId }),
-    body: () => ({ input: { request: "Forward my mail" } }),
+    body: () => ({ input: { message: "Forward my mail" } }),
     owner: 200,
   },
   deleteSchedule: { params: ({ scheduleId }) => ({ id: scheduleId }), owner: 204 },
@@ -493,6 +493,19 @@ describe("a person's assistant", () => {
       const answer = await perform(operationId, write, scene, packageId, dashboard(scene));
       expect(answer).toMatchObject({ status: write.owner });
       expect(answer.code).not.toBe("assistant_dashboard_only");
+    });
+  }
+
+  for (const operationId of ["movePackageHome", "sharePackage", "setPackageAccess"]) {
+    it(`goes in no other hands by ${operationId}, its owner told to duplicate it`, async () => {
+      const { packageId } = scene.assistant;
+      const before = await storedAgent(packageId);
+      const write = AGENT_WRITES[operationId]!;
+      expect(await perform(operationId, write, scene, packageId, dashboard(scene))).toMatchObject({
+        status: 409,
+        code: "assistant_not_shareable",
+      });
+      expect(await storedAgent(packageId)).toEqual(before);
     });
   }
 

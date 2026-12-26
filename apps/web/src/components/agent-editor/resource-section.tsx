@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { ListToolbar } from "../list-toolbar";
 import { Badge } from "@appstrate/ui/components/badge";
-import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
+import { EmptyState, EmptyStateAction, ErrorState, NoMatchState } from "../page-states";
 import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
 import { useSkillLoadingColumns } from "./skill-loading-columns";
@@ -512,6 +512,8 @@ export function ResourcePicker({
   title,
   items,
   isLoading = false,
+  error,
+  noMatch,
   onClose,
   onAdd,
 }: {
@@ -519,6 +521,10 @@ export function ResourcePicker({
   items: CatalogItem[];
   /** For a caller that reads the catalogue once the picker is open. */
   isLoading?: boolean;
+  /** Why the catalogue could not be read. */
+  error?: unknown;
+  /** Said when nothing answers the search; the dependencies' by default. */
+  noMatch?: string;
   onClose: () => void;
   onAdd: (ids: string[]) => void;
 }) {
@@ -554,8 +560,10 @@ export function ResourcePicker({
               <Skeleton key={i} className="h-5 w-2/3" />
             ))}
           </Waiting>
+        ) : error ? (
+          <ErrorState error={error} compact />
         ) : shown.length === 0 ? (
-          <NoMatchState message={t("editor.resourceNoMatch")} onReset={list.reset} />
+          <NoMatchState message={noMatch ?? t("editor.resourceNoMatch")} onReset={list.reset} />
         ) : (
           shown.map((item) => (
             <label

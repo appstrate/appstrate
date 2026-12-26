@@ -10,6 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import {
   assistantProposals,
+  chatSessions,
   connectionCalls,
   fileLinks,
   files,
@@ -133,6 +134,15 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
       }),
     );
   }
+  // On a path of its own, left behind.
+  const left = await seedMessage(ctx, assistantId, conversations[0]!, {
+    spaceId: scope.spaceId,
+    entries: [said("user", erase), said("assistant", erase)],
+  });
+  await db
+    .update(chatSessions)
+    .set({ headRunId: messages[0]!.id })
+    .where(eq(chatSessions.id, conversations[0]!));
   const message = messages[0]!;
   const other = messages[1]!;
   const conversation = conversations[0]!;
@@ -149,19 +159,16 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     reason: erase,
   });
 
-  // Runs of the assistant that are no message, an earlier one's included.
+  // Runs of the assistant that are no message, one deleted since included.
   const scheduled = await seedRun({
     ...personal,
     packageId: assistantId,
     ofAssistant: true,
     input: { text: erase },
   });
-  const earlier = `@${person}/earlier-assistant`;
-  await seedPackage({ id: earlier, orgId, homeSpaceId: teamId, draftContent: keep });
-  const ofEarlier = await seedRun({
+  const ofDeleted = await seedRun({
     ...personal,
-    spaceId: teamId,
-    packageId: earlier,
+    packageId: null,
     ofAssistant: true,
     input: { text: erase },
   });
@@ -192,7 +199,9 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   ];
   await appendTranscriptEntries({ orgId }, { runId: composed.id }, [said("assistant", erase)]);
 
-  // What stays: another agent's runs, and an inline run of a team space.
+  // What stays: other agents' runs, and an inline run of a team space.
+  const teamAgent = `@${person}/team-agent`;
+  await seedPackage({ id: teamAgent, orgId, homeSpaceId: teamId, draftContent: keep });
   const agent = `@${person}/agent`;
   await seedPackage({ id: agent, orgId, homeSpaceId: scope.spaceId, draftContent: keep });
   const launched = { originChatSessionId: conversation, originRunId: message.id };
@@ -201,7 +210,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     await seedRun({
       ...personal,
       spaceId: teamId,
-      packageId: earlier,
+      packageId: teamAgent,
       input: { text: keep },
       ...launched,
     }),
@@ -212,7 +221,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   const inSpace = kept[0]!;
   const inTeamSpace = kept[1]!;
 
-  const erased = [message, other, scheduled, ofEarlier, ...inlines];
+  const erased = [message, other, scheduled, ofDeleted, ...inlines, left];
   const erasedFiles = [
     await file(erase, scope.spaceId, { chatSessionId: conversation }),
     await file(erase, teamId, { chatSessionId: inTeam }),
@@ -221,7 +230,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     await file(erase, scope.spaceId, { chatSessionId: conversation }, inTeamSpace.id),
     await file(erase, scope.spaceId, { runId: message.id }),
     await file(erase, scope.spaceId, { runId: composed.id }, inlines[2]!.id),
-    await file(erase, teamId, { runId: ofEarlier.id }),
+    await file(erase, scope.spaceId, { runId: ofDeleted.id }),
   ];
   const keptFiles = [
     await file(keep, scope.spaceId, { chatSessionId: conversation }, inSpace.id),

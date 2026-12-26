@@ -137,6 +137,43 @@ describe("chatSendSchema body fields", () => {
   });
 });
 
+describe("chatSendSchema of an answer, and of another version of a message", () => {
+  const message = { id: "msg_1", role: "user", parts: [{ type: "text", text: "salut" }] };
+  const answer = { turn_id: "run_q", call_id: "call_1", skipped: true };
+  const version = { replaces_turn_id: "run_a", head_turn_id: "run_b" };
+  const takes = (body: Record<string, unknown>) =>
+    chatSendSchema.safeParse({ id: SESSION_ID, ...body }).success;
+
+  it.each([
+    ["an answer alone", { answer }],
+    ["a message in place of another", { message, ...version }],
+    ["an answer in place of another", { answer, ...version }],
+    ["the same again", version],
+    ["a message on a head", { message, head_turn_id: "run_b" }],
+  ])("takes %s", (_, body) => {
+    expect(takes(body)).toBe(true);
+  });
+
+  it.each([
+    ["nothing to send", {}],
+    ["a head alone", { head_turn_id: "run_b" }],
+    ["both a message and an answer", { message, answer }],
+    ["a replacement without the head it is seen from", { message, replaces_turn_id: "run_a" }],
+    ["an answer that says nothing", { answer: { turn_id: "run_q", call_id: "call_1" } }],
+    ["an answer of an unknown shape", { answer: { ...answer, note: "x" } }],
+  ])("refuses %s", (_, body) => {
+    expect(takes(body)).toBe(false);
+  });
+
+  it("keeps what a person wrote storable", () => {
+    const parsed = chatSendSchema.parse({
+      id: SESSION_ID,
+      answer: { turn_id: "run_q", call_id: "call_1", answers: [{ text: "a\u0000b" }] },
+    });
+    expect(JSON.stringify(parsed.answer)).not.toContain("\\u0000");
+  });
+});
+
 describe("chatSendSchema user message metadata", () => {
   const withMetadata = (metadata: unknown) => ({
     id: SESSION_ID,

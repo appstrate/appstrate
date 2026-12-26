@@ -13,7 +13,12 @@ import { cn } from "@appstrate/ui/cn";
 import { LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { mergeRegister } from "@lexical/utils";
-import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND } from "lexical";
+import {
+  BLUR_COMMAND,
+  COMMAND_PRIORITY_HIGH,
+  COMMAND_PRIORITY_LOW,
+  KEY_ENTER_COMMAND,
+} from "lexical";
 import { useComposerAttach } from "./composer-attach.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
@@ -54,6 +59,16 @@ function KeysPlugin({
       ),
     [editor, getOnEnter],
   );
+  // The library focuses the editor as it mounts; one that mounts holding a text (a message being
+  // edited) is still writing it then, which drops that focus.
+  useEffect(() => {
+    if (!autofocus) return;
+    const frame = requestAnimationFrame(() => {
+      const root = editor.getRootElement();
+      if (root && root.ownerDocument.activeElement !== root) editor.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, autofocus]);
   // Rendered after the library's focus plugin, so its run-start listener has run when this one does.
   const aui = useAui();
   useEffect(() => {
@@ -65,13 +80,30 @@ function KeysPlugin({
     const offSend = aui.on("composer.send", () => {
       focusedAtSend = focused();
     });
+    // Left since: what starts the next run may be a question's card, which sends without it.
+    const offBlur = editor.registerCommand(
+      BLUR_COMMAND,
+      () => {
+        focusedAtSend = false;
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
     const offStart = aui.on("thread.runStart", () => {
-      if (shouldBlurAfterRunStart({ autofocus, focusedAtSend, focusedNow: focused() })) {
-        editor.getRootElement()?.blur();
-      }
+      const atSend = focusedAtSend;
+      const held = document.activeElement;
+      // The library's focus lands as the editor commits, a microtask its listener has queued.
+      queueMicrotask(() => {
+        if (shouldBlurAfterRunStart({ autofocus, focusedAtSend: atSend, focusedNow: focused() })) {
+          editor.getRootElement()?.blur();
+          // Back where it was: a question's card, for a screen reader.
+          if (held instanceof HTMLElement) held.focus({ preventScroll: true });
+        }
+      });
     });
     return () => {
       offSend();
+      offBlur();
       offStart();
     };
   }, [aui, editor, autofocus]);
@@ -82,12 +114,15 @@ export function ComposerEditor({
   label,
   placeholder,
   autofocus,
+  cancelOnEscape,
   onEnter,
 }: {
   label: string;
   /** What a screen reader hears while the field is empty; the visible one is drawn beside it. */
   placeholder: string;
   autofocus: boolean;
+  /** `false`: Escape is the caller's. By default it stops the turn that runs. */
+  cancelOnEscape?: boolean;
   onEnter: () => void;
 }) {
   // Read as soon as the field is focused (the `/` menu reads the same cache entry), so the first
@@ -110,6 +145,7 @@ export function ComposerEditor({
       autoFocus={autofocus}
       // Enter is the plugin's: it queues while a turn runs and honours the conversation's limit.
       submitMode="none"
+      cancelOnEscape={cancelOnEscape}
       formatter={markdownDirectiveFormatter}
       directiveChip={ComposerDirectiveChip}
       onPaste={addPastedFiles}

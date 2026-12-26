@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { Suspense } from "react";
 import { useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
+import { useAssistantAccess } from "../hooks/use-assistant";
+import { libraryRow, useCatalogueLibrary } from "../hooks/use-library";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { usePackageDetail } from "../hooks/use-packages";
@@ -61,6 +64,12 @@ export function AgentDetailPage() {
   return <AgentDetailBody key={`${scope}/${name}`} packageId={`${scope}/${name}`} />;
 }
 
+/** Switched off, the reader's assistant still answers them. */
+function AssistantOffNote() {
+  const { t } = useTranslation("chat");
+  return t("assistant.offHere");
+}
+
 function AgentDetailBody({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
 
@@ -89,6 +98,9 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     { spanning },
   );
 
+  const { data: library } = useCatalogueLibrary();
+  const answersInChat =
+    useAssistantAccess() === "granted" && !!libraryRow(library, packageId)?.is_assistant;
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
@@ -155,7 +167,13 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
       {/* Placed here, switched off. The page renders in full — reading and configuring an agent is
           not running it — and says the one thing that would otherwise turn a click into a 404. */}
-      <PackageOffHereAlert packageId={packageId} off={off} />
+      <PackageOffHereAlert packageId={packageId} off={off}>
+        {answersInChat && (
+          <Suspense fallback={null}>
+            <AssistantOffNote />
+          </Suspense>
+        )}
+      </PackageOffHereAlert>
 
       {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
       <PackageOwnershipNotice

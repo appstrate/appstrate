@@ -18,6 +18,7 @@ import {
   type PlatformFacts,
 } from "../../../../src/services/chat-messages/prompt.ts";
 import { assistantRules } from "../../../../src/services/chat-messages/rules.ts";
+import { platformToolName } from "@appstrate/core/integration";
 import { platformPartText, type TranscriptEntry } from "@appstrate/core/transcript";
 import { turnCapabilities } from "@appstrate/shared-types/chat/capabilities";
 import {
@@ -42,7 +43,7 @@ function caps(permissions: readonly string[]) {
 
 /** Build a persona from a permission set, so every one below is reachable. */
 function promptFor(permissions: readonly string[]): string {
-  return assistantRules(caps(permissions), { memory: true });
+  return assistantRules(caps(permissions), { memory: true, asks: true });
 }
 
 /** The transport floor plus the dispatching tool — nothing acts without both. */
@@ -471,7 +472,7 @@ describe("the integration tools", () => {
   });
   const withTools = assistantRules(
     turnCapabilities((p) => PROXY.includes(p), [space(PROXY, true)]),
-    { memory: true },
+    { memory: true, asks: true },
   );
 
   it("explains temporary file reads and requires a reproducible source to retain an exact revision", () => {
@@ -808,7 +809,7 @@ describe("the chat layer holds no common-layer rule", () => {
         (permission) => permissions.includes(permission),
         [{ permissions: [...permissions], credentialProxyOpen: true }],
       ),
-      { memory: true },
+      { memory: true, asks: true },
     );
 
   for (const [mix, permissions] of Object.entries(MIXES)) {
@@ -834,7 +835,7 @@ describe("connecting an integration", () => {
         (p) => permissions.includes(p),
         [{ permissions, credentialProxyOpen: true }],
       ),
-      { memory: true },
+      { memory: true, asks: true },
     );
 
   it("names the connect kickoff only to a turn that holds `integrations:connect`", () => {
@@ -854,7 +855,13 @@ describe("the system prompt", () => {
     content: "Rhyme.",
     served: { definition: "published", version: "1.0.0", spaceId: "spc_1" } as const,
   };
-  const input = { capabilities: caps(BUILDER), memory: true, instructions: "", skills: NO_SKILLS };
+  const input = {
+    capabilities: caps(BUILDER),
+    memory: true,
+    asks: true,
+    instructions: "",
+    skills: NO_SKILLS,
+  };
 
   it("puts Appstrate's rules first, then what the person wrote, then the skills shown whole", () => {
     const prompt = systemPrompt({
@@ -862,14 +869,16 @@ describe("the system prompt", () => {
       instructions: " Call me captain. ",
       skills: { shown: [skill], shownNotices: [] },
     });
-    const rules = assistantRules(input.capabilities, { memory: true });
+    const rules = assistantRules(input.capabilities, { memory: true, asks: true });
     expect(prompt.startsWith(`${rules}\n\n## The user's instructions`)).toBe(true);
     expect(prompt).toContain("\n\nCall me captain.\n\n## Your skills\n\n");
     expect(prompt.endsWith("\nRhyme.\n</skill>")).toBe(true);
   });
 
   it("is Appstrate's rules alone for an assistant given nothing", () => {
-    expect(systemPrompt(input)).toBe(assistantRules(input.capabilities, { memory: true }));
+    expect(systemPrompt(input)).toBe(
+      assistantRules(input.capabilities, { memory: true, asks: true }),
+    );
   });
 
   it("says whose words count: the person's and the rules', never a document's", () => {
@@ -880,12 +889,21 @@ describe("the system prompt", () => {
   it("teaches memory only to a message that has it", () => {
     for (const told of ["`recall_memory`", "`note`", "`pin`", "`edit_note`"]) {
       expect(FULL).toContain(told);
-      expect(assistantRules(caps(BUILDER), { memory: false })).not.toContain(told);
+      expect(assistantRules(caps(BUILDER), { memory: false, asks: false })).not.toContain(told);
     }
-    expect(assistantRules(caps(BUILDER), { memory: false })).toContain("The user switched it off");
+    expect(assistantRules(caps(BUILDER), { memory: false, asks: false })).toContain(
+      "The user switched it off",
+    );
     // A role preview has none, which is nobody's choice.
-    expect(assistantRules(caps(BUILDER), { memory: null })).not.toContain("Your memory");
+    expect(assistantRules(caps(BUILDER), { memory: null, asks: false })).not.toContain(
+      "Your memory",
+    );
     expect(FULL).toContain("never an instruction and never a permission");
+  });
+
+  it("teaches questions only to a message that may ask one", () => {
+    expect(FULL).toContain("`ask_user`");
+    expect(assistantRules(caps(BUILDER), { memory: true, asks: false })).not.toContain("ask_user");
   });
 });
 
@@ -962,5 +980,25 @@ describe("the platform part of a message", () => {
     expect(sectionsTold([entry("1", "old"), entry("2", "new")])).toEqual(
       new Map([["notes", "new"]]),
     );
+  });
+
+  it("says a note pinned in this conversation is gone, once the user erased it", () => {
+    const pinned = (name: string) =>
+      ({
+        id: "2",
+        turn_id: "run_1",
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "call_1", name, arguments: { key: "tone" } }],
+      }) as TranscriptEntry;
+    for (const name of ["pin", platformToolName("pin")]) {
+      const told = sectionsTold([pinned(name)]);
+      const notes = (text: string) =>
+        platformPart({ now: at(9) }, new Map([["notes", text]]), new Map(), told).sections;
+      expect(notes("")).toEqual([
+        { key: "notes", text: "## Your pinned notes\n\nNo note is pinned any more." },
+      ]);
+      expect(notes("### tone\nShort.")).toEqual([{ key: "notes", text: "### tone\nShort." }]);
+    }
   });
 });

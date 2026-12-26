@@ -16,6 +16,7 @@ import {
   type PlatformPart,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
+import { platformToolName } from "@appstrate/core/integration";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
 import { spaceActsInTurn, type TurnCapabilities } from "@appstrate/shared-types/chat/capabilities";
@@ -121,6 +122,8 @@ export interface SystemPromptInput {
   capabilities: TurnCapabilities;
   /** Whether the person leaves their assistant its memory; `null` for a message that has none (a role preview). */
   memory: boolean | null;
+  /** The message may ask the person (`ask_user`). */
+  asks: boolean;
   /** What the person wrote for their assistant. */
   instructions: string;
   skills: Pick<MessageSkills, "shown" | "shownNotices">;
@@ -128,11 +131,11 @@ export interface SystemPromptInput {
 
 /** The system prompt of a message, but for the manual of the platform's tools, which follows it. */
 export function systemPrompt(input: SystemPromptInput): string {
-  const { capabilities, memory, skills } = input;
+  const { capabilities, memory, asks, skills } = input;
   const instructions = input.instructions.trim();
   const files = SKILLS_FILES[capabilities.transport ? "tool" : "none"];
   return [
-    assistantRules(capabilities, { memory }),
+    assistantRules(capabilities, { memory, asks }),
     ...(instructions ? [`${INSTRUCTIONS_HEADING}\n\n${instructions}`] : []),
     ...(skills.shown.length > 0 || skills.shownNotices.length > 0
       ? [
@@ -250,17 +253,27 @@ const EMPTIED: Record<string, string> = {
   notes: `${NOTES_HEADING}\n\nNo note is pinned any more.`,
 };
 
-/** The latest text of each section among `entries`. */
+/** A message's name for the tool that rewrites a note in view, and a run's: a reply continues one. */
+const PIN_TOOLS: ReadonlySet<string> = new Set(["pin", platformToolName("pin")]);
+
+/**
+ * The latest text of each section among `entries`; "" for the notes pinned since: no section holds
+ * them, and the user may have erased them after.
+ */
 export function sectionsTold(entries: readonly TranscriptEntry[]): Map<string, string> {
   const told = new Map<string, string>();
   for (const entry of entries) {
     for (const { key, text } of platformPartOf(entry)?.sections ?? []) told.set(key, text);
+    if (entry.kind !== "message" || entry.role !== "assistant") continue;
+    if (entry.parts.some((part) => part.type === "tool_call" && PIN_TOOLS.has(part.name))) {
+      told.set("notes", "");
+    }
   }
   return told;
 }
 
 /** Sections told whatever was told before: something that happened since the last message. */
-export const EVENT_SECTIONS: ReadonlySet<string> = new Set(["proposals"]);
+export const EVENT_SECTIONS: ReadonlySet<string> = new Set(["proposals", "ended_runs"]);
 
 /**
  * The platform part of a message: the date, `events` (what happened since the last one, by name),

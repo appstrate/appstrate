@@ -17,6 +17,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import type { MessageVersions } from "@appstrate/core/chat-contract";
 import { useTranscript } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
@@ -80,6 +81,7 @@ import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";
 import { TurnResendProvider } from "./turn-retry.ts";
+import { ConversationPathProvider } from "./conversation-path.ts";
 import { ConversationReadBanner } from "./conversation-read-banner.tsx";
 import { useConversationLimit } from "./conversation-limit.ts";
 import { ConversationScopeProvider, conversationTurnCan } from "./conversation-scope.ts";
@@ -118,6 +120,8 @@ function modelsQueryKey(orgId: string | undefined) {
 const MODELS_STALE_MS = 60_000;
 /** Stable empty list so the composer slot memo below does not miss on `undefined`. */
 const EMPTY_MODELS: OrgModelOption[] = [];
+/** Stable too: the thread's messages read it. */
+const NO_VERSIONS: MessageVersions[] = [];
 
 export interface ChatPageProps {
   /**
@@ -206,6 +210,8 @@ export interface ChatPageProps {
   runHref: ChatHost["runHref"];
   packageHref: ChatHost["packageHref"];
   orgHref: ChatHost["orgHref"];
+  /** The link to the assistant's settings (see `ChatHost`). Pass a stable element. */
+  assistantSettings: ChatHost["assistantSettings"];
   /** Names a space in plain text (see `ChatHost`). Pass a stable hook. */
   useSpaceLabelOf: ChatHost["useSpaceLabelOf"];
 }
@@ -240,6 +246,7 @@ export function ChatPage({
   runHref,
   packageHref,
   orgHref,
+  assistantSettings,
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
@@ -357,6 +364,7 @@ export function ChatPage({
       runHref,
       packageHref,
       orgHref,
+      assistantSettings,
       useSpaceLabelOf,
     }),
     [
@@ -384,6 +392,7 @@ export function ChatPage({
       runHref,
       packageHref,
       orgHref,
+      assistantSettings,
       useSpaceLabelOf,
     ],
   );
@@ -497,10 +506,10 @@ const Conversation = memo(function Conversation({
   const [persistedAtMount] = useState(isPersisted);
   const host = useChatHost();
   const { t, actingSpaceIds } = host;
-  const history = useQuery({ ...sessionQuery(transport, id), enabled: persistedAtMount });
-  // A new conversation exists once its first send is accepted: its transcript is followed then.
+  // A new conversation exists once its first send is accepted: it is read, and its transcript followed, then.
   const [created, setCreated] = useState(false);
   const followed = persistedAtMount || created;
+  const history = useQuery({ ...sessionQuery(transport, id), enabled: followed });
   const source = useMemo(
     () => (transport && followed ? conversationTranscriptSource(transport, id) : null),
     [transport, id, followed],
@@ -525,7 +534,7 @@ const Conversation = memo(function Conversation({
   // No picker on a failed read: it would show the defaults, and a change would
   // send them over the stored choice.
   const turnCan = conversationTurnCan(scope, host);
-  const showPicker = canPinSkills(turnCan) && !history.isError;
+  const showPicker = canPinSkills(turnCan) && !(persistedAtMount && history.isError);
   // The session detail's skills once the server holds the row, a local selection before. Gated
   // here for the turn (`turnSkills` bypasses the provider) and below for what the thread shows.
   const conversationSkills = useConversationSkills({
@@ -569,6 +578,7 @@ const Conversation = memo(function Conversation({
           transport={transport}
           isPersisted={persistedAtMount}
           transcript={transcript}
+          versions={history.data?.versions ?? NO_VERSIONS}
           onCreated={onCreated}
           composerTools={tools}
           turnSkills={conversationSkills}
@@ -646,28 +656,30 @@ function ConversationInner({
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
-  const { runtime, messageQueue, resend } = useConversationRuntime(props);
+  const { runtime, messageQueue, resend, path } = useConversationRuntime(props);
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <TurnResendProvider value={resend}>
-        {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
-        <div className="flex min-h-0 flex-1 flex-col">
-          {transcript.status === "error" ? (
-            <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
-          ) : null}
-          <div className="min-h-0 flex-1">
-            <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
-              <Thread
-                composerTools={composerTools}
-                composerBand={composerBand}
-                activeRuns={activeRuns}
-                initialComposerDraft={initialComposerDraft}
-                messageQueue={messageQueue}
-              />
-            </ReplyFilesProvider>
+      <ConversationPathProvider value={path}>
+        <TurnResendProvider value={resend}>
+          {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
+          <div className="flex min-h-0 flex-1 flex-col">
+            {transcript.status === "error" ? (
+              <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
+            ) : null}
+            <div className="min-h-0 flex-1">
+              <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
+                <Thread
+                  composerTools={composerTools}
+                  composerBand={composerBand}
+                  activeRuns={activeRuns}
+                  initialComposerDraft={initialComposerDraft}
+                  messageQueue={messageQueue}
+                />
+              </ReplyFilesProvider>
+            </div>
           </div>
-        </div>
-      </TurnResendProvider>
+        </TurnResendProvider>
+      </ConversationPathProvider>
     </AssistantRuntimeProvider>
   );
 }

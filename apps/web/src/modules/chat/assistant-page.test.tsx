@@ -18,10 +18,14 @@ const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { viewAsStore } = await import("../../stores/view-as-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
+const { PageActionsMenu } = await import("../../components/page-actions-menu.tsx");
+const { ForkPackageModal } = await import("../../components/fork-package-modal.tsx");
 const { AssistantPage } = await import("./assistant-page.tsx");
+const { toast } = await import("sonner");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -119,10 +123,10 @@ afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
-async function open(permissions = OWNER) {
+async function open(permissions = OWNER, inTeam = permissions) {
   const mine = { ...testSpace("spc_me", permissions, "Mon espace"), personal: true };
   const team = {
-    ...testSpace("spc_team", permissions, "Équipe Nord"),
+    ...testSpace("spc_team", inTeam, "Équipe Nord"),
     role: { preset_role: "viewer" },
   };
   const drawn = await mountNode(
@@ -156,6 +160,16 @@ describe("My assistant, opened", () => {
     for (const said of ["Veille", "Équipe Nord", "Ton", "Autre espace", "Souvenir 1", "Vous"]) {
       expect(text()).toContain(said);
     }
+  });
+
+  it("is a page of its own in the header's trail, and leads to the agent's", async () => {
+    const { propsOf } = await open();
+    expect(breadcrumbStore.getState().entries).toEqual([{ label: "Mon assistant" }]);
+    const agentPage = propsOf(PageActionsMenu)[0]!.actions!.find(({ id }) => id === "agent-page")!;
+    expect(agentPage).toMatchObject({
+      label: "Voir la page de l’agent",
+      to: "/o/acme/s/spc_me/agents/@acme/assistant-1",
+    });
   });
 
   it("asks each thing once", async () => {
@@ -228,6 +242,28 @@ describe("My assistant, opened", () => {
   });
 });
 
+describe("its copy", () => {
+  /** « Dupliquer », chosen from the menu: what its dialog is given. */
+  async function duplicate(inTeam: string[]) {
+    const { propsOf } = await open(OWNER, inTeam);
+    const fork = propsOf(PageActionsMenu)[0]!.actions!.find(({ id }) => id === "fork")!;
+    expect(fork.hidden).toBe(false);
+    await act(async () => fork.onSelect!());
+    return propsOf(ForkPackageModal)[0]!;
+  }
+
+  it("goes to the working space, under a name to keep", async () => {
+    const { defaultName, spaces } = await duplicate(OWNER);
+    expect(defaultName).toBe("mon-assistant");
+    expect(spaces.map(({ id }) => id)).toEqual(["spc_team"]);
+  });
+
+  it("goes to its owner's own space where the working one takes no agent from them", async () => {
+    const { spaces } = await duplicate(["agents:read"]);
+    expect(spaces.map(({ id }) => id)).toEqual(["spc_me"]);
+  });
+});
+
 describe("its instructions", () => {
   it("leave once, on demand, however much was typed", async () => {
     const { elements, type, press } = await open();
@@ -237,13 +273,7 @@ describe("its instructions", () => {
     }
     expect(writes).toEqual([]);
     await press("Enregistrer");
-    expect(writes).toEqual([
-      [
-        "PATCH",
-        ASSISTANT,
-        { instructions: "Sois bref. En anglais.", model_id: null, generation: null },
-      ],
-    ]);
+    expect(writes).toEqual([["PATCH", ASSISTANT, { instructions: "Sois bref. En anglais." }]]);
   });
 
   it("are not emptied", async () => {
@@ -258,12 +288,99 @@ describe("its instructions", () => {
   });
 });
 
+describe("another tab's changes", () => {
+  const OVERTAKEN = "Modifié ailleurs entre-temps";
+  const count = (text: string, said: string) => text.split(said).length - 1;
+  const written = (page: Awaited<ReturnType<typeof open>>) =>
+    page.elements().find(({ tagName }) => tagName === "TEXTAREA") as unknown as { value: string };
+  const typeInstructions = (page: Awaited<ReturnType<typeof open>>, text: string) =>
+    page.type(
+      text,
+      page.elements().find(({ tagName }) => tagName === "TEXTAREA"),
+    );
+  /** The next write finds `now` stored, the assistant changed since it was read. */
+  const changedTo = (now: Assistant | null) => {
+    assistant = now;
+    refusal = now
+      ? new ApiError("precondition_failed", "changed", 412)
+      : new ApiError("not_found", "You have no assistant yet", 404);
+  };
+
+  it("of the temperature stays when the instructions are saved over it", async () => {
+    const said = spyOn(toast, "error");
+    spies.push(said);
+    const page = await open();
+    await typeInstructions(page, "En anglais.");
+    changedTo(assistantOf({ generation: { temperature: 0.4 } }));
+    await page.press("Enregistrer");
+    expect(said).toHaveBeenCalledTimes(1);
+    expect(written(page).value).toBe("En anglais.");
+    // Shown, and in the way of nothing the reader wrote.
+    const values = page.elements().map((node) => String(node.value));
+    expect(values.filter((value) => value === "0.4")).toHaveLength(1);
+    expect(count(page.text(), OVERTAKEN)).toBe(0);
+
+    refusal = null;
+    await page.press("Enregistrer");
+    expect(writes.map(([, , body]) => body)).toEqual([
+      { instructions: "En anglais." },
+      { instructions: "En anglais." },
+    ]);
+    expect(assistant).toMatchObject({
+      instructions: "En anglais.",
+      generation: { temperature: 0.4 },
+    });
+  });
+
+  it("of the same field is said, and replaced by the next press alone", async () => {
+    spies.push(spyOn(toast, "error"));
+    const page = await open();
+    await typeInstructions(page, "En anglais.");
+    changedTo(assistantOf({ instructions: "En espagnol." }));
+    await page.press("Enregistrer");
+    expect(written(page).value).toBe("En anglais.");
+    expect(count(page.text(), OVERTAKEN)).toBe(1);
+
+    refusal = null;
+    await page.press("Enregistrer");
+    expect(assistant).toMatchObject({ instructions: "En anglais." });
+    expect(count(page.text(), OVERTAKEN)).toBe(0);
+  });
+
+  it("which deleted it leaves what was typed, and creates another only when asked", async () => {
+    const said = spyOn(toast, "error");
+    spies.push(said);
+    const page = await open();
+    await typeInstructions(page, "En anglais.");
+    changedTo(null);
+    await page.press("Enregistrer");
+    expect(writes.map(([method]) => method)).toEqual(["PATCH"]);
+    expect(written(page).value).toBe("En anglais.");
+    expect(count(page.text(), "Votre assistant a été supprimé entre-temps.")).toBe(1);
+    expect(page.text()).not.toContain("You have no assistant");
+    expect(said).toHaveBeenCalledTimes(0);
+
+    refusal = null;
+    await page.press("Créer un nouvel assistant");
+    expect(count(page.text(), "supprimé entre-temps")).toBe(0);
+    expect(written(page).value).toBe("En anglais.");
+    await page.press("Enregistrer");
+    expect(writes.map(([method, , body]) => [method, body])).toEqual([
+      ["PATCH", { instructions: "En anglais." }],
+      ["POST", undefined],
+      ["PATCH", { instructions: "En anglais." }],
+    ]);
+  });
+});
+
 describe("its memory switched off", () => {
-  it("is kept, and said to be neither read nor written", async () => {
+  it("is kept, and said to be neither read nor written, nor full", async () => {
     assistant = assistantOf({ memory_enabled: false });
+    full = true;
     const { text } = await open();
     expect(text()).toContain("Rien n’est lu ni retenu");
     expect(text()).toContain("Souvenir 1");
+    expect(text()).not.toContain("La mémoire est pleine");
   });
 });
 

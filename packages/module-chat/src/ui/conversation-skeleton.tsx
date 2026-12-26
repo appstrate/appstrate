@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { BotIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { PlusIcon, SearchIcon } from "lucide-react";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -18,7 +18,6 @@ import {
   COMPOSER_SEND_CLASS,
   COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
-  ASSISTANT_ENTRY_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
@@ -176,14 +175,7 @@ export function ConversationGroupSkeleton({ dated }: { dated: boolean }) {
  * a writer's list as it loads, the one that has « Nouvelle conversation » — that row real (the
  * surface's primary action), disabled, with its magnifier; then the rows under a date group's label.
  */
-export function ConversationListSkeleton({
-  newConversation,
-  assistant,
-}: {
-  newConversation: string;
-  /** The assistant's entry, by its label. */
-  assistant: string;
-}) {
+export function ConversationListSkeleton({ newConversation }: { newConversation: string }) {
   return (
     <>
       <SidebarGroup className="pb-0">
@@ -202,14 +194,6 @@ export function ConversationListSkeleton({
             <span aria-hidden className={cn(SEARCH_TOGGLE_CLASS, "absolute top-0 right-0")}>
               <SearchIcon />
             </span>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton disabled tooltip={assistant} className={ASSISTANT_ENTRY_CLASS}>
-              <span className={NEW_CONVERSATION_ICON_CLASS}>
-                <BotIcon />
-              </span>
-              <span>{assistant}</span>
-            </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroup>

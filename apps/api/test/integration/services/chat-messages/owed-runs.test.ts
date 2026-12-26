@@ -15,8 +15,11 @@ import {
   owedConversations,
   owedRuns,
   postOwedNotices,
+  untoldEnds,
 } from "../../../../src/services/chat-messages/owed-runs.ts";
+import { projectStartRunPayload } from "@appstrate/core/start-run-client";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import { appendTranscriptEntries } from "../../../../src/services/state/transcript.ts";
 import { createTestContext, type TestContext } from "../../../helpers/auth.ts";
 import { chatOf } from "../../../helpers/chat.ts";
 import { truncateAll } from "../../../helpers/db.ts";
@@ -184,6 +187,36 @@ describe("runs owed to a conversation", () => {
     // `desc(updatedAt)`, so a replay would lift the conversation to the top with nothing new.
     const after = await sessionRow(sessionId);
     expect(after.updatedAt).toEqual(before.updatedAt);
+  });
+
+  it("holds a run for told once a call returned it ended, unless it is still owed", async () => {
+    const sessionId = await createSession();
+    const conversation = { orgId: ctx.orgId, sessionId };
+    const message = await seedMessage(ctx, null, sessionId, { entries: [] });
+    const launched = { originRunId: message.id };
+    const returned = await createRun(sessionId, { ...launched, chatEndOwed: false });
+    const listed = await createRun(sessionId, launched);
+    const silent = await createRun(sessionId, { ...launched, chatEndOwed: false });
+    const texts = [returned, listed].map((id) => ({
+      type: "text",
+      text: JSON.stringify(projectStartRunPayload({ id, packageId, status: "success" }, true)),
+    }));
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: message.id }, [
+      {
+        kind: "message",
+        role: "tool",
+        parts: [
+          {
+            type: "tool_call_response",
+            id: "call_1",
+            response: { content: texts },
+            is_error: false,
+          },
+        ],
+      },
+    ]);
+    const untold = await untoldEnds(conversation, message.id);
+    expect(untold.map(({ id }) => id).toSorted()).toEqual([listed, silent].toSorted());
   });
 
   it("tells a run that produced no file", async () => {
@@ -386,6 +419,18 @@ describe("runs owed to a conversation", () => {
     expect(await owedConversations(new Date(Date.now() - 60_000))).toEqual([
       { orgId: ctx.orgId, sessionId: idle },
     ]);
+  });
+
+  it("lists a conversation for the runs of its current path alone", async () => {
+    const sessionId = await createSession();
+    const left = await seedMessage(ctx, null, sessionId);
+    const shown = await seedMessage(ctx, null, sessionId);
+    const completedAt = new Date(Date.now() - 120_000);
+    await createRun(sessionId, { completedAt, originRunId: left.id });
+    const owed = () => owedConversations(new Date(Date.now() - 60_000));
+    expect(await owed()).toEqual([]);
+    await createRun(sessionId, { completedAt, originRunId: shown.id });
+    expect(await owed()).toEqual([{ orgId: ctx.orgId, sessionId }]);
   });
 
   describeRequiresPostgres("a notice against a message starting in the gap", () => {

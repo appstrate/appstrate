@@ -282,15 +282,15 @@ describe("the conversion of the space", () => {
     });
   });
 
-  it("is refused while a run is in progress, of the space or of an earlier assistant elsewhere", async () => {
+  it("is refused while a run is in progress", async () => {
     await leave();
     const before = await everyRow();
-    // The kept agent's run in the space, a message, the earlier assistant's in a team space, and an
-    // inline run no conversation names.
+    // The kept agent's run in the space, a message, the assistant's scheduled run, and an inline run
+    // no conversation names.
     for (const id of [
       theirs.keptRuns[0]!,
       theirs.erasedRuns[0]!,
-      theirs.erasedRuns[3]!,
+      theirs.erasedRuns[2]!,
       theirs.erasedRuns.at(-1)!,
     ]) {
       await db.update(runs).set({ status: "running" }).where(eq(runs.id, id));
@@ -358,9 +358,9 @@ describe("the emptying of the space", () => {
     await db
       .update(packages)
       .set({ homeSpaceId: theirs.spaceId })
-      .where(eq(packages.id, "@leaver/earlier-assistant"));
+      .where(eq(packages.id, "@leaver/team-agent"));
     const elsewhere = await seedSpace({ orgId: owner.orgId, name: "Elsewhere" });
-    await seedSpacePackage(elsewhere.id, "@leaver/earlier-assistant");
+    await seedSpacePackage(elsewhere.id, "@leaver/team-agent");
     await db.update(spaces).set({ isDefault: false }).where(eq(spaces.id, owner.defaultSpaceId));
     expect(await sweepOrphanedPersonalSpaces()).toEqual({ sweptSpaces: 0, failedSpaces: 1 });
     expect(holding(await everyRow(), "erase:leaver")).toEqual(holding(before, "erase:leaver"));

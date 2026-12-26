@@ -7,7 +7,7 @@
  *
  * The guarantees are the routes' and the `HttpSink`'s: one sequence per event starting after the
  * run's last persisted one, a fresh message id per event for the replay check, the run's current
- * row judged before each attempt (as the route re-reads it per request), a transient failure
+ * row judged before each attempt at one (as the route re-reads it per request), a transient failure
  * retried with the `HttpSink` schedule on the same sequence and id, and a finalize that closes
  * the sink once (the ingestion CAS on `sink_closed_at`). Events are ingested one at a time in
  * emission order, so a retried event holds the ones behind it and they keep the contiguous fast
@@ -50,13 +50,27 @@ function isRetryable(err: unknown): boolean {
   return !(err instanceof ApiError) || isRetryableHttpStatus(err.status);
 }
 
+/** `attemptOnce`, tried again on the `HttpSink` schedule while its failure may pass. */
+export async function withSinkRetry<T>(
+  attemptOnce: () => Promise<T>,
+  sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await attemptOnce();
+    } catch (err) {
+      if (attempt >= SINK_EVENT_MAX_ATTEMPTS || !isRetryable(err)) throw err;
+      await sleep(computeBackoffDelayMs(attempt, SINK_EVENT_BACKOFF));
+    }
+  }
+}
+
 /** Opens the sink of `runId` from its run row; a run that does not exist is a 404. */
 export async function openInProcessEventSink(
   runId: string,
   options: InProcessEventSinkOptions = {},
 ): Promise<InProcessEventSink> {
   const ingest = options.ingest ?? ingestRunEvent;
-  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
   const opened = await getRunSinkContext(runId);
   if (!opened) throw notFound(`run ${runId} not found`);
 
@@ -70,17 +84,6 @@ export async function openInProcessEventSink(
     return run;
   };
 
-  const withRetry = async <T>(attemptOnce: () => Promise<T>): Promise<T> => {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await attemptOnce();
-      } catch (err) {
-        if (attempt >= SINK_EVENT_MAX_ATTEMPTS || !isRetryable(err)) throw err;
-        await sleep(computeBackoffDelayMs(attempt, SINK_EVENT_BACKOFF));
-      }
-    }
-  };
-
   const deliver = async (event: RunEvent, sequence: number): Promise<EventReceipt | void> => {
     if (finalized) {
       throw gone("run_sink_closed", `run ${runId} sink was closed by its own finalize`);
@@ -92,12 +95,12 @@ export async function openInProcessEventSink(
     const envelope = JSON.parse(
       JSON.stringify(buildCloudEventEnvelope({ event, sequence, id, nowMs: Date.now() })),
     ) as CloudEventEnvelope;
-    return withRetry(async () => {
+    return withSinkRetry(async () => {
       const run = await currentRun();
       assertSinkOpen(run);
       const outcome = await ingest({ run, envelope, webhookId: id });
       return outcome.status === "persisted" ? outcome.receipt : undefined;
-    });
+    }, options.sleep);
   };
 
   const handle = (event: RunEvent): Promise<EventReceipt | void> => {
@@ -115,9 +118,14 @@ export async function openInProcessEventSink(
     async finalize(result: TerminalRunResult, closing?: TranscriptEntryBody) {
       await queue;
       finalized = true;
-      await withRetry(async () => {
-        await finalizeRun({ run: await currentRun(), result, ...(closing ? { closing } : {}) });
-      });
+      // While no event was handed, the row is the one it was opened on: only events move what a
+      // finalize reads of it. A later attempt reads it again, and finds a run deleted since.
+      let known = nextSequence === opened.lastEventSequence + 1 ? opened : undefined;
+      await withSinkRetry(async () => {
+        const run = known ?? (await currentRun());
+        known = undefined;
+        await finalizeRun({ run, result, ...(closing ? { closing } : {}) });
+      }, options.sleep);
     },
     emit(event) {
       const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();

@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 
-import { ChatConversationList, type AssistantEntry } from "../src/ui/thread-list.tsx";
+import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
@@ -22,7 +22,7 @@ const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a
 
 // The list is the shell's navigation, mounted outside `ChatPage`: `t` and `can`
 // arrive as props, and it renders into the host's sidebar.
-function render(granted: string[], hasMore = false, assistant?: AssistantEntry): string {
+function render(granted: string[], hasMore = false): string {
   const qc = new QueryClient();
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [
@@ -70,7 +70,6 @@ function render(granted: string[], hasMore = false, assistant?: AssistantEntry):
               t={(key) => key}
               can={(permission) => granted.includes(permission)}
               renderSpaces={(ids) => ids.join(", ")}
-              assistant={assistant}
             />
           </ChatTransportProvider>
         </SidebarProvider>
@@ -100,17 +99,5 @@ describe("the conversation list", () => {
     const showMore = html.match(/<button[^>]*>threads\.showMore<\/button>/)?.[0];
     expect(showMore).toBeDefined();
     expect(showMore).not.toContain('data-sidebar="menu-button"');
-  });
-
-  it("leads to the assistant's page, or says why it does not", () => {
-    const writes = ["chat:read", "chat:write"];
-    const html = render(writes, false, {
-      link: <a href="/assistant" aria-current="page" />,
-      active: true,
-    });
-    expect(html).toMatch(/<a[^>]*href="\/assistant"[^>]*>.*assistant\.title/s);
-    const withheld = render(writes, false, { withheld: "Hidden during a preview" });
-    expect(withheld).toContain("Hidden during a preview");
-    for (const none of [withheld, render(writes)]) expect(none).not.toContain("assistant.title");
   });
 });

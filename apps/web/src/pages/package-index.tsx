@@ -15,7 +15,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { useAgents, usePackageList } from "../hooks/use-packages";
+import { listedAgents, useAgents, usePackageList } from "../hooks/use-packages";
 import { useListParams } from "../lib/list-params";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import { agentCardItem, packageCardItem, type CardItem } from "../lib/package-card-item";
@@ -63,7 +63,7 @@ export function PackageIndexPage({ type }: { type: IndexType }) {
 function AgentIndex() {
   const spanning = useSpansSpaces();
   const { data: agents, isLoading, error } = useAgents({ spanning });
-  const items = agents?.map((agent) => agentCardItem(agent));
+  const items = agents && listedAgents(agents).map((agent) => agentCardItem(agent));
   return (
     <PackageIndexBody
       type="agent"

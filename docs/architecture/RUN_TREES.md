@@ -131,7 +131,7 @@ formats.
   entry is skipped, and without any the whole conversation is read. The system instructions each turn
   recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
   from less than it says.
-- **Then the opening entries of the run itself**, read in the same query (`readEntries`): the calls and
+- **Then the opening entries of the run itself**, read in the same query (`run-launcher/run-history.ts`): the calls and
   their results follow each other, for this run and for every later one of the conversation.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue

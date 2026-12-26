@@ -43,7 +43,13 @@ function shownText(
   skills: MessageSkills,
   facts: Pick<PlatformFacts, "spaces" | "catalogue" | "details"> & Partial<PlatformFacts>,
 ): string {
-  const system = systemPrompt({ capabilities, memory: false, instructions: "", skills });
+  const system = systemPrompt({
+    capabilities,
+    memory: false,
+    asks: false,
+    instructions: "",
+    skills,
+  });
   const own = system.indexOf("\n\n## Your skills");
   const sections = platformSections({
     author: {

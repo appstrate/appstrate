@@ -36,6 +36,7 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
     runHref: (packageId, runId) => `/o/acme/s/all/agents/${packageId}/runs/${runId}`,
     packageHref: (type, packageId) => `/o/acme/s/all/${type}s/${packageId}`,
     orgHref: (rest) => `/o/acme/${rest}`,
+    assistantSettings: null,
     useSpaceLabelOf: () => () => undefined,
     ...overrides,
   };

@@ -19,7 +19,7 @@ import { ApiError, conflict } from "@appstrate/core/api-errors";
 
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
-import { MessageError } from "../src/ui/thread.tsx";
+import { MessageError } from "../src/ui/message-error.tsx";
 import { turnRefusalOf } from "@appstrate/shared-types/chat/turn-error";
 import type { ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { ThreadRuntime, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
@@ -64,14 +64,14 @@ function failedTurn(data: Record<string, unknown>): readonly ChatThreadMessage[]
   ]);
 }
 
-/** The 402 body `usageRejectionResponse` (`src/routes.ts`) answers with. */
-const usageRefusal = (code: string) => ({
-  type: "https://docs.appstrate.dev/errors/usage-not-allowed",
-  title: "Usage not allowed",
-  status: 402,
-  detail: "English prose for API consumers.",
-  code,
-});
+/** The 402 of a send a module's usage check refuses, as the API's error handler serializes it. */
+const usageRefusal = (code: string) =>
+  new ApiError({
+    status: 402,
+    code,
+    title: "Usage not allowed",
+    detail: "English prose for API consumers.",
+  }).toProblemDetail("req_1");
 
 describe("a failed chat turn, through the real assistant-ui runtime", () => {
   it("names an exhausted credit quota, with no retry", () => {
@@ -98,7 +98,7 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
     expect(html).not.toContain("common:btn.retry");
   });
 
-  it("names a pre-stream 429 as rate limiting, and offers a retry", () => {
+  it("says the chat is full, not the model rate-limited, and offers a retry", () => {
     // The seats' refusal (`chatCapacityError` of the API), serialized as its error handler does.
     const body = new ApiError({
       status: 429,
@@ -108,9 +108,9 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
       retryAfter: 5,
     }).toProblemDetail("req_1");
     const html = renderTurn(refusedSend(body));
-    expect(html).toContain("turn.error.rateLimited");
+    expect(html).toContain("common:apiError.chat_capacity");
     expect(html).toContain("common:btn.retry");
-    expect(html).not.toContain("turn.error.unknown");
+    expect(html).not.toContain("turn.error.rateLimited");
   });
 
   it("names an in-stream rate limit, and offers a retry", () => {

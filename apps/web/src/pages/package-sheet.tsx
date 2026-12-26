@@ -71,7 +71,7 @@ export function PackageSheetPage() {
   // Nobody writes a system package: the organization owns every other one.
   const system = row.source === "system";
   return (
-    <PackageReadSpace pending={<PackageSheetSkeleton type={type} system={system} />}>
+    <PackageReadSpace pending={<PackageSheetSkeleton row={row} />}>
       {/* One body per package and version: the modals it opens hold that package's state. */}
       <PackageSheetBody
         key={`${packageId}@${version ?? ""}`}
@@ -147,7 +147,7 @@ function PackageSheetBody({
   const pendingTools =
     toolPolicy?.tools.filter((tool) => tool.organization_status === "pending").length ?? 0;
 
-  const tabs = sheetTabsOf(type, { system });
+  const tabs = sheetTabsOf(row);
   const [tab, setTab] = useTabWithHash<SheetTab>(tabs, "overview");
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
@@ -159,7 +159,7 @@ function PackageSheetBody({
     historicalName ?? (agent?.display_name || other?.name || row.name || packageId);
 
   if (isQueryInFlight(detailQuery) || (isVersionView && isQueryInFlight(versionQuery)))
-    return <PackageSheetSkeleton type={type} system={system} />;
+    return <PackageSheetSkeleton row={row} />;
   // Read in the package's own space, home first: no other space of the reader's would read it.
   if (error || !detail || !base)
     return (
@@ -227,6 +227,7 @@ function PackageSheetBody({
       <PackageActionsDropdown
         packageId={packageId}
         type={type}
+        assistant={row.is_assistant}
         detail={base}
         isHistoricalVersion={isHistoricalVersion}
         downloadVersion={downloadVersion}
@@ -250,6 +251,7 @@ function PackageSheetBody({
           version={downloadVersion}
           historical={isHistoricalVersion}
           system={system}
+          assistant={row.is_assistant}
           provenance={provenance}
           tabs={tabDefs}
           actions={actions}
@@ -341,9 +343,11 @@ function PackageSheetBody({
           </DetailTabPanel>
         )}
 
-        <DetailTabPanel value="access" framed>
-          <SheetAccess row={row} />
-        </DetailTabPanel>
+        {tabs.includes("access") && (
+          <DetailTabPanel value="access" framed>
+            <SheetAccess row={row} />
+          </DetailTabPanel>
+        )}
 
         {dependents && (
           <DetailTabPanel value="used-by">

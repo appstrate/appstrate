@@ -75,7 +75,9 @@ import {
   olderThanTimestampCursor,
   runNamed,
   scopedWhere,
+  sendTogether,
   type DbOrTx,
+  type Tx,
 } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
@@ -1493,9 +1495,22 @@ export async function computeRunSpend(
   orgId: string,
   executor: Db = db,
 ): Promise<RunSpend> {
+  return toRunSpend(await spendOf(runId, orgId, executor));
+}
+
+/** {@link computeRunSpend}, read once the run's row is locked for its caller to write. */
+export async function lockRunSpend(tx: Tx, runId: string, orgId: string): Promise<RunSpend> {
+  const [, rows] = await sendTogether(
+    tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update"),
+    spendOf(runId, orgId, tx),
+  );
+  return toRunSpend(rows);
+}
+
+function spendOf(runId: string, orgId: string, executor: Db) {
   // `SUM` of an integer column is a bigint, which the driver returns as a string.
   const sumTokens = (column: SQLWrapper) => sql<string>`COALESCE(SUM(${column}), 0)`;
-  const [row] = await executor
+  return executor
     .select({
       total: sql<string>`COALESCE(SUM(${llmUsage.costUsd}), 0)`,
       pricingStatus: worstPricingStatus(llmUsage.pricingStatus),
@@ -1506,7 +1521,9 @@ export async function computeRunSpend(
     })
     .from(llmUsage)
     .where(and(eq(llmUsage.runId, runId), eq(llmUsage.orgId, orgId), notRunnerMirrorSql));
+}
 
+function toRunSpend([row]: Awaited<ReturnType<typeof spendOf>>): RunSpend {
   return {
     tokenUsage: {
       input_tokens: Number(row?.inputTokens ?? 0),
@@ -1801,21 +1818,9 @@ export async function listRecentForActor(
 /**
  * The most recent run of `packageId`. `visibility` is the caller's run-read
  * predicate (`lib/run-visibility.ts`) — without `runs:read-all` the "last run"
- * an agent reports must be the caller's own, not whatever a colleague fired. A message is none.
+ * an agent reports must be the caller's own, not whatever a colleague fired. It leaves messages out.
  */
-export async function getLastRun(
-  scope: SpaceScope,
-  packageId: string,
-  visibility: SQL | undefined,
-) {
-  const conditions = [
-    eq(runs.packageId, packageId),
-    eq(runs.orgId, scope.orgId),
-    eq(runs.spaceId, scope.spaceId),
-    notChatMessage(),
-  ];
-  if (visibility) conditions.push(visibility);
-
+export async function getLastRun(scope: SpaceScope, packageId: string, visibility: SQL) {
   const [row] = await db
     .select({
       id: runs.id,
@@ -1824,7 +1829,14 @@ export async function getLastRun(
       duration: runs.duration,
     })
     .from(runs)
-    .where(and(...conditions))
+    .where(
+      and(
+        eq(runs.packageId, packageId),
+        eq(runs.orgId, scope.orgId),
+        eq(runs.spaceId, scope.spaceId),
+        visibility,
+      ),
+    )
     .orderBy(desc(runs.startedAt))
     .limit(1);
   return row ?? null;
@@ -1877,13 +1889,13 @@ export async function lockIdleAgent(tx: Db, scope: OrgScope, packageId: string):
   }
 }
 
-/** The runs of an agent its page shows in progress: never a message. */
+/** The runs of an agent its page shows in progress, as `visibility` lets the caller read them. */
 export async function getRunningRunsForPackage(
   scope: SpaceScope,
   packageId: string,
-  visibility?: SQL,
+  visibility: SQL,
 ): Promise<number> {
-  return countActiveRunsForPackage(db, scope, packageId, and(notChatMessage(), visibility));
+  return countActiveRunsForPackage(db, scope, packageId, visibility);
 }
 
 /**

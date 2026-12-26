@@ -17,5 +17,9 @@ export const ICON_BUTTON_CLASS = "text-muted-foreground desktop-pointer:size-7 [
 /** Copy under the user's own message: always there on touch, revealed by hover or focus under a mouse. */
 export const USER_ACTION_BAR_CLASS = `mt-0.5 h-11 justify-end desktop-pointer:h-7 ${ACTION_BAR_CLASS}`;
 
+/** The same actions on a card, always there, on a row no taller than the title's line beside it. */
+export const CARD_ACTION_BAR_CLASS = "flex h-11 items-center gap-1 desktop-pointer:h-7";
+export const CARD_ACTION_ROW_CLASS = "-my-3 desktop-pointer:-my-1";
+
 /** Reserve the button's real box so a tap cannot remove a chip from its neighboring action. */
 export const CHIP_REMOVE_CLASS = "flex size-10 shrink-0 items-center justify-center";

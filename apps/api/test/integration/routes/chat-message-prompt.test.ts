@@ -14,6 +14,7 @@ import { assistantOf, changeAssistant, writeSkill } from "../../helpers/assistan
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
+  expectExtends,
   lastUserText,
   platformTextOf,
   scriptChat,
@@ -24,20 +25,6 @@ import {
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { seedSpace, seedUpload } from "../../helpers/seed.ts";
-
-/** The prompt of a request, in the order a provider reads it: tools, then messages. */
-const promptOf = ({ tools, messages }: ModelRequest) => JSON.stringify([tools, messages]);
-
-/** `next` opens with every byte of `previous`, but for the brackets that close it. */
-function expectExtends(next: ModelRequest, previous: ModelRequest) {
-  const read = promptOf(previous).slice(0, -2);
-  const written = promptOf(next);
-  let same = 0;
-  while (same < read.length && read[same] === written[same]) same += 1;
-  // Where they part, for whoever reads the failure: the whole is tens of thousands of characters.
-  const end = Math.min(read.length, same + 200);
-  expect(written.slice(same - 200, end)).toBe(read.slice(same - 200, end));
-}
 
 const TIME_ALONE = /^Current date and time: [^\n]+\.$/;
 

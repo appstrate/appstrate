@@ -569,7 +569,7 @@ the path, `X-Space-Id` ignored, the dashboard's own session alone served
   organization delete removes the conversations). The space leaves `chat_session_spaces` by cascade. Files the conversation holds in that space go with
   it; those elsewhere stay. It then behaves as one started from « Tous les espaces », and its author
   opens it while they read every remaining touched space. Deleting the conversation detaches or
-  deletes all its files (`cleanupSessionFiles`).
+  deletes all its files (`detachOrDeleteContainedFiles`).
 
 **The origin space gives two things.**
 

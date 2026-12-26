@@ -2,33 +2,14 @@
 
 /**
  * How much of an integration tool's answer the MCP server hands back to one caller, and how many
- * such answers it holds at once. An external MCP client keeps the inline bounds its context can
- * hold. A loop of this process (a chat turn, a run holding the Appstrate tools) receives up to one
- * loop limit, which it turns into a link read in chunks.
+ * such answers it holds at once (`docs/architecture/INTEGRATIONS_RUNTIME.md`, "Through MCP"). An
+ * external client keeps the inline bounds its context can hold. A loop of this process (a chat
+ * message, a run holding the Appstrate tools) receives up to one loop limit, which it turns into a
+ * link read in chunks.
  *
- * What is bounded for a loop, per process: a call able to hold more than
- * `RESOURCE_TEXT_MAX_BYTES` of bodies (an `api_call` whose bodies' caps add up past it, and every
- * remote tool call, whose exchange is read under 2 MiB) takes one of its caller's
- * {@link LOOP_LARGE_CALLS_PER_CALLER} slots before it dispatches anything, and keeps it until its
- * result is assembled; a call waiting for one has sent nothing and holds no body. An `api_call`'s
- * bodies are capped so that together they never pass the loop limit (each one at its share of
- * it). A caller is a run, a conversation's message being one ({@link loopCallerKey}); one only ever
- * waits on its own calls, never on another caller's slow server. The calls of one turn run in
- * parallel, a chat's and a run's alike,
- * so the large ones of a caller hold at most {@link LOOP_LARGE_CALLS_PER_CALLER} × the loop limit
- * of bodies (8 MiB; with the copies their route, the MCP result and its serialization make of
- * them), and any other call at most `RESOURCE_TEXT_MAX_BYTES`. How many callers there are is not
- * bounded here: the chat caps its messages in flight per process (`CHAT_PI_MAX_CONCURRENCY`, 6
- * by default, so 48 MiB), the run gate the runs that hold a seat (`RUN_LOOP_MAX_CONCURRENCY`, 100
- * by default, so 800 MiB if every one holds the tools and fills its slots); a run waiting on a run
- * it launched gives its seat back while its other calls go on. A caller's slots are dropped once it
- * has no call held or waiting.
- *
- * A loop is told apart by the method its request authenticated with, a bearer only this process
- * mints ({@link DispatchContext.loopCaller}), never by a value a third-party client can send:
- * the loop limit is a memory lever. The texts and schemas a caller reads (`api_call`'s
- * `max_response_bytes`, the usage of a remote tool) are built from its own bounds; the MCP
- * tools' own descriptors name no limit, so a tool surface cached for the chat is the chat's.
+ * The loop limit is a memory lever: a loop is told apart by a bearer only this process mints
+ * ({@link DispatchContext.loopCaller}), never by a value a client can send, and its calls able to
+ * hold a large answer wait for a slot before they dispatch anything.
  */
 
 import { RESOURCE_TEXT_MAX_BYTES } from "@appstrate/mcp-transport";
@@ -52,7 +33,7 @@ const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024;
  */
 const LOOP_RESULT_MAX_BYTES = 2 * 1024 * 1024;
 
-/** A caller's calls able to hold a large answer, at once: its own slots, nobody else's. */
+/** A caller's calls able to hold a large answer, at once: it waits on nobody else's slow server. */
 const LOOP_LARGE_CALLS_PER_CALLER = 4;
 
 /** Each caller with a large call held or waiting: its slots, and how many calls use them. */

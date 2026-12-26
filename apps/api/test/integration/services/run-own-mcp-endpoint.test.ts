@@ -238,7 +238,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       scope: owner,
       name,
       space_id: scope.spaceId,
-      input: { request: "What do you remember?" },
+      input: { message: "What do you remember?" },
       wait: 0,
     };
   }

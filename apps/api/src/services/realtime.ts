@@ -334,7 +334,7 @@ function handleConnectionUpdate(payload: string): void {
 // subscriptions without an actor are skipped rather than leaked to.
 function handleChatSessionUpdate(payload: string): void {
   try {
-    if (!anyAccepts("chat_session_update")) return;
+    if (transcriptSubscribers.size === 0 && !anyAccepts("chat_session_update")) return;
     const raw = JSON.parse(payload) as Record<string, unknown>;
     const parsed = chatSessionUpdateEventSchema.safeParse(snakeToCamel(raw));
     if (!parsed.success) {
@@ -343,6 +343,10 @@ function handleChatSessionUpdate(payload: string): void {
         raw,
       });
       return;
+    }
+    for (const sub of transcriptSubscribers.values()) {
+      if (sub.orgId !== raw.org_id || !("chatSessionId" in sub.owner)) continue;
+      if (sub.owner.chatSessionId === raw.session_id) sub.onConversationChanged?.();
     }
     for (const sub of subscribers.values()) {
       if (!accepts(sub, "chat_session_update")) continue;
@@ -383,6 +387,8 @@ interface TranscriptSubscriber {
   onInsert: (entryId: number) => void;
   /** A run's follower: told once the run reaches a terminal status (a `run_update` NOTIFY). */
   onRunEnded?: () => void;
+  /** A conversation's follower: told that its row changed, its head included (`chat_session_update`). */
+  onConversationChanged?: () => void;
 }
 
 const transcriptSubscribers = new Map<string, TranscriptSubscriber>();

@@ -55,6 +55,8 @@ export interface TranscriptSlots {
    * of the run (its title, its link, its files); `waitedOn`: {@link blockInHand}.
    */
   run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
+  /** A question to the person (the chat's card). Default: the line of a call. */
+  question?: (item: ToolCallItem) => React.ReactNode;
 }
 
 export interface BlockRendering {
@@ -118,8 +120,10 @@ export function blockRenderer(
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
 
-  const externalToolLine = (item: ToolCallItem | ClientResultItem) =>
-    line(item, <ExternalToolBlock item={item} {...externalTool?.(item)} />);
+  const externalToolLine = (item: ToolCallItem | ClientResultItem) => {
+    const answer = item.kind === "client_result" && item.answer;
+    return line(item, <ExternalToolBlock item={item} {...(answer ? {} : externalTool?.(item))} />);
+  };
 
   const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
     switch (item.kind) {
@@ -155,6 +159,7 @@ export function blockRenderer(
         return externalToolLine(item);
       case "tool": {
         if (item.client) return externalToolLine(item);
+        if (item.question && slots?.question) return line(item, slots.question(item));
         const call = runCallOf(item);
         if (!call) return line(item, toolLine(item));
         const props: NestedRunBlockProps = {

@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `POST /api/orgs/:orgId/chat` — a person's message, and the run that answers it. Answers `202` once
- * the message is stored; the run then goes on in this process, independently of any connection, and
- * the client follows the conversation's transcript.
+ * `POST /api/orgs/:orgId/chat` — a person's message, or their answer to a question, and the run that
+ * answers it. Answers `202` once the message is stored; the run then goes on in this process,
+ * independently of any connection, and the client follows the conversation's transcript. An answer
+ * that comes after another one opens nothing: `200`, with the one that counts.
  */
 
 import type { Context } from "hono";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import type { RunMessageChoices } from "@appstrate/db/schema";
+import { ApiError } from "@appstrate/core/api-errors";
 import type { ChatSendBody } from "@appstrate/core/chat-contract";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { UsageRejection } from "@appstrate/core/module";
-import type { ChatTurnAccepted } from "@appstrate/shared-types/chat/attachments";
+import type {
+  ChatQuestionAnswered,
+  ChatTurnAccepted,
+} from "@appstrate/shared-types/chat/attachments";
 import {
   conversationOrigin,
   readableSpaceIds,
@@ -23,27 +27,16 @@ import { ianaTimeZone } from "../../lib/time-zone.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { authorOfRequest } from "./author.ts";
 import { ensureSession, titleFromText } from "./conversation.ts";
-import { launchMessage, type MessageRequest, type StartedMessage } from "./launch.ts";
+import {
+  launchMessage,
+  type MessageRequest,
+  type PersonOpening,
+  type StartedMessage,
+} from "./launch.ts";
 import { recordChatUsage } from "./model-access.ts";
 import { normalizeChatLocale } from "./prompt.ts";
 import { titleFirstTurn } from "./title.ts";
 import { messageEnded } from "./wake.ts";
-
-const USAGE_NOT_ALLOWED_TYPE = "https://docs.appstrate.dev/errors/usage-not-allowed";
-
-function usageRejectionResponse(rejection: UsageRejection): Response {
-  const status = rejection.status ?? 403;
-  return new Response(
-    JSON.stringify({
-      type: USAGE_NOT_ALLOWED_TYPE,
-      title: "Usage not allowed",
-      status,
-      detail: rejection.message,
-      code: rejection.code,
-    }),
-    { status, headers: { "content-type": "application/problem+json" } },
-  );
-}
 
 /** What a send chose besides its model, kept on its run for the messages the platform opens. */
 function sentChoices(c: Context<AppEnv>, body: ChatSendBody): Omit<RunMessageChoices, "pins"> {
@@ -89,10 +82,22 @@ export async function sendMessage(
       ...(body.generation !== undefined ? { generation: body.generation } : {}),
     },
     requestId: c.get("requestId"),
-    opening: body.message as MessageRequest["opening"],
+    opening: {
+      message: body.message as PersonOpening["message"],
+      answer: body.answer,
+      replaces: body.replaces_turn_id,
+      headRunId: body.head_turn_id,
+    },
     ...(runLoop ? { runLoop } : {}),
   });
-  if ("rejection" in launched) return usageRejectionResponse(launched.rejection);
+  if ("rejection" in launched) {
+    const { status = 403, code, message } = launched.rejection;
+    throw new ApiError({ status, code, title: "Usage not allowed", detail: message });
+  }
+  if ("answered" in launched) {
+    const { turnId, answered } = launched.answered;
+    return c.json({ turn_id: turnId, answered } satisfies ChatQuestionAnswered, 200);
+  }
   const { started } = launched;
   void messageEnded(conversation, started);
   if (started.first) void titleConversation({ ...conversation, userId: user.id }, started);

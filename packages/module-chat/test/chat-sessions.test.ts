@@ -12,6 +12,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { invalidRequest } from "@appstrate/core/api-errors";
 import { chatSessions, chatSessionSpaces, runs, spaces } from "@appstrate/db/schema";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
@@ -870,6 +871,7 @@ describe("chat sessions", () => {
     ]);
     expect(requirements("GET", "/api/orgs/:orgId/chat/sessions")).toEqual(["chat:read"]);
     expect(requirements("PATCH", "/api/orgs/:orgId/chat/sessions/:id")).toEqual(["chat:write"]);
+    expect(requirements("PUT", "/api/orgs/:orgId/chat/sessions/:id/head")).toEqual(["chat:write"]);
     for (const route of router.routes.filter((r) => r.path.startsWith("/api/orgs/:orgId/chat"))) {
       if (readHandlerMarker(route.handler, PERMISSION_REQUIREMENT_MARKER) === undefined) continue;
       expect(readHandlerMarker(route.handler, Symbol.for("appstrate.permissionGuard"))).toBe(true);
@@ -992,6 +994,45 @@ describe("ensureSession", () => {
     const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, "chs_owned"));
     expect(row).toMatchObject({ spaceId: null, restricted: false });
     expect(await touchedBy("chs_owned")).toEqual([]);
+  });
+
+  it("tells a refused origin space of a new conversation alone, and creates none", async () => {
+    await truncateAll();
+    const ctx = await createTestContext({ orgSlug: "ensurerefusal" });
+    const stranger = await memberContext(ctx, "member", "operator");
+    const refused = (id: string) =>
+      ensureSession(id, ctx.orgId, ctx.user.id, [], undefined, () => {
+        throw invalidRequest("not a space of theirs", "spaceId");
+      });
+    await expect(refused("chs_new")).rejects.toMatchObject({ status: 400 });
+    expect(await db.select().from(chatSessions)).toEqual([]);
+
+    await ensureSession("chs_theirs", ctx.orgId, stranger.user.id, []);
+    await expect(refused("chs_theirs")).rejects.toMatchObject({ status: 404 });
+    await ensureSession("chs_mine", ctx.orgId, ctx.user.id, []);
+    expect(await refused("chs_mine")).toMatchObject({ spaceId: null });
+  });
+
+  it("opens one new conversation for every message sent on it at once", async () => {
+    await truncateAll();
+    const ctx = await createTestContext({ orgSlug: "ensureraces" });
+    const origin = () => ({ spaceId: ctx.defaultSpaceId, restricted: true });
+    // Rounds: two inserts have to pass each other's check for the row before either writes it.
+    for (let round = 0; round < 50; round++) {
+      const opened = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          ensureSession(
+            `chs_race_${round}`,
+            ctx.orgId,
+            ctx.user.id,
+            [ctx.defaultSpaceId],
+            undefined,
+            origin,
+          ),
+        ),
+      );
+      for (const session of opened) expect(session).toMatchObject(origin());
+    }
   });
 
   it("takes the origin space and limit only when it creates the row", async () => {

@@ -4,8 +4,6 @@
 
 import type { Context } from "hono";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
-import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
 import { conflict, notFound } from "../lib/errors.ts";
 import { issuingRun } from "../lib/run-bearer.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -17,12 +15,12 @@ import {
   type FileExplorerPackage,
 } from "./package-file-explorer.ts";
 import {
+  readDraftSnapshot,
   readPackageSnapshot,
   publishedFileValidator,
   resolvePackageFileValidator,
   type PackageFileSnapshot,
 } from "./package-files.ts";
-import { withPackageDraftLock } from "./package-locks.ts";
 import { isPackageReadableInSpace } from "./package-placement.ts";
 import { assertPackageContentRead } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -120,34 +118,15 @@ async function resolveSkillReadAccess(
   return { pkg, spec: await resolveFileExplorerVersion(c, pkg, explicit, space.spaceId) };
 }
 
-/**
- * The draft with the `lock_version` it is read at; 409 when `pinned` names
- * another. Read under the draft lock a save holds across its row write, upload
- * and commit — the one publication reads under — so the version returned and
- * the files read are the same draft.
- */
+/** The draft with the `lock_version` it is read at; 409 when `pinned` names another. */
 function readDraft(pkg: FileExplorerPackage, pinned: number | undefined): Promise<SkillFiles> {
-  return withPackageDraftLock(pkg.id, async (tx) => {
-    const [row] = await tx
-      .select({
-        draftManifest: packages.draftManifest,
-        draftContent: packages.draftContent,
-        lockVersion: packages.lockVersion,
-      })
-      .from(packages)
-      .where(eq(packages.id, pkg.id))
-      .limit(1);
-    if (!row) throw notFound(`Package '${pkg.id}' not found`);
-    if (pinned !== undefined && row.lockVersion !== pinned) {
-      throw conflict(
-        "injected_draft_changed",
-        `The draft of '${pkg.id}' changed since this conversation turn injected it, so its ` +
-          `files no longer match the SKILL.md you hold. The next turn injects the current draft.`,
-      );
-    }
-    const draft = { ...pkg, ...row };
-    const snapshot = await readPackageSnapshot(draft, await resolvePackageFileValidator(draft));
-    return { ...snapshot, lockVersion: row.lockVersion };
+  return readDraftSnapshot(pkg, (current) => {
+    if (pinned === undefined || current === pinned) return;
+    throw conflict(
+      "injected_draft_changed",
+      `The draft of '${pkg.id}' changed since this conversation turn injected it, so its ` +
+        `files no longer match the SKILL.md you hold. The next turn injects the current draft.`,
+    );
   });
 }
 

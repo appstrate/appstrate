@@ -10,6 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs, spaces } from "@appstrate/db/schema";
+import type { RunStatus } from "@appstrate/core/run-status";
 import { readableSpaceIds } from "@appstrate/shared-types/chat/conversation-spaces";
 import { conflict, notFound, type ApiError } from "../../lib/errors.ts";
 import { getModules } from "../../lib/modules/module-loader.ts";
@@ -49,13 +50,6 @@ async function judgeReply(
   if (!run?.ofAssistant || isChatMessage(run) || run.ownerUserId !== c.get("user").id) {
     return unknown;
   }
-  const [spaceIds, { spaces: reached }] = await Promise.all([
-    spacesOfRun(orgId, runId),
-    reachedSpaces(c, orgId),
-  ]);
-  // Its author would not open the conversation.
-  const readable = new Set(readableSpaceIds(reached));
-  if (spaceIds.some((id) => !readable.has(id))) return unknown;
   if (!TERMINAL_RUN_STATUSES.has(run.status)) {
     return conflict("run_in_progress", "This run has not ended yet: reply to it once it has.");
   }
@@ -65,6 +59,13 @@ async function judgeReply(
       "This run no longer has its transcript: it cannot be continued.",
     );
   }
+  const [spaceIds, { spaces: reached }] = await Promise.all([
+    spacesOfRun(orgId, runId),
+    reachedSpaces(c, orgId),
+  ]);
+  // Its author would not open the conversation.
+  const readable = new Set(readableSpaceIds(reached));
+  if (spaceIds.some((id) => !readable.has(id))) return unknown;
   return { headRunId: runId, spaceIds };
 }
 
@@ -105,7 +106,11 @@ export async function replyOrigin(
   throw judged;
 }
 
-/** Whether the caller may reply to `run`, for the page of a run. */
-export async function canReply(c: Context<AppEnv>, orgId: string, runId: string): Promise<boolean> {
-  return "headRunId" in (await judgeReply(c, orgId, runId));
+/** Whether the caller may reply to `run`, for the page of a run: one still going, polled, asks nothing. */
+export async function canReply(
+  c: Context<AppEnv>,
+  run: { id: string; orgId: string; status: RunStatus },
+): Promise<boolean> {
+  if (!TERMINAL_RUN_STATUSES.has(run.status)) return false;
+  return "headRunId" in (await judgeReply(c, run.orgId, run.id));
 }

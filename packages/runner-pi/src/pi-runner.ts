@@ -358,6 +358,11 @@ export interface PiRunnerOptions {
    */
   clientTools?: readonly ClientTool[];
   /**
+   * The tool that asks the person the run answers: offered last, and handed over as a call to one of
+   * {@link clientTools}, one call per message of the model.
+   */
+  question?: ClientTool;
+  /**
    * Uploads a workspace file as a durable file of the run. When set, the
    * runner registers the `publish_file` tool around it, recording a
    * `file_published` step. Omitted: no `publish_file` tool.
@@ -410,7 +415,7 @@ export interface PiRunnerOptions {
   launch?: { startedAt: number; phases: Readonly<Record<string, number>> };
   /**
    * Per-tool-call byte cap on the transcript, applied to a call's arguments, but
-   * for those of {@link clientTools}, and to its response. Default
+   * for those handed over ({@link clientTools}, {@link question}), and to its response. Default
    * `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
@@ -419,7 +424,10 @@ export interface PiRunnerOptions {
    * message is a transcript entry). For a host that shows the message live.
    */
   onDelta?: (delta: TranscriptDelta) => void;
-  /** What the transcript records of a call, in place of what its tool's definition says. */
+  /**
+   * What the transcript records of a call, in place of what its tool's definition says; the runner
+   * itself marks those it hands over.
+   */
   toolCallStamp?: TranscriptDriverOptions["toolCallStamp"];
   /** What the transcript records of a response. Default: what the model reads of it. */
   toolResponse?: TranscriptDriverOptions["toolResponse"];
@@ -953,7 +961,8 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const { outputSchema, fileUploader, childRuns, clientTools = [] } = this.opts;
+    const { outputSchema, fileUploader, childRuns, clientTools = [], question } = this.opts;
+    const handedOverTools = question ? [...clientTools, question] : clientTools;
     const clientToolNames = new Set(clientTools.map(({ name }) => name));
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
@@ -973,10 +982,10 @@ export class PiRunner {
           ]
         : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
-      ...(clientTools.length > 0
+      ...(handedOverTools.length > 0
         ? [
             buildClientToolsExtension(
-              clientTools,
+              handedOverTools,
               async (tool, toolCallId) =>
                 driver?.clientCallRefusal(toolCallId) ??
                 (childRuns && (await openRunsRefusal(childRuns, tool))),
@@ -1053,8 +1062,11 @@ export class PiRunner {
       // for why this placement is the cheap one. The search tools are built-ins.
       if (!hosted) enableSearchTools(session);
       // Last of all: the agent's own tools stay the prefix its provider cached.
-      if (clientTools.length > 0) {
-        session.setActiveToolsByName([...session.getActiveToolNames(), ...clientToolNames]);
+      if (handedOverTools.length > 0) {
+        session.setActiveToolsByName([
+          ...session.getActiveToolNames(),
+          ...handedOverTools.map(({ name }) => name),
+        ]);
       }
 
       const gauge = createContextGauge({
@@ -1076,15 +1088,18 @@ export class PiRunner {
           ? { toolResultByteLimit: this.opts.toolResultByteLimit }
           : {}),
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
-        toolCallStamp:
-          this.opts.toolCallStamp ??
-          ((toolName, args) => {
-            const presentation = presentationOf(session.getToolDefinition(toolName), args);
-            return {
-              ...(presentation ? { presentation } : {}),
-              ...(clientToolNames.has(toolName) ? { client: true } : {}),
-            };
-          }),
+        toolCallStamp: (toolName, args) => {
+          const { toolCallStamp: hostStamp } = this.opts;
+          const presentation = hostStamp
+            ? undefined
+            : presentationOf(session.getToolDefinition(toolName), args);
+          return {
+            ...hostStamp?.(toolName, args),
+            ...(presentation ? { presentation } : {}),
+            ...(clientToolNames.has(toolName) ? { client: true as const } : {}),
+            ...(toolName === question?.name ? { question: true as const } : {}),
+          };
+        },
         ...(this.opts.toolResponse ? { toolResponse: this.opts.toolResponse } : {}),
         ...(signal ? { stopSignal: signal } : {}),
         anchors,

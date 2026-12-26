@@ -34,6 +34,7 @@ import {
 import { db, truncateAll } from "../../helpers/db.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { seedIntegrationConnection } from "../../helpers/run-connection-fixtures.ts";
 import {
   seedAgent,
@@ -501,6 +502,43 @@ describe("a message named by a door", () => {
     const text = await res.text();
     expect(res.status, text).toBe(200);
     expect(text).toContain("What did I earn?");
+  });
+
+  it("keeps the instructions of the message from that role", async () => {
+    const message = await subjectOf(chatSessionId);
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: message.runId }, [
+      { kind: "message", role: "system", parts: [{ type: "text", content: "Be brief." }] },
+    ]);
+    const read = async () =>
+      (await get(`/api/runs/${message.runId}/transcript`, authHeaders(author))).text();
+    expect(await read()).toContain("Be brief.");
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "runner" })
+      .where(
+        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
+      );
+    expect(await read()).not.toContain("Be brief.");
+  });
+
+  it("acts in a space of its conversation only while its author may converse there", async () => {
+    const spaceId = ctx.defaultSpaceId;
+    const headers = messageHeaders(author, ctx.orgId, {
+      permissions: ["agents:read", "chat:read", "chat:write", "mcp:read"],
+      spaceIds: [spaceId],
+      restricted: false,
+    });
+    const agents = () => get("/api/agents", { ...headers, "X-Space-Id": spaceId });
+    expect((await agents()).status).toBe(200);
+    // Which reads the space's agents, and holds no conversation.
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "viewer" })
+      .where(
+        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
+      );
+    expect((await get("/api/agents", authHeaders(author))).status).toBe(200);
+    expect((await agents()).status).not.toBe(200);
   });
 
   it("goes with its conversation, not with its author's other runs", async () => {

@@ -32,9 +32,9 @@ Pinned slots cost prompt tokens on every run. Keep them small and put long mater
 
 ## Archive memories
 
-`note` appends a memory of up to 2000 characters. Archive memories are **not** put in the prompt. The agent searches them with `recall_memory`, a case-insensitive substring search that returns the newest matches first (10 by default, at most 50).
+`note` appends a memory of up to 2000 characters. Archive memories are **not** put in the prompt. The agent searches them with `recall_memory`, a case-insensitive substring search that returns the newest matches first (10 by default, at most 100).
 
-At most **100 archive memories** are kept per agent, space and scope. When the cap is reached, `note` answers with a tool error that says so, saves nothing and removes nothing. There is no automatic pruning and no expiry: the agent makes room by merging or deleting notes.
+At most **100 archive memories** are kept per agent, space and scope. When the cap is reached, `note` answers with a tool error that says so, saves nothing and removes nothing. There is no automatic pruning and no expiry: the agent makes room in its private notes by merging or deleting some; in the shared notes, a person does, from the **Memory** tab.
 
 `edit_note` (Preview) replaces the text of a note or deletes it, by the `id` that `recall_memory` returns, and deletes a pinned slot by its key. It acts on the private notes of the identity the run executes as. It never changes a `shared` note, which people delete from the agent's **Memory** tab.
 

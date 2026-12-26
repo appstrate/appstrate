@@ -25,6 +25,7 @@ import {
   PLATFORM_INTEGRATION_ID,
   type ResolvedConnectionMap,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
@@ -224,6 +225,7 @@ function namesNoDependency(dependencies: unknown): boolean {
 const SELECTED_ONLY: ReadonlySet<string> = new Set([
   "start_run",
   "cancel_run",
+  ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ]);
 

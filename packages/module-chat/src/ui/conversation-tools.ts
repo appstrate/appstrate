@@ -101,7 +101,9 @@ function messageCalls(
   const cached = byMessage.get(message);
   if (cached && cached.turn === turn && cached.turnRuns === turnRuns) return cached.calls;
   const calls = transcriptItems(message.entries, [], { running: turnRuns }).flatMap((item) =>
-    item.kind === "tool" && item.entryId !== item.responseEntryId ? [toolCall(turn, item)] : [],
+    item.kind === "tool" && !item.question && item.entryId !== item.responseEntryId
+      ? [toolCall(turn, item)]
+      : [],
   );
   byMessage.set(message, { turn, turnRuns, calls });
   return calls;

@@ -751,9 +751,9 @@ describe("filters, search, counts, text", () => {
   it("words the warnings it knows, whatever message they hold", () => {
     const warning = (data: Record<string, unknown>) =>
       stepText(step("9", "warning", "warn", data) as StepItem["step"], t).detail;
-    expect(warning({ code: "appstrate_tools_not_given", message: "m" })).toBe(
-      "transcript.step.warning.appstrate_tools_not_given",
-    );
+    for (const code of ["appstrate_tools_not_given", "appstrate_tools_unavailable"]) {
+      expect(warning({ code, message: "m" })).toBe(`transcript.step.warning.${code}`);
+    }
     expect(warning({ code: "model_fallback", message: "m" })).toBe(
       "transcript.step.warning.model_fallback",
     );

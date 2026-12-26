@@ -45,7 +45,10 @@ export interface TextLine {
   text: string;
 }
 
-/** `after` read against `before`: the lines between their common beginning and end changed. */
+/** Beyond it, a text rewritten line by line is shown as replaced whole rather than compared. */
+const MAX_COMPARED = 1_000_000;
+
+/** `after` read against `before`, line by line: what one alone holds is marked, struck first. */
 export function changedLines(before: string, after: string): TextLine[] {
   const old = before ? before.split("\n") : [];
   const next = after ? after.split("\n") : [];
@@ -55,21 +58,51 @@ export function changedLines(before: string, after: string): TextLine[] {
   let tail = 0;
   while (tail < shortest - head && old[old.length - 1 - tail] === next[next.length - 1 - tail])
     tail++;
-  const lines = (state: TextLine["state"], from: string[]) => from.map((text) => ({ state, text }));
   return [
-    ...lines("same", next.slice(0, head)),
-    ...lines("removed", old.slice(head, old.length - tail)),
-    ...lines("added", next.slice(head, next.length - tail)),
-    ...lines("same", next.slice(next.length - tail)),
+    ...marked("same", next.slice(0, head)),
+    ...compared(old.slice(head, old.length - tail), next.slice(head, next.length - tail)),
+    ...marked("same", next.slice(next.length - tail)),
   ];
+}
+
+const marked = (state: TextLine["state"], from: readonly string[]) =>
+  from.map((text): TextLine => ({ state, text }));
+
+/** Their longest common subsequence is what did not change. */
+function compared(old: readonly string[], next: readonly string[]): TextLine[] {
+  if (old.length * next.length > MAX_COMPARED) {
+    return [...marked("removed", old), ...marked("added", next)];
+  }
+  // shared[i][j]: how many lines `old` from i and `next` from j have in common.
+  const shared = Array.from({ length: old.length + 1 }, () => new Uint32Array(next.length + 1));
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = next.length - 1; j >= 0; j--) {
+      shared[i]![j] =
+        old[i] === next[j]
+          ? shared[i + 1]![j + 1]! + 1
+          : Math.max(shared[i + 1]![j]!, shared[i]![j + 1]!);
+    }
+  }
+  const lines: TextLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.length || j < next.length) {
+    if (i < old.length && j < next.length && old[i] === next[j]) {
+      lines.push({ state: "same", text: next[j]! });
+      i++;
+      j++;
+    } else if (i < old.length && shared[i + 1]![j]! >= (shared[i]![j + 1] ?? 0)) {
+      lines.push({ state: "removed", text: old[i++]! });
+    } else lines.push({ state: "added", text: next[j++]! });
+  }
+  return lines;
 }
 
 /** The items of either list, those only one holds marked; plain when there is nothing to compare. */
 export function changedItems(before: readonly string[] | null, after: readonly string[]) {
-  const lines: TextLine[] = after.map((text) => ({
-    state: before && !before.includes(text) ? "added" : "same",
-    text,
-  }));
   const gone = (before ?? []).filter((text) => !after.includes(text));
-  return [...lines, ...gone.map((text): TextLine => ({ state: "removed", text }))];
+  return [
+    ...marked("removed", gone),
+    ...after.flatMap((text) => marked(before && !before.includes(text) ? "added" : "same", [text])),
+  ];
 }

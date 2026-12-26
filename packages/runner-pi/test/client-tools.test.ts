@@ -49,6 +49,21 @@ const ask = (id: string, args: unknown = { question: "Which one?" }): WireCall =
   arguments: args,
 });
 const open = (id: string): WireCall => ({ id, name: "open_page", arguments: {} });
+/** The tool that asks the person, and a call of it. */
+const QUESTION: ClientTool = {
+  name: "ask_user",
+  description: "Asks the person.",
+  parameters: {
+    type: "object",
+    properties: { question: { type: "string", maxLength: 20 } },
+    required: ["question"],
+  },
+};
+const question = (id: string, text = "Which one?"): WireCall => ({
+  id,
+  name: "ask_user",
+  arguments: { question: text },
+});
 const search = (id: string): WireCall => ({ id, name: "search", arguments: {} });
 
 /** An agent's own tool, which ends after the calls made beside it, `during` once it runs. */
@@ -459,5 +474,65 @@ describe("the run that follows a call handed over", () => {
       ["call_c", "No result provided"],
       "user",
     ]);
+  });
+});
+
+describe("a question to the person", () => {
+  it("is handed over as a call of its own kind, which no client tool's reader takes for one", async () => {
+    const { requests, entries, result } = await run([{ calls: [question("call_a")] }], {
+      clientTools: undefined,
+      question: QUESTION,
+      toolCallStamp: () => ({ lookup: true }),
+    });
+    expect(requests).toHaveLength(1);
+    expect(callParts(entries)).toEqual([
+      {
+        type: "tool_call",
+        id: "call_a",
+        name: "ask_user",
+        arguments: { question: "Which one?" },
+        lookup: true,
+        question: true,
+      },
+    ]);
+    expect(responses(entries)).toEqual([]);
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("waits for the calls made beside it, and is the only one of its message", async () => {
+    const { requests, entries, result } = await run(
+      [{ calls: [question("call_a"), search("call_s"), question("call_b", "And when?")] }],
+      { question: QUESTION },
+    );
+    expect(requests).toHaveLength(1);
+    expect(responses(entries).toSorted((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: "call_b", is_error: true },
+      { id: "call_s", is_error: false },
+    ]);
+    expect(JSON.stringify(entries)).toContain("Put all your questions in one call.");
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("goes back to the model when its arguments break the bounds", async () => {
+    const { requests, entries, result } = await run(
+      [{ calls: [question("call_a", "x".repeat(21))] }, { calls: [question("call_b")] }],
+      { question: QUESTION },
+    );
+    expect(requests).toHaveLength(2);
+    expect(responses(entries)).toEqual([{ id: "call_a", is_error: true }]);
+    expect(result).toMatchObject({ status: "success", handedOver: true });
+  });
+
+  it("is offered after every other tool", async () => {
+    expect(
+      (
+        await offeredTools({
+          noWorkspace: true,
+          extensionFactories: [searchTool()],
+          clientTools: [OPEN],
+          question: QUESTION,
+        })
+      ).slice(-2),
+    ).toEqual(["open_page", "ask_user"]);
   });
 });

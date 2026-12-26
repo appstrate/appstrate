@@ -46,10 +46,7 @@ export const COMPOSER_TOOLS_CLASS = "min-w-0 flex-1 max-md:flex-none md-short:ba
 export const NEW_CONVERSATION_CLASS =
   "max-md:justify-start max-md:gap-3 max-md:font-medium desktop-pointer:pr-9 pr-12";
 
-/** The assistant's entry under it. */
-export const ASSISTANT_ENTRY_CLASS = "max-md:justify-start max-md:gap-3 max-md:font-medium";
-
-/** The phone's icon of either entry, in a round tile as the rows below it have theirs. */
+/** Its icon on a phone, in a round tile as the rows below it have theirs. */
 export const NEW_CONVERSATION_ICON_CLASS =
   "max-md:bg-sidebar-accent max-md:flex max-md:size-8 max-md:items-center max-md:justify-center max-md:rounded-full md:contents";
 

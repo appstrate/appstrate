@@ -2,22 +2,25 @@
 
 /**
  * My assistant: what the reader's own assistant is told, loads, remembers and may use while they
- * are away. The page is the same from every space, and lives in the chat.
+ * are away. A page of the Studio, the same from every space.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, EyeOff, MessageSquarePlus, Trash2, Wrench } from "lucide-react";
+import { Bot, EyeOff, GitFork, MessageSquarePlus, Trash2, Wrench } from "lucide-react";
 import { reconcileModelGenerationSettings } from "@appstrate/core/model-generation";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Switch } from "@appstrate/ui/components/switch";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { ResourcePicker, type CatalogItem } from "../../components/agent-editor/resource-section";
-import { ConfirmModal } from "../../components/confirm-modal";
+import { PendingButton } from "../../components/app-ui/pending-button";
 import { DataTable, type DataColumn } from "../../components/data-table";
+import { DeleteAssistantModal } from "../../components/delete-assistant-modal";
 import { AssistantBodySkeleton } from "../../components/loading-skeletons";
 import { ModelGenerationFields } from "../../components/model-generation-fields";
 import { ModelSelect } from "../../components/model-select";
+import { usePackageFork } from "../../components/package-detail/use-package-fork";
 import { PageActionsMenu } from "../../components/page-actions-menu";
 import { PageHeader } from "../../components/page-header";
 import { EmptyState } from "../../components/page-states";
@@ -29,6 +32,7 @@ import { SaveFeedback } from "../../components/settings/save-feedback";
 import { SettingRow, SettingsGroup } from "../../components/settings/setting-row";
 import { SpaceNameOf } from "../../components/space-name";
 import { CellText } from "../../components/table-cells";
+import { deedEntry } from "../../components/space-deed";
 import { TableRowActions } from "../../components/table-row-actions";
 import {
   useAssistant,
@@ -44,9 +48,9 @@ import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useChatPath } from "../../hooks/use-scope";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
+import { definitionUpdate, modelChoiceOf } from "../../lib/assistant-definition";
 import { errorMessage } from "../../lib/mutation-error";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
-import { PAGE_COLUMN } from "../../lib/page-column";
 import { inheritOptionLabel } from "../../lib/setting-level";
 import { AssistantAway } from "./assistant-away";
 import { AssistantMemories } from "./assistant-memories";
@@ -58,42 +62,54 @@ const MAX_SKILLS = 50;
 export function AssistantPage() {
   const access = useAssistantAccess();
   const { data, error, refetch } = useAssistant();
-  const { mutate: create, error: refused } = useOpenAssistant();
+  const { mutate: create, error: refused, isPending: creating } = useOpenAssistant();
   const deletion = useDeleteAssistant();
+  const [shown, setShown] = useState<Assistant>();
+  if (data && data !== shown) setShown(data);
   // Deleted from here, it is not made again while the page leaves.
   const missing =
     access === "granted" && data === null && !deletion.isPending && !deletion.isSuccess;
+  // Deleted elsewhere under the reader's eyes: what they wrote stays, and they ask for a new one.
+  const gone = missing ? shown : undefined;
+  const first = missing && !gone;
   useEffect(() => {
-    if (missing) create();
-  }, [missing, create]);
+    if (first) create();
+  }, [first, create]);
   const assistant = data ?? undefined;
   return (
-    // The chat's shell never scrolls: the page does.
-    <div className="min-h-0 min-w-0 overflow-y-auto">
-      <div className={PAGE_COLUMN}>
-        <AssistantHeader
-          assistant={access === "granted" ? assistant : undefined}
-          deletion={deletion}
-        />
-        <AssistantBody
-          access={access}
-          assistant={assistant}
-          error={missing ? refused : error}
-          onRetry={() => (missing ? create() : void refetch())}
-        />
-      </div>
+    <div>
+      <AssistantHeader
+        assistant={access === "granted" ? assistant : undefined}
+        deletion={deletion}
+      />
+      <AssistantBody
+        access={access}
+        assistant={assistant ?? gone}
+        gone={gone && { creating, create, refused }}
+        error={missing ? refused : error}
+        onRetry={() => (missing ? create() : void refetch())}
+      />
     </div>
   );
+}
+
+/** The assistant on screen is no more: how to have another. */
+interface Gone {
+  creating: boolean;
+  create: () => void;
+  refused: unknown;
 }
 
 function AssistantBody({
   access,
   assistant,
+  gone,
   error,
   onRetry,
 }: {
   access: ReturnType<typeof useAssistantAccess>;
   assistant: Assistant | undefined;
+  gone: Gone | undefined;
   error: unknown;
   onRetry: () => void;
 }) {
@@ -104,7 +120,7 @@ function AssistantBody({
       <RoleLimitNotice refusal={{ refusal: "chat:assistant.roleLimit", needs: ["chat:write"] }} />
     );
   }
-  if (assistant) return <AssistantSettings key={assistant.id} assistant={assistant} />;
+  if (assistant) return <AssistantSettings assistant={assistant} gone={gone} />;
   return error ? (
     <RetryAlert message={errorMessage(error)} onRetry={onRetry} />
   ) : (
@@ -119,21 +135,23 @@ function AssistantHeader({
   assistant: Assistant | undefined;
   deletion: ReturnType<typeof useDeleteAssistant>;
 }) {
-  const { t } = useTranslation(["chat", "common"]);
+  const { t } = useTranslation(["chat", "common", "agents"]);
   const chat = useChatPath();
   const packagePage = usePackagePagePath();
   const grants = useRowSpaceGrants();
   const [deleting, setDeleting] = useState(false);
   const agentPage = assistant && packagePage("agent", assistant.id, assistant.spaceId);
+  const fork = usePackageFork(
+    assistant?.id ?? "",
+    "agent",
+    assistant && { name: t("assistant.title"), spaceId: assistant.spaceId },
+  );
   return (
     <>
       <PageHeader
         variant="collection"
         title={t("assistant.title")}
-        breadcrumbs={[
-          { label: t("common:products.chat"), href: chat() },
-          { label: t("assistant.title") },
-        ]}
+        breadcrumbs={[{ label: t("assistant.title") }]}
         actions={
           assistant && (
             <PageActionsMenu
@@ -152,6 +170,12 @@ function AssistantHeader({
                   hidden: !agentPage,
                 },
                 {
+                  id: "fork",
+                  label: t("agents:fork.button"),
+                  icon: GitFork,
+                  ...deedEntry(fork.deed),
+                },
+                {
                   id: "delete",
                   label: t("common:btn.delete"),
                   icon: Trash2,
@@ -164,41 +188,75 @@ function AssistantHeader({
           )
         }
       />
-      <ConfirmModal
+      {fork.modal}
+      <DeleteAssistantModal
+        assistant={assistant}
+        deletion={deletion}
         open={deleting}
         onClose={() => setDeleting(false)}
-        title={t("assistant.deleteTitle")}
-        description={t("assistant.deleteConfirm")}
-        confirmLabel={t("common:btn.delete")}
-        isPending={deletion.isPending}
-        onConfirm={() => assistant && deletion.mutate(assistant)}
       />
     </>
   );
 }
 
-function AssistantSettings({ assistant }: { assistant: Assistant }) {
+function AssistantSettings({ assistant, gone }: { assistant: Assistant; gone: Gone | undefined }) {
+  const { t } = useTranslation("chat");
   return (
     <>
-      <AssistantDefinition assistant={assistant} />
-      <AssistantSkills assistant={assistant} />
-      <MemorySection assistant={assistant} />
-      <AssistantAway assistant={assistant} />
+      {gone && (
+        <Alert
+          variant="warning"
+          className="mb-6"
+          action={
+            <PendingButton
+              size="sm"
+              variant="outline"
+              pending={gone.creating}
+              onClick={gone.create}
+            >
+              {t("assistant.goneCreate")}
+            </PendingButton>
+          }
+        >
+          <AlertDescription>{t("assistant.gone")}</AlertDescription>
+          {gone.refused != null && (
+            <AlertDescription>{errorMessage(gone.refused)}</AlertDescription>
+          )}
+        </Alert>
+      )}
+      <AssistantDefinition assistant={assistant} saveDisabled={gone !== undefined} />
+      {!gone && (
+        <>
+          <AssistantSkills assistant={assistant} />
+          <MemorySection assistant={assistant} />
+          <AssistantAway assistant={assistant} />
+        </>
+      )}
     </>
   );
 }
 
-/** Saved together, on demand. */
-function AssistantDefinition({ assistant }: { assistant: Assistant }) {
+/**
+ * Saved together, on demand, each only where the reader changed it: another tab's change of the
+ * other one stays.
+ */
+function AssistantDefinition({
+  assistant,
+  saveDisabled,
+}: {
+  assistant: Assistant;
+  saveDisabled: boolean;
+}) {
   const { t } = useTranslation(["chat", "settings", "agents"]);
   const update = useUpdateAssistant();
   const { data: models = [] } = useModels();
-  const draft = useSettingDraft({
-    instructions: assistant.instructions,
-    model_id: assistant.model_id,
-    generation: assistant.generation,
-  });
-  const { instructions, model_id, generation } = draft.value;
+  const told = useSettingDraft(assistant.instructions);
+  const choice = useSettingDraft(modelChoiceOf(assistant));
+  const instructions = told.value;
+  const { model_id, generation } = choice.value;
+  const changedElsewhere = (
+    <span className="text-warning block">{t("assistant.changedElsewhere")}</span>
+  );
   const byDefault = models.find((model) => model.is_default);
   const modelOf = (id: string | null) =>
     id === null ? byDefault : models.find((model) => model.id === id);
@@ -208,7 +266,14 @@ function AssistantDefinition({ assistant }: { assistant: Assistant }) {
       <SettingsGroup className="mb-2">
         <SettingRow
           label={t("assistant.instructions")}
-          note={written ? undefined : t("assistant.instructionsRequired")}
+          note={
+            (!written || told.overtaken) && (
+              <>
+                {!written && t("assistant.instructionsRequired")}
+                {told.overtaken && changedElsewhere}
+              </>
+            )
+          }
         >
           {(labelId) => (
             <Textarea
@@ -218,9 +283,7 @@ function AssistantDefinition({ assistant }: { assistant: Assistant }) {
               maxLength={MAX_INSTRUCTIONS}
               rows={8}
               className="max-h-[60dvh]"
-              onChange={(event) =>
-                draft.set((previous) => ({ ...previous, instructions: event.target.value }))
-              }
+              onChange={(event) => told.set(event.target.value)}
             />
           )}
         </SettingRow>
@@ -231,6 +294,7 @@ function AssistantDefinition({ assistant }: { assistant: Assistant }) {
               <span className="text-warning">{t("assistant.modelUnavailable")}</span>
             )
           }
+          note={choice.overtaken && changedElsewhere}
         >
           <ModelSelect
             models={models}
@@ -240,8 +304,7 @@ function AssistantDefinition({ assistant }: { assistant: Assistant }) {
               modelId: byDefault?.id ?? null,
             }}
             onChange={(id) =>
-              draft.set((previous) => ({
-                ...previous,
+              choice.set((previous) => ({
                 model_id: id,
                 generation:
                   previous.generation &&
@@ -253,17 +316,20 @@ function AssistantDefinition({ assistant }: { assistant: Assistant }) {
         <ModelGenerationFields
           model={modelOf(model_id)}
           value={generation ?? {}}
-          onChange={(next) => draft.set((previous) => ({ ...previous, generation: next }))}
+          onChange={(next) => choice.set((previous) => ({ ...previous, generation: next }))}
         />
       </SettingsGroup>
       <ManualSave
-        dirty={draft.dirty}
-        saveDisabled={!written}
-        onDiscard={draft.reset}
+        dirty={told.dirty || choice.dirty}
+        saveDisabled={!written || saveDisabled}
+        onDiscard={() => {
+          told.reset();
+          choice.reset();
+        }}
         onSave={async () => {
-          const sent = draft.value;
-          const { instructions, model_id, generation } = await update.mutateAsync(sent);
-          draft.accept(sent, { instructions, model_id, generation });
+          const saved = await update.mutateAsync(definitionUpdate(assistant, told, choice));
+          told.accept(instructions, saved.instructions);
+          choice.accept(choice.value, modelChoiceOf(saved));
         }}
       />
     </div>
@@ -378,12 +444,14 @@ function SkillPicker({
   onAdd: (ids: string[]) => void;
 }) {
   const { t } = useTranslation("chat");
-  const { data = NO_ITEMS, isLoading } = usePackageList("skill", true);
+  const { data = NO_ITEMS, isLoading, error } = usePackageList("skill", true);
   return (
     <ResourcePicker
       title={t("assistant.skillsAdd")}
       items={data.filter(({ id }) => !taken.includes(id))}
       isLoading={isLoading}
+      error={error}
+      noMatch={t("assistant.skillsNoMatch")}
       onClose={onClose}
       onAdd={onAdd}
     />

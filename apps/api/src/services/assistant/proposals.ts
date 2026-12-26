@@ -11,9 +11,9 @@ import type { Context } from "hono";
 import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { prefixedId } from "@appstrate/db/ids";
-import { assistantProposals, packages } from "@appstrate/db/schema";
+import { assistantProposals, packages, runs } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
-import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
+import { lockOrganizationRow, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../../lib/errors.ts";
 import { loadSpaceAccess } from "../../lib/space-lookup.ts";
 import { resolveSpaceRole, spacePermissions } from "../../lib/space-role.ts";
@@ -24,6 +24,7 @@ import {
   recordAuditsFromContext,
   type ContextAuditInput,
 } from "../audit.ts";
+import { headMoved, onCurrentPath, onPath, pathTo } from "../chat-messages/path.ts";
 import { pinAudit, pinAuditResourceId, upsertMemberPin } from "../integration-pins-service.ts";
 import { prepareScheduleCreate, prepareScheduleUpdate } from "../schedule-writes.ts";
 import {
@@ -102,21 +103,33 @@ export async function createProposal(
     });
   }
   const plan = await planChanges(assistant, requests);
-  const [row] = await db
-    .insert(assistantProposals)
-    .values({
-      id: prefixedId("prp"),
-      orgId: assistant.scope.orgId,
-      userId: assistant.userId,
-      packageId: assistant.packageId,
-      chatSessionId: message.chatSessionId,
-      runId: message.runId,
-      changes: requests.map((request, i): StoredChange => ({ request, shown: plan.shown[i]! })),
-      bases: basesOf(requests, plan),
-      reason,
-    })
-    .returning();
-  return proposalWire(row!);
+  const { orgId } = assistant.scope;
+  return db.transaction(async (tx) => {
+    // What the insert references, in the order of `docs/architecture/ASSISTANT.md` § "Lock order":
+    // its foreign keys take the conversation before the message, which a deletion holds first.
+    await lockOrganizationRow(tx, orgId, "key share");
+    const [proposing] = await tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.id, message.runId), eq(runs.orgId, orgId)))
+      .for("key share");
+    if (!proposing) throw notFound("Chat session not found");
+    const [row] = await tx
+      .insert(assistantProposals)
+      .values({
+        id: prefixedId("prp"),
+        orgId,
+        userId: assistant.userId,
+        packageId: assistant.packageId,
+        chatSessionId: message.chatSessionId,
+        runId: message.runId,
+        changes: requests.map((request, i): StoredChange => ({ request, shown: plan.shown[i]! })),
+        bases: basesOf(requests, plan),
+        reason,
+      })
+      .returning();
+    return proposalWire(row!);
+  });
 }
 
 async function personPermissions({ scope, userId }: Assistant): Promise<ReadonlySet<string>> {
@@ -193,7 +206,8 @@ const isRefusal = (err: unknown): err is ApiError => err instanceof ApiError && 
 /**
  * Apply proposal `id` for its owner, at their dashboard, in their personal space (the request's).
  * A right they do not hold now, or a choice the ordinary services refuse, is thrown and leaves the
- * card open; a thing that changed since makes it out of date. Asked twice, the first answer stands.
+ * card open, as does a conversation that went back above the message proposing it; a thing that
+ * changed since makes it out of date. Asked twice, the first answer stands.
  */
 export async function acceptProposal(
   c: Context<AppEnv>,
@@ -202,6 +216,11 @@ export async function acceptProposal(
 ): Promise<ProposalWire> {
   const proposal = await loadProposal(owner, id);
   if (proposal.status !== "open") return proposalWire(proposal);
+  const refuseOffPath = async (executor?: DbOrTx) => {
+    const { chatSessionId, runId } = proposal;
+    if (!(await onCurrentPath(owner.orgId, chatSessionId, runId, executor))) throw headMoved();
+  };
+  await refuseOffPath();
   const assistant = await findAssistant(owner.orgId, owner.userId);
   if (assistant?.packageId !== proposal.packageId) return settle(owner, id, "out_of_date");
   const requests = storedChanges(proposal).map(({ request }) => request);
@@ -235,6 +254,7 @@ export async function acceptProposal(
         .for("key share");
       const locked = await loadProposal(owner, id, tx, { lock: true });
       if (locked.status !== "open") return null;
+      await refuseOffPath(tx);
       if (!Bun.deepEquals(await readPins(assistant, tx), pins)) {
         throw conflict("conflict", "An account of the assistant was changed meanwhile");
       }
@@ -361,12 +381,14 @@ const OUTCOMES: Record<Exclude<ProposalRow["status"], "open">, string> = {
 };
 
 /**
- * What the person answered since `after` to the proposals of a conversation, for the model's next
- * message; `null` when nothing. In the platform's words: neither a card nor a reason is repeated.
+ * What the person answered since `after` to the proposals the messages up to `lastRunId` made in a
+ * conversation, for the model's next message; `null` when nothing. In the platform's words: neither
+ * a card nor a reason is repeated.
  */
 export async function describeProposalAnswers(
   owner: ProposalOwner,
   chatSessionId: string,
+  lastRunId: string | null,
   after: Date,
 ): Promise<string | null> {
   const rows = await db
@@ -379,6 +401,7 @@ export async function describeProposalAnswers(
         eq(assistantProposals.chatSessionId, chatSessionId),
         ne(assistantProposals.status, "open"),
         gt(assistantProposals.decidedAt, after),
+        onPath(assistantProposals.runId, pathTo(owner.orgId, lastRunId)),
       ),
     )
     .orderBy(asc(assistantProposals.decidedAt));

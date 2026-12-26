@@ -23,14 +23,18 @@
  * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
- *   ({@link ClientResultItem}): what this run was given, never a call it made.
+ *   ({@link ClientResultItem}): what this run was given, never a call it made;
+ * - a question the assistant asks the person is a block of its own too, and the step opening the
+ *   message their answer starts is no line: the answer says it.
  *
  * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */
 
 import { platformToolName } from "@appstrate/core/integration";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
 import {
+  QUESTION_ANSWERED_REASON,
   RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
@@ -88,7 +92,7 @@ export interface ReasoningItem {
 
 /**
  * `interrupted`: no response came and none will (its transcript stopped growing). `handed_over`:
- * the external tool's caller executes it, its result opening the next run.
+ * the external tool's caller executes it, or the person answers it, and that opens the next run.
  */
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
@@ -108,6 +112,8 @@ export interface ToolCallItem {
   lookup: boolean;
   /** The tool is external: the run's caller executes it. */
   client?: true;
+  /** The assistant asks the person. */
+  question?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
   launched?: RunLaunchedStepData;
@@ -124,6 +130,8 @@ export interface ClientResultItem {
   callId: string;
   /** The tool's name. */
   name: string;
+  /** What the person answered to the question the run before asked: no external tool's result. */
+  answer?: QuestionOutcome;
   response: ToolResponsePart;
 }
 
@@ -183,8 +191,8 @@ interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
   /**
-   * Its run ended `success`, the one end that hands the unanswered calls of external tools over. A
-   * conversation makes no such call.
+   * Its run ended `success`, the one end that hands over the unanswered calls of external tools and
+   * the assistant's question.
    */
   succeeded?: boolean;
   /**
@@ -195,13 +203,13 @@ interface TranscriptProgress {
 }
 
 function callState(
-  call: Pick<ToolCallPart, "client">,
+  call: Pick<ToolCallItem, "client" | "question">,
   response: ToolResponsePart | undefined,
   { running, succeeded }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    return call.client && succeeded ? "handed_over" : "interrupted";
+    return (call.client || call.question) && succeeded ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -247,6 +255,11 @@ function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
     : [];
 }
 
+/** Whether `step` opens the message that a person's answer to a question starts. */
+export function opensOnAnswer(step: StepEntry): boolean {
+  return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
+}
+
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
 export function transcriptItems(
   entries: readonly PublicTranscriptEntry[],
@@ -279,7 +292,10 @@ export function transcriptItems(
 
   const items: TranscriptItem[] = [];
   const toolItem = (
-    call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup" | "client">,
+    call: Pick<
+      ToolCallPart,
+      "id" | "name" | "arguments" | "presentation" | "lookup" | "client" | "question"
+    >,
     entryId: string,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
@@ -297,6 +313,7 @@ export function transcriptItems(
       ...(presentation ? { presentation } : {}),
       lookup: call.lookup === true,
       ...(call.client ? { client: true } : {}),
+      ...(call.question ? { question: true } : {}),
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
@@ -306,7 +323,7 @@ export function transcriptItems(
 
   for (const entry of entries) {
     if (entry.kind === "step") {
-      if (entry.type !== "turn_end" && entry.type !== "run_launched") {
+      if (entry.type !== "turn_end" && entry.type !== "run_launched" && !opensOnAnswer(entry)) {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
       }
       continue;
@@ -392,12 +409,14 @@ export function transcriptItems(
         // A response is drawn with its call; one whose call is not held stands alone.
         for (const part of entry.parts) {
           if (part.name !== undefined) {
+            const answer = questionOutcome(part.response);
             items.push({
               kind: "client_result",
               id: `client_result:${part.id}`,
               entryId: entry.id,
               callId: part.id,
               name: part.name,
+              ...(answer ? { answer } : {}),
               response: part,
             });
             continue;
@@ -509,7 +528,7 @@ export function transcriptBlocks(
       }
     } else if (
       item.kind === "reasoning" ||
-      (item.kind === "tool" && !item.client) ||
+      (item.kind === "tool" && !item.client && !item.question) ||
       item.kind === "preparing"
     ) {
       if (last?.kind === "activity") last.items.push(item);
@@ -680,7 +699,7 @@ export function toolCallOutcome(item: Pick<ToolCallItem, "response" | "state">):
 
 /** What an external tool answered. */
 export function externalToolResult(item: ClientResultItem): unknown {
-  return toolOutputOf(item.response.response);
+  return item.answer ?? toolOutputOf(item.response.response);
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -711,6 +730,7 @@ const ALERT_REASON_KEYS: Record<string, string> = {
 /** The warnings worded here; any other says its stored message. */
 const WARNING_KEYS: Record<string, string> = {
   appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
+  appstrate_tools_unavailable: "transcript.step.warning.appstrate_tools_unavailable",
   model_fallback: "transcript.step.warning.model_fallback",
 };
 

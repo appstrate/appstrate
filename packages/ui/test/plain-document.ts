@@ -80,6 +80,7 @@ class PlainNode {
   focus = noop;
   matches = () => false;
   querySelector = () => null;
+  querySelectorAll = () => [];
 }
 
 class PlainDocument {

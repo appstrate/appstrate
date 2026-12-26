@@ -7,6 +7,7 @@
  */
 
 import {
+  chosenModel,
   reconcileModelGenerationSettings,
   type ModelGenerationSettings,
 } from "@appstrate/core/model-generation";
@@ -40,6 +41,8 @@ type CatalogModel = Pick<OrgModelOption, "id"> &
     >
   >;
 
+const levelOf = ({ model_id, generation }: ModelChoice) => ({ modelId: model_id, generation });
+
 /** `models` is `undefined` until the catalog is read: the choices then stand as they are. */
 export function selectedModelOf(
   models: readonly CatalogModel[] | undefined,
@@ -47,20 +50,16 @@ export function selectedModelOf(
   assistant: ModelChoice,
 ): SelectedModel {
   const live = models?.filter(isModelSelectable);
-  const served = (id: string | null) =>
-    id !== null && (!live || live.some((model) => model.id === id)) ? id : null;
-  const id =
-    served(conversation.model_id) ??
-    served(assistant.model_id) ??
-    (live?.find((model) => model.is_default) ?? live?.[0])?.id ??
-    null;
+  const chosen = chosenModel(
+    levelOf(conversation),
+    levelOf(assistant),
+    (id) => !live || live.some((model) => model.id === id),
+  );
+  const id = chosen.modelId ?? (live?.find((model) => model.is_default) ?? live?.[0])?.id ?? null;
   const model = live?.find((candidate) => candidate.id === id);
   return {
     id,
-    generation: reconcileModelGenerationSettings(
-      conversation.generation ?? assistant.generation ?? {},
-      model?.generation,
-    ),
+    generation: reconcileModelGenerationSettings(chosen.generation ?? {}, model?.generation),
     sends: fileDelivery(
       model
         ? {

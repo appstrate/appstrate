@@ -58,7 +58,7 @@ const ref = (receipt: Receipt) => {
   return receipt.reference;
 };
 const noteOf = (receipt: Receipt) => ("note" in receipt ? receipt.note : undefined);
-/** The receipt `mcp-tools.ts` writes next to a delivered PDF's reference. */
+/** The receipt the MCP server's `read` writes next to a delivered PDF's reference. */
 const RECEIPT = '{"note":"File read for this turn."}';
 
 const VISION: TestModel = { api: "openai-responses", input: ["text", "image"] };

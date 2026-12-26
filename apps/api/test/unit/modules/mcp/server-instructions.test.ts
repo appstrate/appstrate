@@ -534,7 +534,7 @@ describe("buildServerInstructions grounding", () => {
 //
 // Only the tokens a model branches on are pinned: the order, the personal space for an inline run
 // and a new package, the three cases a space cannot serve and their remedies, and never switching
-// silently. The chat layer states none of it (`prompt-invariants.test.ts`).
+// silently. The chat's own rules state none of it.
 
 describe("MCP server instructions — org-wide space choice", () => {
   const AUTHOR = ["mcp:read", "mcp:invoke", "runs:read", "agents:run", "agents:write"];

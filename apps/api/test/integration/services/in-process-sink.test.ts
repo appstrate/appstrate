@@ -142,7 +142,7 @@ describe("in-process event sink", () => {
 
   it("finalizes once: a second finalize, from this sink or another, changes nothing", async () => {
     const runId = await seedOpenRun(ctx);
-    const sink = await openInProcessEventSink(runId);
+    const [sink, idle] = [await openInProcessEventSink(runId), await openInProcessEventSink(runId)];
     await sink.handle(progress(runId, "work"));
 
     await sink.finalize(succeeded());
@@ -151,8 +151,9 @@ describe("in-process event sink", () => {
     expect(first.sinkClosedAt).not.toBeNull();
 
     await sink.finalize({ ...emptyRunResult(), status: "failed", error: { message: "late" } });
-    const other = await openInProcessEventSink(runId);
-    await other.finalize({ ...emptyRunResult(), status: "failed", error: { message: "later" } });
+    for (const other of [idle, await openInProcessEventSink(runId)]) {
+      await other.finalize({ ...emptyRunResult(), status: "failed", error: { message: "later" } });
+    }
 
     const after = await readRun(runId);
     expect(after.status).toBe("success");

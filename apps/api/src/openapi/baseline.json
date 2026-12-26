@@ -909,6 +909,7 @@
                       "scope": "@acme",
                       "version": "1.2.0",
                       "published": true,
+                      "is_assistant": false,
                       "type": "agent",
                       "running_runs": 1,
                       "unread_count": 2,
@@ -933,6 +934,7 @@
                       "scope": "@appstrate",
                       "version": "2.0.0",
                       "published": true,
+                      "is_assistant": false,
                       "type": "agent",
                       "running_runs": 0,
                       "unread_count": 0,
@@ -1039,6 +1041,7 @@
                       "scope": "@acme",
                       "version": "1.2.0",
                       "published": true,
+                      "is_assistant": false,
                       "type": "agent",
                       "running_runs": 1,
                       "unread_count": 2,
@@ -1063,6 +1066,7 @@
                       "scope": "@appstrate",
                       "version": "2.0.0",
                       "published": true,
+                      "is_assistant": false,
                       "type": "agent",
                       "running_runs": 0,
                       "unread_count": 0,
@@ -8107,7 +8111,7 @@
         },
         "tags": ["Realtime"],
         "summary": "SSE: one run's or one conversation's transcript",
-        "description": "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\nEvents (data schemas: `x-sse-events` of the `200` response):\n- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (no part carries its provider's signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n- `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.\n- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n- `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.\n- `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame). A conversation's stream never ends.\n- `ping` — keep-alive with empty data, on connect and every 30s.\n\nOnce the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\nOnly a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\nPosition: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\nAccess, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.\n\nWithheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.\n\nA reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.\n\nAccess, for a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
+        "description": "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\nEvents (data schemas: `x-sse-events` of the `200` response):\n- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (no part carries its provider's signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n- `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.\n- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n- `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.\n- `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame).\n- `path_changed` — a conversation's transcript only, with empty data: it goes on from another version of a message, and what the client holds is no longer its current path. The stream then closes: read the transcript again from its start, then reconnect.\n- `ping` — keep-alive with empty data, on connect and every 30s.\n\nOnce the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\nOnly a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\nPosition: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\nAccess, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.\n\nWithheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.\n\nA reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.\n\nAccess, for a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
         "parameters": [
           {
             "name": "runId",
@@ -36734,7 +36738,7 @@
         "operationId": "movePackageHome",
         "tags": ["Packages"],
         "summary": "Move a package to another home space",
-        "description": "Moves a package to another home space. The home is the space whose members with the type's `write` permission edit, publish and rename the package, and whose members with `delete` delete it.\n\n**Who may do this.** The caller needs the type's `write` in the current home and in the destination. For an integration they also need `integrations:configure` in both, since its OAuth clients follow it.\n\n**The destination** is a team space the caller reaches (`404` otherwise). A personal space is refused with `409 home_move_into_personal_space`: it homes only what is created or forked in it, and `POST /api/packages/{scope}/{name}/fork` makes a private copy.\n\n**What changes in the spaces:**\n\n- The new home switches the package on, unless it had deliberately switched it off.\n- The previous home keeps the package when it is a team space with a switch of its own for it, unless `keep_in_previous_home` is `false`. A previous home the package reaches another way keeps it in every case (see `keep_in_previous_home`). A team space that keeps it without the offer is then listed by `GET /api/packages/{scope}/{name}/shares`.\n- Every other space keeps the package as it is.\n\n**An integration's OAuth clients** follow it to the new home:\n\n- A client is available in the new home from then on.\n- With `keep_in_previous_home`, a team space left behind keeps the clients it had.\n- Otherwise a client not offered to every team space stops serving the previous home, unless it still reaches it another way. The space loses it as its default client, connections made with it stop being shared there, and schedules there naming one are disabled. The move is refused with `409 connection_pinned` when an administrator's pin or the organization's default names such a connection there.\n\nThe move is audited, as is each client whose access changed.\n\n**Changing the home, the access and the activations together.** No single call does it. Send these calls in this order; each takes effect on its own:\n\n1. When the home changes, `PUT /api/packages/{scope}/{name}/home`. Then read the package again (`GET /api/library`): the move switched it on in its new home, and kept or withdrew the previous one.\n2. `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands.\n3. For each space whose switch still differs, `POST /api/spaces/{id}/packages` to switch the package on, or `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off. A caller without the type's `share` in the home withdraws the package from a space with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`.\n\nA refused call undoes nothing: the calls before it stay in force. Read the package again and send what remains, in the same order. Sending a call whose effect already stands is harmless, except for a space that no longer holds the package, which answers `404`. On `409 package_has_no_version`, publish a version and resume.",
+        "description": "Moves a package to another home space. The home is the space whose members with the type's `write` permission edit, publish and rename the package, and whose members with `delete` delete it.\n\n**Who may do this.** The caller needs the type's `write` in the current home and in the destination. For an integration they also need `integrations:configure` in both, since its OAuth clients follow it.\n\n**The destination** is a team space the caller reaches (`404` otherwise). A personal space is refused with `409 home_move_into_personal_space`: it homes only what is created or forked in it, and `POST /api/packages/{scope}/{name}/fork` makes a private copy.\n\n**A personal assistant** stays its owner's: `409 assistant_not_shareable`. `POST /api/packages/{scope}/{name}/fork` makes an ordinary agent of it.\n\n**What changes in the spaces:**\n\n- The new home switches the package on, unless it had deliberately switched it off.\n- The previous home keeps the package when it is a team space with a switch of its own for it, unless `keep_in_previous_home` is `false`. A previous home the package reaches another way keeps it in every case (see `keep_in_previous_home`). A team space that keeps it without the offer is then listed by `GET /api/packages/{scope}/{name}/shares`.\n- Every other space keeps the package as it is.\n\n**An integration's OAuth clients** follow it to the new home:\n\n- A client is available in the new home from then on.\n- With `keep_in_previous_home`, a team space left behind keeps the clients it had.\n- Otherwise a client not offered to every team space stops serving the previous home, unless it still reaches it another way. The space loses it as its default client, connections made with it stop being shared there, and schedules there naming one are disabled. The move is refused with `409 connection_pinned` when an administrator's pin or the organization's default names such a connection there.\n\nThe move is audited, as is each client whose access changed.\n\n**Changing the home, the access and the activations together.** No single call does it. Send these calls in this order; each takes effect on its own:\n\n1. When the home changes, `PUT /api/packages/{scope}/{name}/home`. Then read the package again (`GET /api/library`): the move switched it on in its new home, and kept or withdrew the previous one.\n2. `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands.\n3. For each space whose switch still differs, `POST /api/spaces/{id}/packages` to switch the package on, or `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off. A caller without the type's `share` in the home withdraws the package from a space with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`.\n\nA refused call undoes nothing: the calls before it stay in force. Read the package again and send what remains, in the same order. Sending a call whose effect already stands is harmless, except for a space that no longer holds the package, which answers `404`. On `409 package_has_no_version`, publish a version and resume.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36815,7 +36819,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json.",
+            "description": "The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or the package is the caller's personal assistant (`assistant_not_shareable`). Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37130,7 +37134,7 @@
         },
         "tags": ["Packages"],
         "summary": "Fork a package to your organization",
-        "description": "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.\n\nThe copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.\n\n**Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.\n\nTo copy from another organization, the caller must use their own sign-in (not an API key or a third-party application's token) and be a member of that organization who may read the package. A credential bound to one space cannot, and a published version alone does not make a package visible.",
+        "description": "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`, except the caller's own personal assistant. A name the organization already uses is a `409 name_collision`: send another `name`.\n\nThe copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.\n\n**Your personal assistant** has no version: the copy is made from what it holds now, and `name` is required (`400` naming the field), which becomes the copy's `display_name` too. The copy is an ordinary agent. It takes neither the memory, the conversations, the schedules nor the model settings. Another person's assistant is a `404`.\n\n**Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.\n\nTo copy from another organization, the caller must use their own sign-in (not an API key or a third-party application's token) and be a member of that organization who may read the package. A credential bound to one space cannot, and a published version alone does not make a package visible.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -37155,7 +37159,7 @@
                   "name": {
                     "type": "string",
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-                    "description": "Custom name for the forked package (slug format). Defaults to the source package name."
+                    "description": "Custom name for the forked package (slug format). Defaults to the source package name. Required when the source is the caller's personal assistant."
                   }
                 },
                 "additionalProperties": false
@@ -37194,7 +37198,7 @@
             }
           },
           "400": {
-            "description": "Already owned, unsupported type, no published version, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type) or `validation_failed` (`errors[].field` names the manifest key).",
+            "description": "Already owned, unsupported type, no published version, a personal assistant copied without a `name`, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type / missing `name`, in `param`) or `validation_failed` (`errors[].field` names the manifest key).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37225,7 +37229,7 @@
             }
           },
           "422": {
-            "description": "The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A fork always targets a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json.",
+            "description": "The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A published source is always a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -50284,7 +50288,7 @@
         },
         "tags": ["Library"],
         "summary": "Organization library — the placement map, graded by caller",
-        "description": "Maps the packages of the organization and the system packages to the spaces that have them, grouped by package type. Each package carries its `placements`, one per space:\n\n- `via`: why the space has it. `system`, `home`, `shared` with this space, or `organization`: offered to every team space, or, in a personal space, had through its owner's teams.\n- `state`: whether the space runs it. `active`, `inactive` when it is switched off there, or `none` when the space has no switch for it and it is not on by default.\n\n**What the caller sees.** The map joins the libraries of the spaces the caller may enter with `spaces:read` (`GET /api/spaces/{id}/library`), and in each space only the package types they may read. A package with an empty `placements` is one the caller may share, and that no space they see has yet. An API key or a third-party application's token is refused with `403`.\n\n**To act on it**, switch a package on in a space with `POST /api/spaces/{id}/packages`, which shares it first when needed, and off with `DELETE /api/spaces/{id}/packages/{scope}/{name}`.",
+        "description": "Maps the packages of the organization and the system packages to the spaces that have them, grouped by package type. Each package carries its `placements`, one per space:\n\n- `via`: why the space has it. `system`, `home`, `shared` with this space, or `organization`: offered to every team space, or, in a personal space, had through its owner's teams.\n- `state`: whether the space runs it. `active`, `inactive` when it is switched off there, or `none` when the space has no switch for it and it is not on by default.\n\n**What the caller sees.** The map joins the libraries of the spaces the caller may enter with `spaces:read` (`GET /api/spaces/{id}/library`), and in each space only the package types they may read. A package with an empty `placements` is one the caller may share, and that no space they see has yet. The caller's own assistant is among them, marked by `is_assistant`; nobody else's is. An API key or a third-party application's token is refused with `403`.\n\n**To act on it**, switch a package on in a space with `POST /api/spaces/{id}/packages`, which shares it first when needed, and off with `DELETE /api/spaces/{id}/packages/{scope}/{name}`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -50383,6 +50387,7 @@
                         "allowed_actions": ["set_axis", "choose_spaces"],
                         "active_by_default": false,
                         "used_by_agents": 0,
+                        "is_assistant": false,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -50434,6 +50439,7 @@
                         "allowed_actions": [],
                         "active_by_default": true,
                         "used_by_agents": 1,
+                        "is_assistant": false,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -50591,6 +50597,7 @@
                         "allowed_actions": ["set_axis", "choose_spaces"],
                         "active_by_default": false,
                         "used_by_agents": 0,
+                        "is_assistant": false,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -50642,6 +50649,7 @@
                         "allowed_actions": [],
                         "active_by_default": true,
                         "used_by_agents": 1,
+                        "is_assistant": false,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -52354,6 +52362,7 @@
           "keywords",
           "version",
           "published",
+          "is_assistant",
           "space_ids",
           "home_space_id"
         ],
@@ -52415,6 +52424,10 @@
           "published": {
             "type": "boolean",
             "description": "True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`."
+          },
+          "is_assistant": {
+            "type": "boolean",
+            "description": "The caller's own assistant: nobody else is listed one. The dashboard gives it a page of its own (My assistant) and leaves it out of its lists of agents; it is run and scheduled like any other."
           },
           "type": {
             "type": "string",
@@ -58326,6 +58339,7 @@
             "allowed_actions",
             "active_by_default",
             "used_by_agents",
+            "is_assistant",
             "placements",
             "activation"
           ],
@@ -58392,9 +58406,13 @@
               "minimum": 0,
               "description": "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`)."
             },
+            "is_assistant": {
+              "type": "boolean",
+              "description": "The caller's own assistant: nobody else is listed one. It is neither shared, offered nor given to another owner, so `allowed_actions` is empty, and the dashboard's catalog leaves it out."
+            },
             "activation": {
               "type": "array",
-              "description": "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+              "description": "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and the caller may not place it: its home grants them no `<type>:share`, which the activation needs to create the placement, or it is their assistant; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
               "items": {
                 "type": "object",
                 "required": ["spaceId", "activate", "deactivate"],
@@ -60467,6 +60485,10 @@
                               "const": true
                             },
                             "client": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "question": {
                               "type": "boolean",
                               "const": true
                             }

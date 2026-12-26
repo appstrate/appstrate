@@ -199,7 +199,7 @@ appstrate/
 │   ├── ui/                   # @appstrate/ui — React components (schema-form, widgets)
 │   ├── afps-runtime/         # @appstrate/afps-runtime — portable AFPS bundle runner + signing + conformance
 │   ├── runner-pi/            # @appstrate/runner-pi — Pi run driver + the sidecar's operator env keys
-│   ├── mcp-transport/        # @appstrate/mcp-transport — MCP SDK adapter (API, CLI, sidecar, runner-pi, chat)
+│   ├── mcp-transport/        # @appstrate/mcp-transport — MCP SDK adapter (API, CLI, sidecar, runner-pi)
 │   ├── db/                   # @appstrate/db — Drizzle ORM + Better Auth (all tables, incl. module-read ones)
 │   ├── emails/               # @appstrate/emails — email template registry + module overrides
 │   ├── env/                  # @appstrate/env — Zod env validation

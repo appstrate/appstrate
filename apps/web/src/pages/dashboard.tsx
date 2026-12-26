@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useFirstName } from "../hooks/use-first-name";
-import { useAgents } from "../hooks/use-packages";
+import { listedAgents, useAgents } from "../hooks/use-packages";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { usePermissions } from "../hooks/use-permissions";
@@ -48,11 +48,8 @@ export function DashboardPage() {
 
   const runs = runsData?.data ?? [];
 
-  // Build agent lookup map
-  const agentMap = new Map<string, NonNullable<typeof agents>[number]>();
-  if (agents) {
-    for (const agent of agents) agentMap.set(agent.id, agent);
-  }
+  const listed = listedAgents(agents ?? []);
+  const agentMap = new Map(listed.map((agent) => [agent.id, agent]));
 
   // Deduplicate runs by packageId (keep first = most recent), limit to 8
   // Only include agents that still exist (agentMap lookup)
@@ -70,7 +67,7 @@ export function DashboardPage() {
   const orderedAgents = recentAgentIds
     .map((id) => agentMap.get(id))
     .filter((agent): agent is NonNullable<typeof agent> => Boolean(agent));
-  for (const agent of agents ?? []) {
+  for (const agent of listed) {
     if (!seen.has(agent.id)) orderedAgents.push(agent);
   }
 
@@ -80,6 +77,7 @@ export function DashboardPage() {
         firstName,
         spanning,
         agents: orderedAgents,
+        agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
         runs,
         runTotal: runsData?.total ?? runs.length,
         runningTotal: running.data?.total ?? (running.isLoading ? undefined : null),

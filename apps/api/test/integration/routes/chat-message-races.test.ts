@@ -8,7 +8,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
+import {
+  chatSessions,
+  modelProviderCredentials,
+  orgModels,
+  runs,
+  transcriptEntries,
+} from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
@@ -16,6 +22,7 @@ import { logger } from "../../../src/lib/logger.ts";
 import { authorNow } from "../../../src/services/chat-messages/author.ts";
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { openSession } from "../../../src/services/chat-messages/conversation.ts";
+import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import {
   acquirePiChatSlot,
@@ -26,8 +33,9 @@ import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts
 import { finalizeCutRun } from "../../../src/services/run-loop/platform-stop.ts";
 import { getInFlightCount } from "../../../src/services/run-tracker.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
+import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
 import { chatOf, lastUserText, scriptChat, textOf } from "../../helpers/chat.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -113,26 +121,25 @@ describe("messages that race, stop or lose their process", () => {
 
   describe("a stop", () => {
     it("keeps what was written and ends the message, whose conversation goes on", async () => {
-      const started = Promise.withResolvers<void>();
-      script(({ messages: sent }, signal) => {
+      const started = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+      script(({ messages: sent }) => {
         if (lastUserText({ messages: sent }).endsWith("et alors ?")) return "Voilà.";
-        // One piece of text, then nothing more until the connection goes.
+        // One piece of text, then nothing more.
         const chunk = {
           id: "c",
           object: "chat.completion.chunk",
           choices: [{ index: 0, delta: { role: "assistant", content: "Je com" } }],
         };
-        const body = new ReadableStream({
+        const body = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`));
-            signal.addEventListener("abort", () => controller.error(signal.reason));
-            started.resolve();
+            started.resolve(controller);
           },
         });
         return new Response(body, { headers: { "content-type": "text/event-stream" } });
       });
       await chat.accepted(id, "raconte");
-      await started.promise;
+      const provider = await started.promise;
       await Bun.sleep(50);
       expect((await stop()).status).toBeLessThan(300);
       expect(await chat.ended(id)).toMatchObject({ status: "cancelled" });
@@ -141,6 +148,8 @@ describe("messages that race, stop or lose their process", () => {
       expect(entries.at(-1)).toMatchObject({ data: { finish_reason: "cancelled" } });
       expect(await chat.session(id)).toMatchObject({ generating: false });
       expect((await chat.say(id, "et alors ?")).status).toBe("success");
+      // The proxy reads the generation to its end, whoever stopped listening to it.
+      provider.close();
     });
 
     it("reaches a message that has not stored its first entry", async () => {
@@ -340,6 +349,54 @@ describe("messages that race, stop or lose their process", () => {
     });
   });
 
+  describe("whose model is withdrawn while it answers", () => {
+    const remove = async (path: string) => {
+      const response = await getTestApp().request(path, {
+        method: "DELETE",
+        headers: orgOnlyHeaders(ctx),
+      });
+      expect(response.ok, await response.text()).toBe(true);
+    };
+    for (const [what, category, status, withdraw] of [
+      [
+        "the model",
+        "invalid_request",
+        400,
+        async () => remove(`/api/models/${(await db.select().from(orgModels))[0]!.id}`),
+      ],
+      [
+        "its connection",
+        "credential_unavailable",
+        409,
+        async () => {
+          const [connection] = await db.select().from(modelProviderCredentials);
+          await remove(`/api/model-provider-credentials/${connection!.id}`);
+        },
+      ],
+    ] as const) {
+      it(`${what}: asks it nothing more and says why, and the next one goes on with another`, async () => {
+        const { requests } = script(async () => {
+          await withdraw();
+          return { name: "get_me", arguments: {} };
+        });
+        const first = await chat.say(id, "bonjour");
+        expect(first).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining(category),
+        });
+        expect(requests).toHaveLength(1);
+        expect((await kinds()).slice(-2)).toEqual(["error", "turn_end"]);
+        const refused = await chat.send(id, "encore");
+        expect(refused.status).toBe(status);
+        expect((await chat.row(id))!.headRunId).toBe(first.id);
+        expect(piChatConcurrencyStats().active).toBe(0);
+        await seedScriptedModel(ctx.orgId, "another");
+        script(() => "Me revoilà.");
+        expect((await chat.say(id, "encore")).status).toBe("success");
+      });
+    }
+  });
+
   it("writes nothing more once its run was closed elsewhere", async () => {
     const { entered, open } = heldModel();
     const runId = await chat.accepted(id, "bonjour");
@@ -363,6 +420,32 @@ describe("messages that race, stop or lose their process", () => {
     expect(await db.select().from(runs).where(eq(runs.id, runId))).toEqual([]);
     expect(await db.select().from(transcriptEntries)).toEqual([]);
     expect(requests).toHaveLength(1);
+  });
+
+  it("deleted with its conversation before its first entry, is refused as one sent too late", async () => {
+    const { requests } = script(() => "Trop tard.");
+    await chat.say(id, "bonjour");
+    const author = (await authorNow(ctx.orgId, ctx.user.id, undefined))!;
+    const reachable = author.reachable.map((space) => space.id);
+    const launching = launchMessage({
+      author,
+      chatSessionId: id,
+      conversation: openSession(id, ctx.orgId, ctx.user.id, reachable),
+      choices: {},
+      model: {},
+      opening: async () => {
+        await deleteConversation(ctx.orgId, id);
+        return {
+          entry: { kind: "step", type: "reprompt", level: "info", data: { text: "Suite." } },
+          toldRunIds: [],
+        };
+      },
+    });
+    // As one deleted before the turn was taken.
+    await expect(launching).rejects.toMatchObject({ status: 409, code: "chat_turn_scope_changed" });
+    expect(requests).toHaveLength(1);
+    expect(await messages()).toEqual([]);
+    expect(piChatConcurrencyStats().active).toBe(0);
   });
 
   it("ends without an error when its run is already gone", async () => {

@@ -28,7 +28,6 @@ import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAssistantAccess } from "../hooks/use-assistant";
 import { useCanReach } from "../hooks/use-can-reach";
-import { useInOwnPersonalSpace } from "../hooks/use-current-space";
 import { usePermissions } from "../hooks/use-permissions";
 import { NavSpaceSettings } from "./nav-space-settings";
 import {
@@ -65,8 +64,8 @@ type NavItem = {
 // Three groups, split by what you are DOING rather than by object type. Activité is what happened
 // (dashboard, files, then Runs, rendered specially with its running spinner and unread badge).
 // Construire is what you configure and assemble (agents, skills, integrations, schedules, then the
-// organization's catalogue). Réglages holds the space's settings (`NavSpaceSettings`), then the
-// organization's.
+// organization's catalogue). Réglages holds the reader's assistant, the space's settings
+// (`NavSpaceSettings`), then the organization's.
 const ACTIVITY_ITEMS: readonly NavItem[] = [
   { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { rest: "files", labelKey: "nav.files", icon: FileText },
@@ -146,10 +145,7 @@ export function NavOrg() {
   const activityItems = reachable(ACTIVITY_ITEMS);
   const buildItems = reachable(BUILD_ITEMS);
 
-  // The reader's own assistant is an agent of their personal space.
-  const personal = useInOwnPersonalSpace();
   const assistantAccess = useAssistantAccess();
-  const assistantHere = personal && assistantAccess === "granted";
 
   const renderItems = (items: readonly NavItem[]) =>
     items.map(({ rest, labelKey, icon }) => (
@@ -170,8 +166,8 @@ export function NavOrg() {
   if (!ready) {
     const groups = [
       { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
-      { id: "build", rows: BUILD_ITEMS.length + (personal ? 2 : 1) },
-      { id: "settings", rows: 2 },
+      { id: "build", rows: BUILD_ITEMS.length + 1 },
+      { id: "settings", rows: assistantAccess === "refused" ? 2 : 3 },
     ];
     return (
       <>
@@ -234,13 +230,10 @@ export function NavOrg() {
         </SidebarGroup>
       )}
 
-      {(assistantHere || buildItems.length > 0 || canReachCatalogue) && (
+      {(buildItems.length > 0 || canReachCatalogue) && (
         <SidebarGroup>
           <SidebarGroupLabel>{t("nav.section.build")}</SidebarGroupLabel>
           <SidebarMenu>
-            {assistantHere && (
-              <NavEntry to={studioPath("assistant")} label={t("nav.assistant")} icon={Bot} />
-            )}
             {renderItems(buildItems)}
             {canReachCatalogue && (
               <NavEntry to={orgPath("catalogue")} label={t("nav.catalogue")} icon={LibraryBig} />
@@ -252,6 +245,14 @@ export function NavOrg() {
       <SidebarGroup>
         <SidebarGroupLabel>{t("nav.section.settings")}</SidebarGroupLabel>
         <SidebarMenu>
+          {assistantAccess === "granted" && (
+            <NavEntry
+              to={studioPath("assistant")}
+              label={t("nav.assistant")}
+              icon={Bot}
+              active={entryActive("assistant")}
+            />
+          )}
           <NavSpaceSettings />
           <NavEntry
             to={orgPath("settings")}

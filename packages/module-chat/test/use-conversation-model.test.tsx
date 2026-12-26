@@ -37,7 +37,7 @@ afterEach(async () => {
 
 async function mount(
   initial: ModelChoice | undefined,
-  answer: () => Response = () => Response.json({}),
+  answer: () => Response | Promise<Response> = () => Response.json({}),
 ) {
   const request = requestAnswering(answer);
   const transport = transportOver(request);
@@ -88,6 +88,18 @@ describe("a conversation the server holds", () => {
     ]);
     await page.render({ stored: row("mine") });
     expect(page.shown()).toBe("mine");
+    expect(page.turn()).toEqual({});
+  });
+
+  it("says a pick still on its way with the message, which may arrive first", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const page = await mount(row(), () => answered.then(() => Response.json({})));
+    await page.pick("mine");
+    await settle();
+    expect(page.turn()).toEqual({ model_id: "mine" });
+    answer();
+    await settle();
     expect(page.turn()).toEqual({});
   });
 

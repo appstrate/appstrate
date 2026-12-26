@@ -35,6 +35,8 @@ const row: SessionSummary = {
 const detail: SessionHistory = {
   ...row,
   skills: { skillDiscovery: true, pins: [] },
+  head_turn_id: null,
+  versions: [],
   createdAt: "",
   usage: { input_tokens: 0, output_tokens: 0 },
   cost: null,

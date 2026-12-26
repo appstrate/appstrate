@@ -31,6 +31,7 @@ import {
   type AppstrateToolName,
   type IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { ApiError, invalidRequest } from "../lib/errors.ts";
 import { isMemoryEnabled } from "./agent-memory.ts";
 import { logger } from "../lib/logger.ts";
@@ -258,6 +259,23 @@ const noteArgs = z.object({
   ),
 });
 
+const editNoteArgs = z.object({
+  id: z.number().int().optional().describe("The note, by the `id` `recall_memory` gives"),
+  key: z
+    .string()
+    .max(MAX_PINNED_KEY_LENGTH)
+    .regex(PINNED_KEY_PATTERN)
+    .optional()
+    .describe("The pinned slot to delete, in place of `id`"),
+  content: z
+    .string()
+    .min(1)
+    .max(MAX_MEMORY_CONTENT)
+    .optional()
+    .describe(`The note's new text, whole (max ${MAX_MEMORY_CONTENT} characters)`),
+  delete: z.boolean().optional().describe("true deletes the note"),
+});
+
 const pinKey = z.string().min(1).max(MAX_PINNED_KEY_LENGTH).regex(PINNED_KEY_PATTERN);
 
 const pinArgs = z.object({
@@ -266,7 +284,7 @@ const pinArgs = z.object({
   ),
   content: z.unknown().describe("Arbitrary JSON value stored under the pinned slot."),
   scope: scopeArg(
-    'Persistence scope. "actor" (default) gives every actor their own private copy of the slot — scheduled runs, manual triggers, and different members do not share state. "shared" makes the slot space-wide; use when the slot tracks a resource shared across actors.',
+    'Persistence scope. "actor" (default) gives each person this agent runs for their own private copy of the slot, the same whether they launch the run or their schedule does. "shared" makes the slot space-wide; use when the slot tracks a resource shared across actors.',
   ),
 });
 
@@ -308,8 +326,8 @@ const RUN_TOOLS: RunTool[] = [
             "another secret goes in neither, even on request. "
           : "Append a long-term archive memory — a discovery, fact, or user preference worth keeping across future runs. " +
             "Archive memories are NOT injected into the system prompt; retrieve them on demand with this integration's `recall_memory` tool. " +
-            'Scope defaults to "actor" — personal observations stay private to the calling actor (scheduled runs, ' +
-            "manual triggers, and different members each see only their own notes). " +
+            'Scope defaults to "actor" — personal observations stay private to the person this run acts for: ' +
+            "this agent's later runs for them find these notes, launched by hand or by their schedule, and nobody else's do. " +
             'Pass scope="shared" for facts universal to the space — API quirks, org conventions, shared-resource structure — ' +
             "so every actor can recall them. " +
             "Use for insights worth remembering (e.g. 'Gmail API paginates at 100 results', 'User prefers CSV format'). ") +
@@ -317,20 +335,22 @@ const RUN_TOOLS: RunTool[] = [
       inputSchema: inputSchemaOf(ownMemoryOnly ? noteArgs.omit({ scope: true }) : noteArgs),
     }),
     args: noteArgs,
-    run: async ({ content, scope }, { run, scopeFor }) => {
-      const saved = await addMemory(
-        run.packageId,
-        run.spaceId,
-        run.orgId,
-        scopeFor(scope),
-        content,
-        run.id,
-      );
+    run: async ({ content, scope }, { run, scopeFor, actorScope }) => {
+      const kept = scopeFor(scope);
+      const saved = await addMemory(run.packageId, run.spaceId, run.orgId, kept, content, run.id);
       if (saved === null) {
+        // `edit_note` reaches the actor's own notes alone.
+        if (kept.type === "shared" && actorScope.type !== "shared") {
+          return errorResult(
+            `note: the shared memory is full (${MAX_MEMORIES_PER_SCOPE} notes) and this note was not saved. ` +
+              "Only a person can make room, on the agent's Memory tab: say so in your result, or save " +
+              "it without `scope`, for the person this run acts for.",
+          );
+        }
         return errorResult(
           `note: the memory is full (${MAX_MEMORIES_PER_SCOPE} notes) and this note was not saved. ` +
-            "Read the notes with `recall_memory`, merge those that say the same thing and delete " +
-            "those that no longer hold with `edit_note`, then save this one again.",
+            `Read them with \`recall_memory\` (\`limit: ${RECALL_LIMIT_MAX}\`), merge those that say the same thing ` +
+            "and delete those that no longer hold with `edit_note`, then save this one again.",
         );
       }
       return memoryResult("Note saved", { id: saved, key: null, action: "written" });
@@ -340,29 +360,20 @@ const RUN_TOOLS: RunTool[] = [
     name: "edit_note",
     title: "Change a memory",
     memory: true,
-    description:
-      "Replace or delete a note kept with `note`, by the `id` that `recall_memory` gives. Use it " +
-      "when a kept fact changed or no longer holds, when the user asks to forget something, and " +
-      "to make room when the memory is full: write the merged text into one note, delete the " +
-      "others. Pass `content` to replace the whole text, or `delete: true`. To delete a pinned " +
-      "slot, pass its `key` with `delete: true`; `pin` rewrites one. It changes the notes of the " +
-      "actor this run acts for: a note shared by every actor is changed on the agent's page.",
-    args: z.object({
-      id: z.number().int().optional().describe("The note, by the `id` `recall_memory` gives"),
-      key: z
-        .string()
-        .max(MAX_PINNED_KEY_LENGTH)
-        .regex(PINNED_KEY_PATTERN)
-        .optional()
-        .describe("The pinned slot to delete, in place of `id`"),
-      content: z
-        .string()
-        .min(1)
-        .max(MAX_MEMORY_CONTENT)
-        .optional()
-        .describe(`The note's new text, whole (max ${MAX_MEMORY_CONTENT} characters)`),
-      delete: z.boolean().optional().describe("true deletes the note"),
+    describe: ({ ownMemoryOnly }) => ({
+      description:
+        "Replace or delete a note kept with `note`, by the `id` that `recall_memory` gives. Use it " +
+        "when a kept fact changed or no longer holds, when the user asks to forget something, and " +
+        "to make room when the memory is full: write the merged text into one note, delete the " +
+        "others. Pass `content` to replace the whole text, or `delete: true`. To delete a pinned " +
+        "slot, pass its `key` with `delete: true`; `pin` rewrites one." +
+        (ownMemoryOnly
+          ? ""
+          : " It changes the notes of the actor this run acts for: a note shared by every actor is " +
+            "changed on the agent's page."),
+      inputSchema: inputSchemaOf(editNoteArgs),
     }),
+    args: editNoteArgs,
     run: async ({ id, key, content, delete: remove }, { run, actorScope }) => {
       const deletes = remove === true;
       if ((id === undefined) === (key === undefined) || deletes === (content !== undefined)) {
@@ -400,12 +411,12 @@ const RUN_TOOLS: RunTool[] = [
           ? 'Upsert a named slot kept in view in every message and every run. Last-write-wins per key. Each key (e.g. "preferences", "projects") is one pinned block, kept for the person this run acts for alone; '
           : "Upsert a named slot pinned into the system prompt on every run. Last-write-wins per (scope, key). " +
             'Use key="checkpoint" for the carry-over checkpoint; other keys (e.g. "persona", "goals") create additional pinned blocks, ') +
-        `a scope that holds ${MAX_PINNED_PER_SCOPE} keys${ownMemoryOnly ? "" : " (checkpoint excluded)"} refuses a new key and evicts nothing: reuse a stable key rather than deriving one from a date or an id. ` +
+        `${ownMemoryOnly ? `a memory that holds ${MAX_PINNED_PER_SCOPE} slots` : `a scope that holds ${MAX_PINNED_PER_SCOPE} keys (checkpoint excluded)`} refuses a new key and evicts nothing: reuse a stable key rather than deriving one from a date or an id. ` +
         (ownMemoryOnly
           ? "Keep there only what must always be in view; everything else is a `note`."
-          : 'Scope defaults to "actor" — scheduled runs, manual triggers, and different members each get their own copy. ' +
+          : 'Scope defaults to "actor" — each person this agent runs for gets their own copy, the same launched by hand or by their schedule. ' +
             'Pass scope="shared" when the slot tracks a resource shared across actors (synced repo, shared inbox, shared DB), ' +
-            "otherwise the agent will desynchronise across triggers."),
+            "otherwise the agent will desynchronise from one person to the next."),
       inputSchema: inputSchemaOf(
         ownMemoryOnly
           ? pinArgs.omit({ scope: true }).extend({
@@ -522,7 +533,7 @@ const RUN_TOOLS: RunTool[] = [
     run: async ({ limit, fields }, { run }) => {
       const unique = [...new Set(fields ?? [])];
       // Actor isolation: `getRecentRuns` reads only the runs of the run's own
-      // actor (the actor-less bucket for a scheduled run).
+      // actor (a scheduled run's is its schedule's).
       const recent = await getRecentRuns(
         { orgId: run.orgId, spaceId: run.spaceId },
         run.packageId,
@@ -653,7 +664,8 @@ const RUN_TOOLS: RunTool[] = [
       "A scheduled run has your instructions, your skills, your memory and the integrations of your " +
       "list with the tools named there, and nothing else you have in this conversation: it cannot " +
       "look anything up on Appstrate, neither runs, files, agents nor schedules, nor change it, and a " +
-      "scheduled run of any other agent cannot either. " +
+      "scheduled run of any other agent cannot either. Yours can send the person a notification: " +
+      "when they want to be told of something, its prompt says to notify them. " +
       "When the work needs what it lacks, propose no schedule: say what is missing, and what you " +
       "can do instead, now in this conversation or with an integration.",
     args: proposeSettingsSchema,
@@ -699,6 +711,18 @@ const APPSTRATE_TOOL_DESCRIPTIONS: Record<AppstrateToolName, string> = {
 const RUN_TOOL_DESCRIPTIONS = new Map([
   ...RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description] as const),
   ...Object.entries(APPSTRATE_TOOL_DESCRIPTIONS),
+  // The model is told how to use it; who chooses the tools, which agent is given it.
+  [
+    "propose_settings",
+    "Propose a change of the assistant's own settings, which the person applies or refuses on a " +
+      "card in the chat. Given only to a personal assistant: any other agent goes without it.",
+  ],
+  // Served by the chat to its messages, never by this module.
+  [
+    ASK_USER_TOOL_NAME,
+    "Ask the person a question on a card and wait for their answer. Given only to their personal " +
+      "assistant, in a chat conversation: any other agent, and any run, goes without it.",
+  ],
 ]);
 
 /**
@@ -717,6 +741,17 @@ export function withRunToolDescriptions<
     })),
   };
 }
+
+const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
+  RUN_TOOLS.flatMap((tool) => (tool.assistantOnly ? [tool.descriptor.name] : [])),
+);
+
+/**
+ * Whether a run that is no message goes without the tool `name`, and is told nothing: nobody is
+ * there to answer the one that asks, and only an assistant is served an `assistantOnly` one.
+ */
+export const runGoesWithout = (run: Pick<RunToolsRun, "ofAssistant">, name: string): boolean =>
+  name === ASK_USER_TOOL_NAME || (!run.ofAssistant && ASSISTANT_ONLY.has(name));
 
 /** The tools bound to `run`, whose actor decides the default persistence scope. */
 export function buildRunTools(

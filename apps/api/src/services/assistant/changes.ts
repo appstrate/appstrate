@@ -49,6 +49,7 @@ import {
 } from "./access.ts";
 import type { Assistant } from "./assistant.ts";
 import { touchedThing, type ChangeRequest, type RequestOf } from "./change-requests.ts";
+import { REQUEST_FIELD } from "./request-field.ts";
 import {
   choosableModel,
   readAssistantState,
@@ -371,9 +372,6 @@ function assertToolsUsable(change: RequestOf<"integration">, after: AssistantAcc
     );
   }
 }
-
-/** The free text a schedule of the assistant carries, in its input. */
-const REQUEST_FIELD = "request";
 
 const scheduleShown = (schedule: ScheduleWireDto): ScheduleShown => ({
   name: schedule.name,

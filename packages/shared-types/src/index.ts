@@ -749,6 +749,8 @@ export interface AgentListItem extends BasePackageListItem {
   unread_count: number;
   /** A published version (or a system agent): launching without a version selector resolves. */
   published: boolean;
+  /** The caller's own assistant: nobody else is listed one. */
+  is_assistant: boolean;
   type: PackageType;
   /** Always emitted by the agent-list mapper (`@scope` or null). */
   scope: string | null;

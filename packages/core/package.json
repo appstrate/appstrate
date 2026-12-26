@@ -101,6 +101,7 @@
     "./chat-message": "./src/chat-message.ts",
     "./chat-contract": "./src/chat-contract.ts",
     "./client-tools": "./src/client-tools.ts",
+    "./question": "./src/question.ts",
     "./dashboard-addresses": "./src/dashboard-addresses.ts",
     "./file-uri": "./src/file-uri.ts",
     "./appearance": "./src/appearance.ts",

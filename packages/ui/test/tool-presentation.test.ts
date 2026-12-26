@@ -28,11 +28,12 @@ describe("showCall, a run calling the platform's own tools", () => {
     ).toMatchObject({ ...chat, subject: { id: PLATFORM_INTEGRATION_ID } });
   });
 
-  it("names the memory and settings tools as the chat does", () => {
+  it("names the memory, settings and question tools as the chat does", () => {
     for (const [tool, args, detail] of [
       ["pin", { key: "ville", content: "Lyon" }, "ville"],
       ["recall_memory", { q: "thé" }, "thé"],
       ["propose_settings", { reason: "…" }, undefined],
+      ["ask_user", { questions: [] }, undefined],
     ] as const) {
       const shown = showCall({ toolName: platformToolName(tool), args }, t);
       expect(shown.label).toBe(showCall({ toolName: tool, args }, t).label);

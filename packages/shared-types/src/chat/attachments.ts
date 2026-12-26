@@ -8,6 +8,7 @@
 
 import type { ResolvedChatAttachment } from "@appstrate/core/chat-contract";
 import { parseFileUri, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
+import type { QuestionOutcome } from "@appstrate/core/question";
 
 /** One sent `upload://` URI and the file it resolved to. */
 export interface UploadResolution {
@@ -15,12 +16,19 @@ export interface UploadResolution {
   file: { id: string; spaceId: string };
 }
 
-/** What the send route answers: the turn started, and where its message was stored. */
+/** What the send route answers: the turn started, and where what opens it was stored. */
 export interface ChatTurnAccepted {
   turn_id: string;
+  /** The last entry it opens on. */
   user_entry_id: string;
   /** The stored file each `upload://` of the message became. */
   uploads: UploadResolution[];
+}
+
+/** What it answers to a question answered already: by which turn, and how. */
+export interface ChatQuestionAnswered {
+  turn_id: string;
+  answered: QuestionOutcome;
 }
 
 /** A submitted file part: the composer's `{ url, mediaType, filename? }`. */

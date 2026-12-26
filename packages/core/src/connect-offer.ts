@@ -42,7 +42,7 @@ export const RUN_REDACTED_CONNECT_LINK =
  *
  * Two, and no camelCase twin, because an offer is only ever read from
  * Appstrate's own wire: the chat opens ONE MCP connection, to the platform's
- * own org-scoped endpoint (`platform-mcp.ts`), dispatched in-process through
+ * own org-scoped endpoint (`apps/api/src/services/chat-messages/platform-connection.ts`), dispatched in-process through
  * the REST pipeline. Not all of what comes back is the platform's own words:
  * the integration tools relay an upstream's answers, a run's result is its
  * agent's, a file its author's. A card comes only from the tools and the

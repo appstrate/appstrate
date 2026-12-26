@@ -2671,7 +2671,7 @@ export interface paths {
          *     - `via`: why the space has it. `system`, `home`, `shared` with this space, or `organization`: offered to every team space, or, in a personal space, had through its owner's teams.
          *     - `state`: whether the space runs it. `active`, `inactive` when it is switched off there, or `none` when the space has no switch for it and it is not on by default.
          *
-         *     **What the caller sees.** The map joins the libraries of the spaces the caller may enter with `spaces:read` (`GET /api/spaces/{id}/library`), and in each space only the package types they may read. A package with an empty `placements` is one the caller may share, and that no space they see has yet. An API key or a third-party application's token is refused with `403`.
+         *     **What the caller sees.** The map joins the libraries of the spaces the caller may enter with `spaces:read` (`GET /api/spaces/{id}/library`), and in each space only the package types they may read. A package with an empty `placements` is one the caller may share, and that no space they see has yet. The caller's own assistant is among them, marked by `is_assistant`; nobody else's is. An API key or a third-party application's token is refused with `403`.
          *
          *     **To act on it**, switch a package on in a space with `POST /api/spaces/{id}/packages`, which shares it first when needed, and off with `DELETE /api/spaces/{id}/packages/{scope}/{name}`.
          */
@@ -4966,6 +4966,10 @@ export interface paths {
          *
          *     Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.
          *
+         *     **Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.
+         *
+         *     **Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.
+         *
          *     **Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.
          *
          *     **Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.
@@ -5052,7 +5056,7 @@ export interface paths {
         };
         /**
          * Get a chat session
-         * @description One conversation, with the tokens and cost of its own messages. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.
+         * @description One conversation, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.
          */
         get: operations["getChatSession"];
         put?: never;
@@ -5075,6 +5079,26 @@ export interface paths {
          *     Changing the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.
          */
         patch: operations["updateChatSession"];
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/chat/sessions/{id}/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Show another version of a message
+         * @description Goes back to another version of a message (`versions` of `getChatSession`), and to what followed it: the most recent message under it becomes the conversation's last. The next message goes on from there. Nothing is deleted nor undone. A message already on the current path changes nothing.
+         */
+        put: operations["showChatMessageVersion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/orgs/{orgId}/chat/sessions/{id}/integrations": {
@@ -5166,7 +5190,7 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the person, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. A conversation that replies to a run (`reply_to_run_id`) opens on that run's own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider's signature.
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). A conversation that replies to a run (`reply_to_run_id`) opens on that run's own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider's signature.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -6591,9 +6615,11 @@ export interface paths {
         put?: never;
         /**
          * Fork a package to your organization
-         * @description Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.
+         * @description Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`, except the caller's own personal assistant. A name the organization already uses is a `409 name_collision`: send another `name`.
          *
          *     The copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.
+         *
+         *     **Your personal assistant** has no version: the copy is made from what it holds now, and `name` is required (`400` naming the field), which becomes the copy's `display_name` too. The copy is an ordinary agent. It takes neither the memory, the conversations, the schedules nor the model settings. Another person's assistant is a `404`.
          *
          *     **Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.
          *
@@ -6632,6 +6658,8 @@ export interface paths {
          *     **Who may do this.** The caller needs the type's `write` in the current home and in the destination. For an integration they also need `integrations:configure` in both, since its OAuth clients follow it.
          *
          *     **The destination** is a team space the caller reaches (`404` otherwise). A personal space is refused with `409 home_move_into_personal_space`: it homes only what is created or forked in it, and `POST /api/packages/{scope}/{name}/fork` makes a private copy.
+         *
+         *     **A personal assistant** stays its owner's: `409 assistant_not_shareable`. `POST /api/packages/{scope}/{name}/fork` makes an ordinary agent of it.
          *
          *     **What changes in the spaces:**
          *
@@ -6992,7 +7020,8 @@ export interface paths {
          *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.
          *     - `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).
          *     - `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.
-         *     - `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame). A conversation's stream never ends.
+         *     - `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame).
+         *     - `path_changed` — a conversation's transcript only, with empty data: it goes on from another version of a message, and what the client holds is no longer its current path. The stream then closes: read the transcript again from its start, then reconnect.
          *     - `ping` — keep-alive with empty data, on connect and every 30s.
          *
          *     Once the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.
@@ -8750,6 +8779,8 @@ export interface components {
             version: string | null;
             /** @description True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`. */
             published: boolean;
+            /** @description The caller's own assistant: nobody else is listed one. The dashboard gives it a page of its own (My assistant) and leaves it out of its lists of agents; it is run and scheduled like any other. */
+            is_assistant: boolean;
             /**
              * @description Package type from manifest
              * @enum {string}
@@ -10176,7 +10207,9 @@ export interface components {
             active_by_default: boolean;
             /** @description How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`). */
             used_by_agents: number;
-            /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
+            /** @description The caller's own assistant: nobody else is listed one. It is neither shared, offered nor given to another owner, so `allowed_actions` is empty, and the dashboard's catalog leaves it out. */
+            is_assistant: boolean;
+            /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and the caller may not place it: its home grants them no `<type>:share`, which the activation needs to create the placement, or it is their assistant; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
             activation: {
                 spaceId: string;
                 /** @enum {string} */
@@ -12582,6 +12615,8 @@ export interface components {
                 lookup?: true;
                 /** @constant */
                 client?: true;
+                /** @constant */
+                question?: true;
             })[];
             message?: string;
             /** @enum {string} */
@@ -13918,6 +13953,7 @@ export interface operations {
                      *           "scope": "@acme",
                      *           "version": "1.2.0",
                      *           "published": true,
+                     *           "is_assistant": false,
                      *           "type": "agent",
                      *           "running_runs": 1,
                      *           "unread_count": 2,
@@ -13948,6 +13984,7 @@ export interface operations {
                      *           "scope": "@appstrate",
                      *           "version": "2.0.0",
                      *           "published": true,
+                     *           "is_assistant": false,
                      *           "type": "agent",
                      *           "running_runs": 0,
                      *           "unread_count": 0,
@@ -23915,6 +23952,7 @@ export interface operations {
                      *             ],
                      *             "active_by_default": false,
                      *             "used_by_agents": 0,
+                     *             "is_assistant": false,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -23966,6 +24004,7 @@ export interface operations {
                      *             "allowed_actions": [],
                      *             "active_by_default": true,
                      *             "used_by_agents": 1,
+                     *             "is_assistant": false,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -32239,6 +32278,7 @@ export interface operations {
                      *           "scope": "@acme",
                      *           "version": "1.2.0",
                      *           "published": true,
+                     *           "is_assistant": false,
                      *           "type": "agent",
                      *           "running_runs": 1,
                      *           "unread_count": 2,
@@ -32269,6 +32309,7 @@ export interface operations {
                      *           "scope": "@appstrate",
                      *           "version": "2.0.0",
                      *           "published": true,
+                     *           "is_assistant": false,
                      *           "type": "agent",
                      *           "running_runs": 0,
                      *           "unread_count": 0,
@@ -32765,7 +32806,7 @@ export interface operations {
                 "application/json": {
                     /** @description Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it. */
                     id: string;
-                    message: {
+                    message?: {
                         /** @description The client's id for the message. */
                         id: string;
                         /** @enum {string} */
@@ -32801,6 +32842,29 @@ export interface operations {
                     } & {
                         [key: string]: unknown;
                     };
+                    /** @description The answer to the question the last message ended on (its `tool_call` part marked `question`), in place of `message`. Either `answers` or `skipped`. Writing a plain `message` instead answers the whole question in one's own words. */
+                    answer?: {
+                        /** @description The message that asked. */
+                        turn_id: string;
+                        /** @description The `id` of its call. */
+                        call_id: string;
+                        /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
+                        answers?: {
+                            /** @description Labels the question offers; one, unless it is `multiple`. */
+                            choices?: string[];
+                            /** @description The person's own words, alone or beside their choices. */
+                            text?: string;
+                        }[];
+                        /**
+                         * @description The person chose not to answer.
+                         * @enum {boolean}
+                         */
+                        skipped?: true;
+                    };
+                    /** @description The message this one takes the place of, by its `turn_id`: one of the current path that the person opened (else a 400 naming the field). Needs `head_turn_id`. */
+                    replaces_turn_id?: string;
+                    /** @description The conversation's last message, as the caller holds it. With `replaces_turn_id` it must still be the last; else it must still be on the current path. */
+                    head_turn_id?: string;
                     /** @description Chooses the conversation's model (see ChatSession `model_id`), from this message on. Absent: its choice stands. */
                     modelId?: string;
                     /** @description The origin space of a conversation this message creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview. */
@@ -32820,6 +32884,33 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The question was answered already, by the message `turn_id`. Nothing was stored. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        turn_id: string;
+                        /** @description How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message. */
+                        answered: {
+                            /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
+                            answers?: {
+                                /** @description Labels the question offers; one, unless it is `multiple`. */
+                                choices?: string[];
+                                /** @description The person's own words, alone or beside their choices. */
+                                text?: string;
+                            }[];
+                            /** @enum {boolean} */
+                            skipped?: true;
+                            /** @enum {boolean} */
+                            in_message?: true;
+                        };
+                    };
+                };
+            };
             /** @description The message is stored and its answer started. */
             202: {
                 headers: {
@@ -32831,7 +32922,7 @@ export interface operations {
                     "application/json": {
                         /** @description The id of the run answering the message, carried by the user entry and every entry answering it. */
                         turn_id: string;
-                        /** @description The id of the stored `user` entry. */
+                        /** @description The id of the last entry the message opens on: its `user` entry, or the step that follows an answer given on a card. */
                         user_entry_id: string;
                         /** @description The stored file each `upload://` of the message became. */
                         uploads: {
@@ -32844,7 +32935,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -32866,7 +32957,9 @@ export interface operations {
              *
              *     Or `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.
              *
-             *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the message was starting; nothing was written, and sending it again starts it with the new scope. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
+             *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
+             *
+             *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.
              */
             409: {
                 headers: {
@@ -33062,6 +33155,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"] & {
+                        /** @description The last message of the current path, from which the next one goes on. Null before the first message. */
+                        head_turn_id: string | null;
+                        /** @description The messages of the current path that have other versions, in the order of the path. */
+                        versions: {
+                            /** @description The version on the current path. */
+                            turn_id: string;
+                            /** @description Every version, itself included, oldest first. */
+                            turn_ids: string[];
+                        }[];
+                    } & {
                         /** @description Tokens of every model call metered for the conversation's messages. Runs launched from it are metered to the run. */
                         usage: components["schemas"]["TokenUsage"];
                         /** @description What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered. */
@@ -33153,6 +33256,66 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+        };
+    };
+    showChatMessageVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The version to show. */
+                    turn_id: string;
+                    /** @description The conversation's last message, as the caller holds it. */
+                    head_turn_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The conversation's current path. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The last message of the current path, from which the next one goes on. Null before the first message. */
+                        head_turn_id: string | null;
+                        /** @description The messages of the current path that have other versions, in the order of the path. */
+                        versions: {
+                            /** @description The version on the current path. */
+                            turn_id: string;
+                            /** @description Every version, itself included, oldest first. */
+                            turn_ids: string[];
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `chat_head_moved`: the conversation goes on from another message than `head_turn_id`. Or `chat_turn_in_flight`: a message is being answered. RFC 9457 problem+json. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Rate limited (120/min per caller) */
+            429: components["responses"]["RateLimited"];
         };
     };
     listChatSessionIntegrations: {
@@ -33337,6 +33500,15 @@ export interface operations {
             /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `chat_head_moved`: `after` is no entry of the current path. Read it again from its start. RFC 9457 problem+json. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             /** @description Rate limited (120/min per caller) */
             429: components["responses"]["RateLimited"];
         };
@@ -38123,7 +38295,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description Custom name for the forked package (slug format). Defaults to the source package name. */
+                    /** @description Custom name for the forked package (slug format). Defaults to the source package name. Required when the source is the caller's personal assistant. */
                     name?: string;
                 };
             };
@@ -38141,7 +38313,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentDetail"] | components["schemas"]["OrgPackageItemDetail"];
                 };
             };
-            /** @description Already owned, unsupported type, no published version, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type) or `validation_failed` (`errors[].field` names the manifest key). */
+            /** @description Already owned, unsupported type, no published version, a personal assistant copied without a `name`, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type / missing `name`, in `param`) or `validation_failed` (`errors[].field` names the manifest key). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -38164,7 +38336,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A fork always targets a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json. */
+            /** @description The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A published source is always a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json. */
             422: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -38268,7 +38440,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json. */
+            /** @description The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or the package is the caller's personal assistant (`assistant_not_shareable`). Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -42239,6 +42411,7 @@ export interface operations {
                      *             ],
                      *             "active_by_default": false,
                      *             "used_by_agents": 0,
+                     *             "is_assistant": false,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -42290,6 +42463,7 @@ export interface operations {
                      *             "allowed_actions": [],
                      *             "active_by_default": true,
                      *             "used_by_agents": 1,
+                     *             "is_assistant": false,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",

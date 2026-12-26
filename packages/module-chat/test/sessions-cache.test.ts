@@ -149,6 +149,8 @@ describe("a turn starting, in the open filter's list", () => {
 describe("a conversation's read", () => {
   const history: SessionHistory = {
     ...row("chs_1"),
+    head_turn_id: null,
+    versions: [],
     skills: {
       skillDiscovery: true,
       pins: [{ id: "@acme/tone", status: "injected", chars: 120 }],

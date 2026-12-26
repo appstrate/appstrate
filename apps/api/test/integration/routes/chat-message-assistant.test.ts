@@ -12,6 +12,7 @@ import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
+import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
@@ -97,7 +98,7 @@ describe("a conversation and its author's assistant", () => {
         spaceId: scope.spaceId,
         userId: who.user.id,
         status: "success",
-        input: { request: "Résume ma semaine." },
+        input: { message: "Résume ma semaine." },
         ...overrides,
       });
       if (entries.length > 0) {
@@ -168,6 +169,23 @@ describe("a conversation and its author's assistant", () => {
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
     });
 
+    it("reads the runs the run itself went on from, none of another conversation", async () => {
+      const first = await assistantRun(ctx, [
+        said("user", "Première demande."),
+        said("assistant", "Premier résultat."),
+      ] as TranscriptEntryBody[]);
+      const run = await assistantRun(ctx, task, { previousRunId: first.id });
+      const other = String((await reply(run.id)).body.id);
+      const { requests } = script(() => "Entendu.");
+      await chat.say(other, "à part");
+      const id = String((await reply(run.id)).body.id);
+      await chat.say(id, "relance-les");
+      const read = requests.at(-1)!.messages.map(textOf).join("\n");
+      expect(read).toContain("Premier résultat.");
+      expect(read).toContain("Trois factures sont en retard.");
+      expect(read).not.toContain("à part");
+    });
+
     it("opens on the answer of a run that was asked nothing, page after page", async () => {
       const run = await assistantRun(ctx, task, { input: null });
       const { body } = await reply(run.id);
@@ -201,7 +219,10 @@ describe("a conversation and its author's assistant", () => {
       const preview = {
         [VIEW_AS_HEADER]: `org_role=member; space=${ctx.defaultSpaceId}; role=preset:builder`,
       };
-      expect((await reply(run.id, chatOf(ctx, preview))).status).toBe(404);
+      const going = await assistantRun(ctx, task, { status: "running" });
+      for (const { id } of [run, going]) {
+        expect((await reply(id, chatOf(ctx, preview))).status).toBe(404);
+      }
 
       const id = await seedConversation(ctx);
       const message = await seedMessage(ctx, null, id);
@@ -416,6 +437,10 @@ describe("a conversation and its author's assistant", () => {
       pins = false;
       await chat.say(id, "deux");
       expect(toolNames(requests.at(-1)!)).toEqual(expect.arrayContaining(["note", "pin"]));
+      // What its manifest selects for the runs made without the person.
+      for (const name of ["log", "notify", "run_history", "run_context", "cancel_run"]) {
+        expect(toolNames(requests.at(-1)!)).not.toContain(name);
+      }
       expect(platformTextOf(requests.at(-1)!)).toContain("Refonte du site");
       await changeAssistant(ctx, { memory_enabled: false });
       const fresh = chat.newId();
@@ -462,6 +487,24 @@ describe("a conversation and its author's assistant", () => {
       await chat.say(id, "trois");
       expect(systemTextOf(requests.at(-1)!)).toContain("Réponds en vers.");
       expect(toolNames(requests.at(-1)!)).toContain("propose_settings");
+    });
+
+    it("leaves what the person decided meanwhile to be told by the next message of theirs", async () => {
+      const { requests } = script(() => "Vu.");
+      const id = chat.newId();
+      const run = await chat.say(id, "un");
+      const card = await createProposal(
+        await assistantOf(ctx),
+        { runId: run.id, chatSessionId: id },
+        { reason: "Vous l'avez demandé", changes: [{ kind: "memory", enabled: false }] },
+      );
+      await refuseProposal({ orgId: ctx.orgId, userId: ctx.user.id }, card.id);
+      await chatOf(ctx, persona()).say(id, "deux");
+      expect(platformTextOf(requests.at(-1)!)).not.toContain(card.id);
+      await chat.say(id, "trois");
+      expect(platformTextOf(requests.at(-1)!)).toContain(card.id);
+      await chat.say(id, "quatre");
+      expect(platformTextOf(requests.at(-1)!)).not.toContain(card.id);
     });
 
     it("creates no assistant, and answers in the person's own space all the same", async () => {

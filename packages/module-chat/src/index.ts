@@ -18,6 +18,7 @@ import {
   conversationReadable,
   createChatRouter,
   createSessionSchema,
+  showVersionSchema,
   updateSessionSchema,
   updateSessionSkillsSchema,
   type ChatDeps,
@@ -105,6 +106,12 @@ const chatModule: AppstrateModule = {
         path: `${base}/sessions/{id}/skills`,
         jsonSchema: z.toJSONSchema(updateSessionSkillsSchema) as Record<string, unknown>,
         description: "Update chat session skills",
+      },
+      {
+        method: "PUT",
+        path: `${base}/sessions/{id}/head`,
+        jsonSchema: z.toJSONSchema(showVersionSchema) as Record<string, unknown>,
+        description: "Show another version of a message",
       },
     ];
   },

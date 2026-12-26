@@ -113,15 +113,32 @@ describe("the main navigation", () => {
     ]);
   });
 
-  it("opens Construire on « Mon assistant » in the reader's own space, once they may use it", () => {
-    const chat = ["agents:read", "chat:write", "chat:read", "mcp:read"];
-    const own = (permissions: string[]) =>
-      navFor(permissions, [{ ...testSpace("spc_a", permissions), personal: true }]);
-    expect(groupsOf(own(chat))).toContainEqual(["Construire", "Mon assistant", "Agents"]);
-    expect(own(chat)).toContain('href="/o/acme/s/spc_a/assistant"');
-    for (const without of [navFor(chat), own(["agents:read"])]) {
-      expect(without).not.toContain("Mon assistant");
+  const CHAT = ["chat:write", "chat:read", "mcp:read"];
+
+  it("opens Réglages on « Mon assistant » in every space, for who may write in the chat", () => {
+    // Webhooks is the one page of its settings a personal space keeps.
+    const own = testSpace("spc_a", [...EVERYTHING, ...CHAT, "webhooks:read"]);
+    const personal = [{ ...own, personal: true }];
+    for (const [spaces, overview, at] of [
+      [undefined, false, "spc_a"],
+      [undefined, true, "all"],
+      [personal, false, "spc_a"],
+    ] as const) {
+      const html = navFor([...EVERYTHING, ...CHAT], spaces && [...spaces], overview);
+      const groups = groupsOf(html);
+      expect(groups.slice(-1)).toEqual([["Réglages", "Mon assistant", "Espace", "Organisation"]]);
+      expect(groups[1]).not.toContain("Mon assistant");
+      expect(html).toContain(`href="/o/acme/s/${at}/assistant"`);
     }
+    expect(navFor([...EVERYTHING, "chat:read"])).not.toContain("Mon assistant");
+  });
+
+  it("leads a role with the chat and nothing of the Studio to its assistant, marked where it is", () => {
+    const html = navFor(CHAT, undefined, false, "assistant");
+    expect(groupsOf(html).slice(-1)).toEqual([["Réglages", "Mon assistant", "Organisation"]]);
+    expect(html.match(/<a[^>]*data-active="true"[^>]*>/g)).toEqual([
+      expect.stringContaining('href="/o/acme/s/spc_a/assistant"'),
+    ]);
   });
 
   it("opens the organization's catalogue, whatever the space", () => {
@@ -154,7 +171,7 @@ describe("the navigation while the permissions load", () => {
       .split('data-sidebar="group"')
       .slice(1)
       .map((group) => group.match(/data-sidebar="menu-skeleton"/g)?.length);
-    expect(rows).toEqual([3, 5, 2]);
+    expect(rows).toEqual([3, 5, 3]);
     expect(html).not.toContain('data-sidebar="group-label"');
   });
 });

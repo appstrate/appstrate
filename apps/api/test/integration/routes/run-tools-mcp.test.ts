@@ -185,9 +185,17 @@ describe("run MCP server", () => {
         "notify",
       ]);
       // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has;
-      // it alone gives the tools that act in Appstrate too. `propose_settings` is an assistant's.
+      // it alone gives the tools that act in Appstrate too. `propose_settings` is an assistant's,
+      // `ask_user` a chat message's.
       expect(Object.keys(manifest.tools_policy).sort()).toEqual(
-        [...names, "start_run", "cancel_run", "propose_settings", ...APPSTRATE_TOOL_NAMES].sort(),
+        [
+          ...names,
+          "start_run",
+          "cancel_run",
+          "propose_settings",
+          "ask_user",
+          ...APPSTRATE_TOOL_NAMES,
+        ].sort(),
       );
       // `notify` reaches people and `run_context` returns personal data: an agent receives them by
       // selecting them, never by default.
@@ -235,7 +243,7 @@ describe("run MCP server", () => {
         ["log", { level: "info", message: "x".repeat(2001) }],
         ["note", { content: "x".repeat(2001) }],
         ["run_history", { limit: 51 }],
-        ["recall_memory", { limit: 51 }],
+        ["recall_memory", { limit: 101 }],
         ["recall_memory", { q: "x".repeat(2001) }],
       ] as const) {
         const result = await callTool(path, bearer(run.id), tool, args);

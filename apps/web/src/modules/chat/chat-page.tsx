@@ -12,7 +12,7 @@
 // mounted on every format, while the list sits in a drawer unmounted on a phone.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -238,6 +238,11 @@ export function ChatModulePage() {
   const reachableLink = useReachableSpaceLink();
   const studio = useStudioPath();
   const orgHref = useOrgPath();
+  const assistantPath = studio("assistant");
+  const assistantSettings = useMemo(
+    () => (assistantAccess === "granted" ? <Link to={assistantPath} /> : null),
+    [assistantAccess, assistantPath],
+  );
   const runHref = useCallback(
     (packageId: string, runId: string, spaceId: string | undefined) =>
       reachableLink(studio(runRest(packageId, runId)), spaceId),
@@ -334,6 +339,7 @@ export function ChatModulePage() {
             runHref={runHref}
             packageHref={packageHref}
             orgHref={orgHref}
+            assistantSettings={assistantSettings}
             useSpaceLabelOf={useSpaceLabelOf}
           />
         </ConversationSidebar>

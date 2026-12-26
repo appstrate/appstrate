@@ -6,7 +6,7 @@
  * lists every memory, is where an older one is found.
  */
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { BrainIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -23,41 +23,46 @@ const LINE_KEY = {
   deleted: "memory.deleted",
 } as const;
 
-/** Deleted from a line, this page life: a line mounted again does not offer it twice. */
+/** Deleted from a line, this page life: no line of the same memory offers it again. */
 const deletedHere = new Set<number>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
 
 function MemoryLine({ memory }: { memory: MemoryWrite }) {
   const { t, deleteMemory } = useChatHost();
   const lastReply = useAuiState((s) => s.message.isLast);
   const line = useRef<HTMLSpanElement>(null);
-  const [state, setState] = useState<"kept" | "deleting" | "deleted">(() =>
-    deletedHere.has(memory.id) ? "deleted" : "kept",
-  );
-  const action = state === "deleted" ? "deleted" : memory.action;
-  const text = state === "deleted" ? null : memory.text?.replace(/\s+/g, " ").trim();
+  const isDeleted = () => deletedHere.has(memory.id);
+  const deleted = useSyncExternalStore(subscribe, isDeleted, isDeleted);
+  const [deleting, setDeleting] = useState(false);
+  const action = deleted ? "deleted" : memory.action;
+  const text = memory.text?.replace(/\s+/g, " ").trim();
   const said = [memory.key && memoryTitle(memory.key, t), text].filter(Boolean).join(" · ");
 
-  const remove = () => {
-    if (!deleteMemory || state !== "kept") return;
-    setState("deleting");
-    deleteMemory(memory.id).then(
-      () => {
-        deletedHere.add(memory.id);
-        setState("deleted");
-        // The button that held the focus is gone.
-        line.current?.focus();
-      },
+  const remove = async () => {
+    if (!deleteMemory || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteMemory(memory.id);
+      deletedHere.add(memory.id);
+      for (const listener of listeners) listener();
+      // The button that held the focus is gone; the focus reads the line.
+      line.current?.focus();
+    } catch {
       // The host says why.
-      () => setState("kept"),
-    );
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
-    <ActivityLine lead={<BrainIcon aria-hidden />} data-testid="memory-line" data-action={action}>
+    <ActivityLine lead={<BrainIcon aria-hidden />}>
       <span
         ref={line}
         tabIndex={-1}
-        aria-live="polite"
         title={text || undefined}
         className="flex min-w-0 outline-none"
       >
@@ -72,11 +77,11 @@ function MemoryLine({ memory }: { memory: MemoryWrite }) {
           size="sm"
           data-testid="memory-delete"
           aria-label={t("memory.deleteLabel")}
-          aria-disabled={state === "deleting"}
-          onClick={remove}
+          aria-disabled={deleting}
+          onClick={() => void remove()}
           className="text-muted-foreground desktop-pointer:h-6 h-10 shrink-0 gap-1 px-2 text-xs font-normal"
         >
-          {state === "deleting" && <Spinner className="size-3" />}
+          {deleting && <Spinner className="size-3" />}
           {t("memory.delete")}
         </Button>
       )}

@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm";
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import {
   chatSessions,
+  notifications,
   organizationMembers,
   organizations,
   packagePersistence,
@@ -19,19 +20,29 @@ import {
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { validateManifest } from "@appstrate/core/validation";
 import { dispatchEnv } from "../../../src/lib/internal-dispatch.ts";
 import {
   ensureAssistant,
   findAssistant,
   type Assistant,
 } from "../../../src/services/assistant/assistant.ts";
+import { defaultModel } from "../../../src/services/org-models.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
+import { getSystemPackages } from "../../../src/services/system-packages.ts";
 import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
 import {
   addMemory,
   MAX_MEMORIES_PER_SCOPE,
   upsertPinned,
 } from "../../../src/services/state/package-persistence.ts";
+import { seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
 import {
@@ -50,6 +61,7 @@ import {
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedPackage,
@@ -152,19 +164,26 @@ describe("the creation of an assistant", () => {
     expect(all[0]!.packageId).toMatch(/^@acme\/assistant-[0-9a-f]{8}$/);
   });
 
-  it("gives it the memory tools, the launch of a run and the Appstrate tools", async () => {
+  it("selects every tool the platform integration declares", async () => {
     const manifest = await manifestOf(await assistantOf(ctx));
-    expect(Object.keys(manifest.dependencies.integrations!)).toEqual(["@appstrate/platform"]);
-    expect(manifest.integrations_configuration["@appstrate/platform"]!.tools).toEqual(
-      expect.arrayContaining([
-        "note",
-        "pin",
-        "recall_memory",
-        "edit_note",
-        "start_run",
-        "propose_settings",
-        "invoke_operation",
-      ]),
+    expect(Object.keys(manifest.dependencies.integrations!)).toEqual([PLATFORM_INTEGRATION_ID]);
+    const shipped = getSystemPackages().get(PLATFORM_INTEGRATION_ID)!.manifest as {
+      tools_policy: object;
+    };
+    expect(manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!.tools.toSorted()).toEqual(
+      Object.keys(shipped.tools_policy).sort(),
+    );
+  });
+
+  it("describes it with nothing, which a manifest may leave out", async () => {
+    const { packageId } = await assistantOf(ctx);
+    const manifest = (await savedAgents())[0]!.draftManifest;
+    expect(manifest).not.toHaveProperty("description");
+    expect(validateManifest(manifest).errors).toEqual([]);
+    const listed = await app.request("/api/library", { headers: orgOnlyHeaders(ctx) });
+    const { packages: rows } = (await listed.json()) as { packages: { agent: object[] } };
+    expect(rows.agent).toContainEqual(
+      expect.objectContaining({ id: packageId, name: "Mon assistant", description: "" }),
     );
   });
 
@@ -184,6 +203,58 @@ describe("the creation of an assistant", () => {
     expect(deleted.status, await deleted.clone().text()).toBe(204);
     expect(await findAssistant(ctx.orgId, ctx.user.id)).toBeNull();
     expect((await assistantOf(ctx)).packageId).not.toBe(first.packageId);
+  });
+});
+
+describe("the library", () => {
+  interface Row {
+    id: string;
+    is_assistant: boolean;
+    allowed_actions: string[];
+    activation: { spaceId: string; activate: string }[];
+  }
+  async function agentsOf(who: TestContext, headers: Record<string, string> = {}): Promise<Row[]> {
+    const res = await app.request("/api/library", {
+      headers: { ...orgOnlyHeaders(who), ...headers },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    return ((await res.json()) as { packages: { agent: Row[] } }).packages.agent;
+  }
+
+  it("marks a person's own assistant, which goes nowhere else, and no other agent", async () => {
+    const { packageId, scope } = await assistantOf(ctx);
+    for (const [id, homeSpaceId] of [
+      ["@acme/private", scope.spaceId],
+      ["@acme/team", ctx.defaultSpaceId],
+    ] as const) {
+      await seedPackage({ id, orgId: ctx.orgId, homeSpaceId });
+      await seedSpacePackage(homeSpaceId, id);
+    }
+    const rows = await agentsOf(ctx);
+    const row = (id: string) => rows.find((entry) => entry.id === id)!;
+    const intoTeam = (id: string) =>
+      row(id).activation.find(({ spaceId }) => spaceId === ctx.defaultSpaceId)!.activate;
+    expect(row(packageId)).toMatchObject({ is_assistant: true, allowed_actions: [] });
+    expect(intoTeam(packageId)).toBe("not_shareable");
+    // CONTROL: an agent of the same space, which its owner may share.
+    expect(row("@acme/private")).toMatchObject({ is_assistant: false });
+    expect(row("@acme/private").allowed_actions).toContain("choose_spaces");
+    expect(intoTeam("@acme/private")).toBe("allowed");
+    expect(row("@acme/team")).toMatchObject({ is_assistant: false });
+  });
+
+  it("lists nobody else's: not to an owner, once the person left either, nor under a preview", async () => {
+    const member = await memberContext(ctx, "member");
+    const { packageId, scope } = await assistantOf(member);
+    const ids = async (who: TestContext, headers?: Record<string, string>) =>
+      (await agentsOf(who, headers)).map(({ id }) => id);
+    expect(await ids(member)).toContain(packageId);
+    expect(await ids(ctx)).not.toContain(packageId);
+    await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, scope.spaceId));
+    expect(await ids(ctx)).not.toContain(packageId);
+    const mine = (await assistantOf(ctx)).packageId;
+    expect(await ids(ctx)).toContain(mine);
+    expect(await ids(ctx, { "X-View-As": "org_role=member" })).not.toContain(mine);
   });
 });
 
@@ -505,19 +576,37 @@ describe("what it remembers", () => {
     expect(res.status).toBe(400);
   });
 
-  it("is erased, and the role with it, by a move to a team space", async () => {
+  it("is read and written by a run its schedule starts, as by any other", async () => {
+    await defaultModel.setDefault(ctx.orgId, await seedScriptedModel(ctx.orgId));
     const { packageId } = await remembered(ctx);
     const { scope } = await assistantOf(ctx);
-    const moved = await app.request(`/api/packages/${packageId}/home`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "X-Space-Id": scope.spaceId, ...json },
-      body: JSON.stringify({ home_space_id: ctx.defaultSpaceId }),
+    const schedule = await seedSchedule({
+      packageId,
+      orgId: ctx.orgId,
+      spaceId: scope.spaceId,
+      userId: ctx.user.id,
+      input: { message: "Sum up my day" },
     });
-    expect(moved.status, await moved.clone().text()).toBe(200);
-    expect(await findAssistant(ctx.orgId, ctx.user.id)).toBeNull();
-    expect(await db.select().from(packagePersistence)).toHaveLength(0);
-    // It is an ordinary agent now, which the team shares like any other.
-    expect((await assistantOf(ctx)).packageId).not.toBe(packageId);
+    const sent: string[] = [];
+    const provider = inProcessRunTransport();
+    scriptModel(async (body) => {
+      sent.push(body);
+      if (sent.length > 1) return "Done.";
+      return { name: "note", arguments: { content: "works from Quebec" } };
+    });
+    try {
+      await triggerScheduledRun(schedule.id);
+      const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+      expect((await runEnded(run!.id)).status).toBe("success");
+    } finally {
+      setInProcessRunTransport(provider);
+    }
+    expect(sent[0]).toContain("Apollo");
+    expect((await memories(ctx)).map(({ content }) => content).toSorted()).toEqual([
+      "Apollo",
+      "likes short answers",
+      "works from Quebec",
+    ]);
   });
 
   it("is erased when its space becomes a team's, its owner gone", async () => {
@@ -537,7 +626,7 @@ describe("the launch of an assistant", () => {
     app.request(`/api/agents/${packageId}/run${query}`, {
       method: "POST",
       headers: { ...headers, ...json },
-      body: JSON.stringify({ input: { request: "Sum up my day" } }),
+      body: JSON.stringify({ input: { message: "Sum up my day" } }),
     });
 
   it("runs as saved, no version ever published, for its owner who writes no agent", async () => {
@@ -554,6 +643,86 @@ describe("the launch of an assistant", () => {
     const [run] = await db.select().from(runs);
     // Kept on the row: its runs stay private once the assistant is gone.
     expect(run).toMatchObject({ packageId, ofAssistant: true, userId: operator.user.id });
+  });
+
+  describe("the proposal of settings, an assistant's tool", () => {
+    let offered: string[];
+    const provider = inProcessRunTransport();
+    beforeEach(async () => {
+      await defaultModel.setDefault(ctx.orgId, await seedScriptedModel(ctx.orgId));
+      scriptModel(async (body) => {
+        const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+        offered = tools.map((tool) => tool.function.name.split("__").at(-1)!);
+        return "Done.";
+      });
+    });
+    afterEach(() => setInProcessRunTransport(provider));
+
+    it("beside those of any run, once a schedule starts it: it notifies its owner alone", async () => {
+      const operator = await memberContext(ctx, "member", "operator");
+      const { packageId, scope } = await assistantOf(operator);
+      const names = new Set<string>();
+      let told = false;
+      scriptModel(async (body) => {
+        const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+        for (const tool of tools) names.add(tool.function.name.split("__").at(-1)!);
+        if (told) return "Done.";
+        told = true;
+        return { name: "notify", arguments: { title: "Invoice", message: "It is paid." } };
+      });
+      const schedule = await seedSchedule({
+        packageId,
+        orgId: ctx.orgId,
+        spaceId: scope.spaceId,
+        userId: operator.user.id,
+        input: { message: "Notify me once the invoice is paid" },
+      });
+      await triggerScheduledRun(schedule.id);
+      const [run] = await db.select().from(runs);
+      expect((await runEnded(run!.id)).status).toBe("success");
+      expect([...names]).toEqual(
+        expect.arrayContaining(["propose_settings", "notify", "log", "run_history", "run_context"]),
+      );
+      // `ctx.user` owns the organization: an unattended run would tell them.
+      expect(await db.select().from(notifications)).toMatchObject([
+        { type: "agent_message", recipientId: operator.user.id, runId: run!.id },
+      ]);
+    });
+
+    /** Launches it as saved, to its end; the run tells nothing missing. */
+    async function ended(packageId: string, spaceId: string) {
+      const headers = { ...authHeaders(ctx), "X-Space-Id": spaceId };
+      const res = await launch(packageId, headers, "?version=draft");
+      expect(res.status, await res.clone().text()).toBe(201);
+      const run = await runEnded(((await res.json()) as { id: string }).id);
+      expect({ status: run.status, error: run.error }).toEqual({ status: "success", error: null });
+      expect(run.metadata ?? {}).not.toHaveProperty("unavailable_tools");
+      return offered;
+    }
+
+    it("is an assistant's run's", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      expect(await ended(packageId, scope.spaceId)).toContain("propose_settings");
+    });
+
+    it("is left out of an ordinary agent's run, named or under every tool", async () => {
+      for (const [name, tools] of Object.entries({
+        alone: ["propose_settings"],
+        beside: ["note", "propose_settings"],
+        every: "*" as const,
+      })) {
+        const id = await seedActingAgent({
+          id: `@acme/${name}`,
+          orgId: ctx.orgId,
+          homeSpaceId: ctx.defaultSpaceId,
+          createdBy: ctx.user.id,
+          tools,
+        });
+        const given = await ended(id, ctx.defaultSpaceId);
+        expect(given).not.toContain("propose_settings");
+        expect(given.includes("note")).toBe(name !== "alone");
+      }
+    });
   });
 
   it("does not mark the run of an ordinary agent", async () => {
@@ -585,8 +754,12 @@ describe("the launch of an assistant", () => {
       spaceId: scope.spaceId,
       userId: ctx.user.id,
     });
-    const listed = async (as: Record<string, string>) =>
-      (await app.request("/api/agents", { headers: as })).text();
+    const listed = async (as: Record<string, string>, path = "/api/agents") => {
+      const { data } = (await (await app.request(path, { headers: as })).json()) as {
+        data: { id: string; is_assistant: boolean }[];
+      };
+      return Object.fromEntries(data.map((agent) => [agent.id, agent.is_assistant]));
+    };
     for (const headers of [
       await runHeaders(ctx, run.id, scope.spaceId),
       chatHeaders(ctx, await conversation(), scope.spaceId),
@@ -594,10 +767,16 @@ describe("the launch of an assistant", () => {
       expect(await refusal(await launch(packageId, headers))).toBe(
         "409 assistant_not_launchable_here",
       );
-      expect(await listed(headers)).not.toContain(packageId);
+      expect(await listed(headers)).not.toHaveProperty(packageId);
     }
-    // The person's own dashboard lists it.
-    expect(await listed({ ...authHeaders(ctx), "X-Space-Id": scope.spaceId })).toContain(packageId);
+    // The person's own dashboard lists it, told apart from their other agents.
+    await seedAgent({ id: "@acme/mine", orgId: ctx.orgId, homeSpaceId: scope.spaceId });
+    await activatePackage(scope, "@acme/mine");
+    for (const mine of [
+      await listed({ ...authHeaders(ctx), "X-Space-Id": scope.spaceId }),
+      await listed(orgOnlyHeaders(ctx), `/api/orgs/${ctx.orgId}/agents`),
+    ])
+      expect(mine).toMatchObject({ [packageId]: true, "@acme/mine": false });
   });
 
   it("is refused to a request served for a run or a message, whatever credential it holds", async () => {
@@ -611,7 +790,7 @@ describe("the launch of an assistant", () => {
           "X-Space-Id": scope.spaceId,
           ...json,
         },
-        body: JSON.stringify({ input: { request: "Sum up my day" } }),
+        body: JSON.stringify({ input: { message: "Sum up my day" } }),
       },
       dispatchEnv({ origin: { runId: "run_calling", toolCallId: null } }),
     );
@@ -675,7 +854,7 @@ describe("the launch of an assistant", () => {
       orgId: ctx.orgId,
       spaceId: scope.spaceId,
       userId: ctx.user.id,
-      input: { request: "Sum up my day" },
+      input: { message: "Sum up my day" },
     });
     await triggerScheduledRun(schedule.id);
     await waitForRunPipelineSettled();

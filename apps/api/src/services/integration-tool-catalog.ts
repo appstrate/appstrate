@@ -18,6 +18,7 @@ import {
   type IntegrationManifest,
   type IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import {
   MAX_APPROVED_FINGERPRINTS_PER_TOOL,
   OBSERVED_TOOLS_MAX_COUNT,
@@ -274,7 +275,8 @@ export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
 /**
  * The tool names an agent's selection names. A wildcard on a closed remote catalog names what the
  * manifest declares plus what the organization approved and the space does not block, less the
- * platform's own tools; elsewhere none. Those that act in Appstrate are only ever named one by one.
+ * platform's own tools; elsewhere none. Those that act in Appstrate, and the one that asks the
+ * person, are only ever named one by one.
  */
 export function namedToolSelection(
   manifest: IntegrationManifest,
@@ -286,9 +288,11 @@ export function namedToolSelection(
   const platformTools = syntheticToolNames(manifest);
   const declared = declaredToolNames(manifest);
   const approved = [...unblockedApprovedToolNames(policy)].filter((n) => !declared.includes(n));
-  const actsInAppstrate = isRuntimeBoundIntegration(manifest) ? isAppstrateToolName : () => false;
+  const byNameAlone = isRuntimeBoundIntegration(manifest)
+    ? (name: string) => isAppstrateToolName(name) || name === ASK_USER_TOOL_NAME
+    : () => false;
   return [...declared, ...approved.slice(0, OBSERVED_TOOLS_MAX_COUNT)].filter(
-    (name) => !platformTools.has(name) && !actsInAppstrate(name),
+    (name) => !platformTools.has(name) && !byNameAlone(name),
   );
 }
 

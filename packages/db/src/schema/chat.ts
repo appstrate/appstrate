@@ -194,7 +194,7 @@ export const chatMessages = pgTable(
   ],
 );
 
-/** What a turn did with a pinned skill (`chat_sessions.skill_status`): `injected`, or why it left it out. */
+/** What a turn did with a pinned skill (`runs.message_choices.pins`): `injected`, or why it left it out. */
 export const chatSkillStatusValues = [
   "injected",
   "over_budget",
@@ -209,7 +209,7 @@ export interface ChatSkillStatusEntry {
   chars?: number | null;
 }
 
-/** The choices a send carries besides its message (`chat_sessions.turn_choices`); absent: the default. */
+/** The choices a send carries besides its message (`chat_sessions.turn_choices`); absent: the default. Read by script 0078 alone. */
 export interface ChatTurnChoices {
   modelId?: string;
   generation?: ModelGenerationSettings;

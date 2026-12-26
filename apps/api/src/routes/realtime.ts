@@ -530,7 +530,8 @@ type StreamSubscription =
  * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
  * its credential expires, or when the client goes away; the client reconnects after the `retry:`
  * it was sent and is authorized again. A run's transcript also ends once complete, after its `end`
- * frame, which a client does not reconnect after.
+ * frame, and a conversation's once it goes on from another message, after `path_changed`: a client
+ * does not reconnect after either.
  */
 function openRealtimeStream(
   c: Context<AppEnv>,
@@ -576,7 +577,7 @@ function openRealtimeStream(
         : new Promise<void>((resolve) => drainWaiters.push(resolve));
     /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
     let ended = false;
-    /** Set once the last frame is queued (a run's transcript `end`): the stream closes once it is written. */
+    /** Set once the last frame is queued (a transcript's `end` or `path_changed`): the stream closes once it is written. */
     let complete = false;
     /** Aborted with the stream: a transcript still paging its stored entries stops there. */
     const startAbort = new AbortController();
@@ -629,8 +630,8 @@ function openRealtimeStream(
     const send = (evt: RealtimeEvent) =>
       enqueueFrame({ event: evt.event, data: JSON.stringify(evt.data) });
     const sendTranscript = (frame: TranscriptStreamFrame) => {
-      if (frame.event === "end") {
-        enqueueFrame({ event: "end", data: "" });
+      if (frame.event === "end" || frame.event === "path_changed") {
+        enqueueFrame(frame);
         complete = true;
         return;
       }

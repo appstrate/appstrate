@@ -347,6 +347,14 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
 }
 
 /**
+ * What a list of the reader's agents shows of {@link useAgents}: not their assistant, which has a
+ * page of its own. Wherever an agent is named or picked for work it stays.
+ */
+export function listedAgents(agents: readonly AgentListItem[]): AgentListItem[] {
+  return agents.filter((agent) => !agent.is_assistant);
+}
+
+/**
  * The agents of `agentIds` (a package's dependents, organization-wide) that the agent index lists
  * where the reader stands (`spanning` as {@link useAgents}): what a package's « Utilisé par » lists
  * and its overview counts. `data` is `undefined` until both are known; no `agentIds`, no read.

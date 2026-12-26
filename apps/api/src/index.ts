@@ -232,7 +232,7 @@ app.use("*", async (c, next) => {
 // request. Non-session auth (API key, module strategies) resolves orgId
 // inline without that middleware, so fall back to `getCachedOrgApiVersion`
 // there: ONLY the pin is cached (10 s, `services/org-settings-cache.ts`), so
-// the chat module's in-process `chatloop_` hops (two per tool call) cost one
+// the in-process calls of a run or a message (`apprun_`, two per tool call) cost one
 // organizations query per org per window rather than one per hop, while the
 // rest of `org_settings` — including the oidc SSO gate — still reads fresh.
 // The `Appstrate-Version` header override never touches the cache: the

@@ -15,8 +15,10 @@
  *
  * These routes write the conversation's own row and nothing it says: `POST /api/orgs/:orgId/chat`
  * hands the message to the platform, which answers it with a run (`ctx.services.chatMessages`),
- * one at a time per conversation (409 `chat_turn_in_flight`). `GET …/sessions/:id/transcript` pages
- * what was stored, and `GET /api/realtime/transcript?chat_session_id=` streams it as it lands.
+ * one at a time per conversation (409 `chat_turn_in_flight`). A message may be another version of an
+ * earlier one: the conversation then has several paths, and `PUT …/sessions/:id/head` chooses the one
+ * on screen. `GET …/sessions/:id/transcript` pages what that one stored, and
+ * `GET /api/realtime/transcript?chat_session_id=` streams it as it lands.
  */
 
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -30,6 +32,7 @@ import type {
 } from "@appstrate/core/module";
 import type { ChatConversationState } from "@appstrate/core/chat-contract";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
+import { questionReplySchema } from "@appstrate/core/question";
 import {
   modelGenerationSettingsSchema,
   type ModelGenerationSettings,
@@ -110,8 +113,9 @@ const pinnedSkillIdsSchema = z
   .overwrite(normalizePins);
 
 /**
- * The send body: the conversation (`id`, created on its first message) and the person's new
- * message, never the history before it — the server reads that from the conversation's transcript.
+ * The send body: the conversation (`id`, created on its first message) and what the person says, a
+ * new message or their answer to a question, in place of an earlier message or not (`ChatSendBody`).
+ * Never the history before it: the server reads that from the conversation's transcript.
  */
 export const chatSendSchema = z
   .object({
@@ -120,7 +124,10 @@ export const chatSendSchema = z
     id: z
       .string()
       .regex(SESSION_ID_PATTERN, { error: "Must be a chat session id (chs_ + 32 hex)" }),
-    message: submittedChatMessageSchema.overwrite(toPgSafe),
+    message: submittedChatMessageSchema.overwrite(toPgSafe).optional(),
+    answer: questionReplySchema.overwrite(toPgSafe).optional(),
+    replaces_turn_id: z.string().min(1).optional(),
+    head_turn_id: z.string().min(1).optional(),
     /** Kept by the conversation, with its settings, for the messages after it. */
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),
@@ -135,7 +142,25 @@ export const chatSendSchema = z
     pins: pinnedSkillIdsSchema.optional(),
     skill_discovery: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ message, answer }) => message === undefined || answer === undefined, {
+    error: "message and answer cannot be combined",
+    path: ["answer"],
+  })
+  .refine((body) => (body.message ?? body.answer ?? body.replaces_turn_id) !== undefined, {
+    error: "message, answer or replaces_turn_id is required",
+    path: ["message"],
+  })
+  .refine((body) => body.replaces_turn_id === undefined || body.head_turn_id !== undefined, {
+    error: "replaces_turn_id needs head_turn_id",
+    path: ["head_turn_id"],
+  });
+
+/** Which version of a message to show, from the head on screen. */
+export const showVersionSchema = z.strictObject({
+  turn_id: z.string().min(1),
+  head_turn_id: z.string().min(1),
+});
 
 export const createSessionSchema = z.object({
   title: z.string().overwrite(toPgSafe).min(1).max(200).optional(),
@@ -401,6 +426,12 @@ export function createChatRouter(deps: ChatDeps) {
     guard("chat:write"),
     handlers.markRead,
   );
+  router.put(
+    "/api/orgs/:orgId/chat/sessions/:id/head",
+    rateLimited(120),
+    guard("chat:write"),
+    handlers.showVersion,
+  );
   router.delete("/api/orgs/:orgId/chat/sessions/:id", guard("chat:write"), handlers.remove);
   router.get(
     "/api/orgs/:orgId/chat/sessions/:id/transcript",
@@ -552,19 +583,31 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       return c.json(dto, 201);
     },
 
-    // GET …/sessions/:id — the conversation and what its turns consumed
+    // GET …/sessions/:id — the conversation, its current path and what its turns consumed, those of
+    // every path
     get: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const [[dto], spend] = await Promise.all([
+      const [[dto], path, spend] = await Promise.all([
         toSessionDtos(session.orgId, [session]),
+        messages.path(session.orgId, session.id),
         loadSessionSpend(session.id, session.orgId),
       ]);
-      return c.json({ ...dto, ...spend });
+      return c.json({ ...dto, ...path, ...spend });
     },
 
-    // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves
+    // PUT …/sessions/:id/head — go back to another version of a message, and what followed it
+    showVersion: async (c: Context<ChatEnv>) => {
+      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
+      const { turn_id: turnId, head_turn_id: headTurnId } = await readJsonBody(
+        c,
+        showVersionSchema,
+      );
+      return c.json(await messages.showVersion(session.orgId, session.id, { turnId, headTurnId }));
+    },
+
+    // GET …/sessions/:id/transcript — one page of the entries of the current path, as the API serves
     // them (large values cut, no provider state), like `GET /api/runs/{id}/transcript`. `after` is the last
-    // entry id the caller holds.
+    // entry id the caller holds: one of another path is refused.
     transcript: async (c: Context<ChatEnv>) => {
       parseStrictQuery(c, transcriptPageQuerySchema);
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));

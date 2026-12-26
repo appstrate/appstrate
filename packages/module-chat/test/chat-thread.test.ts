@@ -7,7 +7,7 @@ import {
   createChatThread,
   refusedTurnIdOf,
   replyItems,
-  startedByRuns,
+  startedUnwritten,
   turnEndOf,
   type AssistantThreadMessage,
   type ChatThreadMessage,
@@ -70,7 +70,7 @@ describe("createChatThread", () => {
     expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
     expect([1, 2].map((at) => reply(messages, at).running)).toEqual([false, true]);
     expect(reply(messages, 2).entries.map(({ id }) => id)).toEqual(["4"]);
-    expect(messages.map(startedByRuns)).toEqual([false, false, true]);
+    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
   });
 
   it("reads a turn whose process died before it answered as over, woken or a person's", () => {

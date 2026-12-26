@@ -45,6 +45,9 @@ import { tokenUsageSchema } from "./token-usage.ts";
 /** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
 export const RUNS_ENDED_REASON = "runs_ended";
 
+/** `reason` of the `reprompt` step opening a message whose person answered a question on its card. */
+export const QUESTION_ANSWERED_REASON = "question_answered";
+
 /**
  * Multiple of the part budget a `user` entry's text parts get: what a person wrote is kept as
  * sent, and the send bounds it (`CHAT_MESSAGE_MAX_BYTES`).
@@ -95,6 +98,11 @@ const toolCallPartSchema = z.strictObject({
    * succeeded, such a call with no response was handed over; a refused one has its error.
    */
   client: z.literal(true).optional(),
+  /**
+   * The call asks the person (`@appstrate/core/question`). Of a message that ended, such a call with
+   * no response waits for theirs, which opens the next message; a refused one has its error.
+   */
+  question: z.literal(true).optional(),
 });
 const storedToolCallPartSchema = toolCallPartSchema.extend({
   signature: z.string().min(1).optional(),
@@ -104,7 +112,7 @@ const toolCallResponsePartSchema = z.strictObject({
   type: z.literal("tool_call_response"),
   /** The `id` of the `tool_call` it answers. */
   id: z.string().min(1),
-  /** The tool's name, on a client tool's result only: its call is in the run before. */
+  /** The tool's name, only on a response that opens a run: its call is in the run before. */
   name: z.string().min(1).optional(),
   response: z.unknown(),
   is_error: z.boolean(),
@@ -569,7 +577,10 @@ export function boundTranscriptEntry(
  * settled entries only (a CLI run) produces none.
  *
  * A run's transcript ends: once the run is terminal, the stream sends its last entries, then `end`
- * (no data), then closes, and a reader does not reconnect. A conversation's stream never ends.
+ * (no data), then closes, and a reader does not reconnect. A conversation's stream has no end; it
+ * closes after `path_changed` (no data) once the conversation went back to an earlier message or
+ * shows another version of one: what the reader holds is no longer the transcript, which it reads
+ * again from its start.
  */
 
 const liveMessageShape = {
@@ -626,7 +637,7 @@ export const transcriptLiveFrameSchema = z.discriminatedUnion("event", [
 ]);
 export type TranscriptLiveFrame = z.infer<typeof transcriptLiveFrameSchema>;
 
-/** The `data` schema of each named frame of the transcript stream (`ping` and `end` carry none). */
+/** The `data` schema of each named frame of the transcript stream that carries any. */
 export const TRANSCRIPT_STREAM_EVENT_SCHEMAS = {
   entry: publicTranscriptEntrySchema,
   partial: transcriptPartialSchema,
@@ -635,14 +646,15 @@ export const TRANSCRIPT_STREAM_EVENT_SCHEMAS = {
 } as const;
 
 /**
- * Every frame of the transcript stream; `ping` is the keep-alive and `end` the last frame of a
- * run's transcript, both with empty data.
+ * Every frame of the transcript stream; `ping` is the keep-alive, `end` the last frame of a run's
+ * transcript and `path_changed` that of a conversation's, all with empty data.
  */
 export type TranscriptStreamFrame =
   | { event: "entry"; data: PublicTranscriptEntry }
   | TranscriptLiveFrame
   | { event: "ping"; data: "" }
-  | { event: "end"; data: "" };
+  | { event: "end"; data: "" }
+  | { event: "path_changed"; data: "" };
 
 /**
  * `partial` with `delta` applied: the snapshot a late subscriber receives. A delta at or below the

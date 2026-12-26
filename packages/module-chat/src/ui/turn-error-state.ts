@@ -21,6 +21,7 @@ import {
   clientTurnErrorFromRateLimit,
   problemRequestId,
   refusalCode,
+  turnRefusalOf,
   type ClientTurnError,
 } from "@appstrate/shared-types/chat/turn-error";
 import type { PickerConfig } from "@appstrate/ui/components/model-picker-groups";
@@ -113,7 +114,16 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
   },
 };
 
-interface TurnErrorState {
+/** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
+const RETRYABLE_REFUSAL: Record<string, string> = {
+  chat_capacity: "common:apiError.chat_capacity",
+  chat_head_moved: "common:apiError.chat_head_moved",
+};
+
+const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
+  code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
+
+export interface TurnErrorState {
   text: string;
   retryable: boolean;
   requestId: string | undefined;
@@ -192,6 +202,37 @@ export function providedByMembers(
   return config?.provided_by === "members";
 }
 
+/** What a send the server refused, or never answered, says. */
+export function refusalState(
+  err: unknown,
+  t: ChatTranslate,
+  can: ChatCan,
+  orgHref: ChatOrgHref,
+  membersProvide: boolean | undefined,
+): TurnErrorState {
+  const requestId = problemRequestId(err);
+  const retryable = ownOf(RETRYABLE_REFUSAL, turnRefusalOf(err)?.code);
+  if (retryable) return { text: t(retryable), retryable: true, requestId };
+  const classified = clientTurnErrorFromRateLimit(err);
+  if (classified) {
+    return {
+      ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
+      retryable: classified.retryable,
+      requestId: classified.requestId ?? requestId,
+    };
+  }
+  // A refusal names an action the user must take, so retrying cannot clear it.
+  const refusal = ownOf(REFUSAL, refusalCode(err));
+  if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
+  return {
+    ...(refusal.fix
+      ? withFix(refusal, t, can, orgHref, membersProvide)
+      : { text: t(refusal.text) }),
+    retryable: false,
+    requestId,
+  };
+}
+
 /**
  * `null` when the turn did not fail. Two sources: the turn's `turn_end` step, which carries the
  * provider-neutral category and survives reload, then the error a send was refused with before
@@ -230,30 +271,7 @@ export function turnErrorState(
 
   if (message.status?.type === "incomplete" && message.status.reason === "error") {
     const err = message.status.error;
-    if (err === undefined) return null;
-    // A refusal names an action the user must take, so retrying cannot clear it.
-    const classified = clientTurnErrorFromRateLimit(err);
-    const requestId = classified?.requestId ?? problemRequestId(err);
-    if (classified) {
-      return {
-        ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
-        retryable: classified.retryable,
-        requestId,
-      };
-    }
-    const code = refusalCode(err);
-    const refusal =
-      code && Object.prototype.hasOwnProperty.call(REFUSAL, code) ? REFUSAL[code] : undefined;
-    if (!refusal) {
-      return { text: t("turn.error.unknown"), retryable: true, requestId };
-    }
-    return {
-      ...(refusal.fix
-        ? withFix(refusal, t, can, orgHref, membersProvide)
-        : { text: t(refusal.text) }),
-      retryable: false,
-      requestId,
-    };
+    return err === undefined ? null : refusalState(err, t, can, orgHref, membersProvide);
   }
 
   return null;

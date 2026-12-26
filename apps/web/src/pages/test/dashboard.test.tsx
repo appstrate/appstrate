@@ -57,6 +57,7 @@ function content(overrides: Partial<DashboardData> = {}): DashboardData {
     firstName: "Ada",
     spanning: false,
     agents: [],
+    agentById: new Map(),
     runs: [],
     runTotal: 0,
     runningTotal: 0,

@@ -13,7 +13,6 @@ import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { runReadCondition } from "../../lib/run-visibility.ts";
-import { isChatMessage } from "../chat-messages/is-chat-message.ts";
 import { notifyRunFinished } from "./notifications.ts";
 
 // --- Run read state ---
@@ -64,7 +63,6 @@ export async function resolveRunRecipients(
     ephemeral: boolean;
     launchedByChat: boolean;
     childOfRun: boolean;
-    messageSessionId: string | null;
   };
   recipients: Actor[];
 } | null> {
@@ -82,7 +80,6 @@ export async function resolveRunRecipients(
       packageEphemeral: packages.ephemeral,
       originChatSessionId: runs.originChatSessionId,
       rootRunId: runs.rootRunId,
-      messageSessionId: runs.messageSessionId,
     })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
@@ -110,7 +107,6 @@ export async function resolveRunRecipients(
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
     childOfRun: row.rootRunId !== null,
-    messageSessionId: row.messageSessionId,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
   if (row.endUserId) return { run, recipients: [{ type: "end_user", id: row.endUserId }] };
@@ -138,11 +134,11 @@ export async function resolveRunRecipients(
  * caller, so it is neither unread nor announced. Neither does a run a
  * conversation launched, whatever its agent: the conversation shows its
  * result, live in the turn that waits for it or as the notice the chat posts
- * when it finishes with no turn generating, and is itself unread then. Nor does
- * a message of a conversation, which is read there. Nor
+ * when it finishes with no turn generating, and is itself unread then. Nor
  * does a child of a run tree: its end is told to its parent, and the end of the
  * tree's root is what the person is told. A run launched through the MCP server
- * from a run has no root: it is recorded.
+ * from a run has no root: it is recorded. A message of a conversation is read
+ * there: its close never calls this.
  *
  * Best-effort: it runs in a transaction of its own (a savepoint inside the
  * caller's), and a failure is logged, never thrown — it costs a missing unread
@@ -164,7 +160,7 @@ async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx):
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
   const { run } = target;
-  if (run.ephemeral || run.launchedByChat || run.childOfRun || isChatMessage(run)) return;
+  if (run.ephemeral || run.launchedByChat || run.childOfRun) return;
   const recorded = await executor
     .insert(runReads)
     .values(

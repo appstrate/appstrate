@@ -6,6 +6,7 @@
  * are covered by `assistant-page.test.tsx` and `proposal-card.test.tsx`.
  */
 
+import type { Page } from "@playwright/test";
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import { memoryRow, stubAssistant } from "../../helpers/assistant.ts";
@@ -20,7 +21,17 @@ import {
 } from "../../helpers/chat-transcript.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
 
-test("the page changes the instructions and the memory, from the chat's sidebar", async ({
+const NOTED = "C'est noté.";
+const assistantPage = (org: Parameters<typeof addressesOf>[0]) =>
+  addressesOf(org).chat(ALL_SPACES).replace(/chat$/, "assistant");
+
+/** Follows the last row of the composer's settings panel. */
+async function openFromChat(page: Page) {
+  await page.getByTestId("composer-settings-trigger").click();
+  await page.getByRole("link", { name: "Réglages de l’assistant" }).click();
+}
+
+test("the page changes the instructions and the memory, from the chat's settings menu", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -29,7 +40,7 @@ test("the page changes the instructions and the memory, from the chat's sidebar"
     memories: [memoryRow(1, "Aime le thé."), memoryRow(2, "Travaille le lundi.")],
   });
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
-  await page.locator("#app-sidebar").getByRole("link", { name: "Mon assistant" }).click();
+  await openFromChat(page);
   await expect(page.getByRole("heading", { level: 1, name: "Mon assistant" })).toBeVisible();
 
   await page.getByRole("textbox", { name: "Instructions" }).fill("Réponds en français.");
@@ -55,10 +66,90 @@ test("the page changes the instructions and the memory, from the chat's sidebar"
   await expect(page.getByText("Aucun souvenir")).toBeVisible();
 
   expect(writes).toEqual([
-    'PATCH  {"instructions":"Réponds en français.","model_id":null,"generation":null}',
+    'PATCH  {"instructions":"Réponds en français."}',
     'PATCH /memories/1 {"content":"Aime le café."}',
     "DELETE /memories",
   ]);
+});
+
+test("a memory deleted meanwhile leaves its correction on screen, and says so", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const { writes, forgetElsewhere } = await stubAssistant(page, orgId, defaultSpaceId, {
+    memories: [memoryRow(1, "Aime le thé.")],
+  });
+  await page.goto(assistantPage(browserCtx.org));
+  await page.getByRole("button", { name: "Actions pour Aime le thé." }).click();
+  await page.getByRole("menuitem", { name: "Corriger" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Aime le café.");
+  forgetElsewhere(1);
+  const save = dialog.getByRole("button", { name: "Enregistrer" });
+  await save.click();
+  await expect(dialog.getByText("Ce souvenir a été supprimé entre-temps.")).toHaveCount(1);
+  await expect(dialog.getByRole("textbox")).toHaveValue("Aime le café.");
+  await expect(save).toBeDisabled();
+  await expect(page.getByText("Aucun souvenir")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Annuler" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+});
+
+test("the skills say why there are none to pick", async ({ authedPage: page, browserCtx }) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  await stubAssistant(page, orgId, defaultSpaceId);
+  let fails = true;
+  await page.route(`**/api/orgs/${orgId}/packages/skills`, (route) =>
+    fails
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: { type: "about:blank", title: "Error", status: 500, code: "internal_error" },
+        })
+      : route.fulfill({ json: { object: "list", data: [], hasMore: false } }),
+  );
+  await page.goto(assistantPage(browserCtx.org));
+  const add = page
+    .getByRole("region", { name: "Compétences toujours chargées" })
+    .getByRole("button", { name: "Ajouter" });
+  await add.click();
+  const dialog = page.getByRole("dialog");
+  const none = dialog.getByText("Aucune compétence ne correspond à ces critères.");
+  const failed = dialog.getByText("Une erreur interne est survenue.");
+  await expect(failed).toHaveCount(1);
+  await expect(none).toHaveCount(0);
+
+  fails = false;
+  await page.reload();
+  await add.click();
+  await expect(none).toHaveCount(1);
+  await expect(failed).toHaveCount(0);
+});
+
+test("the page waits in the shape it then takes", async ({ authedPage: page, browserCtx }) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  await stubAssistant(page, orgId, defaultSpaceId, {
+    memories: [memoryRow(1, "Aime le thé."), memoryRow(2, "Travaille le lundi.")],
+  });
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/api/orgs/${orgId}/assistant`, async (route) => {
+    await answered;
+    return route.fallback();
+  });
+  await page.goto(assistantPage(browserCtx.org));
+  const title = page.getByRole("heading", { level: 1, name: "Mon assistant" });
+  await expect(title).toBeVisible();
+  const height = () =>
+    title.evaluate((element) => element.closest(".max-w-page")!.getBoundingClientRect().height);
+  await expect.poll(height).toBeGreaterThan(400);
+  const waiting = await height();
+  answer();
+  await expect(page.getByText("Travaille le lundi.").first()).toBeVisible();
+  // A row more or less, a hint over one more line.
+  await expect.poll(async () => Math.abs((await height()) - waiting)).toBeLessThan(200);
 });
 
 test("once deleted, the chat brings none back: the page does, when it is opened", async ({
@@ -68,8 +159,7 @@ test("once deleted, the chat brings none back: the page does, when it is opened"
   const { orgId, defaultSpaceId } = browserCtx.org;
   const { writes } = await stubAssistant(page, orgId, defaultSpaceId);
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
-  const entry = page.locator("#app-sidebar").getByRole("link", { name: "Mon assistant" });
-  await entry.click();
+  await openFromChat(page);
   await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Supprimer" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Supprimer" }).click();
@@ -81,7 +171,7 @@ test("once deleted, the chat brings none back: the page does, when it is opened"
   expect((await read).status()).toBe(404);
   expect(writes).toEqual(["DELETE agent"]);
 
-  await entry.click();
+  await openFromChat(page);
   await expect(page.getByRole("textbox", { name: "Instructions" })).toBeVisible();
   expect(writes).toEqual(["DELETE agent", "POST"]);
 });
@@ -97,10 +187,11 @@ test("a role preview hides the assistant and says so", async ({ authedPage: page
       spaceName: "Default",
     },
   });
-  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
-  const sidebar = page.locator("#app-sidebar");
-  await expect(sidebar.getByText("masqué pendant l’aperçu d’un rôle")).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "Mon assistant" })).toHaveCount(0);
+  await page.goto(assistantPage(browserCtx.org));
+  await expect(page.getByText("masqué pendant l’aperçu d’un rôle")).toBeVisible();
+  await expect(
+    page.locator("#app-sidebar").getByRole("link", { name: "Mon assistant" }),
+  ).toHaveCount(0);
 });
 
 test("a conversation offers to delete a memory just written and to apply a proposed change", async ({
@@ -138,7 +229,7 @@ test("a conversation offers to delete a memory just written and to apply a propo
     toolResultEntry(5, "c_2", {
       content: [{ type: "text", text: JSON.stringify({ proposal_id: "prp_1", status: "open" }) }],
     }),
-    assistantText(6, "C'est noté."),
+    assistantText(6, NOTED),
     turnEnd(7),
   ]);
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
@@ -148,9 +239,16 @@ test("a conversation offers to delete a memory just written and to apply a propo
   await expect(page.getByTestId("memory-delete")).toHaveCount(0);
 
   await expect(page.getByText("Sois bref et cordial.")).toBeVisible();
+  const card = page.getByTestId("proposal-card");
+  const gap = async () => {
+    const [above, below] = [await card.boundingBox(), await page.getByText(NOTED).boundingBox()];
+    return below!.y - above!.y - above!.height;
+  };
+  expect(await gap()).toBe(24);
   await page.getByRole("button", { name: "Appliquer", exact: true }).click();
   await expect(page.getByText("Appliquée", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Refuser", exact: true })).toHaveCount(0);
+  await expect(card.getByRole("status")).toBeFocused();
 
   expect(writes).toEqual(["DELETE /memories/1", "POST /proposals/prp_1/accept"]);
 });

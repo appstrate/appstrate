@@ -130,11 +130,37 @@ describe("`edit_note`", () => {
     const full = await call(run, "note", { content: "one more" });
     expect(full.failed).toBe(true);
     expect(full.text).toContain("not saved");
+    // The whole memory, in the one call the refusal asks for.
+    const limit = Number(/`limit: (\d+)`/.exec(full.text)?.[1]);
+    const recalled = JSON.parse((await call(run, "recall_memory", { limit })).text) as {
+      memories: unknown[];
+    };
+    expect(recalled.memories).toHaveLength(MAX_MEMORIES_PER_SCOPE);
     expect(full.text).toContain("edit_note");
     const [first] = await notes();
     await call(run, "edit_note", { id: first!.id, delete: true });
     expect((await call(run, "note", { content: "one more" })).failed).toBe(false);
     expect(await notes()).toHaveLength(MAX_MEMORIES_PER_SCOPE);
+  });
+
+  it("sends a full shared memory to a person, no tool of a run changing it", async () => {
+    const run = await runOf();
+    for (let i = 0; i < MAX_MEMORIES_PER_SCOPE; i++) {
+      await addMemory(
+        AGENT,
+        ctx.defaultSpaceId,
+        ctx.orgId,
+        { type: "shared" },
+        `fact ${i}`,
+        run.id,
+      );
+    }
+    const full = await call(run, "note", { content: "one more", scope: "shared" });
+    expect(full.failed).toBe(true);
+    expect(full.text).toContain("Only a person can make room");
+    expect(full.text).not.toContain("edit_note");
+    // What it offers instead.
+    expect((await call(run, "note", { content: "one more" })).failed).toBe(false);
   });
 });
 

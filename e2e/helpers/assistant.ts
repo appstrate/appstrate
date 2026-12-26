@@ -11,6 +11,12 @@ import type { components } from "../../apps/web/src/api/schema.d.ts";
 
 type Schemas = components["schemas"];
 
+const NOT_FOUND = {
+  status: 404,
+  contentType: "application/problem+json",
+  json: { type: "about:blank", title: "Not Found", status: 404, code: "not_found" },
+};
+
 const AT = "2026-12-20T08:00:00.000Z";
 
 export const memoryRow = (
@@ -62,18 +68,14 @@ export async function stubAssistant(
     if (!part) {
       if (method === "POST") assistant ??= created;
       if (method === "PATCH") assistant = { ...(assistant ?? created), ...body };
-      return assistant
-        ? route.fulfill({ json: assistant })
-        : route.fulfill({
-            status: 404,
-            contentType: "application/problem+json",
-            json: { type: "about:blank", title: "Not Found", status: 404, code: "not_found" },
-          });
+      return assistant ? route.fulfill({ json: assistant }) : route.fulfill(NOT_FOUND);
     }
     if (part === "proposals" && proposal) {
       if (answer) proposal = { ...proposal, status: answer === "accept" ? "applied" : "refused" };
       return route.fulfill({ json: proposal });
     }
+    if (method === "PATCH" && !memories.some((held) => held.id === Number(id)))
+      return route.fulfill(NOT_FOUND);
     if (method === "PATCH") {
       memories = memories.map((held) =>
         held.id === Number(id) ? memoryRow(held.id, String(body?.content)) : held,
@@ -94,5 +96,11 @@ export async function stubAssistant(
     assistant = null;
     return route.fulfill({ status: 204 });
   });
-  return { writes };
+  return {
+    writes,
+    /** Another tab deletes the memory `id`. */
+    forgetElsewhere: (id: number) => {
+      memories = memories.filter((held) => held.id !== id);
+    },
+  };
 }

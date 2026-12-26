@@ -121,7 +121,7 @@ appstrate/
 │   ├── ui/                   # @appstrate/ui -- React design system (shadcn components, schema-form, widgets) -- private workspace pkg, consumed by apps/web AND packages/module-chat
 │   ├── afps-runtime/         # @appstrate/afps-runtime -- portable AFPS bundle runner + signing + conformance + `afps` CLI
 │   ├── runner-pi/            # @appstrate/runner-pi -- Pi run driver + the sidecar's operator env keys (SIDECAR_OPERATOR_ENV_KEYS lives here)
-│   ├── mcp-transport/        # @appstrate/mcp-transport -- MCP SDK adapter consumed by the API, the CLI, the sidecar, runner-pi and module-chat
+│   ├── mcp-transport/        # @appstrate/mcp-transport -- MCP SDK adapter consumed by the API, the CLI, the sidecar and runner-pi
 │   ├── db/                   # @appstrate/db -- Drizzle ORM + Better Auth (ALL tables, incl. the ones modules read/write)
 │   ├── env/                  # @appstrate/env -- Zod env validation (authoritative source)
 │   ├── emails/               # @appstrate/emails -- Email templates + rendering

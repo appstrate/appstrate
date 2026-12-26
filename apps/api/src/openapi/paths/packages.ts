@@ -2203,6 +2203,7 @@ export const packagesPaths = {
         "Moves a package to another home space. The home is the space whose members with the type's `write` permission edit, publish and rename the package, and whose members with `delete` delete it.\n\n" +
         "**Who may do this.** The caller needs the type's `write` in the current home and in the destination. For an integration they also need `integrations:configure` in both, since its OAuth clients follow it.\n\n" +
         "**The destination** is a team space the caller reaches (`404` otherwise). A personal space is refused with `409 home_move_into_personal_space`: it homes only what is created or forked in it, and `POST /api/packages/{scope}/{name}/fork` makes a private copy.\n\n" +
+        "**A personal assistant** stays its owner's: `409 assistant_not_shareable`. `POST /api/packages/{scope}/{name}/fork` makes an ordinary agent of it.\n\n" +
         "**What changes in the spaces:**\n\n" +
         "- The new home switches the package on, unless it had deliberately switched it off.\n" +
         "- The previous home keeps the package when it is a team space with a switch of its own for it, unless `keep_in_previous_home` is `false`. A previous home the package reaches another way keeps it in every case (see `keep_in_previous_home`). A team space that keeps it without the offer is then listed by `GET /api/packages/{scope}/{name}/shares`.\n" +
@@ -2275,7 +2276,7 @@ export const packagesPaths = {
         // the caller's OWN personal space.
         "409": {
           description:
-            "The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json.",
+            "The destination is a personal space (`home_move_into_personal_space`). A personal space homes only what is created or forked in it — fork the package for a private copy. Or the package is the caller's personal assistant (`assistant_not_shareable`). Or (`connection_pinned`) an integration's OAuth client would stop serving the old home while an admin pin or org default there names a connection it minted. RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2523,8 +2524,9 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Fork a package to your organization",
       description:
-        "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`. A name the organization already uses is a `409 name_collision`: send another `name`.\n\n" +
+        "Copies a package into the space named by `X-Space-Id`, under the organization's scope. It serves for a package the organization cannot edit, such as a system package. A package already under the organization's scope is a `400`, except the caller's own personal assistant. A name the organization already uses is a `409 name_collision`: send another `name`.\n\n" +
         "The copy is made from the source's latest published version: its manifest, content and files. The copy of an agent loses from its selection the tools that act in Appstrate. The copy's first version is published at once. A source with no published version is a `400`.\n\n" +
+        "**Your personal assistant** has no version: the copy is made from what it holds now, and `name` is required (`400` naming the field), which becomes the copy's `display_name` too. The copy is an ordinary agent. It takes neither the memory, the conversations, the schedules nor the model settings. Another person's assistant is a `404`.\n\n" +
         "**Who may do this.** The caller needs the source type's `write` permission in the destination space, and its `read` permission in a space where the source is placed, whichever space `X-Space-Id` names.\n\n" +
         "To copy from another organization, the caller must use their own sign-in (not an API key or a third-party application's token) and be a member of that organization who may read the package. A credential bound to one space cannot, and a published version alone does not make a package visible.",
       parameters: [
@@ -2544,7 +2546,7 @@ export const packagesPaths = {
                   type: "string",
                   pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
                   description:
-                    "Custom name for the forked package (slug format). Defaults to the source package name.",
+                    "Custom name for the forked package (slug format). Defaults to the source package name. Required when the source is the caller's personal assistant.",
                 },
               },
               additionalProperties: false,
@@ -2577,7 +2579,7 @@ export const packagesPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "400": {
           description:
-            "Already owned, unsupported type, no published version, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type) or `validation_failed` (`errors[].field` names the manifest key).",
+            "Already owned, unsupported type, no published version, a personal assistant copied without a `name`, or a source manifest the type's write policy refuses (an integration's non-snake_case identity claim key). RFC 9457 problem+json with `code` one of `invalid_request` (already owned / no published version / unsupported type / missing `name`, in `param`) or `validation_failed` (`errors[].field` names the manifest key).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2604,7 +2606,7 @@ export const packagesPaths = {
         // that nothing was written. Both facts are specific to this boundary.
         "422": {
           description:
-            "The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A fork always targets a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json.",
+            "The SOURCE package's published artifact cannot be read: it expands past the platform's decompression ceiling and was refused (`package_archive_unreadable`), or the source's latest published version exists but its archive is gone from storage (`version_artifact_unavailable`). Nothing was written: the fork is rejected while reading the source, before the name-collision check and before any package or version row is created, so there is no partial copy to clean up. A published source is always a package the calling organization does NOT own, so the caller cannot repair the source — report it to whoever publishes it (or to the platform operator if it is a system package). RFC 9457 problem+json.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: {
             "application/problem+json": {

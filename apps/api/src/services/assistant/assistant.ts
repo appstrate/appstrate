@@ -5,12 +5,13 @@
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { ensurePersonalSpace } from "@appstrate/db/provision-org";
-import { organizations, packagePersistence, profiles, spaces } from "@appstrate/db/schema";
+import { organizations, profiles, spaces } from "@appstrate/db/schema";
 import {
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
   PLATFORM_INTEGRATION_RANGE,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
@@ -19,6 +20,7 @@ import { recordAudit } from "../audit.ts";
 import { CONFIG_BY_TYPE } from "../package-items/config.ts";
 import { createOrgItem } from "../package-items/crud.ts";
 import { activatePackageWithin } from "../space-packages.ts";
+import { REQUEST_FIELD } from "./request-field.ts";
 
 export interface Assistant {
   packageId: string;
@@ -27,26 +29,64 @@ export interface Assistant {
   userId: string;
 }
 
-/** What a new assistant holds: its owner writes the rest. */
+const REQUEST_MAX_CHARS = 100_000;
+
+/**
+ * What a new assistant holds: every tool of the platform integration. It decides only the runs made
+ * without its owner: a message's tools are the chat's (`chat-messages/answer.ts`).
+ */
 const ASSISTANT_TOOLS = [
+  "log",
   ...MEMORY_TOOL_NAMES,
+  "run_history",
+  "run_context",
+  "notify",
   "start_run",
+  "cancel_run",
   "propose_settings",
+  ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ];
 
 const WORDING = {
   fr: {
     name: "Mon assistant",
-    description: "L'assistant personnel avec qui l'on parle dans le chat.",
     instructions: "Tu m'aides dans mon travail de tous les jours.",
+    message: "Demande",
+    history: "Échanges précédents",
   },
   en: {
     name: "My assistant",
-    description: "The personal assistant the chat talks to.",
     instructions: "You help me with my day-to-day work.",
+    message: "Request",
+    history: "Earlier messages",
   },
 } as const;
+
+/**
+ * What it takes outside the chat: the two fields the Responses API fills, so that a client of that
+ * format talks to it unmodified. A schedule and a launch give their request in the first.
+ */
+const assistantInput = (wording: { message: string; history: string }) => ({
+  schema: {
+    type: "object",
+    properties: {
+      [REQUEST_FIELD]: { type: "string", title: wording.message, maxLength: REQUEST_MAX_CHARS },
+      history: {
+        type: "array",
+        title: wording.history,
+        items: {
+          type: "object",
+          properties: {
+            role: { type: "string", enum: ["user", "assistant"] },
+            text: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+  property_order: [REQUEST_FIELD, "history"],
+});
 
 /** The assistant of `userId` in this organization; `null` while they have none. */
 export async function findAssistant(
@@ -135,7 +175,6 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
     {
       id: packageId,
       name: wording.name,
-      description: wording.description,
       content: wording.instructions,
       createdBy: userId,
       homeSpaceId: spaceId,
@@ -147,7 +186,7 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
       type: "agent",
       schema_version: AFPS_SCHEMA_VERSION,
       display_name: wording.name,
-      description: wording.description,
+      input: assistantInput(wording),
       dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: PLATFORM_INTEGRATION_RANGE } },
       integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ASSISTANT_TOOLS } },
     },
@@ -157,18 +196,4 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
   await activatePackageWithin(tx, scope, packageId);
   await tx.update(spaces).set({ assistantPackageId: packageId }).where(eq(spaces.id, spaceId));
   return { packageId, scope, userId };
-}
-
-/**
- * `packageId` stops being anyone's assistant, and forgets the person: other people are about to
- * read and edit it. The next message creates a new one. Nothing for an ordinary agent.
- */
-export async function endAssistantRole(tx: Tx, orgId: string, packageId: string): Promise<void> {
-  const ended = await tx
-    .update(spaces)
-    .set({ assistantPackageId: null })
-    .where(and(eq(spaces.orgId, orgId), eq(spaces.assistantPackageId, packageId)))
-    .returning({ id: spaces.id });
-  if (ended.length === 0) return;
-  await tx.delete(packagePersistence).where(eq(packagePersistence.packageId, packageId));
 }

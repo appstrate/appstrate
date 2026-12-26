@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { parseTranscriptEntries } from "@appstrate/ui/transcript/state";
+import { PATH_CHANGED } from "@appstrate/ui/transcript/use-transcript";
 import { conversationTranscriptSource } from "./chat-route.ts";
 import { createChatThread, type ChatThreadMessage } from "./chat-thread.ts";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
@@ -33,11 +34,16 @@ async function loadStoredTranscript(
   id: string,
 ): Promise<PublicTranscriptEntry[] | null> {
   const source = conversationTranscriptSource(transport, id);
-  const entries: PublicTranscriptEntry[] = [];
+  let entries: PublicTranscriptEntry[] = [];
   let after: string | null = null;
   for (;;) {
     const page = await source.loadPage(after);
     if (!page) return null;
+    if (page === PATH_CHANGED) {
+      entries = [];
+      after = null;
+      continue;
+    }
     const read = parseTranscriptEntries(page.data);
     entries.push(...read);
     const last = read[read.length - 1];

@@ -25,7 +25,6 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  BotIcon,
   ChevronDownIcon,
   EllipsisIcon,
   LayersIcon,
@@ -101,7 +100,6 @@ import { readCollapsedGroups, setGroupFolded } from "./collapsed-groups.ts";
 import { ConversationGroupSkeleton } from "./conversation-skeleton.tsx";
 import { SESSION_GROUP_LABEL_KEY, groupByDate, type SessionGroupKey } from "./session-groups.ts";
 import {
-  ASSISTANT_ENTRY_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
@@ -135,9 +133,6 @@ function useDebouncedTerm(input: string, delay: number): string {
   return term === "" ? "" : settled;
 }
 
-/** `link`: a router link, without content, which the entry draws. */
-export type AssistantEntry = { link: ReactElement; active: boolean } | { withheld: string };
-
 /**
  * The chat's navigation, in the host shell's sidebar vocabulary (same groups,
  * rows and active fill as Studio's nav — the two products must read as one
@@ -165,7 +160,6 @@ export function ChatConversationList({
   can,
   renderSpaces,
   contextViews,
-  assistant,
 }: {
   activeId: string | null;
   t: ChatTranslate;
@@ -174,8 +168,6 @@ export function ChatConversationList({
   renderSpaces: RenderSpaces;
   /** The host's context panel, which a row's « … » opens the conversation on. */
   contextViews?: ConversationContextViews;
-  /** The host's page of the assistant: its link, or why it is not offered. */
-  assistant?: AssistantEntry | undefined;
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
@@ -224,7 +216,7 @@ export function ChatConversationList({
   return (
     <>
       {/* Starting a conversation is a write: a reader gets the magnifier alone. */}
-      {(canWrite || showSearchToggle || assistant) && (
+      {(canWrite || showSearchToggle) && (
         <SidebarGroup className="pb-0">
           <SidebarMenu>
             <SidebarMenuItem>
@@ -265,32 +257,6 @@ export function ChatConversationList({
                 </button>
               )}
             </SidebarMenuItem>
-            {assistant && (
-              <SidebarMenuItem>
-                {"link" in assistant ? (
-                  <SidebarMenuButton
-                    render={assistant.link}
-                    isActive={assistant.active}
-                    tooltip={t("assistant.title")}
-                    className={ASSISTANT_ENTRY_CLASS}
-                  >
-                    <span className={NEW_CONVERSATION_ICON_CLASS}>
-                      <BotIcon />
-                    </span>
-                    <span>{t("assistant.title")}</span>
-                  </SidebarMenuButton>
-                ) : (
-                  <p
-                    className={cn(
-                      NOTE_TEXT_CLASS,
-                      "text-sidebar-foreground/70 px-2 py-1.5 group-data-[collapsible=icon]:hidden",
-                    )}
-                  >
-                    {assistant.withheld}
-                  </p>
-                )}
-              </SidebarMenuItem>
-            )}
           </SidebarMenu>
         </SidebarGroup>
       )}

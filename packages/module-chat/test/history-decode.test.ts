@@ -27,6 +27,8 @@ describe("loadHistory", () => {
         cost_pricing_status: "priced",
         skill_discovery: true,
         pins: [],
+        head_turn_id: "trn_2",
+        versions: [{ turn_id: "trn_1", turn_ids: ["trn_1", "trn_9"] }],
       }),
     );
 
@@ -48,6 +50,8 @@ describe("loadHistory", () => {
       cost: 0.02,
       cost_pricing_status: "priced",
       skills: { skillDiscovery: true, pins: [] },
+      head_turn_id: "trn_2",
+      versions: [{ turn_id: "trn_1", turn_ids: ["trn_1", "trn_9"] }],
     });
     expect(request.calls.map((c) => c.path)).toEqual(["/api/orgs/org_1/chat/sessions/chs_1"]);
   });

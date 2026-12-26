@@ -127,7 +127,14 @@ describe("the origin space of a new conversation", () => {
 
   const base = {
     id: "chs_1",
-    message: { id: "msg_1", role: "user" as const, parts: [{ type: "text" as const, text: "hi" }] },
+    content: {
+      message: {
+        id: "msg_1",
+        role: "user" as const,
+        parts: [{ type: "text" as const, text: "hi" }],
+      },
+    },
+    headTurnId: null,
     model: {},
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
@@ -194,7 +201,8 @@ describe("the body of a turn", () => {
   };
   const base = {
     id: "chs_1",
-    message,
+    content: { message },
+    headTurnId: "trn_4",
     model: { generation: { temperature: 0.2 } },
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
@@ -206,9 +214,27 @@ describe("the body of a turn", () => {
     expect(turnBody(base)).toEqual({
       id: "chs_1",
       message,
+      head_turn_id: "trn_4",
       generation: { temperature: 0.2 },
       inline_runs_use_chat_model: false,
     });
+  });
+
+  it("names no message before the first one", () => {
+    expect("head_turn_id" in turnBody({ ...base, headTurnId: null })).toBe(false);
+  });
+
+  it("says again, edits or answers with what each needs and nothing more", () => {
+    const settings = turnBody({ ...base, content: {} });
+    const answer = { turn_id: "trn_1", call_id: "call_1", skipped: true as const };
+    for (const content of [
+      { replaces_turn_id: "trn_2" },
+      { message, replaces_turn_id: "trn_2" },
+      { answer },
+      { answer, replaces_turn_id: "trn_2" },
+    ]) {
+      expect(turnBody({ ...base, content })).toEqual({ ...settings, ...content });
+    }
   });
 
   it("says nothing of a model the message does not change", () => {

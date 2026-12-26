@@ -43,8 +43,8 @@ export async function stopConversation({ orgId, sessionId }: ConversationRef): P
 }
 
 /** The stopped loop closes its own run; one that hangs, or no longer lives, is closed here. */
-async function closeStopped(runId: string, scope: SpaceScope, graceMs = STOP_GRACE_MS) {
-  await waitForRunTerminal({ runId, scope, timeoutMs: graceMs });
+async function closeStopped(runId: string, scope: SpaceScope) {
+  await waitForRunTerminal({ runId, scope, timeoutMs: STOP_GRACE_MS });
   await synthesiseFinalize(runId, {
     status: "cancelled",
     error: { message: "Stopped by the user" },

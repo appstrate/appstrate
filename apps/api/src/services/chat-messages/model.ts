@@ -5,8 +5,9 @@
  * organization's, and what calls it.
  */
 
-import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import type { ModelChoice, ModelGenerationSettings } from "@appstrate/core/model-generation";
 import {
+  chosenModel,
   ModelGenerationError,
   reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
@@ -31,12 +32,6 @@ import { enforceSystemProxyAdmission } from "../system-proxy-admission.ts";
 import type { MessageClaim } from "./claim.ts";
 import type { ConversationModel } from "./conversation.ts";
 import { checkUsageAllowed, resolveChatModel } from "./model-access.ts";
-
-/** A model and its settings, as a request, a conversation or an assistant holds them. */
-export interface ModelChoice {
-  modelId?: string | null;
-  generation?: ModelGenerationSettings | null;
-}
 
 /** A row of the organization's list, its backing included. */
 type ListedModel = OrgModelInfo & Required<{ apiShape: string; modelId: string }>;
@@ -108,24 +103,16 @@ export function pickMessageModel(
         : {}),
   };
   const own: ModelChoice = { ...conversation, ...choose };
-  const kept = [own, assistant].filter((choice) => choice.modelId);
-  const serves = (choice: ModelChoice) =>
-    models.find((m) => m.id === choice.modelId && isUsable(m) && isModelSelectable(m));
-  const served = kept.find(serves);
-  const model = served ? pickModel(models, served.modelId!) : pickModel(models);
-  const passed = kept.slice(0, served ? kept.indexOf(served) : undefined).at(0);
-  // Settings go with the model they were chosen for.
-  const inherited = served === assistant || !assistant.modelId ? assistant.generation : null;
-  const settings = !own.modelId
-    ? (own.generation ?? inherited)
-    : served === own
-      ? own.generation
-      : inherited;
+  const chosen = chosenModel(own, assistant, (id) =>
+    models.some((m) => m.id === id && isUsable(m) && isModelSelectable(m)),
+  );
+  const model = pickModel(models, chosen.modelId ?? undefined);
+  const wanted = own.modelId || assistant.modelId;
   return {
     model,
-    generation: fittedSettings(model, settings, request.generation !== undefined),
+    generation: fittedSettings(model, chosen.generation, request.generation !== undefined),
     choose,
-    ...(passed ? { passedOver: nameOf(models, passed.modelId!) } : {}),
+    ...(wanted && wanted !== chosen.modelId ? { passedOver: nameOf(models, wanted) } : {}),
   };
 }
 

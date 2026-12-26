@@ -8,6 +8,8 @@
  * role change stored under the wider key; tool calls are authorized live regardless.
  */
 
+import { createHash } from "node:crypto";
+import { createCache } from "@appstrate/core/cache";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 
@@ -16,9 +18,10 @@ export interface PlatformMcpSurface {
   tools: Awaited<ReturnType<AppstrateMcpClient["listTools"]>>["tools"];
 }
 
-export const MCP_SURFACE_CACHE_MAX_ENTRIES = 64;
-
-/** `permissions` and `spaces` MUST be those of the message's bearer. */
+/**
+ * `permissions` and `spaces` MUST be those of the message's bearer. Hashed: an invalidation carries
+ * the key in a `NOTIFY`, which refuses more than 8,000 bytes.
+ */
 export function platformMcpSurfaceKey(
   url: string,
   permissions: readonly string[],
@@ -28,47 +31,16 @@ export function platformMcpSurfaceKey(
   const grants = spaces.map((space) =>
     JSON.stringify([[...space.permissions].sort(), space.credentialProxyOpen, space.personal]),
   );
-  return JSON.stringify([
+  const surface = JSON.stringify([
     parsed.origin,
     parsed.searchParams.get("renders_cards"),
     [...new Set(permissions)].sort(),
     [...new Set(grants)].sort(),
   ]);
+  return createHash("sha256").update(surface).digest("hex");
 }
-
-export const MCP_SURFACE_CACHE_TTL_MS = 5 * 60_000;
-
-export class McpSurfaceCache {
-  readonly #entries = new Map<string, { surface: PlatformMcpSurface; expiresAt: number }>();
-  readonly #now: () => number;
-
-  constructor(opts: { now?: () => number } = {}) {
-    this.#now = opts.now ?? Date.now;
-  }
-
-  get(key: string): PlatformMcpSurface | undefined {
-    const entry = this.#entries.get(key);
-    if (!entry) return undefined;
-    this.#entries.delete(key);
-    if (entry.expiresAt <= this.#now()) return undefined;
-    this.#entries.set(key, entry);
-    return structuredClone(entry.surface);
-  }
-
-  set(key: string, surface: PlatformMcpSurface): void {
-    this.#entries.delete(key);
-    this.#entries.set(key, {
-      surface: structuredClone(surface),
-      expiresAt: this.#now() + MCP_SURFACE_CACHE_TTL_MS,
-    });
-    if (this.#entries.size > MCP_SURFACE_CACHE_MAX_ENTRIES) {
-      this.#entries.delete(this.#entries.keys().next().value!);
-    }
-  }
-
-  delete(key: string): void {
-    this.#entries.delete(key);
-  }
-}
-
-export const platformMcpSurfaceCache = new McpSurfaceCache();
+export const platformMcpSurfaceCache = createCache<PlatformMcpSurface>({
+  name: "platform-mcp-surface",
+  ttlMs: 5 * 60_000,
+  max: 64,
+});

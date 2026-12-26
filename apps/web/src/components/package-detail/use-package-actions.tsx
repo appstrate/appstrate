@@ -13,6 +13,7 @@ import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
+import { DeleteOwnAssistantModal } from "../delete-assistant-modal";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
@@ -26,7 +27,13 @@ import { isSpaceId, packageListRest } from "../../lib/addresses";
  */
 type PackageActionsDetail = Pick<
   AgentDetail,
-  "source" | "display_name" | "home_writable" | "home_deletable" | "read_space_ids" | "space_ids"
+  | "source"
+  | "display_name"
+  | "home_space_id"
+  | "home_writable"
+  | "home_deletable"
+  | "read_space_ids"
+  | "space_ids"
 > &
   Partial<Pick<AgentDetail, "version_count">> &
   Partial<Pick<OrgPackageItemDetail, "name" | "dependents">>;
@@ -34,6 +41,8 @@ type PackageActionsDetail = Pick<
 export interface PackageActionsProps {
   packageId: string;
   type: PackageType;
+  /** The reader's own (`is_assistant`): it has no version, so what asks for one is never offered. */
+  assistant: boolean;
   /** `undefined` while the detail is loading, which every gate reads as "no". */
   detail: PackageActionsDetail | undefined;
   isHistoricalVersion: boolean;
@@ -55,6 +64,7 @@ export interface PackageActionsProps {
 export function usePackageActions({
   packageId,
   type,
+  assistant: isAssistant,
   detail,
   isHistoricalVersion,
   downloadVersion,
@@ -78,7 +88,16 @@ export function usePackageActions({
   // `delete` is an independent permission, and a custom role may grant `write` without it.
   const showDelete = isOwned && detail?.home_deletable === true;
   const published = (detail?.version_count ?? 0) > 0;
-  const fork = usePackageFork(packageId, type);
+  const assistant =
+    isAssistant && detail?.home_space_id
+      ? { id: packageId, spaceId: detail.home_space_id }
+      : undefined;
+  const fork = usePackageFork(
+    packageId,
+    type,
+    assistant && { name: displayName, spaceId: assistant.spaceId },
+  );
+  const forkable = !isOwned || isAssistant;
   // The export needs `<type>:read`, which a summary-only caller (an `agents:run` runner) lacks,
   // in a space where the package reads, an inactive placement included (`read_space_ids`): the
   // archive is the package's own files, the same from each of them.
@@ -136,7 +155,7 @@ export function usePackageActions({
       icon: GitBranchPlus,
       label: t("version.createVersion"),
       reason: createVersionBlockedReason,
-      hidden: !isMutable || !onCreateVersion,
+      hidden: !isMutable || !onCreateVersion || isAssistant,
       onSelect: onCreateVersion,
     },
     {
@@ -145,14 +164,14 @@ export function usePackageActions({
       icon: GitFork,
       label: t("fork.button"),
       ...forkEntry,
-      hidden: forkEntry.hidden || isOwned,
+      hidden: forkEntry.hidden || !forkable,
     },
     {
       id: "download",
       group: "export",
       icon: Download,
       label: t("btn.download", { ns: "common" }),
-      hidden: !canExport,
+      hidden: !canExport || isAssistant,
       onSelect: () => onDownload?.(downloadVersion!, exportFrom),
     },
     {
@@ -161,7 +180,7 @@ export function usePackageActions({
       icon: Package,
       label: t("bundle.download"),
       reason: published ? undefined : t("bundle.requiresVersion"),
-      hidden: type !== "agent" || !onDownloadBundle || !bundleReaders.offered,
+      hidden: type !== "agent" || !onDownloadBundle || !bundleReaders.offered || isAssistant,
       onSelect: () => onDownloadBundle?.(downloadVersion, bundleReaders.anyOf),
     },
     {
@@ -185,25 +204,33 @@ export function usePackageActions({
 
   const dialogs = (
     <>
-      {!isOwned && fork.modal}
+      {forkable && fork.modal}
       {useInAgent.step}
-      <ConfirmModal
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        title={t(type === "agent" ? "detail.deleteTitle" : "detail.deletePackageTitle")}
-        description={
-          type === "agent"
-            ? t("detail.deleteConfirm", { name: displayName })
-            : t("packages.deleteConfirm", {
-                type: t(`packages.type.${type}`, { ns: "settings" }),
-                name: displayName,
-                ns: "settings",
-              })
-        }
-        confirmLabel={t("btn.delete", { ns: "common" })}
-        isPending={deletePkg.isPending}
-        onConfirm={() => deletePkg.mutate(packageId, { onSuccess: () => setConfirmOpen(false) })}
-      />
+      {assistant ? (
+        <DeleteOwnAssistantModal
+          assistant={assistant}
+          open={confirmOpen}
+          onClose={() => setConfirmOpen(false)}
+        />
+      ) : (
+        <ConfirmModal
+          open={confirmOpen}
+          onClose={() => setConfirmOpen(false)}
+          title={t(type === "agent" ? "detail.deleteTitle" : "detail.deletePackageTitle")}
+          description={
+            type === "agent"
+              ? t("detail.deleteConfirm", { name: displayName })
+              : t("packages.deleteConfirm", {
+                  type: t(`packages.type.${type}`, { ns: "settings" }),
+                  name: displayName,
+                  ns: "settings",
+                })
+          }
+          confirmLabel={t("btn.delete", { ns: "common" })}
+          isPending={deletePkg.isPending}
+          onConfirm={() => deletePkg.mutate(packageId, { onSuccess: () => setConfirmOpen(false) })}
+        />
+      )}
     </>
   );
 

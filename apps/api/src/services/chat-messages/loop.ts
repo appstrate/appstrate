@@ -26,6 +26,7 @@ import {
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "@appstrate/core/chat-contract";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import {
   platformPartOf,
@@ -128,6 +129,8 @@ export interface MessageLoopInput {
   /** Whether the turn may load a skill. */
   readsSkills: boolean;
   generation: ModelGenerationSettings;
+  /** The tool the message asks the person with, whose call ends it. */
+  question?: ClientTool;
   /** The platform MCP server the turn's tools come from. */
   platformMcp: {
     url: string;
@@ -539,6 +542,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       // One retry: a person watches the wait; a failure that repeats should surface fast.
       maxModelRetries: 1,
       maxModelCalls: CHAT_MAX_STEPS,
+      ...(input.question ? { question: input.question } : {}),
       onDeadline: "answer",
       stopGraceMs: windDownGraceMs,
       // The chat stores what the model received, up to the entry's own limit: a tool result over it

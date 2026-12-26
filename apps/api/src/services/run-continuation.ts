@@ -17,7 +17,6 @@ import type { JudgedRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
-import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 
@@ -107,9 +106,7 @@ export async function resolveRunContinuation(
     .from(runs)
     .where(runNamed(scope, previousRunId))
     .limit(1);
-  if (!previous || isChatMessage(previous) || !mayContinue(previous)) {
-    throw notFound("Run not found");
-  }
+  if (!previous || !mayContinue(previous)) throw notFound("Run not found");
   if (
     saved ? previous.packageId !== saved.agent.id : !isInlineShadowPackageId(previous.packageId)
   ) {

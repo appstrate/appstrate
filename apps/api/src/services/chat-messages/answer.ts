@@ -17,7 +17,11 @@ import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
 import { MEMORY_TOOL_NAMES } from "../agent-memory.ts";
 import { startRunHeartbeat, type RunHeartbeatHandle } from "../run-heartbeat.ts";
-import { openInProcessEventSink, type InProcessEventSink } from "../run-loop/in-process-sink.ts";
+import {
+  openInProcessEventSink,
+  withSinkRetry,
+  type InProcessEventSink,
+} from "../run-loop/in-process-sink.ts";
 import { buildRunTools, type RunToolsRun } from "../run-tools-mcp.ts";
 import { abortLocalRun, registerHostedRun, trackRun, untrackRun } from "../run-tracker.ts";
 import { RunClosedError, warningStep } from "../state/transcript.ts";
@@ -36,6 +40,7 @@ import { platformMcpSurfaceKey } from "./mcp-surface-cache.ts";
 import type { MessageModel, PickedModel } from "./model.ts";
 import { platformMcpAccess } from "./platform-connection.ts";
 import type { MessageSkills } from "./prompt.ts";
+import { ASK_USER_TOOL } from "./question.ts";
 import type { Reach } from "./reach.ts";
 import type { PiChatSlot } from "./seats.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
@@ -77,8 +82,11 @@ export interface AnswerInput {
   conversation: ConversationRef;
   /** The message's run. */
   runId: string;
-  /** The run as its assistant's own tools act for it; absent under a role preview, which has none. */
-  assistant?: { run: RunToolsRun; memory: boolean };
+  /**
+   * The run as its assistant's own tools act for it, and whether it may ask the person; absent under
+   * a role preview, which has none.
+   */
+  assistant?: { run: RunToolsRun; memory: boolean; asks: boolean };
   ceiling: RunPlatformCeiling;
   picked: PickedModel;
   model: MessageModel;
@@ -149,6 +157,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       shownSkills: new Set(skills.injected.map(({ packageId }) => packageId)),
       readsSkills: reach.capabilities.readsSkills,
       generation: picked.generation,
+      ...(input.assistant?.asks ? { question: ASK_USER_TOOL } : {}),
       platformMcp: {
         ...access,
         organization: input.turnSpaces,
@@ -173,7 +182,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
 /** Its memory while it has one, and the changes it may propose of its own settings. */
 function ownTools({ run, memory }: NonNullable<AnswerInput["assistant"]>) {
   const names = new Set<string>([...(memory ? MEMORY_TOOL_NAMES : []), "propose_settings"]);
-  const tools = buildRunTools(run, { hosted: true, namedSpaces: true });
+  const tools = buildRunTools(run, { hosted: true });
   return { run, tools: tools.filter(({ descriptor }) => names.has(descriptor.name)) };
 }
 
@@ -208,7 +217,13 @@ async function messageSink({
     },
   );
   let opened: Promise<InProcessEventSink> | undefined;
-  const events = () => (opened ??= openInProcessEventSink(runId));
+  const events = () =>
+    (opened ??= openInProcessEventSink(runId).catch((err: unknown) => {
+      opened = undefined;
+      throw err;
+    }));
+  // Ahead of its use, so that the end waits for no read; one that fails is tried again there.
+  void events().catch(() => {});
   return {
     append: async (entry: TranscriptEntryBody, endedRunId?: string) => {
       try {
@@ -230,7 +245,6 @@ async function messageSink({
             void events().then(
               (sink) => sink.emit(event),
               (err: unknown) => {
-                opened = undefined;
                 logger.warn("chat message metric dropped", { runId, err: getErrorMessage(err) });
               },
             );
@@ -238,7 +252,15 @@ async function messageSink({
         }
       : {}),
     async end({ finishReason, step, error, usage, cost }) {
-      await tellEnds(conversation, toldRunIds);
+      // A failure of the database here must neither leave the message running, which the watchdog
+      // would close as failed, nor its runs owed, which another message would tell.
+      await withSinkRetry(() => tellEnds(conversation, toldRunIds)).catch((err: unknown) => {
+        logger.error("runs told by a chat message are still owed", {
+          runId,
+          toldRunIds,
+          error: getErrorMessage(err),
+        });
+      });
       await hosted.quiet();
       const result: TerminalRunResult = {
         ...emptyRunResult(),

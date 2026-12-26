@@ -33,6 +33,41 @@ const propsOf = (node: Drawn) =>
     (event: object) => void
   >;
 
+interface Fiber {
+  type: unknown;
+  memoizedProps: unknown;
+  child: Fiber | null;
+  sibling: Fiber | null;
+}
+
+/** What every `Component` under `at` was last given, a closed menu's or dialog's included. */
+function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P[] {
+  const given: P[] = [];
+  const visit = (fiber: Fiber | null) => {
+    for (let now = fiber; now; now = now.sibling) {
+      if (now.type === component) given.push(now.memoizedProps as P);
+      visit(now.child);
+    }
+  };
+  const key = Object.keys(at).find((name) => name.startsWith("__reactContainer$"))!;
+  const root = (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]!;
+  visit(root.stateNode.current);
+  return given;
+}
+
+/** What an open dialog asks of the plain document besides: nothing to find in it, nothing to focus. */
+function admitDialogs(at: HTMLElement) {
+  const node = Object.getPrototypeOf(at) as object;
+  if (!("children" in node)) {
+    Object.defineProperties(node, {
+      children: { get: () => [] },
+      querySelectorAll: { value: () => [] },
+    });
+  }
+  Object.assign(window, { Node: node.constructor });
+  Object.assign(globalThis, { Node: node.constructor });
+}
+
 /** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
 export async function mountNode(
   at: HTMLElement,
@@ -40,6 +75,7 @@ export async function mountNode(
   spaces: readonly unknown[],
   address = "/o/acme/s/spc_a/chat/chs_1",
 ) {
+  admitDialogs(at);
   const root = createRoot(at);
   const queryClient = memberSpaceClient(spaces);
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
@@ -62,6 +98,7 @@ export async function mountNode(
     queryClient,
     unmount: () => act(() => root.unmount()),
     elements,
+    propsOf: <P,>(component: (props: P) => ReactNode) => givenTo(at, component),
     buttons,
     field,
     /** Where the router stands. */

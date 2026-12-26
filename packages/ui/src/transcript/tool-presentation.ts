@@ -11,6 +11,7 @@ import {
   BrainIcon,
   EyeIcon,
   FileTextIcon,
+  MessageCircleQuestionIcon,
   PencilIcon,
   PlayIcon,
   PlugIcon,
@@ -28,6 +29,7 @@ import {
   platformToolName,
 } from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { runCallLabel } from "./run-call.ts";
@@ -63,6 +65,7 @@ const CHAT_TOOLS: ReadonlySet<string> = new Set([
   "pin",
   "recall_memory",
   "propose_settings",
+  ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ]);
 
@@ -145,6 +148,8 @@ function ownTarget(
       return { Icon: BrainIcon, target: stringField(input, "q") };
     case "propose_settings":
       return { Icon: SlidersHorizontalIcon };
+    case ASK_USER_TOOL_NAME:
+      return { Icon: MessageCircleQuestionIcon };
     // Pi's own tools, under these names in a run executed by the CLI.
     case "bash":
     case "write":

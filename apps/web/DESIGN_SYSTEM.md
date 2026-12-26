@@ -258,13 +258,13 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
 - **The Studio sidebar's three groups are split by what you do, not by object type**
   (`components/nav-org.tsx`).
   - Activité is what happened: Tableau de bord, Fichiers, Runs.
-  - Construire is what you configure and assemble: « Mon assistant » in the reader's own personal space
-    alone (the same page as the chat's entry, §13), then Agents, Skills, Intégrations, Planifications (a
+  - Construire is what you configure and assemble: Agents, Skills, Intégrations, Planifications (a
     schedule is a trigger you set up, like an agent), then Catalogue, where a package is looked for;
     it opens the organization's catalogue, under its own access rule and never marked active, as it
     leaves the Work shell.
-  - Réglages holds « Espace » (`components/nav-space-settings.tsx`, the grid icon), then «
-    Organisation » (the building), which opens the organization's settings.
+  - Réglages holds « Mon assistant » (the same page from every space, for who may write in the chat),
+    « Espace » (`components/nav-space-settings.tsx`, the grid icon), then « Organisation » (the
+    building), which opens the organization's settings.
   - The order is declared once there; the desktop sidebar and the phone sheet both read it. A group
     whose entries are all closed to the caller is not drawn.
 - **A label that leans on its group's heading has a full accessible name**, as the heading is no
@@ -290,7 +290,7 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   desktop tall enough, a stack of small cards at the top of the foot, above the credit gauge and the
   profile, one first step each (title, two lines of text, a small visual, one outline button to its
   page).
-  - Tall enough is 880 px in the Studio, where the whole navigation stays in view above the cards,
+  - Tall enough is 916 px in the Studio, where the whole navigation stays in view above the cards,
     and 760 px in the chat, whose list scrolls (`SHORT_WINDOW_CLASS`): an entry added to the
     navigation raises the Studio's.
   - The next card peeks above the top one; they turn every 6 s, hold still under the pointer or the
@@ -324,7 +324,7 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     names the panel in its heading. Never choose the container by hand (`useIsMobile` + a `Sheet`):
     use the primitive.
   - The chat composer is one line for good on a phone: "+" (attach, skills, model, space limit, the
-    context of every space, the disclaimer), the field, send; the model is named in the field's
+    context of every space, the assistant's settings, the disclaimer), the field, send; the model is named in the field's
     placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
     the field. A dot on the "+" says a setting is off its default (never the space limit, which is
     on whenever the address names a space).
@@ -1412,12 +1412,13 @@ under a fine pointer. A folded group holding the open conversation still shows t
 its heading, the others hidden (as Slack does); folded groups are remembered per browser
 (`appstrate:chat:collapsedGroups`). Search results are never grouped, so never folded.
 
-« Mon assistant » sits under « Nouvelle conversation », above the list, and is the one row that is not
-a conversation. While a role is previewed the row gives way to a sentence saying why. Its page
-(`modules/chat/assistant-page.tsx`, `/o/<org>/s/<space>/assistant`) belongs to the chat product and
-is drawn there: it scrolls in its own wrapper and lays itself in `PAGE_COLUMN`, as the chat draws no
-column. Text and model wait for one save bar; skills and the memory switch apply at once; what only
-the agent editor can change is a read-only card whose heading links there.
+« Mon assistant » (`modules/chat/assistant-page.tsx`, `/o/<org>/s/<space>/assistant`) is a page of the
+Studio, first of its Réglages (§3), and the chat leads there from its composer's settings panel: a last
+row, « Réglages de l'assistant », under a rule, as the rows above act on the conversation alone. The
+row is a link the host gives (`ChatHost.assistantSettings`). Text and model wait for one save bar;
+skills and the memory switch apply at once; what only the agent editor can change is a read-only card
+whose heading links there. The Studio's agents and the dashboard leave the assistant out
+(`listedAgents`); it stays wherever an agent is named or picked for work.
 
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
@@ -1470,6 +1471,23 @@ The change card (`modules/chat/proposal-card.tsx`) reads its content from the se
 model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
 answer replaces the two buttons by a badge in place; a card read already answered is folded to its
 reason and « Voir le détail ».
+
+A question of the assistant is a card in its reply (`question-card.tsx`): « L’assistant vous pose une
+question », one bordered list per question (real radios or checkboxes, the person's own words as its
+last row), « Répondre » and « Passer ». A card taller than the thread shows from its head. One question
+with one choice to make is answered by the click on it; from the keyboard a choice is only taken,
+since the arrows go through all of them. The composer stays usable, its placeholder says it answers
+the card. Answered, the card reads as questions and answers, with « Changer la réponse »; answered in
+another tab, what was being typed goes to the composer. The run that opens on the answer shows the
+same answers in its journal (`AnswerLines`), never the text its model reads.
+
+Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
+versions, the switch « 1 / 2 » (`version-switch.tsx`), the same on an answered card
+(`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
+place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
+reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a
+tool acted, an agent was launched or a file was published after the message. A version shown keeps the message where it was on screen and
+the focus on the switch. On screen it is a « version », never a branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

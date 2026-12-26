@@ -15,11 +15,11 @@ memory it keeps. The code is `apps/api/src/services/assistant/`.
 - Two creations at once make one assistant: each holds the person's `spaces` row. Someone who left
   the organization, also between the two reads, gets none.
 - Its id is random (`@<org>/assistant-<8 hex>`): others read it in a run's record.
-- The role ends when the agent leaves the personal space (home move): `endAssistantRole` clears the
-  pointer and erases the memory in the same transaction. The agent stays, as an ordinary one. Deleting
-  the agent clears the pointer (`ON DELETE SET NULL`). The next message, or **My assistant**, creates a
-  new one, empty. Once its owner left, the assistant goes with its space:
+- It is the assistant until it is deleted, which clears the pointer (`ON DELETE SET NULL`). The next
+  message, or **My assistant**, creates a new one, empty. Once its owner left, it goes with its space:
   [When its owner leaves](#when-its-owner-leaves).
+- A new one selects every tool of `@appstrate/platform`. The selection decides its runs alone, where
+  `notify` is how it reaches its owner: a message's tools are the chat's (`chat-messages/answer.ts`).
 - It has no published version: every run takes its draft, for its owner, whatever the door and
   whatever their right to write agents. Naming a version is `409 assistant_has_no_version`.
 - `runs.of_assistant` is stamped when the run is created and never recomputed: the assistant can be
@@ -43,8 +43,23 @@ A shared service takes the writer as an argument (`AgentWriter`): `agentWriter(c
 when a service is shared.
 
 What would put the assistant in other hands is `409 assistant_not_shareable` even for its owner, who
-is told to duplicate it: a share, an offer, a second space, a published version, an import over it.
-The copy is an ordinary agent, without the memory.
+is told to duplicate it: another owner, a share, an offer, a second space, a published version, an
+import over it. The copy is an ordinary agent, without the memory.
+
+So it is not in the catalogue, where packages are found, shared and given access to. `GET /api/library`
+lists it to its owner with `is_assistant`, which the pages about it read, and one function leaves it out
+of the catalogue and its counts (`catalogueRows`, `apps/web/src/hooks/use-library.ts`).
+
+**My assistant** is a page of the Studio, among its settings, the same from every space; the composer's
+settings panel links there. `GET /api/agents` lists the assistant with the same `is_assistant`, and
+`listedAgents` (`apps/web/src/hooks/use-packages.ts`) leaves it out of the Studio's agents and of the
+dashboard. It stays in what names an agent or picks one for work: runs, filters, a schedule's agent.
+
+`POST …/fork` accepts the caller's own assistant, the only package of the organization it does
+(`services/package-fork.ts`). It reads the draft under the draft lock, then follows the ordinary fork:
+the write right in the destination, the name, a first version, no Appstrate tool selected, the
+provenance. `name` is required, the assistant's own slug being random, and becomes the copy's
+`display_name`. Memory, conversations, schedules and model settings stay behind.
 
 ### Every write, and where it is judged
 
@@ -58,7 +73,7 @@ it then sends each write with each kind of credential.
 | Definition: draft and its files, restore, deletion of a version or of it all | `assertPackageMutationAccess` → `assertHomeAuthority` (`lib/package-access.ts`)       |
 | Publishing a version                                                         | the same, then `assertNotAssistant` (`routes/packages.ts`)                            |
 | Import of an archive, from GitHub, of a bundle, through the MCP tool         | the same, then `assertNotAssistant` (`handleImport`; `authorizeBundlePackages`)       |
-| Home move                                                                    | `assertHomeAuthority`; the role then ends                                             |
+| Home move                                                                    | the lock, then `assertNotAssistant` (`routes/packages.ts`)                            |
 | Access, share, offer                                                         | the lock, then `assertNotAssistant` (`lib/package-access.ts`)                         |
 | Activation, deactivation, removal, placement settings                        | `gateSpacePackageWrite` (`routes/spaces.ts`)                                          |
 | Model, generation, run size, memory switch, input defaults in the space      | `updateSpacePackage` (`services/space-packages.ts`)                                   |
@@ -79,7 +94,9 @@ Outside the rule, on purpose:
 
 - **Its own memory tools** (`note`, `edit_note`, `pin`): each call is in the conversation, and the
   person reads, corrects and deletes what they wrote.
-- **Launching it**, below, and **reading or duplicating it**, which only its owner can.
+- **Launching it**, below, and **reading or duplicating it**, which only its owner can: a fork
+  writes a new agent and reads this one, so an MCP client of its owner may ask for it, and so may a
+  message, which reaches one space at a time and leaves the copy in the personal one.
 - **What it shares with every agent of the space**: the definition of an integration, the space's
   default connections, the organization's default model. They follow their own rights.
 - **A webhook** naming it: a filter on the runs it reports.
@@ -95,8 +112,15 @@ acts for the owner or is refused.
 - **A run or a conversation is known** by its own bearer, or by the origin
   its request carries (`dispatchOrigin`) when it comes back through an integration that points at
   this instance's MCP endpoint, holding its person's own token (`requestLaunchedFrom`).
+- **Switched off in its space**, it still answers in the chat: a message does not ask for the
+  placement's switch. Launches and schedules are refused, as for any agent.
 - **No remote runner executes it** (`assertNoRemoteAssistant`), its owner's `appstrate run` included,
   with the same 409: it would write the person's memory with nothing on their screen.
+- **It declares `message` and `history`**, the two input fields the Responses API fills
+  (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
+  instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
+  launch give their request in `message` too. `ask_user` is no tool of such a run: it answers no
+  message of the chat.
 
 ## Memory
 
@@ -111,8 +135,10 @@ acts for the owner or is refused.
 ## Proposals
 
 `propose_settings`, served only to an assistant's hosted run, stores a change that the person applies
-by a click. A run that answers no message (`RunToolsRun.messageSessionId` unset) stores nothing and is
-told that the person does it on **My assistant**.
+by a click. Any other agent that selects it (a copy of an assistant) goes
+without it, its run not degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run
+that answers no message (`RunToolsRun.messageSessionId` unset) stores nothing and is told that the
+person does it on **My assistant**.
 
 - The kinds are a closed list (`change-requests.ts`): instructions, skill, model, memory switch,
   integration, schedule. The strict schema refuses a field the card cannot show.
@@ -126,8 +152,10 @@ told that the person does it on **My assistant**.
   same card is written by the ordinary services in one transaction, behind a lock on the proposal's
   row; any difference makes the whole card `out_of_date` and writes nothing. A missing right answers
   403 and leaves the card open.
+- A proposal belongs to the message that made it: accepting it while the conversation is on another path
+  is refused (`chat_head_moved`), and it is open again on return (`CHAT.md`, "Paths").
 - A decided proposal answers its outcome to any later click, whichever it is.
-- `describeProposalAnswers` gives the next message what was decided since the last one: ids, kinds and
+- `describeProposalAnswers` gives the next message what was decided on its path since the last one: ids, kinds and
   outcome, never the text of a card.
 
 ## When its owner leaves
@@ -156,10 +184,9 @@ are their author's alone, and the author is no longer a member.
 | Its memory                                                                                               | `package_persistence.package_id`                                                         | kept                                                              | found again                          | erased                                                      | erased                                                      |
 | Its schedules                                                                                            | `schedules.package_id`                                                                   | switched off                                                      | found again, switched off            | erased                                                      | erased                                                      |
 | Webhooks that name it                                                                                    | `webhooks.package_id`                                                                    | kept                                                              | found again                          | switched off                                                | switched off; those of the space go with it                 |
-| An earlier assistant moved to a team space                                                               | an ordinary agent, without the memory                                                    | kept                                                              | kept                                 | kept                                                        | kept                                                        |
 | The rest of the personal space                                                                           | `home_space_id`, `space_id`                                                              | kept                                                              | found again                          | kept, the team's                                            | moved to the default space when used elsewhere, else erased |
 | Personal model connections                                                                               | `model_provider_credentials.owner_user_id`                                               | erased                                                            | gone: the next model in order serves | —                                                           | —                                                           |
-| Spend, billing records, journal of integration calls, audit                                              | `llm_usage`, `billing_*`, `connection_calls`, `audit_events`                             | kept                                                              | kept                                 | kept                                                        | kept; what an erased row was named by is null               |
+| Spend, billing records, journal of integration calls, audit                                              | `llm_usage`, `ee_*`, `connection_calls`, `audit_events`                                  | kept                                                              | kept                                 | kept                                                        | kept; what an erased row was named by is null               |
 
 Stored bytes go through the outbox (`storage_deletion_jobs`), written in the transaction that deletes
 the rows. A webhook that names it is switched off: it has nothing left to report.
@@ -193,20 +220,27 @@ reference. A writer skips the steps it does not need and takes none out of order
 6. `runs` rows a conversation launched, in id order.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row.
 
-| Writer                                                              | Takes                                                                                                   |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message) and 5                          |
-| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                         |
-| Telling the end of runs with no message (`persistNotices`)          | 5, 6, the advisory lock                                                                                 |
-| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                       |
-| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest |
-| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                           |
-| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                      |
-| Storing or deleting a file                                          | 3, files                                                                                                |
-| Accepting a proposal                                                | 2 "for key share", the proposal, then what the ordinary services take                                   |
+| Writer                                                              | Takes                                                                                                                    |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from) and 5 |
+| Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                   |
+| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                          |
+| Telling the end of runs with no message (`persistNotices`)          | 5, 6, the advisory lock                                                                                                  |
+| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                        |
+| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                  |
+| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                                            |
+| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                       |
+| Storing or deleting a file                                          | 3, files                                                                                                                 |
+| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share"; 5 is its insert's                                             |
+| Accepting a proposal                                                | 2 "for key share", the proposal, then what the ordinary services take                                                    |
 
+- **Locks may be sent together** (`sendTogether`), to wait for the network once: the transaction's
+  connection takes them in the order they are sent, and a read sent after a lock sees what it waited
+  for. A write that depends on what was read is sent once that is known.
 - **A key share of the organization's row waits for its deletion alone**, which goes on to the
   packages: this is why a claim takes 3 before 2.
+- **A claim holds the assistant's package before it writes**: a deletion that came first leaves no row to
+  hold, so a message never runs on an assistant that is gone.
 - **What changed between 4 and 5 is read again** once 5 is held. A message found then came first: the
   deletion of a conversation starts again, an erasure answers `409 space_has_active_runs`. A claim
   that finds another last message starts again too, since it does not hold that one.

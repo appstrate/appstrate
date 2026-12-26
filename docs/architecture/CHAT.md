@@ -8,7 +8,7 @@ Design decisions behind the chat and the transcript it shares with agent runs. T
 
 ## One transcript format, two owners
 
-A conversation and a run stay two objects. They share the entry format, the driver (`packages/runner-pi/src/transcript/`), the table (`transcript_entries`, one row per settled entry, appended and never rewritten), the live stream (`GET /api/realtime/transcript`) and the renderer (`packages/ui/src/transcript/`).
+A conversation is not a run, though each of its messages is one. The two share the entry format, the driver (`packages/runner-pi/src/transcript/`), the table (`transcript_entries`, one row per settled entry, appended and never rewritten), the live stream (`GET /api/realtime/transcript`) and the renderer (`packages/ui/src/transcript/`).
 
 - **The format is ours**, shaped on Pi messages. It borrows the OpenTelemetry GenAI names, whose conventions are not stable, so a change there moves nothing here.
 - **Reasoning is visible** to whoever may read the run or the conversation, with no permission of its own.
@@ -48,7 +48,7 @@ A run with `message_session_id` is a message of that conversation: a run of the 
 - **One person reads a message: the author of its conversation**, while they read the conversation, from their dashboard session or from the tools of a message of the same conversation (`messageReader`, `apps/api/src/lib/named-run.ts`). To anyone else, an administrator or the author's API key included, the run does not exist. The rule is closed by default: every form of the run read rule leaves messages out unless a reader is given to it.
 - **A message is continued from its conversation only.** `previous_response_id` and `rerun_from` refuse it. What it starts from (`readConversation`) is every entry of the runs its head goes on from, whatever their agent, version or space, and the notices of the runs the conversation launched. A turn of it may open on a tool's answer or on a word of the platform (`reprompt`), where an ordinary run's opens on its task.
 - **Its rows name both owners.** Its transcript entries, its ledger rows (`RUN_COST.md`) and its calls carry the run and the conversation, so each is read by either and counted once. Its instructions (`system` entry) are the run's alone: a conversation records none.
-- **One message at a time.** `chat_sessions.head_run_id` names the last one, and a conversation whose head has not ended takes no other, whoever sends it. `claimMessage` (`claim.ts`) inserts the run and moves the head in one transaction, under the lock of the conversation's row. It refuses a message whose conversation is no longer what was read: another was answered since, or its limit moved.
+- **One message at a time.** `chat_sessions.head_run_id` names the last one of the path on screen ([Paths](#paths)), and a conversation whose head has not ended takes no other, whoever sends it. `claimMessage` (`claim.ts`) inserts the run and moves the head in one transaction, under the lock of the conversation's row. It refuses a message whose conversation is no longer what was read: another was answered since, or its limit moved.
 - **Nothing is written before the claim, and a refusal after it leaves nothing.** What a message is made of is read first, in parallel (`launch.ts`); its attachments, the spaces it touches, its first entry and the model it chose come after. If one is refused, the run is taken back (`releaseMessage`).
 - **It acts as its author does now**, read at each call by the bearer it holds (`apps/api/src/lib/run-bearer.ts`), under a ceiling stored on the run (`runs.platform_ceiling`): the permissions the conversation leaves it, the one space of a limited conversation, the role preview. A run it launches never has more.
 - **It ends through `finalizeRun`**, like any run: its closing `turn_end` entry is stored in the transaction that ends it. A subscription's usage is the run's own ledger row; the calls through the LLM proxy are metered by the proxy.
@@ -75,10 +75,40 @@ The one the send names, else the conversation's (`chat_sessions.model_id`, `gene
 A run launched by a conversation and not waited for owes it its end (`runs.chat_end_owed`). The marker falls in the transaction that stores the entry telling it: the answer of the call that returned the run ended, a message opened for it, or a notice.
 
 - **The end of a run opens a message** (`wake.ts`) with no person's words: a `reprompt` step holding the results. It is the author's, with the rights they have now and the choices of their last message (model of the one-off runs, context of every space, language, role preview).
-- **Nothing is queued.** What is owed is read from the runs, by the run's terminal event, by the end of every message, and by a sweep every minute (`chat-owed-runs`) for the ends whose process died. Several ends, or several instances seeing one, make one message, since each holds the conversation before it lists them.
+- **Nothing is queued.** What is owed is read from the runs, by the run's terminal event, by the end of every message, and by a sweep (`chat-owed-runs`) for the ends no process told: one that stops tells none. The sweep passes every minute, and first as soon as an instance that starts can launch runs. Several ends, or several instances seeing one, make one message, since each holds the conversation before it lists them.
 - **It yields to people**: it leaves the last free seat, and waits while a message is being answered.
 - **At most ten in a row** without a word from the person: a model that relaunches at each end would go on for ever.
 - **A notice tells the end when no message can** (`postOwedNotices`): the person stopped the message, the author left or may no longer use the chat, no model serves them, the usage gate refuses, ten went by, or the refusal lasted too long. It is an entry of the conversation alone, and says why.
+
+### Questions
+
+`ask_user` is how the assistant asks the person something (`question.ts`). It is a tool of `@appstrate/platform` selected by name, like the tools that act in Appstrate: neither `"*"` nor the default selection holds it. A new assistant has it, and only a message is given it: not a run, however launched, nor a message under a role preview, whose answer would not be the person's to give.
+
+- **The call ends the message.** It is the mechanism of a program's own tools (`PiRunner`, `clientTools`), under a flag of its own: the call's part says `question`, `runs.client_tools` stays empty, and no door of the Responses API sees the question or answers it. The other tools of the step answer first; a second question of a step is refused to the model, which has put everything in one card.
+- **The question is open while its message is the head and ended by itself.** Nothing else is stored to say so. A message stopped or failed leaves its question closed: the model is told that the call has no answer, as for any call cut short.
+- **The next message opens on the answer**, a `tool` entry stored in the transaction that takes the conversation's turn. Of several answers one is stored, and the others are told which (`200`). A plain message is an answer too, and says so in that entry. After an answer given on the card, a `reprompt` step (`question_answered`) closes the request, which must end on words.
+- **The platform opens no message meanwhile.** The runs that end stay owed, and the next message tells them.
+
+### Paths
+
+A message edited, tried again or answered otherwise is another message that goes on from the same one (`runs.previous_run_id`): both are versions of it, and nothing is rewritten. `chat_sessions.head_run_id` chooses the path on screen; `PUT …/sessions/{id}/head` moves it. Only the conversation goes back: what the messages left behind did stays done, and the agents they launched go on.
+
+- **One rule says what is on a path** (`path.ts`): the head, every run it goes on from, and the notices posted after one of those. A notice belongs to no run, so its step names the message that was the head (`after_turn_id`); one written before that key existed follows the message stored last before it.
+- **Several versions under a version**: choosing one shows its latest end, the message started last of those nothing continues (`endUnder`).
+- **Two tabs never part by surprise.** Another version is taken only from the exact head its sender saw, behind the lock of the conversation's row (409 `chat_head_moved`). A reader whose last entry is not on the path is refused its page, and its stream ends on `path_changed`.
+- **The bytes before an edited message are those already sent**, so the provider reads them from its cache.
+
+| Of the path                                                                                         | Of the conversation                           |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| what the model reads: history, notices, summary, sections already told, skills and files given      | cost and usage                                |
+| the transcript served, page and stream                                                              | the spaces it touched, and who may open it    |
+| the open question                                                                                   | its files                                     |
+| the runs owed, those still going as the model is told of them, the last run of an agent to continue | the count of agents at work in the lists      |
+| the ten messages in a row the platform may open                                                     | title, model, pins, limit                     |
+| settings proposals: accepted, and told once answered                                                | the read and answer marks, which only advance |
+|                                                                                                     | deletion and erasure                          |
+
+A run that ends on a path left behind resumes nothing. Its end is posted as a notice when one goes back there, or told with the next message when that path waits for an answer. A run launched above two versions, whose end only one of them was told, is told to the other one when it goes on (`untoldEnds`).
 
 ### Stop and restart
 
@@ -88,7 +118,7 @@ A run launched by a conversation and not waited for owes it its end (`runs.chat_
 
 ### Replying to a run
 
-`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. It is limited to the person it was launched for, from their dashboard session. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `request`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
+`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. It is limited to the person it was launched for, from their dashboard session. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `message`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
 
 ### Memory
 

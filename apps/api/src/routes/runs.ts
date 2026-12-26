@@ -280,7 +280,7 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
 /** A run as its page reads it: with whether its reader may reply to it. */
 const withReply = async (c: Context<AppEnv>, run: EnrichedRun): Promise<EnrichedRun> => ({
   ...run,
-  can_reply: await canReply(c, run.orgId, run.id),
+  can_reply: await canReply(c, run),
 });
 
 /**

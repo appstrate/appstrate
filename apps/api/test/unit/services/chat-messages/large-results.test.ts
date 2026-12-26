@@ -344,7 +344,10 @@ describe("a chat turn's large tool results", () => {
 
   it("keeps an integration tool's result under that tool's name, for the store's logs", async () => {
     const store = newStore();
-    const largeResults = openTurnLargeResults(ALICE, { store });
+    const owners: Parameters<typeof store.open>[0][] = [];
+    const largeResults = openTurnLargeResults(ALICE, {
+      store: { ...store, open: (owner) => (owners.push(owner), store.open(owner)) },
+    });
     const tools = await turnTools(largeResults, () => ({
       content: [{ type: "text", text: LARGE }],
     }));
@@ -353,7 +356,7 @@ describe("a chat turn's large tool results", () => {
         tool: "acme_crm__api_call",
         arguments: { requests: [{ method: "GET", path: "/rows" }] },
       });
-      const kept = store.open({ kind: "chat", ...ALICE, id: largeResults.id }).blobStore.list();
+      const kept = store.open(owners[0]!).blobStore.list();
       expect(kept.map((blob) => blob.name)).toEqual(["acme_crm__api_call"]);
     } finally {
       largeResults.release();

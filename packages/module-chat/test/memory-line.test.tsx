@@ -75,12 +75,12 @@ const elementsOf = (at: HTMLElement): Drawn[] =>
   );
 
 /** Mounts `item` in the first of two replies when `last` is false, in the only one otherwise. */
-function mount(item: ToolCallItem, over: Partial<ChatHost> = {}, last = true) {
+function mount(item: ToolCallItem, over: Partial<ChatHost> = {}, last = true, times = 1) {
   const at = container();
   const root = createRoot(at);
   const later = [userEntry("e_u", "Merci"), assistantEntry("e_b", "De rien.")];
   const messages = threadOf([assistantEntry("e_a", "Noté."), ...(last ? [] : later)]);
-  const Reply = () => <CallBreakout item={item} />;
+  const Reply = () => Array.from({ length: times }, (_, i) => <CallBreakout key={i} item={item} />);
   act(() =>
     root.render(
       <ChatHostProvider value={testHost({ t: (key) => key, ...over })}>
@@ -96,7 +96,8 @@ function mount(item: ToolCallItem, over: Partial<ChatHost> = {}, last = true) {
   return {
     text: () => at.textContent ?? "",
     button: () => byTestId("memory-delete"),
-    status: () => elementsOf(at).find((node) => node.attributes.has("aria-live"))!,
+    buttons: () => elementsOf(at).filter(({ tagName }) => tagName === "BUTTON").length,
+    status: () => elementsOf(at).find((node) => node.attributes.get("tabindex") === "-1")!,
     press: () => {
       const button = byTestId("memory-delete")!;
       const key = Object.keys(button).find((name) => name.startsWith("__reactProps$"))!;
@@ -151,11 +152,23 @@ describe("a memory in the thread", () => {
     Object.assign(drawn.status(), { focus: () => (focused = true) });
     await drawn.press();
     expect(deleted).toEqual([13]);
-    expect(drawn.text()).toBe("memory.deleted");
+    expect(drawn.text()).toBe("memory.deleted · Aime le thé");
+    // The focus reads it: a live region would say it a second time.
     expect(focused).toBe(true);
+    expect(drawn.status().attributes.has("aria-live")).toBe(false);
     unmount();
     // Drawn again: still deleted.
-    expect(mount(item, { deleteMemory }).text()).toBe("memory.deleted");
+    expect(mount(item, { deleteMemory }).text()).toBe("memory.deleted · Aime le thé");
+  });
+
+  it("is deleted on every line about it at once", async () => {
+    const deleteMemory = async () => {};
+    const item = call("note", { content: "Aime le thé" }, written(15));
+    const drawn = mount(item, { deleteMemory }, true, 2);
+    expect(drawn.buttons()).toBe(2);
+    await drawn.press();
+    expect(drawn.buttons()).toBe(0);
+    expect(drawn.text()).toBe("memory.deleted · Aime le thé".repeat(2));
   });
 
   it("keeps the memory and its button when the deletion fails", async () => {

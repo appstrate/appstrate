@@ -13,6 +13,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
+import type { ChatPath } from "@appstrate/core/chat-contract";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
@@ -227,6 +228,19 @@ export async function stopSession(transport: ChatTransport, id: string): Promise
   await transport.request(chatPath(transport, `/sessions/${id}/stop`), { method: "POST" });
 }
 
+/** Shows another version of a message, with what followed it. `headTurnId`: the last message on screen. */
+export async function showVersion(
+  transport: ChatTransport,
+  id: string,
+  { turnId, headTurnId }: { turnId: string; headTurnId: string | null },
+): Promise<ChatPath> {
+  const res = await transport.request(
+    chatPath(transport, `/sessions/${id}/head`),
+    jsonInit("PUT", { turn_id: turnId, head_turn_id: headTurnId }),
+  );
+  return (await res.json()) as ChatPath;
+}
+
 /** The session's skills as a session DTO carries them. */
 function storedSkillsOf(dto: { skill_discovery: boolean; pins: PinnedSkill[] }): StoredSkills {
   return { skillDiscovery: dto.skill_discovery, pins: dto.pins };
@@ -246,7 +260,7 @@ export async function updateSessionSkills(
 }
 
 /** What the detail route adds to a conversation's row as is. */
-interface SessionDetail extends SessionSummary {
+interface SessionDetail extends SessionSummary, ChatPath {
   createdAt: string;
   /** Tokens of every model call metered for the conversation's turns, not for the runs it launched. */
   usage: TokenUsage;

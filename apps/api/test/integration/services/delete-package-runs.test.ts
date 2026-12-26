@@ -33,6 +33,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { runs, storageDeletionJobs } from "@appstrate/db/schema";
 import { deletePackageRuns } from "../../../src/services/state/runs.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import {
   RUN_WORKSPACE_BUCKET,
   runWorkspaceManifestKey,
@@ -120,6 +121,15 @@ describe("deletePackageRuns", () => {
       expect(await deletionJobsFor(done)).toHaveLength(0);
     });
   }
+
+  it("is not held up by a message being answered, and keeps it", async () => {
+    const chatSessionId = await seedConversation(ctx);
+    const message = await seedMessage(ctx, PACKAGE_ID, chatSessionId, { status: "running" });
+    await seed("success");
+    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({ deleted: 1, messagesKept: 1 });
+    const surviving = await db.select({ id: runs.id }).from(runs).where(eq(runs.orgId, ctx.orgId));
+    expect(surviving.map((r) => r.id)).toEqual([message.id]);
+  });
 
   it("deletes runs of the requested package only", async () => {
     const OTHER = "@delruns/other";

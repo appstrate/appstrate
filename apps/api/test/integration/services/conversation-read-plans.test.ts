@@ -56,6 +56,7 @@ describe("the reads of a conversation on an instance that holds many", () => {
       listTranscriptEntries({ orgId: ctx.orgId }, { chatSessionId }, { limit: 2 * MESSAGES });
     expect(await read()).toHaveLength(MESSAGES);
     expect(await rowsRead("transcript_entries", read)).toBe(MESSAGES);
-    expect(await rowsRead("runs", read)).toBeLessThanOrEqual(3 * MESSAGES);
+    // Its messages a few times over (its path, the run it replies to), and no run of elsewhere.
+    expect(await rowsRead("runs", read)).toBeLessThan(ELSEWHERE);
   });
 });

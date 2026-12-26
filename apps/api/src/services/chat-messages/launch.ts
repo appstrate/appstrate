@@ -2,7 +2,9 @@
 
 /**
  * One message of a conversation, from what is known of its author to the run that answers it: a
- * person's (`send.ts`), or the platform's own on the runs that ended (`wake.ts`).
+ * person's (`send.ts`), or the platform's own on the runs that ended (`wake.ts`). A person's goes on
+ * from the conversation's head, or, as another version of one of its messages, from what that one
+ * went on from: everything read of the conversation is then read up to there.
  *
  * 1. What it is made of is read, in parallel where it can be: the conversation and its entries, the
  *    assistant and its memory, the models, then the spaces' details and the skills.
@@ -13,15 +15,23 @@
  * 4. It is answered in this process (`answer.ts`).
  */
 
+import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { prefixedId } from "@appstrate/db/ids";
 import { ensurePersonalSpace } from "@appstrate/db/provision-org";
-import type { RunMessageChoices, RunPlatformCeiling } from "@appstrate/db/schema";
+import {
+  chatSessions,
+  runs,
+  type RunMessageChoices,
+  type RunPlatformCeiling,
+} from "@appstrate/db/schema";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { parseManifestSkills } from "@appstrate/core/dependencies";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { ModelChoice } from "@appstrate/core/model-generation";
 import type { UsageRejection } from "@appstrate/core/module";
+import type { QuestionReply } from "@appstrate/core/question";
 import {
   fitTranscriptEntry,
   platformPartOf,
@@ -44,25 +54,49 @@ import { readAssistantState, type AssistantState } from "../assistant/settings.t
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
+import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
 import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
 import type { MessageAuthor } from "./author.ts";
 import { claimMessage, releaseMessage, type ClaimOutcome } from "./claim.ts";
 import {
+  openedByPerson,
   readConversation,
   storeOpening,
   type Conversation,
   type ConversationRef,
 } from "./conversation.ts";
+import { endedRunsReport, runsClient } from "./ended-runs.ts";
 import { runMessageLoop, type MessageOutcome, type TurnPrompt } from "./loop.ts";
+import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.ts";
+import { untoldEnds } from "./owed-runs.ts";
 import {
-  bindMessageModel,
-  pickMessageModel,
-  type MessageModel,
-  type ModelChoice,
-} from "./model.ts";
+  headMoved,
+  onCurrentPath,
+  readReplaced,
+  turnInFlight,
+  type ReplacedMessage,
+} from "./path.ts";
 import { connectPlatformMcp, platformMcpAccess, type OpenCaller } from "./platform-connection.ts";
-import { platformPart, platformSections, sectionsTold, systemPrompt } from "./prompt.ts";
+import {
+  normalizeChatLocale,
+  platformPart,
+  platformSections,
+  sectionsTold,
+  systemPrompt,
+} from "./prompt.ts";
+import {
+  answeredBefore,
+  answeredStep,
+  answerEntry,
+  badAnswer,
+  checkReply,
+  openQuestion,
+  recordedOutcome,
+  replyOutcome,
+  selectsAskUser,
+  type AnsweredQuestion,
+} from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
@@ -78,6 +112,16 @@ interface Opening {
   toldRunIds: string[];
 }
 
+/** What a person sends: a message, or an answer, on the head or in place of an earlier message. */
+export interface PersonOpening {
+  message?: SubmittedMessage | undefined;
+  answer?: QuestionReply | undefined;
+  /** The message it is another version of; it says the same again when nothing else is given. */
+  replaces?: string | undefined;
+  /** The last message on their screen. */
+  headRunId?: string | undefined;
+}
+
 export interface MessageRequest {
   author: MessageAuthor;
   chatSessionId: string;
@@ -88,10 +132,10 @@ export interface MessageRequest {
   model: ModelChoice;
   requestId?: string;
   /**
-   * What opens it: the person's message, or the platform's own entry, written once the turn is held
+   * What opens it: what the person sent, or the platform's own entry, written once the turn is held
    * with a credential of the author's.
    */
-  opening: SubmittedMessage | ((authorization: string) => Promise<Omit<Opening, "uploads">>);
+  opening: PersonOpening | ((authorization: string) => Promise<Omit<Opening, "uploads">>);
   /** The loop that answers (`runMessageLoop`); tests script another. */
   runLoop?: AnswerInput["runLoop"];
 }
@@ -112,7 +156,11 @@ export interface StartedMessage {
   ended: Promise<MessageOutcome | undefined>;
 }
 
-export type MessageLaunch = { rejection: UsageRejection } | { started: StartedMessage };
+export type MessageLaunch =
+  | { rejection: UsageRejection }
+  | { started: StartedMessage }
+  /** It answers a question that was answered already: no message was opened. */
+  | { answered: AnsweredQuestion };
 
 /** Start one message. A refusal throws, but the usage gate's, which is answered as it is. */
 export async function launchMessage(request: MessageRequest): Promise<MessageLaunch> {
@@ -139,16 +187,52 @@ async function prepareAndStart(
   const orgId = author.org.id;
   const runId = prefixedId("run");
   const conversationRef: ConversationRef = { orgId, sessionId: chatSessionId };
-  const message = typeof opening === "function" ? undefined : opening;
+  const said = typeof opening === "function" ? undefined : opening;
+  const { message, answer, replaces } = said ?? {};
 
-  const [conversation, { entries: before }, answerer, models] = await Promise.all([
+  const [conversation, read, replaced, answerer, models, previews] = await Promise.all([
     request.conversation,
-    readConversation(conversationRef),
+    replaces === undefined
+      ? readShown(conversationRef)
+      : readConversation(conversationRef, { to: previousOf(orgId, chatSessionId, replaces) }),
+    replaces !== undefined && said?.headRunId !== undefined
+      ? readReplaced(orgId, chatSessionId, replaces, said.headRunId)
+      : undefined,
     loadAnswerer(author),
     listOrgModels(orgId, user.id),
+    previewedMessages(conversationRef),
   ]);
+  if (said) await refuseOffScreen(conversationRef, said, conversation, replaced);
+  // Another version came on screen while the conversation's row was waited for: the message goes on
+  // from that one, so that is what its model reads.
+  const { entries: before } =
+    "headRunId" in read && read.headRunId !== conversation.headRunId
+      ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
+      : read;
+  const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
+  const question = openQuestion(before, previousRunId);
+  if (answer) {
+    if (question?.turnId !== answer.turn_id) {
+      if (replaced) throw badAnswer("The message to replace did not follow this question.");
+      return { answered: await answeredBefore(conversationRef, answer) };
+    }
+    checkReply(question, answer);
+  }
+  const again = replaced && !message && !answer ? sameOpening(replaced) : undefined;
+  if (again && !again.entry) {
+    throw invalidRequest(
+      "What the person wrote in this message was lost before it was stored: send it again.",
+      "message",
+    );
+  }
+  const response =
+    question &&
+    (again?.response ??
+      answerEntry(question, answer ? replyOutcome(answer) : { in_message: true }));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
+  // A role preview is answered as somebody else: what it asked would not be the person's to decide.
+  const asks = state !== null && selectsAskUser(state.manifest);
   const reach = reachOf(author, conversation);
   const picked = pickOrLog(orgId, models, {
     request: request.model,
@@ -168,14 +252,23 @@ async function prepareAndStart(
       conversation,
       reach,
       own: state ? ownSkills(state) : [],
-      cited: citedSkills([...typedTexts(before), ...sentTexts(message)]),
+      cited: citedSkills([
+        ...typedTexts(before),
+        ...sentTexts(message),
+        ...(again?.entry ? typedTexts([again.entry]) : []),
+      ]),
       allSpaces: choices.contextAllSpaces === true,
       openCaller,
     }),
     // Before the claim: a launch the server refuses leaves the conversation as it was.
     resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces)),
     state
-      ? describeProposalAnswers({ orgId, userId: user.id }, chatSessionId, lastToldAt(before))
+      ? describeProposalAnswers(
+          { orgId, userId: user.id },
+          chatSessionId,
+          previousRunId,
+          lastToldAt(before, previews),
+        )
       : null,
   ]);
   if ("rejection" in bound) {
@@ -190,7 +283,7 @@ async function prepareAndStart(
   const { model } = bound;
   const preparedAt = Date.now();
 
-  const slot = acquirePiChatSlot({ woken: message === undefined });
+  const slot = acquirePiChatSlot({ woken: said === undefined });
   if (!slot) throw chatCapacityError();
   // Before the claim makes it the conversation's: a stop finds it from its first instant.
   const hosted = hostMessage(runId);
@@ -207,12 +300,14 @@ async function prepareAndStart(
   const agent =
     assistant &&
     extractRunAgentDenorm({ id: assistant.packageId, manifest: state?.manifest ?? {} });
-  const claimed = await claimMessage({
+  const taken = await claimMessage({
     runId,
     scope,
     userId: user.id,
     chatSessionId,
     read: conversation,
+    previousRunId,
+    entries: response ? [response] : [],
     packageId: assistant?.packageId ?? null,
     agentScope: agent?.scope ?? null,
     agentName: agent?.name ?? null,
@@ -220,11 +315,22 @@ async function prepareAndStart(
     ceiling,
     choices: { ...choices, pins: surroundings.skills.pins },
   })
-    .then(turnTaken)
+    .then(async (outcome) => {
+      if (outcome.claimed) return undefined;
+      // Two answers at once: this one lost to the other, or to a message.
+      if (answer && !replaced && outcome.reason !== "moved") {
+        return { answered: await answeredBefore(conversationRef, answer) };
+      }
+      throw refusedClaim(outcome.reason, replaces !== undefined);
+    })
     .catch((err: unknown) => {
       release();
       throw err;
     });
+  if (taken) {
+    release();
+    return taken;
+  }
 
   const claimedAt = Date.now();
   const turnSpaces = turnSpacesOf(
@@ -243,14 +349,26 @@ async function prepareAndStart(
     hosted.beat();
     const lastRead = before.at(-1);
     const [{ entries: tail }, opened] = await Promise.all([
-      // What a message that was still ending stored since. The turn is held: the next writer is
-      // this message's own first entry.
-      readConversation(conversationRef, lastRead && Number(lastRead.id)),
+      // What a message that was still ending stored since, and the response the claim stored. The
+      // turn is held: the next writer is this message's own first entry.
+      readConversation(conversationRef, lastRead ? { afterId: Number(lastRead.id) } : {}),
       typeof opening === "function"
         ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
-        : personOpening(opening, launch, (uri) => resolveChatAttachment({ ...attachments, uri })),
+        : message
+          ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
+          : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
     ]);
     const history = [...before, ...tail];
+    // Asked by a message that was still ending when the conversation was read.
+    const late = question ? undefined : openQuestion(history, previousRunId);
+    if (late) {
+      const body = answerEntry(late, { in_message: true });
+      const id = await appendTranscriptEntry({ orgId }, { runId, whileOpen: true }, body);
+      history.push({ ...body, id: String(id), turn_id: runId });
+    }
+    // What a path is told is told on it alone; what ended under an open question waited for this.
+    const untold =
+      replaced || question || late ? await untoldEnds(conversationRef, previousRunId) : [];
     const sections = platformSections({
       author,
       conversation: { id: chatSessionId, url: pageOf(orgId, reach.origin?.id, chatSessionId) },
@@ -258,7 +376,7 @@ async function prepareAndStart(
       restricted: conversation.restricted,
       spaces: reach.spaces,
       permissions: reach.permissions,
-      locale: choices.locale ?? "fr",
+      locale: normalizeChatLocale(choices.locale),
       details: surroundings.details,
       contextWindow: model.binding.model.contextWindow,
       catalogue: surroundings.catalogue,
@@ -266,6 +384,10 @@ async function prepareAndStart(
       notes: answerer.notes,
     });
     const events = new Map(proposals ? [["proposals", proposals]] : []);
+    if (untold.length > 0) {
+      const client = runsClient(orgId, authorizationOver(reach.spaces));
+      events.set("ended_runs", await endedRunsReport(untold, client));
+    }
     const entry = withPlatformPart(
       opened.entry,
       platformPart({ now, timeZone: choices.timeZone }, sections, events, sectionsTold(history)),
@@ -296,6 +418,7 @@ async function prepareAndStart(
         ? {
             assistant: {
               memory: state.memoryEnabled,
+              asks,
               run: {
                 id: runId,
                 ...scope,
@@ -316,10 +439,11 @@ async function prepareAndStart(
         : {}),
       history,
       prompt,
-      toldRunIds: opened.toldRunIds,
+      toldRunIds: [...opened.toldRunIds, ...untold.map((run) => run.id)],
       system: systemPrompt({
         capabilities: reach.capabilities,
         memory: state ? state.memoryEnabled : null,
+        asks,
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),
@@ -335,7 +459,7 @@ async function prepareAndStart(
         runId,
         prompt,
         uploads: opened.uploads,
-        first: message !== undefined && !conversation.titled,
+        first: entry.kind === "message" && !conversation.titled,
         signal: hosted.signal,
         titleModel: {
           titleBinding: model.titleBinding,
@@ -346,17 +470,20 @@ async function prepareAndStart(
       },
     };
   } catch (err) {
-    await releaseMessage({ runId, scope, chatSessionId }, claimed).catch((error: unknown) => {
-      // The watchdog closes it: nothing beats for it any more.
-      logger.error("a refused message could not be taken back", {
-        runId,
-        chatSessionId,
-        error: getErrorMessage(error),
-      });
-    });
+    await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId).catch(
+      (error: unknown) => {
+        // The watchdog closes it: nothing beats for it any more.
+        logger.error("a refused message could not be taken back", {
+          runId,
+          chatSessionId,
+          error: getErrorMessage(error),
+        });
+      },
+    );
     release();
     notifySessionUpdate(chatSessionId, orgId, user.id);
-    throw err;
+    // Its run was deleted with the conversation, or closed, before its first entry.
+    throw err instanceof RunClosedError ? refusedClaim("moved", false) : err;
   }
 }
 
@@ -377,18 +504,85 @@ function pickOrLog(
   }
 }
 
-/** The head the taken turn follows; a turn that could not be taken is a conflict. */
-function turnTaken(outcome: ClaimOutcome): string | null {
-  if (outcome.claimed) return outcome.previousRunId;
-  throw outcome.reason === "moved"
-    ? conflict(
-        "chat_turn_scope_changed",
-        "The conversation's limit changed while this turn was starting. Send the message again.",
-      )
-    : conflict(
-        "chat_turn_in_flight",
-        "A turn is already running in this conversation. Send the message again once it ends.",
-      );
+/** Why a turn could not be taken, as the conflict its sender reads. */
+function refusedClaim(
+  reason: Exclude<ClaimOutcome, { claimed: true }>["reason"],
+  replaces: boolean,
+) {
+  if (reason === "moved") {
+    return conflict(
+      "chat_turn_scope_changed",
+      "The conversation or its assistant changed while this turn was starting. Send the message again.",
+    );
+  }
+  // A message sent on the head goes on from the next one: only its sender has to send it again.
+  return reason === "head_moved" && replaces ? headMoved() : turnInFlight();
+}
+
+/** The history a message sent on the head starts from, and the head it was read up to. */
+async function readShown(conversation: ConversationRef) {
+  const { orgId, sessionId } = conversation;
+  const [row] = await db
+    .select({ headRunId: chatSessions.headRunId })
+    .from(chatSessions)
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)));
+  const headRunId = row?.headRunId ?? null;
+  return { headRunId, ...(await readConversation(conversation, { to: sql`${headRunId}` })) };
+}
+
+/** The run the message `runId` of a conversation goes on from. */
+const previousOf = (orgId: string, chatSessionId: string, runId: string): SQL =>
+  sql`(SELECT replaced.previous_run_id FROM ${runs} replaced WHERE replaced.id = ${runId}
+    AND replaced.org_id = ${orgId} AND replaced.message_session_id = ${chatSessionId})`;
+
+/**
+ * Refuse what was sent from a screen that no longer shows the conversation: another version only on
+ * the exact head, so that two tabs never part by surprise; a plain message on the current path.
+ */
+async function refuseOffScreen(
+  { orgId, sessionId }: ConversationRef,
+  { replaces, headRunId }: PersonOpening,
+  conversation: Conversation,
+  replaced: ReplacedMessage | undefined,
+): Promise<void> {
+  if (headRunId !== undefined && headRunId !== conversation.headRunId) {
+    if (replaces !== undefined || !(await onCurrentPath(orgId, sessionId, headRunId))) {
+      throw headMoved();
+    }
+  }
+  if (replaces !== undefined && !(replaced?.onPath && sameOpening(replaced))) {
+    throw invalidRequest(
+      "Only a message of the current path that the person wrote has other versions.",
+      "replaces_turn_id",
+    );
+  }
+}
+
+/**
+ * What a message was opened with, to say it again: without what the platform told it. The claim
+ * stores the answer to a question, the message its first entry only later: of one whose process died
+ * in between, the answer is all there is, and no `entry` when it was in words that were lost.
+ */
+function sameOpening({
+  opening: [first, second],
+}: ReplacedMessage): { response?: TranscriptEntryBody; entry?: OpeningEntry } | undefined {
+  const outcome = recordedOutcome(first);
+  const entry = outcome ? second : first;
+  const response = outcome ? { response: first } : {};
+  if (entry && openedByPerson(entry)) {
+    return { ...response, entry: withoutPlatformPart(entry as OpeningEntry) };
+  }
+  const answeredAlone = !entry || (entry.kind === "step" && entry.type === "turn_end");
+  if (!outcome || !answeredAlone) return undefined;
+  return "in_message" in outcome ? response : { ...response, entry: answeredStep() };
+}
+
+function withoutPlatformPart(entry: OpeningEntry): OpeningEntry {
+  if (entry.kind === "message") {
+    return { ...entry, parts: entry.parts.filter((part) => part.type !== "platform") };
+  }
+  const { [REPROMPT_PLATFORM_KEY]: _platform, ...data } = entry.data;
+  return { ...entry, data };
 }
 
 /** Whose assistant answers, and what it brings: under a role preview, nothing of the person's own. */
@@ -427,7 +621,7 @@ async function loadAnswerer({ user, org, viewAs }: MessageAuthor): Promise<Answe
 const ownSkills = ({ manifest }: AssistantState): string[] =>
   parseManifestSkills(manifest).flatMap(({ id, on_demand }) => (on_demand ? [] : [id]));
 
-async function personOpening(
+async function messageOpening(
   message: SubmittedMessage,
   launch: Parameters<typeof userEntryOf>[1],
   resolve: Parameters<typeof userEntryOf>[2],
@@ -448,7 +642,7 @@ function withPlatformPart(entry: OpeningEntry, platform: PlatformPart): OpeningE
   return fitTranscriptEntry(told).entry as OpeningEntry;
 }
 
-const typedTexts = (entries: readonly TranscriptEntry[]): string[] =>
+const typedTexts = (entries: readonly TranscriptEntryBody[]): string[] =>
   entries.flatMap((entry) =>
     entry.kind === "message" && entry.role === "user"
       ? entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []))
@@ -460,9 +654,32 @@ const sentTexts = (message: SubmittedMessage | undefined): string[] =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );
 
-/** When the last message was written; the epoch before the first one. */
-function lastToldAt(entries: readonly TranscriptEntry[]): Date {
-  const last = entries.findLast((entry) => platformPartOf(entry) !== undefined);
+/** The messages of a conversation sent under a role preview. */
+async function previewedMessages({
+  orgId,
+  sessionId,
+}: ConversationRef): Promise<ReadonlySet<string>> {
+  const rows = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.messageSessionId, sessionId),
+        eq(runs.orgId, orgId),
+        isNotNull(sql`${runs.platformCeiling} ->> 'viewAs'`),
+      ),
+    );
+  return new Set(rows.map(({ id }) => id));
+}
+
+/**
+ * When the last message that is told what the person decided was written: a role preview's is not
+ * (`previews`). The epoch before the first one.
+ */
+function lastToldAt(entries: readonly TranscriptEntry[], previews: ReadonlySet<string>): Date {
+  const last = entries.findLast(
+    (entry) => platformPartOf(entry) !== undefined && !previews.has(entry.turn_id),
+  );
   return new Date((last && platformPartOf(last)?.now) ?? 0);
 }
 

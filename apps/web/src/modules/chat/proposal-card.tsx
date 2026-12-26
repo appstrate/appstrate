@@ -39,13 +39,14 @@ import {
   type ProposalChange,
   type TextLine,
 } from "../../lib/assistant-proposal";
+import { formatNumber } from "../../lib/format-number";
 import { describeSchedule } from "../../lib/frequency-summary";
 
 type Change<K extends ProposalChange["kind"]> = Extract<ProposalChange, { kind: K }>;
 type Access = NonNullable<Change<"integration">["after"]>;
 type Schedule = NonNullable<Change<"schedule">["after"]>;
 
-const CARD_CLASS = "border-border bg-card my-2 rounded-lg border p-4 text-sm";
+const CARD_CLASS = "border-border bg-card mt-2 mb-6 rounded-lg border p-4 text-sm";
 
 const STATUS = {
   applied: { labelKey: "proposal.applied", variant: "success" },
@@ -330,7 +331,7 @@ function ModelDetail({ change: { before, after } }: { change: Change<"model"> })
     reasoning: generation?.reasoning_level
       ? t(`settings:models.generation.levels.${generation.reasoning_level}`)
       : null,
-    temperature: generation?.temperature == null ? null : String(generation.temperature),
+    temperature: generation?.temperature == null ? null : formatNumber(generation.temperature),
   });
   const was = setting(before.generation);
   const is = setting(after.generation);

@@ -213,12 +213,8 @@ function readsGovernedFile({ toolName, args }: ToolSourceFinishContext): boolean
 }
 
 /**
- * Wrap an arbitrary payload as a Pi tool result. The channel split is the
- * point. The model-visible channel: `content` is what pi-ai serializes to
- * the MODEL, so connect links are redacted there; the connect URLs surface
- * ONLY through the typed `connectOffers` field the connect cards read.
- * `details` (Pi's in-memory UI channel, never stored) carries the redacted
- * payload — the live URLs live in exactly one place.
+ * Wrap an arbitrary payload as a Pi tool result: redacted in `content`, which the model reads, and
+ * in `details`, so that the live connect URLs are in the typed `connectOffers` alone.
  */
 export function toPiToolResult(payload: unknown, scope: OfferScope): PlatformToolResult {
   const { redacted, offers } = scope(payload);
@@ -254,10 +250,7 @@ type RemoteToolResult = Awaited<ReturnType<AppstrateMcpClient["callTool"]>>;
 
 type RedactedResult = RedactedMcpResult<RemoteToolResult>;
 
-/**
- * Pi tool results the LLM reads are text/image; every other block becomes text so the
- * model still sees it, and an image as a pointer.
- */
+/** A Pi tool result holds text and images: every other block becomes text, and an image a pointer. */
 function piContentOf(content: RemoteToolResult["content"]): PlatformToolResult["content"] {
   return mcpContentToPi(content, { images: "pointer", resources: "payload" });
 }
@@ -275,9 +268,7 @@ function projectedToPi(
   const presentation = readToolPresentation(result._meta);
   return {
     content,
-    // `details` is Pi's in-memory UI channel (never serialized to the model,
-    // stripped before persistence) — redacted all the same, so the live URLs
-    // exist only in the typed `connectOffers` field the connect cards read.
+    // Redacted all the same: the live URLs are in `connectOffers` alone.
     details: structured ? structured.redacted : { ...delivered, content },
     // Pi keeps a returned `isError` with the rest of the result (`executePreparedToolCall`).
     ...(result.isError === true ? { isError: true as const } : {}),
@@ -462,9 +453,7 @@ export function readableResources(
  * moment it is produced, so every later request keeps the exact same prefix and
  * the cache still hits.
  *
- * The note lands in `content`, which the UI parses too (nothing reads `details`),
- * so the payload stops being the only text part. The block is marked
- * (`isTurnBudgetNoteBlock`); readers that want the payload alone drop it by that marker.
+ * The block is marked (`isTurnBudgetNoteBlock`): readers that want the payload alone drop it.
  *
  * `nextStep`, what the result asks or tells the model alone, opens the note: it is not the
  * reader's either.

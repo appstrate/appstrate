@@ -2351,6 +2351,30 @@ describe("an integration the run gets nothing callable from", () => {
     expect(sibling).toEqual({ tools: ["docs__api_call"], stopped: [], told: [] });
   });
 
+  /** The start of `toolAllowlist` on the platform's own integration, and what the run records missing. */
+  async function platformRun(toolAllowlist: string[], ofAssistant = false) {
+    host.ofAssistant = ofAssistant;
+    const verdict = await verdictOn([platformSpec(toolAllowlist)], true);
+    return { ...verdict, unavailable: await unavailableOf(host.id) };
+  }
+
+  it("goes without what only an assistant is given, untold, alone or beside another tool", async () => {
+    const untold = { stopped: [], told: [], unavailable: [] };
+    for (const name of ["propose_settings", "ask_user"]) {
+      expect(await platformRun([name])).toEqual({ tools: [], ...untold });
+      expect(await platformRun(["note", name])).toEqual({ tools: ["platform__note"], ...untold });
+    }
+  });
+
+  it("gives an assistant's run `propose_settings`, and never `ask_user`", async () => {
+    expect(await platformRun(["propose_settings", "ask_user"], true)).toEqual({
+      tools: ["platform__propose_settings"],
+      stopped: [],
+      told: [],
+      unavailable: [],
+    });
+  });
+
   it("starts an every-tool selection with no server and no api_call", async () => {
     expect((await verdictOn([serverless(undefined)], true)).stopped).toEqual([]);
   });

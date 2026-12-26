@@ -43,10 +43,12 @@ describe("ModuleInitContext.services — platform service wiring", () => {
     expect(Object.keys(chatMessages).sort()).toEqual([
       "commands",
       "judgeModelChoice",
+      "path",
       "remove",
       "replyOrigin",
       "runStatusChanged",
       "send",
+      "showVersion",
       "start",
       "states",
       "stop",

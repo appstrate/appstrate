@@ -7,7 +7,7 @@
  * subscription (the driver subscribes once; `dispose()` drops every listener of the session), the platform MCP
  * client, the deadline timer, and the concurrency slot.
  *
- * The failure that actually happened: `await typedSession.abort()` on a session
+ * The failure that actually happened: `await session.abort()` on a session
  * whose abort never settles wedged the turn, so the slot was never released and
  * six such turns exhausted `CHAT_PI_MAX_CONCURRENCY` until the process
  * restarted. Reading `loop.ts` for string literals could only ever catch a
@@ -221,7 +221,7 @@ describe("message loop teardown", () => {
   it(
     "tears the turn down even when the session abort never settles",
     async () => {
-      // The regression: with an unbounded `await typedSession.abort()`, this
+      // The regression: with an unbounded `await session.abort()`, this
       // `runMessageLoop` never resolves and the test times out instead of failing —
       // the producer is wedged, so nothing below it runs.
       const { released, stub, mcpClosed } = await runStubbedTurn(false);

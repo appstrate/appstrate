@@ -676,6 +676,7 @@ export async function listActivePackages(
       source: packages.source,
       homeSpaceId: packages.homeSpaceId,
       latestVersionId: packageDistTags.versionId,
+      isAssistant: sql<boolean>`coalesce(bool_or(${spaces.assistantPackageId} = ${packages.id}), false)`,
     })
     .from(packages)
     .leftJoin(packageDistTags, latestTagJoin(packages.id))

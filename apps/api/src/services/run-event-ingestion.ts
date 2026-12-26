@@ -61,7 +61,7 @@ import {
 } from "./run-launcher/appstrate-event-sink.ts";
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
 import {
-  computeRunSpend,
+  lockRunSpend,
   isServedByLlmProxy,
   readIntegrationsUnbound,
   readTokenUsage,
@@ -608,8 +608,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     // same lock (`refreshSettledRunSpend`), so whichever locks second reads it.
     // Caching only the number would leave the UI rendering a confident
     // `$0.0000` for a run nothing could price.
-    await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, run.id)).for("update");
-    const spend = await computeRunSpend(run.id, run.orgId, tx);
+    const spend = await lockRunSpend(tx, run.id, run.orgId);
     const closed = await tx
       .update(runs)
       .set({
@@ -655,7 +654,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
       if (message) {
         closedAt = await appendTranscriptEntry(
           scope,
-          { runId: run.id },
+          { runId: run.id, messageSessionId: run.messageSessionId },
           input.closing ?? cutMessageEnd(run, status),
           tx,
         );
@@ -671,7 +670,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
       if (outputValidationErrors && errorMessage) {
         await appendTranscriptEntry(
           scope,
-          { runId: run.id },
+          { runId: run.id, messageSessionId: run.messageSessionId },
           warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
           tx,
         );

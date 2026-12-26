@@ -27,6 +27,7 @@ import {
 } from "@/components/shell-header-slots";
 import { SHELL_TITLE_CLASS } from "@/components/shell-page-heading";
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
+import { libraryRow, useCatalogueLibrary } from "@/hooks/use-library";
 import { useSheetOpens } from "@/hooks/use-sheet-opens";
 import { useSheetPath } from "@/hooks/use-scope";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
@@ -85,16 +86,17 @@ const ID_GIVES_WAY_FIRST = "shrink-[1000]";
 
 /** A package's id, a link to its sheet where it opens for the reader, and its copy button (never inside the link). */
 export function DetailBarId({ id }: { id: string }) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation(["common", "agents"]);
   const { opens } = useSheetOpens();
+  const assistant = libraryRow(useCatalogueLibrary().data, id)?.is_assistant;
   const to = useSheetPath()(id);
   return (
     <>
       {opens(id) ? (
         <Link
           to={to}
-          aria-label={t("detail.viewInCatalogueOf", { id })}
-          title={t("detail.viewInCatalogue")}
+          aria-label={assistant ? undefined : t("detail.viewInCatalogueOf", { id })}
+          title={t(assistant ? "agents:detail.overview.viewPackage" : "detail.viewInCatalogue")}
           // A grid whose id column alone shrinks, to nothing: the chip keeps its icons in its box.
           className={cn(
             "bg-muted text-foreground hover:bg-accent focus-visible:ring-ring desktop-pointer:h-6 inline-grid h-11 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-1 rounded-full border px-2 transition-colors focus-visible:ring-2 focus-visible:outline-none [&_svg]:size-3",

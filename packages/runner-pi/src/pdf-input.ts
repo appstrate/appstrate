@@ -283,11 +283,7 @@ const ENCODERS = {
   "google-generative-ai": GEMINI,
 } satisfies Record<PdfWireApi, PdfEncoder>;
 
-/**
- * Pi's session message types carry only text and images. Keep PDFs out of those
- * messages and attach them at serialization, to the same user or tool result
- * that supplied them. A new turn starts with an empty set.
- */
+/** Pi's messages carry text and images only: a PDF joins its message at serialization. */
 export function createTurnPdfInput(
   model: { api: string; compat?: unknown },
   delivery: FileDelivery,

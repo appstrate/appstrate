@@ -153,6 +153,7 @@ function hostWith(granted: string[]): ChatHost {
       ),
     packageHref: () => "/",
     orgHref: (rest) => `/o/acme/${rest}`,
+    assistantSettings: null,
     useSpaceLabelOf: () => () => undefined,
   };
 }

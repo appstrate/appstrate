@@ -16,7 +16,6 @@ import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { Actor } from "../lib/actor.ts";
 import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { issuingRun } from "../lib/run-bearer.ts";
-import { personaFor } from "../lib/view-as.ts";
 import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import type { AppEnv } from "../types/index.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
@@ -32,7 +31,7 @@ const platformCeilingSchema: z.ZodType<RunPlatformCeiling> = z.strictObject({
 export const APPSTRATE_TOOLS_NOT_GIVEN =
   "This agent selects tools that act in Appstrate, and this run does not have them: they are given " +
   "only to an agent of your personal space that you launch there yourself, from the dashboard or " +
-  "the chat.";
+  "the chat, or from another of your runs that has these tools.";
 
 /** `runs.platform_ceiling` as stored; a value that does not parse gives no tools. */
 export function readPlatformCeiling(stored: unknown): RunPlatformCeiling | null {
@@ -51,17 +50,15 @@ export type LaunchedFrom =
 
 /**
  * A run or a message is known by its own bearer, or by the origin this process hands a request it
- * serves for one: through an integration that points here, it holds its person's token instead.
+ * serves for one: through an integration that points here, it holds its person's token instead. A
+ * role preview needs no case: it enters no personal space (`space-context.ts`), where alone the
+ * tools are given.
  */
 export function requestLaunchedFrom(c: Context<AppEnv>): LaunchedFrom {
-  // A preview acts as nobody, and nobody owns a personal space.
-  const previewed = personaFor(c, c.get("orgId")) !== undefined;
   const run = issuingRun(c);
-  if (run) {
-    return { kind: run.message ? "chat" : "run", ceiling: previewed ? null : run.ceiling };
-  }
+  if (run) return { kind: run.message ? "chat" : "run", ceiling: run.ceiling };
   if (dispatchOrigin(c)) return { kind: "run", ceiling: null };
-  return { kind: isDashboardSession(c) && !previewed ? "dashboard" : "other" };
+  return { kind: isDashboardSession(c) ? "dashboard" : "other" };
 }
 
 /** The ceiling the run holds the Appstrate tools under; `null`: it does not hold them. */

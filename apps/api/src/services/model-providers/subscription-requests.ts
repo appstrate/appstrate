@@ -2,7 +2,7 @@
 
 /**
  * How a loop this process hosts sends the model requests of a subscription: a run's
- * (`run-launcher/in-process.ts`) and a chat turn's (`chat-platform-services.ts`).
+ * (`run-launcher/in-process.ts`) and a chat message's (`chat-messages/model.ts`).
  */
 
 import { parseBearer } from "@appstrate/core/bearer";

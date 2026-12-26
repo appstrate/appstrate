@@ -287,7 +287,7 @@ const capture: Capture = { authHeaders: [], bodies: [] };
 /**
  * When set, the provider stub PARKS the completions request instead of
  * answering it, and reports whether the client end was torn down. That is the
- * only externally visible consequence of the engine's `typedSession.abort()`:
+ * only externally visible consequence of the engine's `session.abort()`:
  * a stop unblocks the engine's own await either way, so only the upstream
  * request going away distinguishes "the Pi loop was stopped" from "the Pi loop
  * is still running with nobody listening".
@@ -2687,7 +2687,7 @@ describe("runMessageLoop against a stub provider", () => {
   it("tears the live Pi session down when a stop lands mid-inference", async () => {
     // The two other stop cases in this file abort during CONSTRUCTION — one up
     // front, one on a wedged MCP handshake — so neither ever reaches
-    // `createAgentSession`, and `typedSession.abort()` in the engine's catch
+    // `createAgentSession`, and `session.abort()` in the engine's catch
     // was asserted nowhere. Delete it and every one of those cases still
     // passes: the turn closes, the slot is released, and the Pi loop keeps
     // running against the provider until the turn deadline, billing tokens

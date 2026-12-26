@@ -22,10 +22,12 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { HeaderSlotOutlet, ShellFrameProvider } =
   await import("../../components/shell-header-slots.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { continuing, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
 
 await i18nReady;
@@ -86,6 +88,8 @@ afterEach(() => {
 
 /** The runs the page read, by the routes of one run. */
 let read: string[] = [];
+/** The agents of the organization's library. */
+let library: ReturnType<typeof libraryItem>[] = [];
 
 /** The page of `shown`, answered, for a member of `permissions` in its space. */
 async function page(
@@ -110,7 +114,9 @@ async function page(
           ? { ...AGENT, ...agent }
           : path === "/api/runs/{id}/transcript"
             ? list(transcript)
-            : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
+            : path === "/api/library"
+              ? { object: "library", spaces: [], packages: { agent: library } }
+              : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
       response: new Response(),
     };
   }) as never);
@@ -149,6 +155,15 @@ const launches = () =>
     .map(([, { params, body }]) => ({ ...params.query, ...body }));
 
 describe("the head of a run's page", () => {
+  it("leads back to My assistant for a run of the reader's own, else to the agents", async () => {
+    library = [libraryItem({ id: AGENT.id, home_space_id: "spc_a", is_assistant: true })];
+    await page(run());
+    expect(breadcrumbStore.getState().entries[0]?.label).toBe("Mon assistant");
+    library = [];
+    await page(run());
+    expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_a/agents");
+  });
+
   it("says which run it continues and which one continues it, a sub-run's too", async () => {
     for (const over of [{}, { origin_run_id: "run_p", root_run_id: "run_p" }]) {
       const mounted = await page(run({ ...TURN, ...over }));

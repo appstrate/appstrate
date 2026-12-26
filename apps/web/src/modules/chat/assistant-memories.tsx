@@ -58,6 +58,10 @@ export function AssistantMemories({
     matchesSearch(list.search, [titleOf(memory), memoryText(memory.content)]),
   );
   const edited = useUrlModalTarget("memory", memories, ({ id }) => String(id));
+  // Held apart from the list: deleted elsewhere, it stays open with what the reader typed.
+  const [open, setOpen] = useState<AssistantMemory | null>(null);
+  const listed = open !== null && all.some(({ id }) => id === open.id);
+  if (edited.target ? edited.target !== open : listed) setOpen(edited.target ?? null);
   const [toDelete, setToDelete] = useState<AssistantMemory | null>(null);
   const [clearing, setClearing] = useState(false);
   const deletion = useDeleteAssistantMemory();
@@ -165,8 +169,13 @@ export function AssistantMemories({
           )
         }
       />
-      {edited.target && (
-        <CorrectMemory key={edited.target.id} memory={edited.target} onClose={edited.close} />
+      {open && (
+        <CorrectMemory
+          key={open.id}
+          memory={open}
+          gone={!listed}
+          onClose={listed ? edited.close : () => setOpen(null)}
+        />
       )}
       <ConfirmModal
         open={toDelete !== null}
@@ -232,7 +241,15 @@ function MemoryAuthor({
   );
 }
 
-function CorrectMemory({ memory, onClose }: { memory: AssistantMemory; onClose: () => void }) {
+function CorrectMemory({
+  memory,
+  gone,
+  onClose,
+}: {
+  memory: AssistantMemory;
+  gone: boolean;
+  onClose: () => void;
+}) {
   const { t } = useTranslation("chat");
   const correction = useCorrectAssistantMemory();
   const stored = memoryText(memory.content);
@@ -246,9 +263,15 @@ function CorrectMemory({ memory, onClose }: { memory: AssistantMemory; onClose: 
         event.preventDefault();
         correction.mutate({ id: memory.id, content: text }, { onSuccess: onClose });
       }}
-      submitDisabled={!text.trim() || text === stored}
+      submitDisabled={gone || !text.trim() || text === stored}
       isPending={correction.isPending}
-      error={correction.error ? errorMessage(correction.error) : undefined}
+      error={
+        gone
+          ? t("assistant.memoryGone")
+          : correction.error
+            ? errorMessage(correction.error)
+            : undefined
+      }
     >
       <Textarea
         aria-label={t("assistant.memoryContent")}

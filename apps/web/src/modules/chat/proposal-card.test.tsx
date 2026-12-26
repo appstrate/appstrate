@@ -186,10 +186,24 @@ describe("the card of a proposed change", () => {
     expect(count((await mount()).text(), "pro@example.test")).toBe(2);
   });
 
+  it("writes a temperature as the reader's language does", async () => {
+    const side = (temperature: number) => ({ id: null, label: null, generation: { temperature } });
+    stored = proposal({
+      changes: [{ kind: "model", before: side(0.2), after: side(0.75) }] as Changes,
+    });
+    const text = (await mount()).text();
+    expect(text).toContain("0,20,75");
+    expect(text).not.toContain("0.2");
+  });
+
   it("is applied by its button, then offers nothing more", async () => {
     answer = proposal({ status: "applied" });
     const card = await mount();
+    const page = ["get", "/api/orgs/{orgId}/assistant", { params: { path: { orgId: "org_1" } } }];
+    card.queryClient.setQueryData(page, {});
     await card.press("Appliquer");
+    // My assistant shows it too.
+    expect(card.queryClient.getQueryState(page)!.isInvalidated).toBe(true);
     expect(post.mock.calls.map(([path]: unknown[]) => path)).toEqual([`${PROPOSAL}/accept`]);
     expect(card.status()).toBe("applied");
     expect(card.names()).toEqual([]);
@@ -305,13 +319,21 @@ describe("what a card works out", () => {
     expect(states("", "a")).toEqual(["a a"]);
     expect(states("a", "")).toEqual(["r a"]);
     expect(states("a", "a")).toEqual(["s a"]);
+    // What did not change between two changes is neither struck nor added again.
+    expect(states("a\nb\nc\nd", "A\nb\nc\nD")).toEqual(["r a", "a A", "s b", "s c", "r d", "a D"]);
+  });
+
+  it("shows a long text rewritten whole as replaced, without comparing it", () => {
+    const text = (word: string) => Array.from({ length: 1_500 }, (_, i) => `${word} ${i}`);
+    const lines = changedLines(text("a").join("\n"), text("b").join("\n"));
+    expect(lines.map(({ text }) => text)).toEqual([...text("a"), ...text("b")]);
   });
 
   it("marks what only one list holds, and nothing without a list to compare", () => {
     expect(changedItems(["x", "y"], ["y", "z"])).toEqual([
+      { state: "removed", text: "x" },
       { state: "same", text: "y" },
       { state: "added", text: "z" },
-      { state: "removed", text: "x" },
     ]);
     expect(changedItems(null, ["z"])).toEqual([{ state: "same", text: "z" }]);
   });

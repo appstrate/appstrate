@@ -6,7 +6,7 @@
  * (`state/transcript.ts`).
  */
 
-import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
@@ -14,7 +14,11 @@ import { sessionVisible, touchedSpaces } from "@appstrate/db/conversation-spaces
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  QUESTION_ANSWERED_REASON,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
 import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
@@ -22,6 +26,8 @@ import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
 import { appendTranscriptEntries, listConversationEntries } from "../state/transcript.ts";
+import { NOTICE_AFTER_KEY } from "./path.ts";
+import { awaitsAnswer } from "./question.ts";
 
 /** A conversation: every write below names its organization. */
 export interface ConversationRef {
@@ -35,12 +41,15 @@ export interface ConversationRef {
  */
 const CONVERSATION_BYTE_LIMIT = 64 * 1024 * 1024;
 
-/** The history a message starts from, or what was stored of it since `afterId`. */
+/**
+ * The history a message starts from: the conversation's current path, or the one up to the run `to`;
+ * or what was stored of it since `afterId`.
+ */
 export function readConversation(
   { orgId, sessionId }: ConversationRef,
-  afterId?: number,
+  { to, afterId }: { to?: SQL; afterId?: number } = {},
 ): Promise<{ entries: TranscriptEntry[]; complete: boolean }> {
-  const source = { chatSessionId: sessionId };
+  const source = { chatSessionId: sessionId, ...(to ? { to } : {}) };
   return listConversationEntries({ orgId }, source, CONVERSATION_BYTE_LIMIT, afterId);
 }
 
@@ -62,7 +71,7 @@ export async function fileSpaceId(
       and(
         eq(files.id, fileId),
         eq(files.orgId, orgId),
-        chatSessionId && personalSpaceId
+        personalSpaceId
           ? or(
               isNull(files.chatSessionId),
               ne(files.chatSessionId, chatSessionId),
@@ -116,92 +125,70 @@ const toConversation = ({
 type ConversationOriginRequest = () => { spaceId: string; restricted: boolean } | undefined;
 
 /**
- * Create the session row if it does not exist yet (idempotent). The client mints the id. The
- * `selection` (the composer's buffered skill settings) is written only by the insert: an
- * existing conversation keeps its own, changed by the skills PATCH alone. The
- * `origin` request (origin space and limit) is called ONLY when this call creates the row:
- * an existing conversation keeps its own and the request is never evaluated. A turn naming an
- * origin runs in a transaction that evaluates it once the row is known to be new (a refusal
- * rolls the row back); a turn naming none is a single statement. Returns what the turn takes
- * from the row.
+ * The conversation a message is sent on, created by its first one: the client mints the id. What
+ * `selection` (the composer's buffered skill settings) and `origin` (origin space and limit) say is
+ * written by the creation alone: a refusal of `origin` creates nothing, and is told of a new id only.
+ * One that exists is opened as {@link openSession} does, with what it holds.
  */
 export async function ensureSession(
   id: string,
   orgId: string,
   userId: string,
-  /**
-   * The spaces its author still reads: an existing session opens only while every
-   * space it touched is among them.
-   */
+  /** The spaces its author still reads: {@link openSession}. */
   readable: readonly string[],
   selection?: Partial<ChatSkillSelection>,
   origin?: ConversationOriginRequest,
 ): Promise<Conversation> {
-  // The id is client-minted, so a caller could send an id that already belongs
-  // to another tenant; a plain `DO NOTHING` would leave that row intact and we'd
-  // then persist a message into it. `DO UPDATE … SET id = id` is a no-op write
-  // that still makes the conflicting row visible to `RETURNING`, so the insert
-  // and the ownership check are ONE round trip instead of two — this sits on the
-  // pre-inference path of every turn.
-  //
-  // `setWhere` is what keeps that round trip from writing into a row the caller
-  // does not own. Without it the UPDATE ran FIRST and the ownership check
-  // followed in application code, so a REFUSED cross-tenant request still
-  // produced a new heap tuple, WAL, both index entries and a row-exclusive lock
-  // on the victim's row. Harmless only for as long as no column value changes:
-  // the day `updatedAt` gains an `$onUpdateFn` — the obvious thing to do on this
-  // table — drizzle folds it into the SET clause automatically and a 404 starts
-  // silently re-sorting a stranger's sidebar. With the predicate, a foreign
-  // conflict updates zero rows, `RETURNING` yields nothing, and the `!row` arm
-  // below already says 404. One round trip AND no write.
-  //
-  // 404, not 403, so we don't reveal that the id exists for someone else.
-  const upsert = (client: DbOrTx) =>
-    client
-      .insert(chatSessions)
-      .values({ id, orgId, userId, title: null, ...selection })
-      .onConflictDoUpdate({
-        target: chatSessions.id,
-        set: { id: sql`${chatSessions.id}` },
-        setWhere: and(
-          eq(chatSessions.orgId, orgId),
-          eq(chatSessions.userId, userId),
-          sessionVisible(readable),
-        ),
-      })
-      .returning({
-        orgId: chatSessions.orgId,
-        userId: chatSessions.userId,
-        ...conversationColumns,
-        // `xmax` is 0 on a freshly inserted tuple and set on one the conflict arm rewrote.
-        created: sql<boolean>`(xmax = 0)`,
-      });
-  const row = origin
-    ? await writingOriginSpace(() =>
-        db.transaction(async (tx) => {
-          const [inserted] = await upsert(tx);
-          if (!inserted?.created) return inserted;
-          const created = origin();
-          if (!created) return inserted;
-          await tx.update(chatSessions).set(created).where(eq(chatSessions.id, id));
-          return { ...inserted, ...created };
-        }),
-      )
-    : (await upsert(db))[0];
-  if (!row || row.orgId !== orgId || row.userId !== userId) {
-    throw notFound("Chat session not found");
+  const existing = await findSession(id, orgId, userId, readable);
+  if (existing) return existing;
+  let asked: ReturnType<ConversationOriginRequest>;
+  try {
+    asked = origin?.();
+  } catch (refusal) {
+    const [taken] = await db
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(eq(chatSessions.id, id));
+    if (taken) return openSession(id, orgId, userId, readable);
+    throw refusal;
   }
-  const { orgId: _orgId, userId: _userId, created: _created, ...read } = row;
-  return toConversation(read);
+  // No target: the id is the key of two unique indexes, and of several first messages at once one
+  // may meet the other's row on the second, which a target on the first does not cover.
+  const [created] = await writingOriginSpace(() =>
+    db
+      .insert(chatSessions)
+      .values({ id, orgId, userId, title: null, ...selection, ...asked })
+      .onConflictDoNothing()
+      .returning(conversationColumns),
+  );
+  return created ? toConversation(created) : openSession(id, orgId, userId, readable);
 }
 
-/** {@link ensureSession} for a message no person sent: never creates the conversation. */
+/**
+ * A conversation that exists, opened by its author while every space it touched is among `readable`.
+ * Any other id is a 404, not a 403: who does not open it is not told that it exists.
+ */
 export async function openSession(
   id: string,
   orgId: string,
   userId: string,
   readable: readonly string[],
 ): Promise<Conversation> {
+  const session = await findSession(id, orgId, userId, readable);
+  if (!session) throw notFound("Chat session not found");
+  return session;
+}
+
+/**
+ * The row is share-locked for the read alone: a change of it under way is waited for, so a message
+ * goes on from the version that comes on screen, not from the one it takes the place of.
+ */
+async function findSession(
+  id: string,
+  orgId: string,
+  userId: string,
+  readable: readonly string[],
+): Promise<Conversation | undefined> {
   const [row] = await db
     .select(conversationColumns)
     .from(chatSessions)
@@ -212,9 +199,9 @@ export async function openSession(
         eq(chatSessions.userId, userId),
         sessionVisible(readable),
       ),
-    );
-  if (!row) throw notFound("Chat session not found");
-  return toConversation(row);
+    )
+    .for("share");
+  return row && toConversation(row);
 }
 
 /** A conversation's own model from a message on; a field left out stays as it is. */
@@ -234,7 +221,7 @@ interface SessionOwner {
  * `lastAnswerEntryId` (the conversation becomes unread until its owner looks at it); the person's
  * own message advances `lastReadEntryId` (sending implies having seen the thread), titles a
  * conversation still untitled and sets the model it was sent with. Marks are transcript positions,
- * monotonic via GREATEST: a late write never regresses them.
+ * whatever their path, and monotonic via GREATEST: a late write never regresses them.
  *
  * Returns the owner (null when the row is gone) for the caller to signal once its own write is
  * committed: `notifySessionUpdate` publishes on the pooled `db`, which would announce a write a
@@ -305,6 +292,7 @@ async function markEndsTold(
     )
     .orderBy(asc(runs.id))
     .for("no key update");
+  if (owed.length === 0) return;
   await tx
     .update(runs)
     .set({ chatEndOwed: false })
@@ -326,6 +314,15 @@ export async function tellEnds(
 }
 
 /**
+ * Whether a person opened the message whose first words are `entry`: their own message, or what they
+ * answered on the card of a question.
+ */
+export const openedByPerson = (entry: TranscriptEntryBody): boolean =>
+  entry.kind === "message"
+    ? entry.role === "user"
+    : entry.type === "reprompt" && entry.data.reason === QUESTION_ANSWERED_REASON;
+
+/**
  * Store what opens a message: the person's own entry, with what it sets of the conversation
  * ({@link touchSession}), or the platform's. Returns its position.
  */
@@ -335,13 +332,13 @@ export async function storeOpening(
   model: ConversationModel,
 ): Promise<number> {
   const position = await storeMessageEntry(message, entry, []);
-  const owner =
+  const title =
     entry.kind === "message" && entry.role === "user"
-      ? await touchSession(db, message.sessionId, "user", position, {
-          title: titleFromText(userEntryTitleText(entry.parts)),
-          model,
-        })
-      : await conversationOwner(message.sessionId);
+      ? titleFromText(userEntryTitleText(entry.parts))
+      : null;
+  const owner = openedByPerson(entry)
+    ? await touchSession(db, message.sessionId, "user", position, { title, model })
+    : await conversationOwner(message.sessionId);
   if (owner) notifySessionUpdate(message.sessionId, owner.orgId, owner.userId);
   return position;
 }
@@ -390,10 +387,53 @@ function runNoticeTurnId(runId: string): string {
 }
 
 /**
- * Append the run notices `noticesOf` finds owed to a conversation no message holds, each a turn of
- * its own, whose `turn_end` step carries it. Behind the conversation row's lock, which a starting
- * message's claim contends on: nobody else tells what it reads as owed before it commits. Returns
- * how many.
+ * Append run notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
+ * step carries it, on the path of its head `headRunId`. Returns the owner to signal, or null when
+ * there is none to post.
+ */
+export async function appendNotices(
+  tx: Tx,
+  conversation: ConversationRef,
+  headRunId: string | null,
+  notices: readonly RunNotice[],
+): Promise<SessionOwner | null> {
+  const { orgId, sessionId } = conversation;
+  if (notices.length === 0) return null;
+  await markEndsTold(
+    tx,
+    conversation,
+    notices.map((notice) => notice.runId),
+  );
+  let last = 0;
+  for (const notice of notices) {
+    // A closed turn: a reader that finds the transcript ending on an open one takes the
+    // conversation for generating. The step names no model: no model answered.
+    const [position] = await appendTranscriptEntries(
+      { orgId },
+      { chatSessionId: sessionId, turnId: runNoticeTurnId(notice.runId) },
+      [
+        {
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: {
+            finish_reason: "stop",
+            run_notice: notice,
+            ...(headRunId !== null ? { [NOTICE_AFTER_KEY]: headRunId } : {}),
+          },
+        },
+      ],
+      tx,
+    );
+    last = position!;
+  }
+  return touchSession(tx, sessionId, "answer", last);
+}
+
+/**
+ * Append the run notices `noticesOf` finds owed to a conversation no message holds and that waits
+ * for no answer. Behind the conversation row's lock, which a starting message's claim contends on:
+ * nobody else tells what it reads as owed before it commits. Returns how many.
  */
 export async function persistNotices(
   conversation: ConversationRef,
@@ -409,37 +449,14 @@ export async function persistNotices(
     // Read again once locked: a claim this lock waited for has moved the head since.
     const [idle] = row
       ? await tx
-          .select({ id: chatSessions.id })
+          .select({ headRunId: chatSessions.headRunId })
           .from(chatSessions)
           .where(and(eq(chatSessions.id, sessionId), idleConversation))
       : [];
-    if (!idle) return null;
-    const notices = await noticesOf(tx);
-    await markEndsTold(
-      tx,
-      conversation,
-      notices.map((notice) => notice.runId),
-    );
-    let last: number | undefined;
-    for (const notice of notices) {
-      // A closed turn: a reader that finds the transcript ending on an open one takes the
-      // conversation for generating. The step names no model: no model answered.
-      const positions = await appendTranscriptEntries(
-        { orgId },
-        { chatSessionId: sessionId, turnId: runNoticeTurnId(notice.runId) },
-        [
-          {
-            kind: "step",
-            type: "turn_end",
-            level: "info",
-            data: { finish_reason: "stop", run_notice: notice },
-          },
-        ],
-        tx,
-      );
-      last = positions.at(-1);
-    }
-    const owner = last === undefined ? null : await touchSession(tx, sessionId, "answer", last);
+    const notices = idle ? await noticesOf(tx) : [];
+    if (!idle || notices.length === 0) return null;
+    if (await awaitsAnswer(orgId, idle.headRunId, tx)) return null;
+    const owner = await appendNotices(tx, conversation, idle.headRunId, notices);
     return { posted: notices.length, owner };
   });
   if (written?.owner) notifySessionUpdate(sessionId, written.owner.orgId, written.owner.userId);

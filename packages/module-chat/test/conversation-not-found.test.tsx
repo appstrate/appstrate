@@ -54,6 +54,7 @@ const {
   runHref,
   packageHref,
   orgHref,
+  assistantSettings,
   useSpaceLabelOf,
 } = testHost();
 const HOST_PROPS = {
@@ -73,6 +74,7 @@ const HOST_PROPS = {
   runHref,
   packageHref,
   orgHref,
+  assistantSettings,
   useSpaceLabelOf,
 };
 

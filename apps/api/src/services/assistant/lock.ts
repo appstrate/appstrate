@@ -88,8 +88,9 @@ export async function assertAssistantWrite(
   if (owner !== writer.userId) throw notFound(`Package '${packageId}' not found`);
   if (!writer.dashboard) {
     throw dashboardOnly(
-      "This agent is the person's assistant: only they change it, from the dashboard. Tell them " +
-        "what to change on the My assistant page.",
+      "This agent is the person's assistant: only they change it, from the dashboard. In the chat, " +
+        "propose the change with `propose_settings`; elsewhere, tell them what to change on the " +
+        "My assistant page.",
     );
   }
 }
@@ -130,13 +131,16 @@ export function assistantHasNoVersion(): ApiError {
 
 /**
  * Whether the run about to be created is one of a person's assistant (`runs.of_assistant`). A fact of
- * that moment, kept on the row: the assistant can be deleted or moved, its runs stay private.
+ * that moment, kept on the row: the assistant can be deleted, its runs stay private.
  */
 export function ofAssistantSql(packageId: string): SQL<boolean> {
   return sql<boolean>`EXISTS (SELECT 1 FROM ${spaces} WHERE ${eq(spaces.assistantPackageId, packageId)})`;
 }
 
-/** Refuses what would put an assistant in other hands: a share, an offer, a second space, a version. */
+/**
+ * Refuses what would put an assistant in other hands: a share, an offer, a second space, another
+ * owner, a version.
+ */
 export async function assertNotAssistant(packageId: string, act: string): Promise<void> {
   if ((await assistantOwner(packageId)) === null) return;
   throw conflict(

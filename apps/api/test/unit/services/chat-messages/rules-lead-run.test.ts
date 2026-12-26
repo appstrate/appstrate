@@ -28,7 +28,7 @@ const app = getTestApp();
 
 const PROMPT = assistantRules(
   turnCapabilities(() => true, []),
-  { memory: true },
+  { memory: true, asks: true },
 );
 
 /** The manifest of the prompt's lead-run example. */

@@ -47,7 +47,7 @@ function givenBackExtension(
 }
 
 /** The tokens of `summary` as sent, and those left between what it leaves and the next summary. */
-export function roomAfterSummary(
+function roomAfterSummary(
   pi: Pick<PiCodingAgentSdk, "convertToLlm" | "estimateTokens">,
   summary: { text: string; tokensAfter: number },
   {

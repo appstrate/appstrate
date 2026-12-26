@@ -120,7 +120,7 @@ export async function streamResponse(
     if (frame.event === "entry") {
       lastEntry = Number(frame.data.id);
       projection.entry(frame.data);
-    } else if (frame.event !== "end" && frame.event !== "ping") projection.live(frame);
+    } else if (frame.data !== "") projection.live(frame);
   };
 
   const live = new AbortController();

@@ -28,6 +28,19 @@ export async function seedConversation(
   return id;
 }
 
+export const said = (role: "user" | "assistant", content: string): TranscriptEntryBody => ({
+  kind: "message",
+  role,
+  parts: [{ type: "text", content }],
+});
+/** What closes an answer. */
+export const END: TranscriptEntryBody = {
+  kind: "step",
+  type: "turn_end",
+  level: "info",
+  data: { finish_reason: "stop" },
+};
+
 type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
 
 /**
@@ -39,10 +52,7 @@ export async function seedMessage(
   packageId: string | null,
   chatSessionId: string,
   {
-    entries = [
-      { kind: "message", role: "user", parts: [{ type: "text", content: "What did I earn?" }] },
-      { kind: "message", role: "assistant", parts: [{ type: "text", content: "Plenty." }] },
-    ],
+    entries = [said("user", "What did I earn?"), said("assistant", "Plenty.")],
     ...overrides
   }: RunOverrides & { entries?: TranscriptEntryBody[] } = {},
 ) {

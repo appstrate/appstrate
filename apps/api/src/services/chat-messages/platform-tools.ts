@@ -143,7 +143,7 @@ export async function buildPlatformMcpTools(
   const connect = () => connectPlatformMcp(opts, opts.signal);
 
   const { surfaceKey } = opts;
-  const cached = surfaceKey === undefined ? undefined : platformMcpSurfaceCache.get(surfaceKey);
+  const cached = surfaceKey === undefined ? undefined : platformMcpSurfaceCache.peek(surfaceKey);
   let surface: PlatformMcpSurface;
   let client: Promise<AppstrateMcpClient> | undefined;
   if (cached) {
@@ -167,7 +167,7 @@ export async function buildPlatformMcpTools(
     client ??= connect().catch((err: unknown) => {
       client = undefined;
       if (surfaceKey !== undefined && !opts.signal.aborted) {
-        platformMcpSurfaceCache.delete(surfaceKey);
+        platformMcpSurfaceCache.invalidate(surfaceKey);
       }
       throw err;
     });
@@ -328,6 +328,13 @@ function platformToolSource(
   };
 }
 
+/** A chat message's sources serve what they announced, and none is required: neither hook is called. */
+const SERVED_AS_ANNOUNCED = {
+  verdict: async () => "pending" as const,
+  onRequiredFailure: () => {},
+  log: logger,
+};
+
 /**
  * The Pi tools of the platform's forwarded meta-tools, one per tool in `tools`' order, through
  * the wrapper every loop's tools go through.
@@ -348,8 +355,7 @@ function platformToolFactories(
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const { factories } = toolSourceFactories<PiToolResult>([source], {
-    // Never asked: the announced definitions are the served ones. Closed all the same.
-    verdict: async () => "pending",
+    ...SERVED_AS_ANNOUNCED,
     finishResult: (visible, ctx) =>
       finishChatResult(
         { visible, received: received(ctx.args) ?? visible },
@@ -357,9 +363,6 @@ function platformToolFactories(
         schemas.get(ctx.toolName)?.inputSchema,
         opts,
       ),
-    // Never called: the source is not required, and its readiness cannot fail.
-    onRequiredFailure: () => {},
-    log: logger,
   });
   // The server's order is kept by position: one tool per announced definition, in order.
   if (factories.length !== tools.length) {
@@ -389,13 +392,11 @@ function ownToolFactories(opts: BuildPlatformMcpToolsOptions): ExtensionFactory[
       }),
   };
   return toolSourceFactories<PiToolResult>([source], {
-    verdict: async () => "pending",
+    ...SERVED_AS_ANNOUNCED,
     finishResult: async (result, call) => ({
       ...(await finishPlatformResult(result, call, resultOptions(opts))),
       ...memoryChangeOf(result),
     }),
-    onRequiredFailure: () => {},
-    log: logger,
   }).factories;
 }
 

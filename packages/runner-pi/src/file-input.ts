@@ -58,10 +58,8 @@ const RESPONSES_PARTS = {
 };
 
 /**
- * The content part types each API's payload carries: pi-ai's converters write the text and the
- * images, `pdf-input.ts` the PDFs. Appstrate's Mistral Conversations adapter has no PDF
- * encoder, so PDFs are not sent to it. An API missing here is sent no PDF, and none of its parts is
- * recognised as a file.
+ * The content part types each API's payload carries. Appstrate's Mistral Conversations adapter has
+ * no PDF encoder. An API missing here is sent no PDF, and none of its parts is recognised as a file.
  */
 export const WIRE_PARTS = {
   "openai-responses": RESPONSES_PARTS,

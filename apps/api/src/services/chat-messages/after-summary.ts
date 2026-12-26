@@ -115,7 +115,7 @@ export function afterSummary(
 ): GivenBack | undefined {
   const kept = sectionsTold(entries.slice(checkpoint.startIndex, checkpoint.stepIndex));
   const lost = [...sectionsTold(entries.slice(0, checkpoint.startIndex))].flatMap(([key, text]) =>
-    kept.has(key) || EVENT_SECTIONS.has(key) ? [] : [text],
+    !text || kept.has(key) || EVENT_SECTIONS.has(key) ? [] : [text],
   );
   const sections = lost.length > 0 ? platformBlock([SECTIONS_LEAD, ...lost]) : "";
   const told = sections ? textTokens(options, sections) : 0;

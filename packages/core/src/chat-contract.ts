@@ -6,7 +6,6 @@
  * its author's assistant, on the one engine every run uses.
  */
 
-import { z } from "zod";
 import type { TokenUsageTier } from "@appstrate/afps-shared/token-usage";
 // Type-only imports (erased at emit), so the `module.ts` ↔ `chat-contract.ts`
 // pair carries no runtime cycle. Both symbols are the canonical, already
@@ -16,6 +15,7 @@ import type { ModelCost, ModelInputModality } from "./module.ts";
 import type { ModelApiShape } from "./sidecar-types.ts";
 import type { ModelGenerationSettings } from "./model-generation.ts";
 import type { SubmittedChatMessage } from "./chat-message.ts";
+import type { QuestionReply } from "./question.ts";
 
 /**
  * A subscription (oauth2) model resolved for one chat turn: the real upstream
@@ -212,11 +212,23 @@ export interface ChatUsageRecord {
   durationMs: number;
 }
 
-/** What `POST /api/orgs/:orgId/chat` takes, parsed: the conversation, and the person's new message. */
+/** What `POST /api/orgs/:orgId/chat` takes, parsed: the conversation, and what the person says. */
 export interface ChatSendBody {
   /** The conversation, created on its first message. */
   id: string;
-  message: SubmittedChatMessage;
+  message?: SubmittedChatMessage | undefined;
+  /** In place of `message`: what they answer on the card of a question. */
+  answer?: QuestionReply | undefined;
+  /**
+   * The message this one is another version of: it goes on from the same one. With neither `message`
+   * nor `answer`, it says the same thing again.
+   */
+  replaces_turn_id?: string | undefined;
+  /**
+   * The last message on the person's screen. Required with `replaces_turn_id`, and then still the
+   * last one; otherwise only on the current path.
+   */
+  head_turn_id?: string | undefined;
   /** Kept by the conversation, with its settings, for the messages after it. */
   modelId?: string | undefined;
   generation?: ModelGenerationSettings | undefined;
@@ -230,6 +242,22 @@ export interface ChatSendBody {
   context_all_spaces?: boolean | undefined;
   pins?: string[] | undefined;
   skill_discovery?: boolean | undefined;
+}
+
+/** The path of a conversation on screen: one version of each of its messages, up to its head. */
+export interface ChatPath {
+  /** Its last message; the run replied to while a reply has none; `null` before the first one. */
+  head_turn_id: string | null;
+  /** Its messages that have several versions, in order. */
+  versions: MessageVersions[];
+}
+
+/** The versions of a message that has several. */
+export interface MessageVersions {
+  /** The one on screen. */
+  turn_id: string;
+  /** All of them, the oldest first. */
+  turn_ids: string[];
 }
 
 /** What a conversation's messages and runs say of it. */
@@ -290,25 +318,13 @@ export const RESULT_NOTE_META_KEY = "dev.appstrate/result-note";
  * `skill://<spaceId>/…` URI names, and `resources/read` honours it in that space
  * only.
  */
-export const injectedSkillsSchema = z.strictObject({
-  skills: z.record(
-    z.string(),
-    z.discriminatedUnion("definition", [
-      z.strictObject({
-        definition: z.literal("published"),
-        version: z.string().nullable(),
-        spaceId: z.string(),
-      }),
-      z.strictObject({
-        definition: z.literal("draft"),
-        lockVersion: z.number().int(),
-        spaceId: z.string(),
-      }),
-    ]),
-  ),
-});
-
-export type InjectedSkills = z.infer<typeof injectedSkillsSchema>;
+export interface InjectedSkills {
+  skills: Record<
+    string,
+    | { definition: "published"; version: string | null; spaceId: string }
+    | { definition: "draft"; lockVersion: number; spaceId: string }
+  >;
+}
 
 /** One skill of {@link InjectedSkills}. */
 export type InjectedSkill = InjectedSkills["skills"][string];

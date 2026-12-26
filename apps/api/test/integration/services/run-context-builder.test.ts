@@ -13,6 +13,7 @@ import { packages, spacePackages } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { warningSteps } from "../../helpers/transcript.ts";
 import { recordRunStep } from "../../../src/services/state/transcript.ts";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ModelGenerationError,
   type ModelGenerationSettings,
@@ -316,6 +317,47 @@ describe("buildRunContext generation settings", () => {
     const off = await build(modelId, {});
     expect(JSON.stringify(off.context)).not.toContain("Celsius");
     expect(off.context.checkpoint).toBeUndefined();
+  });
+
+  it("serves the tools of a memory while it is on, and no other loss once it is off", async () => {
+    const restoreSystem = await installRuntimeBoundSystemPackages();
+    try {
+      const [row] = await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, agentId));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...(row!.manifest as Record<string, unknown>),
+            dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
+            integrations_configuration: {
+              [PLATFORM_INTEGRATION_ID]: { tools: ["note", "pin", "log"] },
+            },
+          },
+        })
+        .where(eq(packages.id, agentId));
+      const modelId = await flashModel(false);
+      const served = async () =>
+        (
+          await build(
+            modelId,
+            {},
+            undefined,
+            {},
+            { [PLATFORM_INTEGRATION_ID]: { version: null, source: "system" } },
+          )
+        ).plan.integrations?.map((spec) => spec.toolAllowlist);
+      expect(await served()).toEqual([["note", "pin", "log"]]);
+      await db
+        .update(spacePackages)
+        .set({ memoryEnabled: false })
+        .where(eq(spacePackages.packageId, agentId));
+      expect(await served()).toEqual([["log"]]);
+    } finally {
+      restoreSystem();
+    }
   });
 
   it("sends an aliased run the backing's nearest level, and records the requested one", async () => {

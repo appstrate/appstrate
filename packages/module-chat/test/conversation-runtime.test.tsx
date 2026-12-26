@@ -108,6 +108,7 @@ async function open(...refusals: string[]) {
       throw new Error("not uploaded here");
     },
     serverGenerating: undefined,
+    versions: [],
     onCreated: () => {},
     turnSkills: { takeForTurn: () => undefined },
     choiceForTurn: () => ({}),
@@ -125,6 +126,7 @@ async function open(...refusals: string[]) {
           error: null,
           retrying: false,
           retry: () => {},
+          reload: async () => entries,
         },
       }),
     );

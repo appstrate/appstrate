@@ -132,7 +132,9 @@ export function useUpdateAssistant() {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const key = assistantKey(orgId);
+  const { t } = useTranslation("chat");
   return useMutation({
+    meta: { errorHandledByCaller: true },
     scope: { id: `assistant:${orgId}` },
     mutationFn: async (body: AssistantUpdate) =>
       withEtag(
@@ -148,8 +150,11 @@ export function useUpdateAssistant() {
       qc.setQueryData(key, assistant);
       staleAgentPages(qc);
     },
-    // Changed elsewhere since it was read: show what it is now.
     onError: (error) => {
+      if (isStatus(error, 412)) toast.error(t("assistant.changedMeanwhile"));
+      // Deleted elsewhere: My assistant says it.
+      else if (!isStatus(error, 404)) onMutationError(error);
+      // Changed elsewhere since it was read: show what it is now.
       if (isStatus(error, 404, 409, 412)) return qc.invalidateQueries({ queryKey: key });
     },
   });

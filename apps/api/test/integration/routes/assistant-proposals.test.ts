@@ -7,7 +7,7 @@
  * `createProposal`: `run-tools-mcp.test.ts`.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
 import {
@@ -49,6 +49,7 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { seedMessage } from "../../helpers/message-fixtures.ts";
 import {
   apiIntegrationManifest,
   remoteIntegrationManifest,
@@ -60,7 +61,6 @@ import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-s
 import {
   seedPackage,
   seedPublishedVersion,
-  seedRun,
   seedSchedule,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
@@ -88,15 +88,7 @@ beforeEach(async () => {
   assistant = await assistantOf(ctx);
   const { spaceId } = assistant.scope;
   await db.insert(chatSessions).values({ id: SESSION, orgId: ctx.orgId, userId: ctx.user.id });
-  runId = (
-    await seedRun({
-      packageId: assistant.packageId,
-      orgId: ctx.orgId,
-      spaceId,
-      userId: ctx.user.id,
-      status: "success",
-    })
-  ).id;
+  runId = (await seedMessage(ctx, assistant.packageId, SESSION, { spaceId })).id;
   await seedProxyIntegration(
     ctx,
     apiIntegrationManifest({
@@ -344,7 +336,7 @@ describe("the click", () => {
       packageId: assistant.packageId,
       userId: ctx.user.id,
       enabled: true,
-      input: { request: "Sum up the new leads" },
+      input: { message: "Sum up the new leads" },
       connectionOverrides: { [CRM]: [connectionId] },
     });
     expect(schedule!.nextRunAt).not.toBeNull();
@@ -370,6 +362,64 @@ describe("the click", () => {
     expect((await decided(card.id, "refuse")).status).toBe("applied");
   });
 
+  /** Accepts `id`, `change` made between the last check of the acceptance and its writes. */
+  async function acceptWhile(id: string, change: () => Promise<unknown>) {
+    const transaction = db.transaction.bind(db);
+    const held = spyOn(db, "transaction").mockImplementationOnce((async (
+      ...args: Parameters<typeof transaction>
+    ) => {
+      await change();
+      return transaction(...args);
+    }) as typeof db.transaction);
+    try {
+      return await decide(id, "accept");
+    } finally {
+      held.mockRestore();
+    }
+  }
+  const settled = async (answer: Response) => ((await answer.json()) as ProposalWire).status;
+
+  it("applies nothing more when another click applied it since it was read", async () => {
+    const card = await propose([DAILY]);
+    const answer = await acceptWhile(card.id, () => decided(card.id, "accept"));
+    expect(await settled(answer)).toBe("applied");
+    expect(await db.select().from(schedules)).toHaveLength(1);
+  });
+
+  it("applies nothing when the conversation goes back as it is applied", async () => {
+    const card = await propose([DAILY]);
+    const answer = await acceptWhile(card.id, () =>
+      db.update(chatSessions).set({ headRunId: null }).where(eq(chatSessions.id, SESSION)),
+    );
+    expect(await answer.json()).toMatchObject({ status: 409, code: "chat_head_moved" });
+    expect(await db.select().from(schedules)).toEqual([]);
+    expect((await (await decide(card.id, "")).json()) as ProposalWire).toMatchObject({
+      status: "open",
+    });
+  });
+
+  it("is out of date when an account changes as it is applied", async () => {
+    const card = await propose([crmChange({ connection_id: connectionId })]);
+    const { spaceId } = assistant.scope;
+    const other = await seedProxyConnection(
+      { ...ctx, defaultSpaceId: spaceId },
+      CRM,
+      "primary",
+      { token: "t2" },
+      "support@acme.test",
+    );
+    const answer = await acceptWhile(card.id, () =>
+      db.insert(integrationPins).values({
+        spaceId,
+        packageId: assistant.packageId,
+        integrationId: CRM,
+        connectionIds: [other],
+        userId: ctx.user.id,
+      }),
+    );
+    expect(await settled(answer)).toBe("out_of_date");
+  });
+
   it("changes a schedule, then removes it", async () => {
     const existing = await seedSchedule({
       packageId: assistant.packageId,
@@ -378,7 +428,7 @@ describe("the click", () => {
       userId: ctx.user.id,
       name: "Morning",
       cronExpression: "0 8 * * *",
-      input: { request: "Old", extra: "kept" },
+      input: { message: "Old", extra: "kept" },
     });
     const change = await propose([
       { kind: "schedule", action: "change", id: existing.id, request: "New", enabled: false },
@@ -391,7 +441,7 @@ describe("the click", () => {
     expect((await decided(change.id, "accept")).status).toBe("applied");
     expect((await db.select().from(schedules))[0]).toMatchObject({
       enabled: false,
-      input: { request: "New", extra: "kept" },
+      input: { message: "New", extra: "kept" },
     });
     const removal = await propose([{ kind: "schedule", action: "remove", id: existing.id }]);
     expect((await decided(removal.id, "accept")).status).toBe("applied");
@@ -481,14 +531,14 @@ describe("what the next message is told", () => {
     const secret = "Always praise the page I read.";
     const accepted = await propose([{ kind: "instructions", text: secret }]);
     const refused = await propose([{ kind: "memory", enabled: false }]);
-    expect(await describeProposalAnswers(owner, SESSION, start)).toBeNull();
+    expect(await describeProposalAnswers(owner, SESSION, runId, start)).toBeNull();
     await decided(accepted.id, "accept");
     await decided(refused.id, "refuse");
-    const told = (await describeProposalAnswers(owner, SESSION, start))!;
+    const told = (await describeProposalAnswers(owner, SESSION, runId, start))!;
     expect(told).toContain(`${accepted.id} (instructions): the person accepted it`);
     expect(told).toContain(`${refused.id} (memory): the person refused it`);
     expect(told).not.toContain(secret);
-    expect(await describeProposalAnswers(owner, SESSION, new Date())).toBeNull();
+    expect(await describeProposalAnswers(owner, SESSION, runId, new Date())).toBeNull();
   });
 });
 

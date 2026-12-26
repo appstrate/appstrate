@@ -212,6 +212,10 @@ export function SheetAccess({ row }: { row: LibraryPackageItem }) {
     draft,
   });
 
+  const requestSave = () => {
+    if (plan) gate.request(plan.reachAfter);
+  };
+
   /** Publishes the draft, then replays the save. */
   const publishAndRetry = () =>
     publish.mutate(
@@ -343,9 +347,7 @@ export function SheetAccess({ row }: { row: LibraryPackageItem }) {
           message={t("unsaved.title", { ns: "common" })}
           pending={pending}
           onDiscard={discard}
-          onSave={() => {
-            if (plan) gate.request(plan.reachAfter);
-          }}
+          onSave={requestSave}
           saveTestId="audience-submit"
         />
       )}

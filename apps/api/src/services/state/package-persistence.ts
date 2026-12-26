@@ -388,10 +388,11 @@ export async function listMemories(
  * archive rows.
  *
  * Sorted `createdAt DESC` so the agent sees the most recent learnings
- * first. `RECALL_LIMIT_MAX` bounds the `recall_memory` tool's `limit`.
+ * first. `RECALL_LIMIT_MAX` bounds the `recall_memory` tool's `limit`: a scope read whole, as
+ * making room in a full one asks.
  */
 export const RECALL_LIMIT_DEFAULT = 10;
-export const RECALL_LIMIT_MAX = 50;
+export const RECALL_LIMIT_MAX = MAX_MEMORIES_PER_SCOPE;
 
 export async function recallMemories(
   packageId: string,

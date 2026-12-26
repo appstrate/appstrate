@@ -11,6 +11,7 @@ import {
   packageDistTags,
   packages,
   spacePackages,
+  spaces,
   user,
 } from "@appstrate/db/schema";
 import { orgOrSystemFilter, notEphemeralFilter, getPackageIcon } from "../lib/package-helpers.ts";
@@ -109,6 +110,8 @@ interface LibraryPackage {
   active_by_default: boolean;
   /** Agents of the whole organization declaring it a dependency, whatever space they sit in. */
   used_by_agents: number;
+  /** The caller's own assistant: nobody else reads a row of one. */
+  is_assistant: boolean;
   placements: Placement[];
   activation: ActivationCell[];
 }
@@ -221,8 +224,10 @@ async function readPackageLibrary(
       placedByOffer: spacePackages.placedByOffer,
       sharedBy: spacePackages.sharedBy,
       sharerName: user.name,
+      assistantSpaceId: spaces.id,
     })
     .from(packages)
+    .leftJoin(spaces, eq(spaces.assistantPackageId, packages.id))
     .leftJoin(
       spacePackages,
       and(
@@ -315,6 +320,9 @@ async function readPackageLibrary(
     const readable = readableSpaceIds.get(type);
     if (!readable?.size) continue;
     const home = homeWireForCaller(row, accessible);
+    const isAssistant = row.assistantSpaceId !== null;
+    // An assistant goes in no other hands (`assertNotAssistant`), its owner's grants aside.
+    const shareable = home.home_shareable && !isAssistant;
     const rowsBySpace = placementRows.get(row.id);
 
     const isOffered = offered.has(row.id);
@@ -342,7 +350,7 @@ async function readPackageLibrary(
     // Unplaced packages are listed only as candidates the caller could place
     // (`<type>:share` in the home), never into a personal destination alone.
     const proposable = [...readable].some((space) => kindOf.get(space) === "team");
-    if (placements.length === 0 && !(proposable && home.home_shareable)) continue;
+    if (placements.length === 0 && !(proposable && shareable)) continue;
 
     const placedIn = new Set(placements.map((placement) => placement.space_id));
     const activation = visibleSpaces.map((space): ActivationCell => {
@@ -350,8 +358,8 @@ async function readPackageLibrary(
       const placed = placedIn.has(space.id);
       return {
         spaceId: space.id,
-        activate: activationVerdict(pkg, space, placed, home.home_shareable, true),
-        deactivate: activationVerdict(pkg, space, placed, home.home_shareable, false),
+        activate: activationVerdict(pkg, space, placed, shareable, true),
+        deactivate: activationVerdict(pkg, space, placed, shareable, false),
       };
     });
 
@@ -378,18 +386,19 @@ async function readPackageLibrary(
           .sort(),
       }),
       // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
-      // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
+      // `share` (never an assistant's) and, before a homed package's offer reaches a new kind of
       // space, a published version; a system package already active by default takes no new offer.
       // The spaces need the home's `share` alone.
       allowed_actions: accessActions(
         callerMayOffer(c, type) &&
           (row.source === "system"
             ? isOffered || !activeByDefault
-            : home.home_shareable && (isOffered || published.has(row.id))),
-        home.home_shareable,
+            : shareable && (isOffered || published.has(row.id))),
+        shareable,
       ),
       active_by_default: activeByDefault,
       used_by_agents: usedBy.get(row.id) ?? 0,
+      is_assistant: isAssistant,
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
       icon: row.type === "integration" ? getPackageIcon(row) : null,

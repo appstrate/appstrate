@@ -1401,6 +1401,7 @@ export const schemas = {
       "keywords",
       "version",
       "published",
+      "is_assistant",
       "space_ids",
       "home_space_id",
     ],
@@ -1427,6 +1428,11 @@ export const schemas = {
           "True when the agent has a published version (or is a system agent) — " +
           "run it via `runAgent` with `version` omitted. False means draft-only: " +
           "omitting `version` answers 404 `no_published_version`.",
+      },
+      is_assistant: {
+        type: "boolean",
+        description:
+          "The caller's own assistant: nobody else is listed one. The dashboard gives it a page of its own (My assistant) and leaves it out of its lists of agents; it is run and scheduled like any other.",
       },
       type: {
         type: "string",
@@ -3841,6 +3847,7 @@ export const schemas = {
         "allowed_actions",
         "active_by_default",
         "used_by_agents",
+        "is_assistant",
         "placements",
         "activation",
       ],
@@ -3895,10 +3902,15 @@ export const schemas = {
           description:
             "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`).",
         },
+        is_assistant: {
+          type: "boolean",
+          description:
+            "The caller's own assistant: nobody else is listed one. It is neither shared, offered nor given to another owner, so `allowed_actions` is empty, and the dashboard's catalog leaves it out.",
+        },
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and the caller may not place it: its home grants them no `<type>:share`, which the activation needs to create the placement, or it is their assistant; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],

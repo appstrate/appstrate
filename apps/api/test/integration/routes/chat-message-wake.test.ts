@@ -6,29 +6,37 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { chatSessions, organizationMembers, orgModels, runs, spaces } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
+import { CHAT_MAX_STEPS } from "@appstrate/core/chat-turn-metadata";
 import type { AppstrateModule } from "@appstrate/core/module";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
+import { stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import {
   _resetShutdownGateForTesting,
   beginShutdownDrain,
 } from "../../../src/middleware/shutdown-gate.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
+import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
 import { MESSAGE_WAIT_MS } from "../../../src/services/chat-messages/owed-runs.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import {
   endedRunsOpening,
   MAX_OPENED_IN_A_ROW,
+  startWakes,
   sweepOwedConversations,
   wakeConversation,
 } from "../../../src/services/chat-messages/wake.ts";
+import {
+  _resetRunCapacityReadyForTesting,
+  markRunCapacityReady,
+} from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
 import { listServedEntries, NOTHING_WITHHELD } from "../../../src/services/state/transcript.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -41,7 +49,7 @@ import {
   type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedMessage } from "../../helpers/message-fixtures.ts";
+import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
@@ -58,7 +66,7 @@ const wakes = (entries: readonly PublicTranscriptEntry[]) =>
 /** The runs those messages told, sorted; one told twice is there twice. */
 const toldByMessages = (entries: readonly PublicTranscriptEntry[]) =>
   wakes(entries)
-    .flatMap((entry) => (entry.data.runs as ToldRun[]).map((run) => run.id))
+    .flatMap((entry) => ((entry.data.runs ?? []) as ToldRun[]).map((run) => run.id))
     .toSorted();
 
 const notices = (entries: readonly PublicTranscriptEntry[]) =>
@@ -99,15 +107,25 @@ describe("the messages the platform opens", () => {
     chat = chatOf(ctx);
     modelId = await seedScriptedModel(ctx.orgId);
     await defaultModel.setDefault(ctx.orgId, modelId);
-    await assistantOf(ctx);
-    id = chat.newId();
+    id = await answered();
     script(() => "D'accord.");
-    await chat.say(id, "lance l'agent");
   });
   afterEach(() => {
     restore();
     uninstall();
   });
+
+  /**
+   * A conversation whose one message is answered. Stored, not sent: the end of a sent one tells the
+   * runs ended by then, those a test goes on to store included.
+   */
+  async function answered(): Promise<string> {
+    const { packageId } = await assistantOf(ctx);
+    const session = await seedConversation(ctx);
+    const entries = [said("user", "lance l'agent"), said("assistant", "D'accord."), END];
+    await seedMessage(ctx, packageId, session, { entries });
+    return session;
+  }
 
   const ref = (sessionId = id) => ({ orgId: ctx.orgId, sessionId });
 
@@ -391,6 +409,7 @@ describe("the messages the platform opens", () => {
       await end(b.id, { status: "failed" });
       expect(wakes(await chat.transcript(id))).toEqual([]);
       open();
+      await waitUntil("their message", async () => wakes(await chat.transcript(id)).length > 0);
       await settled();
       expect(requests).toHaveLength(2);
       const entries = await chat.transcript(id);
@@ -450,6 +469,105 @@ describe("the messages the platform opens", () => {
     });
   });
 
+  describe("when the database fails as their answer ends", () => {
+    /** The first `count` writes that say a run was told fail: a sequence survives their rollback. */
+    async function failTelling(count: number) {
+      await db.execute(sql`CREATE SEQUENCE _test_told`);
+      await db.execute(
+        sql.raw(`CREATE FUNCTION _test_told_fault() RETURNS trigger AS $$ BEGIN
+          IF nextval('_test_told') <= ${count} THEN
+            RAISE EXCEPTION 'injected deadlock' USING ERRCODE = '40P01';
+          END IF;
+          RETURN NEW;
+        END $$ LANGUAGE plpgsql`),
+      );
+      await db.execute(sql`CREATE TRIGGER _test_told_fault BEFORE UPDATE ON runs FOR EACH ROW
+        WHEN (OLD.chat_end_owed AND NOT NEW.chat_end_owed) EXECUTE FUNCTION _test_told_fault()`);
+    }
+    afterEach(async () => {
+      await db.execute(sql`DROP FUNCTION IF EXISTS _test_told_fault CASCADE`);
+      await db.execute(sql`DROP SEQUENCE IF EXISTS _test_told`);
+    });
+
+    it("once, have told their runs all the same", async () => {
+      const { requests } = script(() => "Voilà.");
+      const runId = await ended();
+      await failTelling(1);
+      await wake();
+      expect(await chat.ended(id)).toMatchObject({ status: "success" });
+      await sweepOwedConversations();
+      await settled();
+      expect(requests).toHaveLength(1);
+      expect(toldByMessages(await chat.transcript(id))).toEqual([runId]);
+    });
+
+    it("for good, end as answered, their runs still owed", async () => {
+      script(() => "Voilà.");
+      const runId = await ended();
+      await failTelling(100);
+      expect(await wakeConversation(ref())).toBeUndefined();
+      const { headRunId } = (await chat.row(id))!;
+      await waitUntil(
+        "its end",
+        async () => {
+          const [message] = await db.select().from(runs).where(eq(runs.id, headRunId!));
+          return message!.status === "success";
+        },
+        10_000,
+      );
+      const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(run!.chatEndOwed).toBe(true);
+    }, 15_000);
+  });
+
+  describe("within the limits of any message", () => {
+    /** The message a wake opened, over, and how it closed; the runs it told are told for good. */
+    async function told(runId: string) {
+      await settled();
+      const message = await chat.ended(id);
+      const entries = await chat.transcript(id);
+      expect(toldByMessages(entries)).toEqual([runId]);
+      const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(run!.chatEndOwed).toBe(false);
+      await sweepOwedConversations(later());
+      await settled();
+      expect((await chat.row(id))!.headRunId).toBe(message.id);
+      const end = entries.at(-1)!;
+      return { status: message.status, end: end.kind === "step" ? end.data : undefined };
+    }
+
+    it("its time: cut there, with what it wrote", async () => {
+      script((_request, signal) => hang(signal));
+      const runId = await ended();
+      const refusal = await wakeConversation(ref(), (request) =>
+        launchMessage({
+          ...request,
+          runLoop: (input) => runMessageLoop({ ...input, deadlineMs: 300 }),
+        }),
+      );
+      expect(refusal).toBeUndefined();
+      expect(await told(runId)).toMatchObject({
+        status: "success",
+        end: { finish_reason: "deadline" },
+      });
+    });
+
+    it("its calls of the model: closed on an answer without tools", async () => {
+      const { requests, titles } = script(
+        () => ({ name: "get_me", arguments: {} }),
+        // The closing request offers no tool, as that of a title.
+        () => "Voilà où j'en suis.",
+      );
+      const runId = await ended();
+      await wakeConversation(ref());
+      expect(await told(runId)).toMatchObject({
+        status: "success",
+        end: { finish_reason: "stop", step_count: CHAT_MAX_STEPS, tool_step_budget_reached: true },
+      });
+      expect([requests.length, titles.length]).toEqual([CHAT_MAX_STEPS - 1, 1]);
+    }, 30_000);
+  });
+
   it("have told the runs all the same when the model fails, and are not tried again", async () => {
     const { requests } = script(() =>
       Response.json({ error: { message: "model down" } }, { status: 400 }),
@@ -472,10 +590,7 @@ describe("the messages the platform opens", () => {
       const data = { reason: "runs_ended", text: "", runs: [] };
       const message = await seedMessage(ctx, null, id, {
         previousRunId,
-        entries: [
-          { kind: "step", type: "reprompt", level: "info", data },
-          { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
-        ],
+        entries: [{ kind: "step", type: "reprompt", level: "info", data }, END],
       });
       previousRunId = message.id;
     }
@@ -676,8 +791,7 @@ describe("the messages the platform opens", () => {
       const ages = [MESSAGE_WAIT_MS + 3_000, MESSAGE_WAIT_MS + 2_000, 60_000];
       const sessions: string[] = [];
       for (const age of ages) {
-        const session = chat.newId();
-        await chat.say(session, "lance");
+        const session = await answered();
         await ended({
           completedAt: new Date(Date.now() - age),
           originChatSessionId: session,
@@ -699,8 +813,7 @@ describe("the messages the platform opens", () => {
 
     it("leave the last seat to a person's message", async () => {
       setCap(2);
-      const other = chat.newId();
-      await chat.say(other, "lance");
+      const other = await answered();
       await ended();
       await ended({ originChatSessionId: other });
       const gate = Promise.withResolvers<void>();
@@ -754,6 +867,23 @@ describe("the messages the platform opens", () => {
       expect(requests).toEqual([]);
       await wake();
       expect(requests).toHaveLength(1);
+    });
+
+    it("are opened by that process as soon as it launches runs, however recent the end", async () => {
+      const { requests } = script(() => "Vu.");
+      const runId = await ended();
+      await stopPeriodicJobs(1_000);
+      _resetRunCapacityReadyForTesting();
+      try {
+        startWakes();
+        await Bun.sleep(50);
+        expect(requests).toEqual([]);
+      } finally {
+        markRunCapacityReady();
+      }
+      await waitUntil("their message", async () => wakes(await chat.transcript(id)).length > 0);
+      await settled();
+      expect(toldByMessages(await chat.transcript(id))).toEqual([runId]);
     });
 
     it("are left to the end's own event for a while", async () => {
@@ -865,8 +995,7 @@ describe("the messages the platform opens", () => {
     });
 
     it("and leave it owed to the conversation that launched it when another reads it", async () => {
-      const owner = chat.newId();
-      await chat.say(owner, "lance l'agent");
+      const owner = await answered();
       const runId = await ended({ originChatSessionId: owner });
       expect(await reading(invoke("getRun", runId))).toEqual([]);
       const [run] = await db

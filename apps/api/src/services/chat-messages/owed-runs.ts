@@ -7,7 +7,8 @@
  * A run is OWED to the conversation that launched it from its terminal status until the
  * conversation is told its end (`runs.chat_end_owed`, true from the launch): by the response of a
  * call that returned the run ended, by the end of the message it opened (`wake.ts`), or, told with
- * no message, by its notice. A process that dies before leaves the run owed.
+ * no message, by its notice. A process that dies before leaves the run owed. One launched on a path
+ * left behind stays owed: it is told when somebody goes on there ({@link untoldEnds}).
  *
  * A notice names the run's files and changes no ownership: `files.run_id` and `files.chat_session_id` are
  * an exclusive container pair (`chk_files_single_container`).
@@ -22,6 +23,7 @@ import {
   exists,
   inArray,
   isNotNull,
+  isNull,
   lt,
   min,
   or,
@@ -31,13 +33,15 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
-import { chatSessions, files, packages, runs } from "@appstrate/db/schema";
+import { chatSessions, files, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { persistNotices, type ConversationRef } from "./conversation.ts";
+import { endsTold } from "./ended-runs.ts";
+import { entryOnPath, headOf, onPath, pathTo } from "./path.ts";
 
 export interface OwedRun {
   id: string;
@@ -74,6 +78,13 @@ export async function launchingSession(
   return session ?? null;
 }
 
+/** A run launched by a message of `path`; one that names no message is the conversation's. */
+const launchedOn = (path: SQL): SQL =>
+  sql`(${runs.originRunId} IS NULL OR ${onPath(runs.originRunId, path)})`;
+
+const currentPath = ({ orgId, sessionId }: ConversationRef): SQL =>
+  pathTo(orgId, headOf(orgId, sessionId));
+
 function owed(endedBefore?: Date): SQL {
   return and(
     // As the predicate of the partial index the sweep reads (`idx_runs_chat_end_owed`).
@@ -84,40 +95,111 @@ function owed(endedBefore?: Date): SQL {
   )!;
 }
 
+const owedRunColumns = {
+  id: runs.id,
+  packageId: runs.packageId,
+  name: sql<string | null>`left(${runs.agentName}, ${RUN_NAME_MAX_CHARS}::int)`,
+  spaceId: runs.spaceId,
+  status: runs.status,
+};
+
+/** The runs the conversation is owed on its current path. */
 export function owedRuns(
-  { orgId, sessionId }: ConversationRef,
+  conversation: ConversationRef,
   endedBefore?: Date,
   client: Reader = db,
 ): Promise<OwedRun[]> {
+  const { orgId, sessionId } = conversation;
   return client
-    .select({
-      id: runs.id,
-      packageId: runs.packageId,
-      name: sql<string | null>`left(${runs.agentName}, ${RUN_NAME_MAX_CHARS}::int)`,
-      spaceId: runs.spaceId,
-      status: runs.status,
-    })
+    .select(owedRunColumns)
     .from(runs)
-    .where(and(eq(runs.orgId, orgId), eq(runs.originChatSessionId, sessionId), owed(endedBefore)))
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        owed(endedBefore),
+        launchedOn(currentPath(conversation)),
+      ),
+    )
     .orderBy(asc(runs.completedAt), asc(runs.id))
     .limit(OWED_RUNS_PER_LOOK);
 }
 
-/** The conversations no message holds that are owed a run ended before `endedBefore`, oldest end first. */
-export function owedConversations(endedBefore: Date): Promise<ConversationRef[]> {
-  return db
-    .select({ orgId: chatSessions.orgId, sessionId: chatSessions.id })
+/**
+ * The ended runs the messages up to `lastRunId` launched and whose end that path does not tell: still
+ * owed, or told on another one, which went on from a message above.
+ */
+export async function untoldEnds(
+  { orgId, sessionId }: ConversationRef,
+  lastRunId: string | null,
+  client: Reader = db,
+): Promise<OwedRun[]> {
+  if (lastRunId === null) return [];
+  const path = pathTo(orgId, lastRunId);
+  const ended = await client
+    .select({ ...owedRunColumns, owed: runs.chatEndOwed })
     .from(runs)
-    .innerJoin(
-      chatSessions,
-      and(eq(chatSessions.id, runs.originChatSessionId), eq(chatSessions.orgId, runs.orgId)),
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        inArray(runs.status, [...terminalRunStatusValues]),
+        or(onPath(runs.originRunId, path), and(isNull(runs.originRunId), runs.chatEndOwed)),
+      ),
     )
-    .where(and(idleConversation, owed(endedBefore)))
-    .groupBy(chatSessions.id)
-    .orderBy(min(runs.completedAt));
+    .orderBy(asc(runs.completedAt), asc(runs.id));
+  if (ended.length === 0) return [];
+  const naming = await client
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.orgId, orgId),
+        eq(transcriptEntries.chatSessionId, sessionId),
+        entryOnPath(transcriptEntries, path),
+        sql`${transcriptEntries.entry} ->> 'role' IS DISTINCT FROM 'assistant'`,
+        // Most entries name no run: the pattern of all their ids, the costly test, is for the others.
+        sql`${transcriptEntries.entry}::text LIKE '%run\\_%'`,
+        sql`${transcriptEntries.entry}::text ~ ${ended.map(({ id }) => id).join("|")}`,
+      ),
+    );
+  const told = endsTold(naming.map(({ entry }) => entry));
+  return ended
+    .filter((run) => run.owed || !told.has(run.id))
+    .slice(-OWED_RUNS_PER_LOOK)
+    .map(({ owed: _owed, ...run }) => run);
 }
 
-export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id: string }[]> {
+/**
+ * The conversations no message holds that are owed a run ended before `endedBefore` on their current
+ * path, oldest end first.
+ */
+export function owedConversations(endedBefore: Date): Promise<ConversationRef[]> {
+  return (
+    db
+      .select({ orgId: chatSessions.orgId, sessionId: chatSessions.id })
+      .from(runs)
+      .innerJoin(
+        chatSessions,
+        and(eq(chatSessions.id, runs.originChatSessionId), eq(chatSessions.orgId, runs.orgId)),
+      )
+      .where(and(idleConversation, owed(endedBefore)))
+      .groupBy(chatSessions.id)
+      // One walk of the path per conversation, whatever the runs it is owed: those of the paths left
+      // behind stay owed, and are met again at every look.
+      .having(
+        sql`bool_or(${runs.originRunId} IS NULL) OR array_agg(${runs.originRunId}) && ARRAY${pathTo(
+          sql`${chatSessions.orgId}`,
+          sql`${chatSessions.headRunId}`,
+        )}`,
+      )
+      .orderBy(min(runs.completedAt))
+  );
+}
+
+/** Those its current path launched: they are the ones it will be told of. */
+export function livingRuns(conversation: ConversationRef): Promise<{ id: string }[]> {
+  const { orgId, sessionId } = conversation;
   return db
     .select({ id: runs.id })
     .from(runs)
@@ -126,6 +208,7 @@ export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id:
         eq(runs.orgId, orgId),
         eq(runs.originChatSessionId, sessionId),
         inArray(runs.status, [...activeRunStatusValues]),
+        launchedOn(currentPath(conversation)),
       ),
     )
     .orderBy(asc(runs.startedAt));
@@ -152,15 +235,17 @@ export interface InlineComposition {
 }
 
 /**
- * The last run the conversation launched of each agent named `agent`: a saved one by its package
- * name or its full id, an inline one by its display name or the id of one of its runs' packages.
+ * The last run the conversation's current path launched of each agent named `agent`: a saved one by
+ * its package name or its full id, an inline one by its display name or the id of one of its runs'
+ * packages.
  * Each inline run has a package of its own: those of one name that continue one another are one
  * agent. Several only when two agents share the name.
  */
 export async function lastAgentRuns(
-  { orgId, sessionId }: ConversationRef,
+  conversation: ConversationRef,
   agent: string,
 ): Promise<AgentRun[]> {
+  const { orgId, sessionId } = conversation;
   const named = alias(runs, "named");
   const exchange = (run: typeof runs | typeof named) =>
     sql`coalesce(${run.conversationId}, ${run.id})`;
@@ -188,6 +273,7 @@ export async function lastAgentRuns(
       and(
         eq(runs.orgId, orgId),
         eq(runs.originChatSessionId, sessionId),
+        launchedOn(currentPath(conversation)),
         or(
           eq(runs.packageId, agent),
           and(eq(packages.ephemeral, false), sql`split_part(${runs.packageId}, '/', 2) = ${agent}`),
@@ -238,7 +324,7 @@ export async function livingRunCounts(
   return new Map(rows.map(({ sessionId, living }) => [sessionId!, living]));
 }
 
-async function runNotices(
+export async function runNotices(
   orgId: string,
   ended: readonly OwedRun[],
   client: Reader,

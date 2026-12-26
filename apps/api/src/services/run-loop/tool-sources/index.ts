@@ -39,6 +39,7 @@ import {
 import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
 import { readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
+import { runGoesWithout } from "../../run-tools-mcp.ts";
 import {
   readIntegrationManifestForRun,
   type ResolvedIntegrationVersion,
@@ -269,8 +270,11 @@ async function openSources(
     }
     if (server?.platformEndpoint) {
       const selected = spec.toolAllowlist?.filter(isAppstrateToolName) ?? [];
+      const goesWithout = (name: string) => runGoesWithout(host, name);
       const runTools = spec.toolAllowlist && {
-        toolAllowlist: spec.toolAllowlist.filter((name) => !isAppstrateToolName(name)),
+        toolAllowlist: spec.toolAllowlist.filter(
+          (name) => !isAppstrateToolName(name) && !goesWithout(name),
+        ),
       };
       const source = platformToolSource({
         ...common,
@@ -291,7 +295,10 @@ async function openSources(
         unavailable: [...source.exposure.unavailable, ...own.unavailable],
       });
       // Appstrate tools the run is not given leave it a warning, never a failed integration.
-      const error = selected.length > 0 ? null : refuseStart(source.exposure);
+      const error =
+        selected.length > 0 || spec.toolAllowlist?.some(goesWithout)
+          ? null
+          : refuseStart(source.exposure);
       if (error) opened.failed = { error };
       else opened.hosted.push({ spec, source });
       if (appstrate) opened.hosted.push({ spec, source: appstrate.source });

@@ -30,7 +30,13 @@
  * context hop for a value that never leaves the file would be pure ceremony.
  */
 
-import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { PackageType } from "@appstrate/core/validation";
 import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
@@ -316,6 +322,8 @@ export interface ChatHost {
   ) => string | undefined;
   /** A page of the organization (an administrator's fix). */
   orgHref: ChatOrgHref;
+  /** The router link, without content, to the settings of the reader's assistant; `null` where they open none. */
+  assistantSettings: ReactElement | null;
   /**
    * A hook returning a space's plain name by id (`undefined` for one the caller does not reach),
    * for the accessible names that carry a space's name where `renderSpaces`' node would not.

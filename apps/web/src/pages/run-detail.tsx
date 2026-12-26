@@ -84,11 +84,11 @@ export function RunDetailPage() {
 
 function RunDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
-  const listCrumb = usePackageListCrumb("agent");
   const studio = useStudioPath();
   const chat = useChatPath();
   const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
   const packageId = `${scope}/${name}`;
+  const listCrumb = usePackageListCrumb("agent", packageId);
   // Skip the agent detail fetch for inline shadow packages — the shadow is
   // filtered from catalog endpoints so the query would 404 on every view.
   const isInlinePath = packageId.startsWith("@inline/");
@@ -164,8 +164,12 @@ function RunDetailBody() {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(items),
-      handedOver: items.some((item) => item.kind === "tool" && item.state === "handed_over"),
-      externalResults: items.filter((item) => item.kind === "client_result"),
+      handedOver: items.some(
+        (item) => item.kind === "tool" && item.client && item.state === "handed_over",
+      ),
+      externalResults: items.flatMap((item) =>
+        item.kind === "client_result" && !item.answer ? [item] : [],
+      ),
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, status, resultsAlone]);

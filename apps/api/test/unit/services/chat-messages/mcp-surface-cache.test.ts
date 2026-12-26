@@ -23,12 +23,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
-import {
-  MCP_SURFACE_CACHE_MAX_ENTRIES,
-  MCP_SURFACE_CACHE_TTL_MS,
-  McpSurfaceCache,
-  platformMcpSurfaceKey,
-} from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
+import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
 import { toolOutputOf } from "@appstrate/ui/transcript/tool-result";
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
@@ -504,45 +499,6 @@ describe("platform MCP surface cache", () => {
     }
     expect(stub.count("server/discover")).toBe(2);
     expect(stub.count("tools/list")).toBe(2);
-  });
-});
-
-describe("McpSurfaceCache", () => {
-  const surface = (name: string) => ({
-    instructions: `for ${name}`,
-    tools: [{ name, inputSchema: { type: "object" as const, properties: {} } }],
-  });
-
-  it("evicts the least recently used entry, refreshing its place on a read but never its TTL", () => {
-    let now = 1_000;
-    const cache = new McpSurfaceCache({ now: () => now });
-    for (let i = 0; i < MCP_SURFACE_CACHE_MAX_ENTRIES; i++) cache.set(`k${i}`, surface(`t${i}`));
-    // Read the oldest halfway to its expiry: it moves to the back of the LRU,
-    // so the overflow evicts the second-oldest…
-    now += MCP_SURFACE_CACHE_TTL_MS / 2;
-    expect(cache.get("k0")).toBeDefined();
-    cache.set("overflow", surface("overflow"));
-    expect(cache.get("k1")).toBeUndefined();
-    now += MCP_SURFACE_CACHE_TTL_MS / 2 - 1;
-    expect(cache.get("k0")).toEqual(surface("t0"));
-    // …but it still expires at the deadline its `set` gave it.
-    now += 1;
-    expect(cache.get("k0")).toBeUndefined();
-    // The entry stored after it keeps its own, later deadline, and a re-store
-    // (the next handshake) is fresh again.
-    expect(cache.get("overflow")).toEqual(surface("overflow"));
-    cache.set("k0", surface("t0"));
-    expect(cache.get("k0")).toEqual(surface("t0"));
-  });
-
-  it("hands every reader its own copy", () => {
-    const cache = new McpSurfaceCache();
-    const original = surface("t");
-    cache.set("k", original);
-    original.tools[0]!.name = "mutated-after-set";
-    const read = cache.get("k")!;
-    read.tools[0]!.inputSchema.properties = { injected: {} };
-    expect(cache.get("k")).toEqual(surface("t"));
   });
 });
 

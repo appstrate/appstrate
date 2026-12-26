@@ -23,6 +23,8 @@ import {
   versionArtifactUnavailable,
 } from "./package-versions.ts";
 import { downloadVersionZip } from "./package-storage.ts";
+import { assistantOwner } from "./assistant/lock.ts";
+import { readDraftSnapshot } from "./package-files.ts";
 import { refreshPackageRecord, unzipPackageArchive } from "./package-archive.ts";
 import { db } from "@appstrate/db/client";
 import { packageVersions } from "@appstrate/db/schema";
@@ -37,11 +39,27 @@ interface ForkResult {
 
 type ForkError =
   | { code: "ALREADY_OWNED" }
+  /** A copy of one's assistant takes no name from it: its slug is drawn at random. */
+  | { code: "NAME_REQUIRED" }
   | { code: "NOT_FOUND" }
   | { code: "NAME_COLLISION"; existingId: string }
   | { code: "UNKNOWN_TYPE"; type: string }
   | { code: "NO_PUBLISHED_VERSION" };
 
+/** What a fork copies. */
+interface ForkSource {
+  /** As a refusal or a log line names it. */
+  label: string;
+  version: string;
+  manifest: Record<string, unknown>;
+  files: Record<string, Uint8Array>;
+}
+
+/**
+ * Copies a package into `homeSpaceId`: the latest published version of one the organization does
+ * not own, or the draft of the caller's own assistant, which has no version. Never what a package
+ * accumulates beside its files (memory, conversations, schedules, settings).
+ */
 export async function forkPackage(
   orgId: string,
   orgSlug: string,
@@ -51,7 +69,9 @@ export async function forkPackage(
   userId?: string,
   customName?: string,
 ): Promise<ForkResult | ForkError> {
-  if (isOwnedByOrg(sourcePackageId, orgSlug)) {
+  const owner = await assistantOwner(sourcePackageId);
+  if (owner !== null && owner !== userId) return { code: "NOT_FOUND" };
+  if (owner === null && isOwnedByOrg(sourcePackageId, orgSlug)) {
     return { code: "ALREADY_OWNED" };
   }
 
@@ -69,10 +89,19 @@ export async function forkPackage(
   const cfg = CONFIG_BY_TYPE[raw.type as PackageType];
   if (!cfg) return { code: "UNKNOWN_TYPE", type: raw.type };
 
-  return forkWithConfig(
+  const ownAssistant = owner !== null && raw.orgId === orgId;
+  if (ownAssistant && !customName) return { code: "NAME_REQUIRED" };
+  const source =
+    ownAssistant && customName
+      ? await draftSource({ id: raw.id, type: cfg.type, orgId }, customName)
+      : await publishedSource(sourcePackageId);
+  if (!source) return { code: "NO_PUBLISHED_VERSION" };
+
+  return copySource(
     orgId,
     orgSlug,
     sourcePackageId,
+    source,
     customName ?? parsed.name,
     cfg,
     homeSpaceId,
@@ -80,47 +109,55 @@ export async function forkPackage(
   );
 }
 
-async function forkWithConfig(
+/** The caller's own assistant, as it stands, shown as `name`: a team's list holds no « My assistant ». */
+async function draftSource(
+  pkg: Parameters<typeof readDraftSnapshot>[0],
+  name: string,
+): Promise<ForkSource> {
+  const { files, draftManifest } = await readDraftSnapshot(pkg);
+  const manifest: Record<string, unknown> = { ...asRecord(draftManifest), display_name: name };
+  return { label: "Draft", version: String(manifest.version), manifest, files };
+}
+
+async function publishedSource(packageId: string): Promise<ForkSource | null> {
+  const latestVersionId = await getLatestVersionId(packageId);
+  if (!latestVersionId) return null;
+
+  const [row] = await db
+    .select({ version: packageVersions.version, manifest: packageVersions.manifest })
+    .from(packageVersions)
+    .where(eq(packageVersions.id, latestVersionId))
+    .limit(1);
+  if (!row) return null;
+
+  const zip = await downloadVersionZip(packageId, row.version);
+  if (!zip) throw versionArtifactUnavailable(packageId, row.version);
+  return {
+    label: `Source version ${row.version}`,
+    version: row.version,
+    manifest: asRecord(row.manifest),
+    files: unzipPackageArchive(zip),
+  };
+}
+
+async function copySource(
   orgId: string,
   orgSlug: string,
   sourcePackageId: string,
-  sourceName: string,
+  source: ForkSource,
+  targetName: string,
   cfg: PackageTypeConfig,
   homeSpaceId: string,
   userId?: string,
 ): Promise<ForkResult | ForkError> {
-  // Resolve latest published version of the source
-  const latestVersionId = await getLatestVersionId(sourcePackageId);
-  if (!latestVersionId) return { code: "NO_PUBLISHED_VERSION" };
-
-  const [versionRow] = await db
-    .select({
-      version: packageVersions.version,
-      manifest: packageVersions.manifest,
-    })
-    .from(packageVersions)
-    .where(eq(packageVersions.id, latestVersionId))
-    .limit(1);
-
-  if (!versionRow) return { code: "NO_PUBLISHED_VERSION" };
-
-  // Download the source version ZIP
-  const sourceZip = await downloadVersionZip(sourcePackageId, versionRow.version);
-  if (!sourceZip) throw versionArtifactUnavailable(sourcePackageId, versionRow.version);
-
-  const zipEntries = unzipPackageArchive(sourceZip);
-
   // Build target packageId
-  const targetId = `@${orgSlug}/${sourceName}`;
+  const targetId = `@${orgSlug}/${targetName}`;
 
   // Check for collision
   const existing = await getPackageById(targetId);
   if (existing) return { code: "NAME_COLLISION", existingId: targetId };
 
-  // Build manifest from the published version snapshot, update name
-  const versionManifest = asRecord(versionRow.manifest);
-
-  const renamed = dropRetiredDependencyKeys({ ...versionManifest, name: targetId });
+  const renamed = dropRetiredDependencyKeys({ ...source.manifest, name: targetId });
   const updatedManifest = withoutAppstrateTools(renamed)?.value ?? renamed;
 
   // Look, warn, NEVER reject. A source manifest invalid for any reason (missing `type` /
@@ -135,10 +172,10 @@ async function forkWithConfig(
   // So the operator gets a log line, and the fork proceeds.
   const validation = validateManifest(updatedManifest, { retiredDependencyKeys: "tolerate" });
   if (!validation.valid) {
-    logger.warn("forking an invalid published manifest", {
+    logger.warn("forking an invalid manifest", {
       sourcePackageId,
       packageId: targetId,
-      version: versionRow.version,
+      version: source.version,
       errors: validation.errors,
     });
   }
@@ -154,7 +191,7 @@ async function forkWithConfig(
     logger.warn("normalizing drifted manifest type on fork", {
       sourcePackageId,
       packageId: targetId,
-      version: versionRow.version,
+      version: source.version,
       manifestType: String(updatedManifest.type),
       packageType: cfg.type,
     });
@@ -165,7 +202,7 @@ async function forkWithConfig(
   // reject: the fork mints a draft that every connect reads, and a camelCase
   // identity claim key there would key its new connections on the fallback in
   // silence. The source's owner fixes it by publishing a conforming version.
-  assertManifestConforms(cfg.type, updatedManifest, `Source version ${versionRow.version}: `);
+  assertManifestConforms(cfg.type, updatedManifest, `${source.label}: `);
 
   // `packages.draft_content` of the fork, read from the SAME declaration every
   // other writer of that column reads (`PACKAGE_CONTENT_ENTRY`) rather than
@@ -187,16 +224,16 @@ async function forkWithConfig(
   // materialize manifest JSON AS the agent's `prompt.md`.
   const manifestText = JSON.stringify(updatedManifest, null, 2);
   const contentEntry = PACKAGE_CONTENT_ENTRY[cfg.type];
-  const contentBytes = zipEntries[contentEntry.path];
+  const contentBytes = source.files[contentEntry.path];
   const content = contentBytes
     ? new TextDecoder().decode(contentBytes)
     : contentEntry.required
       ? ""
       : manifestText;
 
-  // Build draft storage files from the version ZIP entries
+  // Build draft storage files from the source's
   const draftFiles: Record<string, Uint8Array> = {};
-  for (const [path, data] of Object.entries(zipEntries)) {
+  for (const [path, data] of Object.entries(source.files)) {
     if (path === "manifest.json") continue;
     draftFiles[path] = data;
   }
@@ -204,7 +241,7 @@ async function forkWithConfig(
   // from, so "the column equals this package's manifest.json" is structural
   // rather than two serializations that happen to agree today.
   draftFiles["manifest.json"] = new TextEncoder().encode(manifestText);
-  refreshPackageRecord(draftFiles, zipEntries);
+  refreshPackageRecord(draftFiles, source.files);
 
   // Create the fork package (draft): row and archive commit together, under
   // the draft lock every writer of the archive's key holds. The key may still
@@ -215,11 +252,11 @@ async function forkWithConfig(
       {
         id: targetId,
         name:
-          typeof versionManifest.display_name === "string"
-            ? versionManifest.display_name
+          typeof source.manifest.display_name === "string"
+            ? source.manifest.display_name
             : undefined,
         description:
-          typeof versionManifest.description === "string" ? versionManifest.description : undefined,
+          typeof source.manifest.description === "string" ? source.manifest.description : undefined,
         content,
         createdBy: userId,
         homeSpaceId,
@@ -238,7 +275,7 @@ async function forkWithConfig(
   // Create a local published version
   await createVersionAndUpload({
     packageId: newPkg.id,
-    version: versionRow.version,
+    version: source.version,
     createdBy: userId ?? null,
     zipBuffer: newZipBuffer,
     manifest: updatedManifest,

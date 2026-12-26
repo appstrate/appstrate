@@ -19,7 +19,7 @@ import type { ModuleResource, ModuleResources, OrgRole, SpaceRolePreset } from "
 import type { ModulePrincipalPermissions } from "./principal-permissions.ts";
 import type { ModelPayer } from "./model-payer.ts";
 import type { CredentialDeathCause, ModelApiShape } from "./sidecar-types.ts";
-import type { ChatConversationState, ChatSendBody } from "./chat-contract.ts";
+import type { ChatConversationState, ChatPath, ChatSendBody } from "./chat-contract.ts";
 import type { ModelGenerationSettings } from "./model-generation.ts";
 import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
@@ -1596,12 +1596,26 @@ export interface PlatformServices {
     remove(orgId: string, chatSessionId: string): Promise<void>;
     /** The composer's `/` menu, for a conversation limited to `spaceId` when it is given. */
     commands(c: Context, spaceId: string | undefined): Promise<Response>;
-    /** A page of the conversation's entries as a reader is served them. */
+    /**
+     * A page of the entries of the conversation's current path, as a reader is served them; refused
+     * (409 `chat_head_moved`) after an entry that is not on it.
+     */
     transcript(
       orgId: string,
       chatSessionId: string,
       page: { afterId?: number; limit: number },
     ): Promise<TranscriptEntry[]>;
+    /** Its current path, and the other versions of its messages. */
+    path(orgId: string, chatSessionId: string): Promise<ChatPath>;
+    /**
+     * Go back to the version `turnId` of a message, down to the last message under it; refused
+     * (409) unless `headTurnId` is the head and has ended.
+     */
+    showVersion(
+      orgId: string,
+      chatSessionId: string,
+      choice: { turnId: string; headTurnId: string },
+    ): Promise<ChatPath>;
     /** By conversation; one with no message and no run going is absent. */
     states(
       orgId: string,
@@ -1621,7 +1635,7 @@ export interface PlatformServices {
     ): Promise<{ headRunId: string; spaceIds: string[] }>;
     /** The status of a run changed: the conversation that launched it, if one did, is told. */
     runStatusChanged(
-      change: Pick<RunStatusChangeParams, "orgId" | "runId" | "status">,
+      change: Pick<RunStatusChangeParams, "orgId" | "runId" | "status" | "messageSessionId">,
     ): Promise<void>;
   };
   /**

@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, getTableColumns, min } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
@@ -110,8 +110,15 @@ async function former(
   return id;
 }
 
+/** In the order of their entries: two of them can start within one millisecond. */
 const messagesOf = (id: string) =>
-  db.select().from(runs).where(eq(runs.messageSessionId, id)).orderBy(asc(runs.startedAt));
+  db
+    .select(getTableColumns(runs))
+    .from(runs)
+    .innerJoin(transcriptEntries, eq(transcriptEntries.runId, runs.id))
+    .where(eq(runs.messageSessionId, id))
+    .groupBy(runs.id)
+    .orderBy(asc(min(transcriptEntries.id)));
 const runOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
 
 const convert = () => runConversationsToRuns({ apply: true, out: () => {} });

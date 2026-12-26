@@ -20,6 +20,8 @@ export function useSettingDraft<T>(stored: T) {
     value: state.value,
     baseline: state.baseline,
     dirty,
+    /** The stored value changed under the edit, to something else. */
+    overtaken: dirty && source !== stableJson(state.baseline) && source !== stableJson(state.value),
     set: (next: SetStateAction<T>) =>
       setState((previous) => ({
         ...previous,

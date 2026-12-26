@@ -109,7 +109,7 @@ Creating a package needs the type's `write` permission (`agents:write`, `skills:
 
 ## Forking
 
-`POST /api/packages/{scope}/{name}/fork` copies a package your organization does not own, for example a system package, under your scope. The copy is based on the latest published version, so the source needs one. Packages your organization already owns are edited in place and do not need forking. A forked agent loses the same tools as an [imported one](#importing) (Preview).
+`POST /api/packages/{scope}/{name}/fork` copies a package your organization does not own, for example a system package, under your scope. The copy is based on the latest published version, so the source needs one. Packages your organization already owns are edited in place and do not need forking, except [your assistant](/using-appstrate/chat#my-assistant): it has no version, so the copy takes what it holds now, and `name` is required and becomes the copy's display name (Preview). A forked agent loses the same tools as an [imported one](#importing) (Preview).
 
 ## System packages
 

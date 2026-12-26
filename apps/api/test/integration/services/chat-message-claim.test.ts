@@ -5,13 +5,15 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { isEmbeddedDb } from "@appstrate/db/client";
-import { chatSessions, runs } from "@appstrate/db/schema";
+import { chatSessions, organizations, packages, runs } from "@appstrate/db/schema";
+import { ApiError } from "@appstrate/core/api-errors";
 import { prefixedId } from "@appstrate/db/ids";
 import {
   claimMessage,
   releaseMessage,
   type MessageClaim,
 } from "../../../src/services/chat-messages/claim.ts";
+import { showVersion } from "../../../src/services/chat-messages/show-version.ts";
 import {
   deleteConversation,
   deleteMessageRuns,
@@ -64,7 +66,7 @@ describe("taking a conversation's turn", () => {
 
   it("makes the first message the head, a conversation of its own", async () => {
     const claim = message();
-    expect(await claimMessage(claim)).toEqual({ claimed: true, previousRunId: null });
+    expect(await claimMessage(claim)).toEqual({ claimed: true });
     const [run] = await messages();
     expect(run).toMatchObject({
       id: claim.runId,
@@ -87,9 +89,52 @@ describe("taking a conversation's turn", () => {
     await end(first.runId);
     await claimMessage(second);
     await end(second.runId);
-    expect(await claimMessage(third)).toEqual({ claimed: true, previousRunId: second.runId });
+    expect(await claimMessage(third)).toEqual({ claimed: true });
     const run = (await messages()).find(({ id }) => id === third.runId);
     expect(run).toMatchObject({ previousRunId: second.runId, conversationId: first.runId });
+  });
+
+  it("asks no package of a message that runs on none", async () => {
+    const claim = message({ packageId: null });
+    expect(await claimMessage(claim)).toEqual({ claimed: true });
+    expect((await conversation()).headRunId).toBe(claim.runId);
+  });
+
+  it("is refused once the assistant is deleted, and writes nothing", async () => {
+    const { packageId } = assistant;
+    const moved = { claimed: false, reason: "moved" } as const;
+    await db.delete(packages).where(eq(packages.id, packageId));
+    expect(await claimMessage(message())).toEqual(moved);
+    expect(await messages()).toEqual([]);
+    expect((await conversation()).headRunId).toBeNull();
+    await db.delete(organizations).where(eq(organizations.id, ctx.orgId));
+    await expect(claimMessage(message())).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("makes another version of a message the head, in place of what followed the first", async () => {
+    const first = message();
+    const second = message({ read: readAt(first.runId) });
+    await claimMessage(first);
+    await end(first.runId);
+    await claimMessage(second);
+    await end(second.runId);
+    const again = message({ read: readAt(second.runId), previousRunId: first.runId });
+    expect(await claimMessage(again)).toEqual({ claimed: true });
+    expect((await conversation()).headRunId).toBe(again.runId);
+    await end(again.runId);
+    // Of the first message: a conversation of runs of its own, in the same one of the chat.
+    const opening = message({ read: readAt(again.runId), previousRunId: null });
+    expect(await claimMessage(opening)).toEqual({ claimed: true });
+    const stored = new Map((await messages()).map((run) => [run.id, run]));
+    expect(stored.size).toBe(4);
+    expect(stored.get(again.runId)).toMatchObject({
+      previousRunId: first.runId,
+      conversationId: first.runId,
+    });
+    expect(stored.get(opening.runId)).toMatchObject({ previousRunId: null, conversationId: null });
+    // Taken back, the head is the one it had found, not the message it went on from.
+    await releaseMessage(opening, again.runId);
+    expect((await conversation()).headRunId).toBe(again.runId);
   });
 
   it("gives the turn to one of many messages sent at once", async () => {
@@ -117,7 +162,7 @@ describe("taking a conversation's turn", () => {
     const first = message();
     await claimMessage(first);
     await end(first.runId);
-    expect(await claimMessage(message())).toEqual({ claimed: false, reason: "in_flight" });
+    expect(await claimMessage(message())).toEqual({ claimed: false, reason: "head_moved" });
   });
 
   it("refuses a message whose conversation changed its limit, or is another's", async () => {
@@ -148,15 +193,14 @@ describe("taking a conversation's turn", () => {
     const refused = message({ read: readAt(first.runId) });
     await claimMessage(first);
     await end(first.runId);
-    const claimed = await claimMessage(refused);
-    expect(claimed).toEqual({ claimed: true, previousRunId: first.runId });
+    expect(await claimMessage(refused)).toEqual({ claimed: true });
     await releaseMessage(refused, first.runId);
     expect((await messages()).map(({ id }) => id)).toEqual([first.runId]);
     expect((await conversation()).headRunId).toBe(first.runId);
-    expect(await claimMessage(message({ read: readAt(first.runId) }))).toEqual({
-      claimed: true,
-      previousRunId: first.runId,
-    });
+    const next = message({ read: readAt(first.runId) });
+    expect(await claimMessage(next)).toEqual({ claimed: true });
+    const run = (await messages()).find(({ id }) => id === next.runId);
+    expect(run!.previousRunId).toBe(first.runId);
   });
 
   it("leaves the conversation where it was among the others until something is stored of a message", async () => {
@@ -188,12 +232,43 @@ describe("taking a conversation's turn", () => {
     expect((await conversation()).headRunId).toBe(stopped.runId);
   });
 
+  it("keeps a version stopped then taken back once another one took its place", async () => {
+    const first = message();
+    const second = message({ read: readAt(first.runId) });
+    await claimMessage(first);
+    await end(first.runId);
+    await claimMessage(second);
+    await end(second.runId);
+    const stopped = message({ read: readAt(second.runId), previousRunId: first.runId });
+    const next = message({ read: readAt(stopped.runId), previousRunId: first.runId });
+    await claimMessage(stopped);
+    await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, stopped.runId));
+    await claimMessage(next);
+    // No message continues it, but it is the head the next one goes back to.
+    await releaseMessage(stopped, second.runId);
+    await releaseMessage(next, stopped.runId);
+    expect((await conversation()).headRunId).toBe(stopped.runId);
+    expect((await messages()).map(({ id }) => id).toSorted()).toEqual(
+      [first.runId, second.runId, stopped.runId].toSorted(),
+    );
+  });
+
   it("deletes more messages than a statement takes parameters", async () => {
     const claim = message();
     await claimMessage(claim);
     const others = Array.from({ length: 70_000 }, (_, i) => `run_${i}`);
     await db.transaction((tx) => deleteMessageRuns(tx, ctx.orgId, [claim.runId, ...others]));
     expect(await messages()).toEqual([]);
+  });
+
+  it("leaves the head another message became when one is taken back late", async () => {
+    const refused = message();
+    await claimMessage(refused);
+    await end(refused.runId);
+    const next = message({ read: readAt(refused.runId), previousRunId: null });
+    expect(await claimMessage(next)).toEqual({ claimed: true });
+    await releaseMessage(refused, null);
+    expect((await conversation()).headRunId).toBe(next.runId);
   });
 
   it("deletes a conversation with its messages, one of them still answering", async () => {
@@ -208,7 +283,7 @@ describe("taking a conversation's turn", () => {
   });
 
   // Rounds: which locks meet is the scheduler's to say.
-  it("deletes a conversation while entries are stored and messages sent or taken back, without a deadlock", async () => {
+  it("deletes a conversation while entries are stored, messages sent or taken back, and paths chosen, without a deadlock", async () => {
     const entry = {
       kind: "message" as const,
       role: "user" as const,
@@ -219,20 +294,36 @@ describe("taking a conversation's turn", () => {
       appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [entry]).catch((err: unknown) => {
         if (String(err instanceof Error && err.cause).includes("deadlock")) throw err;
       });
-    for (let round = 0; round < 15; round++) {
+    for (let round = 0; round < 24; round++) {
       chatSessionId = await seedConversation(ctx);
       const first = message();
-      const second = message({ read: readAt(first.runId) });
+      const other = message({ read: readAt(first.runId), previousRunId: null });
       await claimMessage(first);
       await store(first.runId);
-      if (round % 2 === 0) await end(first.runId);
+      let head = first.runId;
+      if (round % 3 > 0) {
+        await end(first.runId);
+        await claimMessage(other);
+        head = other.runId;
+      }
+      if (round % 2 === 0) await end(head);
+      const second = message({
+        read: readAt(head),
+        previousRunId: round % 4 < 2 ? head : first.runId,
+      });
       await Promise.all([
         store(first.runId),
         store(first.runId),
         claimMessage(second).then(async ({ claimed }) => {
           if (!claimed) return;
           await Promise.all([store(second.runId), store(second.runId)]);
-          if (round % 4 === 0) await releaseMessage(second, first.runId);
+          if (round % 4 === 0) await releaseMessage(second, head);
+        }),
+        showVersion(
+          { orgId: ctx.orgId, sessionId: chatSessionId },
+          { turnId: first.runId, headTurnId: head },
+        ).catch((err: unknown) => {
+          if (!(err instanceof ApiError)) throw err;
         }),
         deleteConversation(ctx.orgId, chatSessionId),
         store(first.runId),
