@@ -11,11 +11,11 @@
  * attribution names.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createSocket } from "node:dgram";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { Socket as DgramSocket } from "node:dgram";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { connect, createServer, Server, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -353,42 +353,6 @@ describe("process adapter — runner uids and peer attribution", () => {
   });
 });
 
-/** Whether `port` on 127.0.0.1 can be bound right now (nothing holds it). */
-async function bindable(kind: "tcp" | "udp", port: number): Promise<boolean> {
-  if (kind === "tcp") {
-    const server = createServer();
-    const bound = await new Promise<boolean>((resolve) => {
-      server.once("error", () => resolve(false));
-      server.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (bound) await new Promise<void>((resolve) => server.close(() => resolve()));
-    return bound;
-  }
-  const socket = createSocket("udp4");
-  const bound = await new Promise<boolean>((resolve) => {
-    socket.once("error", () => resolve(false));
-    socket.bind(port, "127.0.0.1", () => resolve(true));
-  });
-  if (bound) await new Promise<void>((resolve) => socket.close(() => resolve()));
-  return bound;
-}
-
-/** A port on 127.0.0.1 nothing holds, for the plane to bind in place of 53/443/80. */
-async function freePort(kind: "tcp" | "udp"): Promise<number> {
-  if (kind === "tcp") {
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as AddressInfo;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    return port;
-  }
-  const socket = createSocket("udp4");
-  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
-  const { port } = socket.address();
-  await new Promise<void>((resolve) => socket.close(() => resolve()));
-  return port;
-}
-
 describe("process adapter — transparent egress plane (#779)", () => {
   const FIRST = FIXTURE_RUNNER_UIDS.first;
   const ALLOWED = "api.allowed.test";
@@ -412,7 +376,24 @@ describe("process adapter — transparent egress plane (#779)", () => {
   let bundleRoot: string;
   let runnerExec: PassthroughRunnerExec;
   let adapters: IntegrationRuntimeAdapter[];
-  let ports: { dns: number; tls: number; http: number };
+  /**
+   * The sockets the plane opened. It binds port 0, and the tests read the ports
+   * off these: a port picked ahead of the bind can be taken before it.
+   */
+  let opened: { dns: DgramSocket[]; splicers: Server[] };
+  let stopWatching: () => void;
+  const portOf = (server: Server | undefined) => (server!.address() as AddressInfo).port;
+  const ports = {
+    get dns() {
+      return opened.dns[0]!.address().port;
+    },
+    get tls() {
+      return portOf(opened.splicers[0]);
+    },
+    get http() {
+      return portOf(opened.splicers[1]);
+    },
+  };
   let upstream: { server: Server; port: number; received: Buffer[]; sockets: Socket[] };
   /** Loopback client port → the uid the socket table says owns it. */
   let owners: Map<number, { uid: number; listenerPort: number }>;
@@ -433,7 +414,7 @@ describe("process adapter — transparent egress plane (#779)", () => {
     const adapter = createProcessIntegrationRuntimeAdapter({
       readProcNetTcp,
       transparentPlane: {
-        ports,
+        ports: { dns: 0, tls: 0, http: 0 },
         splicer: {
           upstreamPort: upstream.port,
           isBlockedHostFn: () => false,
@@ -495,7 +476,6 @@ describe("process adapter — transparent egress plane (#779)", () => {
     adapters = [];
     owners = new Map();
     registered = Promise.resolve();
-    ports = { dns: await freePort("udp"), tls: await freePort("tcp"), http: await freePort("tcp") };
     const received: Buffer[] = [];
     const sockets: Socket[] = [];
     const server = createServer((socket) => {
@@ -508,25 +488,40 @@ describe("process adapter — transparent egress plane (#779)", () => {
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     upstream = { server, port: (server.address() as AddressInfo).port, received, sockets };
+    // Installed last, so the first sockets they see are the plane's.
+    const bind = spyOn(DgramSocket.prototype, "bind");
+    const listen = spyOn(Server.prototype, "listen");
+    opened = {
+      dns: bind.mock.contexts as DgramSocket[],
+      splicers: listen.mock.contexts as Server[],
+    };
+    stopWatching = () => {
+      bind.mockRestore();
+      listen.mockRestore();
+    };
   });
 
   afterEach(async () => {
     for (const adapter of adapters) await adapter.shutdown();
+    stopWatching();
     for (const socket of upstream.sockets) socket.destroy();
     await new Promise<void>((resolve) => upstream.server.close(() => resolve()));
     await runnerExec.restore();
     await rm(bundleRoot, { recursive: true, force: true });
   });
 
-  /** Whether the plane holds its three ports (all three, or none). */
-  async function planeUp(): Promise<boolean> {
-    const free = [
-      await bindable("udp", ports.dns),
-      await bindable("tcp", ports.tls),
-      await bindable("tcp", ports.http),
-    ];
-    expect(new Set(free).size).toBe(1);
-    return !free[0];
+  /** Every socket the plane ever opened, and whether it still holds it: one start opens three. */
+  function planeSockets(): Array<"open" | "closed"> {
+    const bound = (socket: DgramSocket) => {
+      try {
+        return socket.address().port > 0;
+      } catch {
+        return false; // Not running: `address()` throws.
+      }
+    };
+    return [...opened.dns.map(bound), ...opened.splicers.map((server) => server.listening)].map(
+      (open) => (open ? "open" : "closed"),
+    );
   }
 
   it("answers the runners' DNS with 127.0.0.1, and warns about nothing", async () => {
@@ -576,9 +571,9 @@ describe("process adapter — transparent egress plane (#779)", () => {
 
   it("starts no plane at prepare, nor for a MITM-delivery runner", async () => {
     const adapter = await newAdapter();
-    expect(await planeUp()).toBe(false);
+    expect(planeSockets()).toEqual([]);
     await spawn(adapter, "@orga/mitm", mitmEgress());
-    expect(await planeUp()).toBe(false);
+    expect(planeSockets()).toEqual([]);
   });
 
   it("starts the plane once, on the first plain-CONNECT spawns, even concurrent ones", async () => {
@@ -588,9 +583,9 @@ describe("process adapter — transparent egress plane (#779)", () => {
       spawn(adapter, "@orga/a", connectEgress),
       spawn(adapter, "@orga/b", connectEgress),
     ]);
-    // A second start would fail to bind the ports the first holds, and warn.
     expect(warnings).toEqual([]);
-    expect(await planeUp()).toBe(true);
+    // A second start would open three more.
+    expect(planeSockets()).toEqual(["open", "open", "open"]);
   });
 
   it("starts no plane for a spawn that reaches it after shutdown", async () => {
@@ -599,15 +594,15 @@ describe("process adapter — transparent egress plane (#779)", () => {
     const spawning = spawn(adapter, "@orga/connect", connectEgress);
     await adapter.shutdown();
     await expect(spawning).rejects.toThrow(/shut down/);
-    expect(await planeUp()).toBe(false);
+    expect(planeSockets()).toEqual([]);
   });
 
   it("closes the plane on shutdown, idempotently", async () => {
     const adapter = await newAdapter();
     await spawn(adapter, "@orga/connect", connectEgress);
-    expect(await planeUp()).toBe(true);
+    expect(planeSockets()).toEqual(["open", "open", "open"]);
     await adapter.shutdown();
     await adapter.shutdown();
-    expect(await planeUp()).toBe(false);
+    expect(planeSockets()).toEqual(["closed", "closed", "closed"]);
   });
 });
