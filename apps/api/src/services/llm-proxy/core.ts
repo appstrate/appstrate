@@ -10,11 +10,13 @@
  *      via `loadModel()`. Fail closed on protocol mismatch.
  *   3. Substitute the preset id → real upstream id, forward to the adapter's
  *      upstream base URL with adapter-specific headers.
- *   4. Stream the response through to the caller verbatim; tap the
+ *   4. When the provider answers that the connection's quota is exhausted, resolve the preset
+ *      again and send the same call to the connection that serves it now, each at most once.
+ *   5. Stream the response through to the caller verbatim; tap the
  *      bytes in parallel (via `tee()`) to parse usage for accounting.
- *   5. Insert one `llm_usage` row (source="proxy") with cost = Σ(tokens × cost/1e6).
+ *   6. Insert one `llm_usage` row (source="proxy") with cost = Σ(tokens × cost/1e6).
  *
- * Zero retries, zero body rewrites beyond `model` and `prepareRequest`. Anthropic prompt
+ * No other retry, zero body rewrites beyond `model` and `prepareRequest`. Anthropic prompt
  * caching blocks, extended-thinking, tool use — all pass untouched.
  */
 
@@ -34,6 +36,11 @@ import {
   parseProxyRequest,
 } from "./helpers.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
+import {
+  observeRefusal,
+  observeReplyEnd,
+  type ConnectionCall,
+} from "../model-providers/quota-set-aside.ts";
 import { refusesApiKey } from "../model-providers/refused-key.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal } from "./types.ts";
 import { llmProxyUpstreamPath, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
@@ -43,6 +50,7 @@ import { SsrfBlockedError } from "@appstrate/core/ssrf";
 import { getModelProvider } from "../model-providers/registry.ts";
 import {
   clearModelCredentialRejections,
+  isStoredModelSecret,
   recordModelCredentialRejection,
 } from "../model-providers/credentials.ts";
 import type { ModelSwap } from "@appstrate/core/sidecar-types";
@@ -160,21 +168,43 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   if (presetId === undefined) {
     throw new Error("llm-proxy: a shape whose URL names the model needs its preset from the URL");
   }
-  const resolved = await resolvePresetForOrg(presetId, inputs, inputs.adapter.apiShape);
-
-  // No fingerprint forging: an OAuth-subscription provider has no path through
-  // this generic gateway (a bare bearer won't satisfy a subscription upstream).
-  // Subscription chat runs on the in-process Pi engine (module-chat), not here;
-  // a subscription run's loop calls its upstream directly. Reject them here.
-  if (getModelProvider(resolved.providerId)?.authMode === "oauth2") {
-    throw new LlmProxyUnsupportedSubscriptionError(resolved.providerId);
-  }
+  let resolved = await resolvePresetForOrg(presetId, inputs, inputs.adapter.apiShape);
 
   // The ADAPTER makes the body meterable, for EVERY preset: an org-owned call
   // with no parseable usage is as unaccounted as a system one.
-  const rewrittenBody = request.rewriteModel(resolved.modelId, (body) =>
-    inputs.adapter.prepareRequest?.(body),
-  );
+  const rewrite = (original: typeof request) =>
+    original.rewriteModel(resolved.modelId, (body) => inputs.adapter.prepareRequest?.(body));
+  const rewrittenBody = rewrite(request);
+
+  // Gate EVERY proxy call immediately before the upstream request,
+  // platform-paid and BYOK alike. This closes the remote-run path where run
+  // creation cannot know whether the remote runner will later select a system
+  // preset, and it stops the platform from deciding on the metering module's
+  // behalf that an org-credential call is free (the seam reports
+  // `credentialSource` and the module decides).
+  await inputs.beforeUpstream?.(resolved, presetId);
+
+  const send = (body: Uint8Array) => sendUpstream(inputs, presetId, resolved, body, request.stream);
+  let { upstream, started } = await send(rewrittenBody);
+  const tried = new Set([connectionAndSecret(resolved)]);
+  while (await observeReply(inputs.principal.orgId, resolved, upstream)) {
+    const next = await nextConnection(presetId, inputs, resolved.credentialSource, tried);
+    if (!next) break;
+    logger.info("llm-proxy: quota exhausted, call sent to the next connection", {
+      requestId: inputs.requestId,
+      runId: inputs.runId,
+      presetId,
+      status: upstream.status,
+      credentialId: resolved.credentialId,
+      nextCredentialId: next.credentialId,
+    });
+    void upstream.body?.cancel().catch(() => {});
+    tried.add(connectionAndSecret(next));
+    resolved = next;
+    // Parsed again: `rewrite` edits what it is given.
+    const original = parseProxyRequest(inputs.rawBody, inputs.adapter.apiShape);
+    ({ upstream, started } = await send(rewrite(original)));
+  }
 
   // Model-alias swap. When the resolved preset is an alias, the
   // upstream echoes the REAL id in its response `model` field (and may name it
@@ -186,14 +216,38 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     ? { alias: presetId, real: resolved.modelId }
     : null;
 
-  // Gate EVERY proxy call immediately before the upstream request,
-  // platform-paid and BYOK alike. This closes the remote-run path where run
-  // creation cannot know whether the remote runner will later select a system
-  // preset, and it stops the platform from deciding on the metering module's
-  // behalf that an org-credential call is free (the seam reports
-  // `credentialSource` and the module decides).
-  await inputs.beforeUpstream?.(resolved, presetId);
+  const call = connectionCall(inputs.principal.orgId, resolved);
+  // Forward + meter, weaving in the alias-swap (every branch).
+  const relayed = await forwardMeteredResponse(
+    upstream,
+    inputs.adapter,
+    {
+      principal: inputs.principal,
+      runId: inputs.runId,
+      chatSessionId: inputs.chatSessionId,
+      presetId,
+      resolved,
+      started,
+      requestId: inputs.requestId,
+    },
+    {
+      swap,
+      maxFrameChars: usageFrameBound(maxBytes),
+      onReplyEnd: call ? (error) => observeReplyEnd(call, error) : undefined,
+    },
+  );
+  relayed.headers.append("Proxy-Status", relayedProxyStatus(upstream.status));
+  return relayed;
+}
 
+/** Send the call to the connection of `resolved`, and answer the provider's reply, whatever it is. */
+async function sendUpstream(
+  inputs: ProxyCallInputs,
+  presetId: string,
+  resolved: BoundModel,
+  body: Uint8Array,
+  stream: boolean,
+): Promise<{ upstream: Response; started: number }> {
   const upstreamUrl = joinUpstreamUrl(
     resolved.baseUrl,
     llmProxyUpstreamPath(inputs.adapter.apiShape, resolved.modelId),
@@ -262,11 +316,11 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
       {
         method: "POST",
         headers: upstreamHeaders,
-        body: rewrittenBody,
+        body,
       },
       {
         maxRedirects: 0,
-        timeoutMs: request.stream ? LLM_FIRST_RESPONSE_TIMEOUT_MS : LLM_NON_STREAMING_TIMEOUT_MS,
+        timeoutMs: stream ? LLM_FIRST_RESPONSE_TIMEOUT_MS : LLM_NON_STREAMING_TIMEOUT_MS,
         logger,
         ...(inputs.fetchImpl ? { fetchImpl: inputs.fetchImpl } : {}),
       },
@@ -300,45 +354,71 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     });
     throw unreachableUpstream(presetId, code);
   }
+  return { upstream, started };
+}
 
+/**
+ * What the reply says of the connection that was called, its key and its quota. Answers whether
+ * the quota is exhausted, and leaves the reply whole.
+ */
+async function observeReply(
+  orgId: string,
+  resolved: BoundModel,
+  upstream: Response,
+): Promise<boolean> {
   // Only an org's own credential can be revoked from under it; the headers
   // that could forge a refusal are never forwarded (`forwardedLlmRequestHeaders`).
   if (resolved.credentialId && (await refusesApiKey(upstream))) {
-    await recordModelCredentialRejection(
-      inputs.principal.orgId,
-      resolved.credentialId,
-      resolved.apiKey,
-    );
+    await recordModelCredentialRejection(orgId, resolved.credentialId, resolved.apiKey);
   } else if (upstream.ok && resolved.credentialId) {
-    clearModelCredentialRejections(inputs.principal.orgId, resolved.credentialId).catch(
-      (err: unknown) =>
-        logger.warn("llm-proxy: could not clear the credential's rejection streak", {
-          credentialId: resolved.credentialId,
-          error: getErrorMessage(err),
-        }),
+    clearModelCredentialRejections(orgId, resolved.credentialId).catch((err: unknown) =>
+      logger.warn("llm-proxy: could not clear the credential's rejection streak", {
+        credentialId: resolved.credentialId,
+        error: getErrorMessage(err),
+      }),
     );
   }
+  const call = connectionCall(orgId, resolved);
+  return call !== null && observeRefusal(call, upstream);
+}
 
-  // Forward + meter, weaving in the alias-swap (every branch).
-  const relayed = await forwardMeteredResponse(
-    upstream,
-    inputs.adapter,
-    {
-      principal: inputs.principal,
-      runId: inputs.runId,
-      chatSessionId: inputs.chatSessionId,
-      presetId,
-      resolved,
-      started,
+/** The call as its connection's quota is concerned; null on the platform's own key. */
+function connectionCall(
+  orgId: string,
+  { credentialId, modelId, apiKey }: BoundModel,
+): ConnectionCall | null {
+  if (!credentialId) return null;
+  const isCurrent = () => isStoredModelSecret(orgId, credentialId, apiKey);
+  return { orgId, credentialId, modelId, isCurrent };
+}
+
+const connectionAndSecret = ({ credentialId, apiKey }: BoundModel) => `${credentialId}:${apiKey}`;
+
+/**
+ * The connection that serves the preset now that the last one called is set aside, or null: the
+ * caller then gets that one's refusal. The call was admitted once, for `admitted`: a connection
+ * someone else pays for would need an admission of its own. A connection already `tried` serves
+ * again only with another secret: its key was replaced since.
+ */
+async function nextConnection(
+  presetId: string,
+  inputs: ProxyCallInputs,
+  admitted: BoundModel["credentialSource"],
+  tried: ReadonlySet<string>,
+): Promise<BoundModel | null> {
+  try {
+    const next = await resolvePresetForOrg(presetId, inputs, inputs.adapter.apiShape);
+    return next.credentialSource === admitted && !tried.has(connectionAndSecret(next))
+      ? next
+      : null;
+  } catch (err) {
+    logger.warn("llm-proxy: no other connection could be resolved", {
       requestId: inputs.requestId,
-    },
-    {
-      swap,
-      maxFrameChars: usageFrameBound(maxBytes),
-    },
-  );
-  relayed.headers.append("Proxy-Status", relayedProxyStatus(upstream.status));
-  return relayed;
+      presetId,
+      error: getErrorMessage(err),
+    });
+    return null;
+  }
 }
 
 /** The model's upstream resolves into a blocked range: never names the host or the reason. */
@@ -384,7 +464,17 @@ async function resolvePresetForOrg(
   if (loaded.apiShape !== expectedApi) {
     throw new LlmProxyModelApiMismatchError(presetId, expectedApi, loaded.apiShape, loaded.aliased);
   }
-  return requireBoundModel(loaded, inputs.payerUserId);
+  const resolved = requireBoundModel(loaded, inputs.payerUserId);
+
+  // No fingerprint forging: an OAuth-subscription provider has no path through
+  // this generic gateway (a bare bearer won't satisfy a subscription upstream).
+  // Subscription chat runs on the in-process Pi engine (module-chat), not here;
+  // a subscription run's loop calls its upstream directly. Reject them here.
+  if (getModelProvider(resolved.providerId)?.authMode === "oauth2") {
+    throw new LlmProxyUnsupportedSubscriptionError(resolved.providerId);
+  }
+
+  return resolved;
 }
 
 function joinUpstreamUrl(base: string, path: string): string {

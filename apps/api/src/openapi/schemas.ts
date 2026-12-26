@@ -265,7 +265,10 @@ export const MODEL_ERROR_SCHEMA = {
       properties: {
         category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
         reason: extensibleEnum(MODEL_ERROR_REASONS, {
-          description: "Known provider reason carried by the terminal refusal.",
+          description:
+            "Known cause of the failure, finer than its category. `quota_exhausted`: the quota of the " +
+            "model connection is used up; a new run uses the next connection of the configuration, " +
+            "if there is one.",
         }),
         retryable: { type: "boolean" },
         status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
@@ -2169,7 +2172,7 @@ export const schemas = {
       model_connection_label: {
         type: ["string", "null"],
         description:
-          "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
+          "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended or its quota is exhausted.",
       },
       run_size: {
         ...NULLABLE_RUN_SIZE,
@@ -2689,6 +2692,7 @@ export const schemas = {
       "suspended",
       "suspended_at",
       "suspended_by",
+      "quota_exhausted",
       "serves_model_ids",
       "created_by",
       "createdAt",
@@ -2768,6 +2772,26 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The user who set it aside; `null` unless `suspended`, when a delegate (an API key or an end user) did it, and once that user is deleted.",
+      },
+      quota_exhausted: {
+        type: ["object", "null"],
+        required: ["until", "scope"],
+        properties: {
+          until: {
+            type: "string",
+            format: "date-time",
+            description:
+              "When it is tried again, as the provider announced it, or one hour after the refusal when it announced nothing. With the scope `model`, the latest time of the exhausted models.",
+          },
+          scope: {
+            type: "string",
+            enum: ["connection", "model"],
+            description:
+              "`connection`: the quota of every model is exhausted. `model`: that of at least one model, the others still serve. The models are not named.",
+          },
+        },
+        description:
+          "Set while the provider reports an exhausted quota. Until then the next connection of its configuration serves instead; when every one is exhausted, the first is still tried. It keeps its `serving_rank`. A successful call, a new key, a reconnection or a resume clears it before its time. `null` when no quota is known to be exhausted, on a connection that serves nothing (suspended, dead, or of the side its configuration is not provided by) and on a built-in credential.",
       },
       serves_model_ids: {
         type: "array",

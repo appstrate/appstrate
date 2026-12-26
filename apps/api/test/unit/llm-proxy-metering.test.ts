@@ -289,6 +289,53 @@ describe("tapSseUsage (anthropic-messages)", () => {
   });
 });
 
+describe("tapSseUsage — how the reply ended", () => {
+  const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+  const error = { code: "insufficient_quota", message: "No." };
+
+  async function told(
+    stream: ReadableStream<Uint8Array>,
+    options: { maxFrameChars?: number; idleTimeoutMs?: number } = {},
+  ): Promise<unknown[]> {
+    const ends: unknown[] = [];
+    await tapSseUsage(stream, openaiCompletionsAdapter, {
+      ...options,
+      onReplyEnd: (end) => ends.push(end),
+    });
+    return ends;
+  }
+
+  it("tells the first error an event carries, once, wherever its protocol puts it", async () => {
+    const other = event({ error: { code: "other" } });
+    expect(await told(streamFrom([event({ error }), other]))).toEqual([error]);
+    expect(await told(streamFrom([event({ response: { error } }), other]))).toEqual([error]);
+    expect(await told(streamFrom([event({ type: "error", ...error }), other]))).toEqual([
+      { type: "error", ...error },
+    ]);
+  });
+
+  it("reads the error of an event above the buffer bound", async () => {
+    const failed = event({ response: { instructions: "x".repeat(5_000), error } });
+    const chunks = failed.match(/[^]{1,64}/g)!;
+    expect(await told(streamFrom(chunks), { maxFrameChars: 256 })).toEqual([error]);
+  });
+
+  it("tells null once a stream ended without an error, and nothing of one that was cut", async () => {
+    const answered = event({ response: { error: null } });
+    expect(await told(streamFrom([answered, "data: [DONE]\n\n"]))).toEqual([null]);
+
+    const enqueue = (controller: ReadableStreamDefaultController<Uint8Array>) =>
+      controller.enqueue(new TextEncoder().encode(answered));
+    const silent = new ReadableStream<Uint8Array>({ start: enqueue });
+    expect(await told(silent, { idleTimeoutMs: 25 })).toEqual([]);
+    const broken = new ReadableStream<Uint8Array>({
+      start: enqueue,
+      pull: (controller) => controller.error(new Error("connection reset")),
+    });
+    expect(await told(broken)).toEqual([]);
+  });
+});
+
 describe("tapSseUsage — CRLF frames, as Google sends them", () => {
   for (const [adapter, parts] of [
     [

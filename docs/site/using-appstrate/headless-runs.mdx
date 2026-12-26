@@ -103,7 +103,7 @@ When you run a package id with `--local`, the CLI also reads the space's run con
 A remote run's loop runs on your machine, so the CLI reaches the organization's models and the space's connections through two routes of the instance. The GitHub Action uses the same ones. They exist for remote runs and are not an API to build on.
 
 - With `--integrations remote`, every `api_call` of an integration goes through the **credential proxy**. It adds the connection's credential on the platform and checks the target against the integration's `authorized_uris`.
-- With `--model-source preset`, model calls go through the **LLM proxy**. It resolves the organization's model preset, adds the provider key and meters the usage. With `--model-source env`, the CLI calls your provider directly.
+- With `--model-source preset`, model calls go through the **LLM proxy**. It resolves the organization's model preset, adds the provider key and meters the usage. When the [quota of that key is exhausted](/integrations/llm-models#when-a-quota-is-exhausted), it sends the call to the next one (Preview). With `--model-source env`, the CLI calls your provider directly.
 
 A remote run addresses one connection per integration. When the space binds several connections to one integration, the run is refused with `remote_binds_one_connection`: name one with `--connection`, or run the agent on the platform.
 

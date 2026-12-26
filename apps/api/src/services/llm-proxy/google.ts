@@ -17,13 +17,7 @@
 
 import type { LlmProxyAdapter } from "./types.ts";
 import { invalidRequest } from "../../lib/errors.ts";
-import {
-  asRecord,
-  parseSseDataFrame,
-  refuseUnmeteredFields,
-  tokenCount,
-  upstreamHeaders,
-} from "./helpers.ts";
+import { asRecord, refuseUnmeteredFields, tokenCount, upstreamHeaders } from "./helpers.ts";
 
 /** Google reads a body field under its camelCase or its snake_case name. */
 const spellings = (field: string): string[] => [
@@ -138,7 +132,7 @@ export const googleGenerativeAiAdapter: LlmProxyAdapter = {
 
   parseSseUsage(events) {
     for (let i = events.length - 1; i >= 0; i--) {
-      const usage = googleGenerativeAiAdapter.parseJsonUsage(parseSseDataFrame(events[i]!));
+      const usage = googleGenerativeAiAdapter.parseJsonUsage(events[i]);
       if (usage) return usage;
     }
     return null;

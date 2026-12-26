@@ -48,15 +48,23 @@ const DAY_STYLES = {
 /**
  * A day in words: « 22 nov. », « mardi 9 décembre » when `long`, its year too when `full`. A
  * calendar date (`YYYY-MM-DD`) parses as midnight UTC, so it is read in `UTC` or the day before
- * would show.
+ * would show; `null` reads a moment in the reader's own zone.
  */
 export function formatDay(
   day: string | Date,
   style: keyof typeof DAY_STYLES,
-  timeZone = "UTC",
+  timeZone: string | null = "UTC",
 ): string {
-  return new Intl.DateTimeFormat(i18n.language, { ...DAY_STYLES[style], timeZone }).format(
-    new Date(day),
+  return new Intl.DateTimeFormat(i18n.language, {
+    ...DAY_STYLES[style],
+    timeZone: timeZone ?? undefined,
+  }).format(new Date(day));
+}
+
+/** The time of day alone, in the reader's own zone: « 20:13 ». */
+export function formatTime(at: string | Date): string {
+  return new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(
+    new Date(at),
   );
 }
 

@@ -22,7 +22,7 @@ import { anthropicMessagesAdapter } from "../../src/services/llm-proxy/anthropic
 import { mistralConversationsAdapter } from "../../src/services/llm-proxy/mistral.ts";
 import { openaiResponsesAdapter } from "../../src/services/llm-proxy/openai-responses.ts";
 import { googleGenerativeAiAdapter } from "../../src/services/llm-proxy/google.ts";
-import { parseProxyRequest } from "../../src/services/llm-proxy/helpers.ts";
+import { parseProxyRequest, parseSseDataFrame } from "../../src/services/llm-proxy/helpers.ts";
 import { refusesApiKey } from "../../src/services/model-providers/refused-key.ts";
 
 function rewriteModel(rawBody: Uint8Array, upstreamModelId: string): Uint8Array {
@@ -256,7 +256,7 @@ describe("openaiCompletionsAdapter", () => {
       `data: {"id":"x","usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2}}}`,
       `data: [DONE]`,
     ];
-    const usage = openaiCompletionsAdapter.parseSseUsage(frames);
+    const usage = openaiCompletionsAdapter.parseSseUsage(frames.map(parseSseDataFrame));
     expect(usage).toEqual({
       inputTokens: 8,
       outputTokens: 5,
@@ -501,7 +501,7 @@ describe("anthropicMessagesAdapter", () => {
       `event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":42}}`,
       `event: message_stop\ndata: {"type":"message_stop"}`,
     ];
-    const usage = anthropicMessagesAdapter.parseSseUsage(frames);
+    const usage = anthropicMessagesAdapter.parseSseUsage(frames.map(parseSseDataFrame));
     expect(usage).toEqual({
       inputTokens: 150,
       outputTokens: 42,
@@ -529,11 +529,7 @@ describe("anthropicMessagesAdapter", () => {
 
   it("returns null when no usage frames were observed", () => {
     expect(anthropicMessagesAdapter.parseSseUsage([])).toBeNull();
-    expect(
-      anthropicMessagesAdapter.parseSseUsage([
-        'event: content_block_delta\ndata: {"type":"content_block_delta"}',
-      ]),
-    ).toBeNull();
+    expect(anthropicMessagesAdapter.parseSseUsage([{ type: "content_block_delta" }])).toBeNull();
   });
 });
 
@@ -597,7 +593,7 @@ describe("mistralConversationsAdapter", () => {
       `data: {"id":"x","usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}`,
       `data: [DONE]`,
     ];
-    const usage = mistralConversationsAdapter.parseSseUsage(frames);
+    const usage = mistralConversationsAdapter.parseSseUsage(frames.map(parseSseDataFrame));
     expect(usage).toEqual({
       inputTokens: 12,
       outputTokens: 7,
@@ -608,8 +604,8 @@ describe("mistralConversationsAdapter", () => {
     expect(mistralConversationsAdapter.parseSseUsage([])).toBeNull();
     expect(
       mistralConversationsAdapter.parseSseUsage([
-        `data: {"id":"x","choices":[{"delta":{"content":"hi"}}]}`,
-        `data: [DONE]`,
+        { id: "x", choices: [{ delta: { content: "hi" } }] },
+        null,
       ]),
     ).toBeNull();
   });
@@ -929,12 +925,11 @@ describe("googleGenerativeAiAdapter", () => {
   });
 
   it("reads the cumulative usage of the last frame that carries one", () => {
-    const frame = (value: unknown) => `data: ${JSON.stringify(value)}`;
     expect(
       googleGenerativeAiAdapter.parseSseUsage([
-        frame({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1 } }),
-        frame({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 8 } }),
-        frame({ candidates: [] }),
+        { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1 } },
+        { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 8 } },
+        { candidates: [] },
       ]),
     ).toEqual({ inputTokens: 10, outputTokens: 8 });
   });

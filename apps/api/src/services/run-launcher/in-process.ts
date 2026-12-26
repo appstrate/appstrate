@@ -334,11 +334,15 @@ async function bindModel(
       deps.refreshOAuthToken ?? ((id: string) => refreshRunOAuthToken(input.runId, id));
     const { credentialId } = delivery;
     // A token this run can never have ends the loop with the door's error.
-    const modelRequests = subscriptionModelRequests({
-      read: () => resolveToken(credentialId, input.orgId),
-      refresh: () => refreshToken(credentialId, input.orgId),
-      onDead: fail,
-    });
+    const modelRequests = subscriptionModelRequests(
+      { orgId: input.orgId, credentialId },
+      llmConfig.modelId,
+      {
+        read: () => resolveToken(credentialId, input.orgId),
+        refresh: () => refreshToken(credentialId, input.orgId),
+        onDead: fail,
+      },
+    );
     // Pi only needs a key to count the provider as configured: every request carries the
     // credential `modelRequests` gives it, which shapes it too (an Anthropic subscription is
     // recognised by its token). The first is resolved on the first request.

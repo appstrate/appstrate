@@ -18,6 +18,7 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@appstrate/ui/components/item";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { DeleteKeyConfirm } from "../../components/delete-key-confirm";
 import {
   CredentialFormModal,
@@ -26,7 +27,11 @@ import {
 import { RenameModal } from "../../components/rename-modal";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ConnectButton } from "../../components/model-configs/connect-menu";
-import { ConfigLogo, ConfigStateBadge } from "../../components/model-configs/model-config-row";
+import {
+  ConfigLogo,
+  ConfigStateBadge,
+  QuotaBadge,
+} from "../../components/model-configs/model-config-row";
 import { connectionActions } from "../../components/model-configs/connection-actions";
 import {
   MODEL_ROW_ACTIONS,
@@ -49,6 +54,7 @@ import { usePermissions } from "../../hooks/use-permissions";
 import {
   connectChoices,
   hasChoices,
+  pendingQuota,
   personalServing,
   type ConfigState,
   type ModelConfigInfo,
@@ -159,7 +165,8 @@ function PersonalConfigRow({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [renameOpen, setRenameOpen] = useState(false);
-  const serving = personalServing(config, own);
+  const now = useNowTick();
+  const serving = personalServing(config, own, now);
   const mine = serving.by === "mine" ? serving.connection : null;
   const unused = serving.by === "org" ? serving.unused : [];
   const badge: ConfigState | null =
@@ -170,6 +177,10 @@ function PersonalConfigRow({
       : serving.by === "mine"
         ? serving.state
         : "connect";
+  const quota =
+    serving.by === "mine" && serving.state === "active"
+      ? pendingQuota(serving.connection, now)
+      : null;
   // `mine` and `unused` never coexist: one menu.
   const actions: MenuAction[] = mine
     ? connectionActions(t, mine, {
@@ -217,7 +228,7 @@ function PersonalConfigRow({
           )}
         </ItemContent>
         <ItemActions className={MODEL_ROW_ACTIONS}>
-          {badge && <ConfigStateBadge state={badge} />}
+          {quota ? <QuotaBadge {...quota} /> : badge && <ConfigStateBadge state={badge} />}
           {unused.length > 0 && (
             <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
           )}

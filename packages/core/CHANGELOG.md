@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/model-quota` (new subpath): `readExhaustedQuota` reads a model provider's reply into an `ExhaustedQuota` (`until`, `scope`), or `null` for a throttle that passes by itself. `namedQuotaScope` gives the `QuotaScope` (`connection`, `model`) that a provider's `error` object names, from the codes of `QUOTA_ERROR_CODES` (#1899).
+- `MODEL_ERROR_REASONS` and `ModelErrorReason` (`@appstrate/core/model-error`) gain `quota_exhausted`, beside an unchanged category: the failure's text carries a code of `QUOTA_ERROR_CODES`, a 402, or the agent SDK's own sentence for a wait it refuses or for ChatGPT's usage limit. A `Record` keyed on the reasons needs the new key (#1899).
 - `@appstrate/core/storable-text` (new subpath): `isStorableText`, whether PostgreSQL stores a text (no NUL, no unpaired surrogate), `unstorableTextErrors`, one field error per text of a JSON value that it does not, and `UNSTORABLE_TEXT_MESSAGE`, their message.
 - `readJsonBody` (`@appstrate/core/request-body`) takes `asReceived`: the top-level fields whose text the route takes as sent.
 - `@appstrate/core/client-tools` (new subpath): `clientToolSchema` and `ClientTool`, a tool the application calling an agent declares and executes itself (#2839).
@@ -18,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@appstrate/core/form` exports the rule of what a file field takes, which the launch form and the chat's `continue_run` share: `fileFieldLimits` (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`), `fileMatchesAccept` (an HTML `accept` attribute) and `fileRefusal` (`type` or `size`).
 - `MODEL_API_SHAPES` and `ModelApiShape` (`@appstrate/core/sidecar-types`) gain `google-generative-ai`, Gemini's wire: its URL names the model, its body does not. A `Record` keyed on the shapes needs the new key.
 - `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.
-- `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
+- `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day or the `maxSeconds` its caller gives.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
 - `@appstrate/core/integration` exports `apiCallGrant`: what a tool selection gets of an `api_call`/`api_upload` pair once names are blocked or hidden (`call`, `upload`, and the `lost` names). `selectedApiCallConfigs`, `hiddenToolNames` and `scopesContributedByTools` read it.
 - `@appstrate/core/list-query` exports `parseStrictQuery`: a request's query read through a strict Zod object, an unknown parameter or an invalid value being one 400 `invalid_request` naming it.

@@ -147,10 +147,17 @@ function withFix(
  * category's own sentence. Keyed loosely: the persisted value is unvalidated
  * JSONB, and a reason with no sentence here falls back to the category's.
  */
-const TURN_ERROR_REASON_KEY: Record<string, string> = {
+const TURN_ERROR_REASON: Record<string, Fixable | { text: string; fix?: undefined }> = {
   // Only a platform release clears it: no reconnection link, and the category
   // (`invalid_request`) already refuses the retry.
-  runtime_version_too_old: "turn.error.runtimeVersionTooOld",
+  runtime_version_too_old: { text: "turn.error.runtimeVersionTooOld" },
+  // The next message may be served by another connection, whoever sends it: no administrator is
+  // asked for. Whether a retry is offered stays the category's.
+  quota_exhausted: {
+    text: "turn.error.quotaExhausted",
+    memberText: "turn.error.quotaExhausted",
+    fix: "models",
+  },
 };
 
 /** A dead credential cannot be retried: it names where it is fixed instead. */
@@ -162,8 +169,9 @@ function classifiedState(
   orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
-  if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON_KEY, reason)) {
-    return { text: t(TURN_ERROR_REASON_KEY[reason]!) };
+  if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON, reason)) {
+    const known = TURN_ERROR_REASON[reason]!;
+    return known.fix ? withFix(known, t, can, orgHref, membersProvide) : { text: t(known.text) };
   }
   return category === "credential_unavailable"
     ? withFix(DEAD_CREDENTIAL, t, can, orgHref, membersProvide)

@@ -32,6 +32,7 @@ const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { render } = await import("../../test/render.tsx");
 const { ModelConfigRow } = await import("../../components/model-configs/model-config-row.tsx");
+const { formatDay, formatTime } = await import("../../lib/format-date.ts");
 const { connectChoices } = await import("../../lib/model-configs.ts");
 const i18nModule = await import("../../i18n.ts");
 
@@ -83,6 +84,16 @@ const SYSTEM = model({
   config_id: null,
   billed_to: "system",
 });
+
+/** A quota of `scope` exhausted until `offsetMs` from now, and that moment as the row reads it. */
+function exhausted(scope: "connection" | "model", offsetMs = 3_600_000) {
+  const until = new Date(Date.now() + offsetMs).toISOString();
+  return {
+    quota_exhausted: { until, scope },
+    /** `at`: the word between the day and the time, in the language on screen. */
+    resumes: (at: string) => `${formatDay(until, "short", null)} ${at} ${formatTime(until)}`,
+  };
+}
 
 const MEMBER = ["models:read"];
 const ADMIN = [
@@ -371,6 +382,22 @@ describe("Moi ici › Mes clés de modèles", () => {
     expect(rowOf(html, "OpenAI")).toContain("Ma connexion · moi@example.com");
   });
 
+  it("says until when the quota of the caller's connection is exhausted", () => {
+    const { quota_exhausted, resumes } = exhausted("connection");
+    const row = (over: Partial<ModelProviderCredentialInfo>) =>
+      rowOf(
+        renderPage("me", ADMIN, { configs, credentials: [{ ...mine, ...over }] }).html,
+        "OpenAI",
+      );
+    expect(row({ quota_exhausted })).toContain(`>Quota épuisé jusqu'au ${resumes("à")}<`);
+    expect(row({ quota_exhausted })).not.toContain(`>${settingsFr["modelConfigs.state.active"]}<`);
+    const past = exhausted("connection", -60_000).quota_exhausted;
+    expect(row({ quota_exhausted: past })).not.toContain("Quota épuisé");
+    expect(row({ quota_exhausted: past })).toContain(
+      `>${settingsFr["modelConfigs.state.active"]}<`,
+    );
+  });
+
   it("tells a member who may not connect why, with no way to connect", () => {
     const { html } = renderPage("me", MEMBER, { configs, credentials: [] });
     const row = rowOf(html, "OpenAI");
@@ -517,6 +544,34 @@ describe("A configuration row, open", () => {
     expect(html).toContain('title="Essayée en position 2"');
     expect(html).not.toContain('title="Essayée en position 3"');
     expect(html).toContain(`>${settingsFr["modelConfigs.state.suspended"]}<`);
+  });
+
+  it("says until when a connection's quota is exhausted, whole or for one model", async () => {
+    const whole = exhausted("connection");
+    const one = exhausted("model");
+    const active = `>${settingsFr["modelConfigs.connections.active"]}<`;
+    const row = ({ quota_exhausted }: typeof whole) =>
+      rowOf(renderRow([{ ...orgKey, label: "Clé épuisée", quota_exhausted }]), "Clé épuisée");
+
+    expect(row(whole)).toContain(`>Quota épuisé jusqu'au ${whole.resumes("à")}<`);
+    expect(row(whole)).not.toContain(active);
+    expect(row(one)).toContain(`>Quota épuisé pour un modèle jusqu'au ${one.resumes("à")}<`);
+    expect(row(one)).not.toContain(active);
+
+    await i18nModule.default.changeLanguage("en");
+    try {
+      expect(row(whole)).toContain(`>Quota exhausted until ${whole.resumes("at")}<`);
+      expect(row(one)).toContain(`>Quota exhausted for one model until ${one.resumes("at")}<`);
+    } finally {
+      await i18nModule.default.changeLanguage("fr");
+    }
+  });
+
+  it("reads as active again once the time of its quota has come", () => {
+    const { quota_exhausted } = exhausted("connection", -60_000);
+    const html = renderRow([{ ...orgKey, quota_exhausted }]);
+    expect(html).not.toContain("Quota épuisé");
+    expect(html).toContain(`>${settingsFr["modelConfigs.connections.active"]}<`);
   });
 
   it("says no order where a single connection serves", () => {

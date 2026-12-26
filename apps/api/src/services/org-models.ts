@@ -51,6 +51,11 @@ import {
   servesModel,
   type ConnectionCandidate,
 } from "./model-providers/credential-chain.ts";
+import {
+  isSetAside,
+  readQuotaSetAside,
+  type QuotaSetAside,
+} from "./model-providers/quota-set-aside.ts";
 import { modelConfigProvidedBy, requireModelConfig, type ModelConfigRow } from "./model-configs.ts";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { EncryptionKeyUnavailableError } from "../lib/stored-credential.ts";
@@ -381,25 +386,37 @@ interface ServingOutcome<T extends ConnectionCandidate> {
   suspended: boolean;
 }
 
-/** The first ranked candidate that serves, and what the others say when none does. */
+/** How {@link pickServing} reads a connection. */
+interface ConnectionReads {
+  /** `spare`: another connection already serves, so nothing this one says may fail the call. */
+  state(connection: ConnectionCandidate, spare: boolean): Promise<ConnectionState>;
+  setAside(connection: ConnectionCandidate): Promise<QuotaSetAside>;
+}
+
+/**
+ * The first ranked candidate that serves, and what the others say when none does. One whose quota
+ * for this model is exhausted yields to the next; when all are, the first serves: a set-aside
+ * orders the connections, it never refuses a call.
+ */
 async function pickServing<T extends ConnectionCandidate>(
   ranked: readonly T[],
-  state: (connection: T) => Promise<ConnectionState>,
+  modelId: string,
+  reads: ConnectionReads,
 ): Promise<ServingOutcome<T>> {
+  let exhausted: ServingOutcome<T>["served"] = null;
   let dead = false;
   let deadOrg = false;
   let deadSubscription = false;
   let suspended = false;
-  for (const connection of ranked) {
-    const s = await state(connection);
+  for (const [index, connection] of ranked.entries()) {
+    const s = await reads.state(connection, exhausted !== null);
     if (typeof s === "object") {
-      return {
-        served: { connection, creds: s.creds },
-        dead,
-        deadOrg,
-        deadSubscription,
-        suspended,
-      };
+      const served = { connection, creds: s.creds };
+      const alone = exhausted === null && index === ranked.length - 1;
+      if (alone || !isSetAside(await reads.setAside(connection), modelId)) {
+        return { served, dead, deadOrg, deadSubscription, suspended };
+      }
+      exhausted ??= served;
     }
     if (s === "suspended") suspended = true;
     if (s === "dead") {
@@ -408,7 +425,7 @@ async function pickServing<T extends ConnectionCandidate>(
       if (isOAuthModelProvider(connection.providerId)) deadSubscription = true;
     }
   }
-  return { served: null, dead, deadOrg, deadSubscription, suspended };
+  return { served: exhausted, dead, deadOrg, deadSubscription, suspended };
 }
 
 /** The connections of these configurations of the org. */
@@ -492,21 +509,30 @@ export async function listOrgModels(
 
   const connections = await listConfigConnections(orgId, [...new Set(rows.map((r) => r.configId))]);
   // A connection is read once per call, however many models it serves.
-  const states = new Map<string, Promise<ConnectionState>>();
-  const stateOf = (c: ConnectionCandidate): Promise<ConnectionState> => {
-    let state = states.get(c.id);
-    if (!state) {
-      state = connectionState(orgId, c, false);
-      states.set(c.id, state);
-    }
-    return state;
+  const oncePerConnection = <R>(read: (c: ConnectionCandidate) => Promise<R>) => {
+    const answers = new Map<string, Promise<R>>();
+    return (c: ConnectionCandidate): Promise<R> => {
+      let answer = answers.get(c.id);
+      if (!answer) {
+        answer = read(c);
+        answers.set(c.id, answer);
+      }
+      return answer;
+    };
+  };
+  const reads: ConnectionReads = {
+    state: oncePerConnection((c) => connectionState(orgId, c, false)),
+    setAside: oncePerConnection((c) => readQuotaSetAside({ orgId, credentialId: c.id })),
   };
   // Who pays, for the caller: the platform for a built-in model, else the connection
   // that would serve the caller now (theirs or the organization's), or nobody.
   const outcomes = new Map<string, ServingOutcome<ConfigConnection>>();
   await Promise.all(
     rows.map(async (r) => {
-      outcomes.set(r.id, await pickServing(candidatesFor(connections, r, payerUserId), stateOf));
+      outcomes.set(
+        r.id,
+        await pickServing(candidatesFor(connections, r, payerUserId), r.modelId, reads),
+      );
     }),
   );
   const billedTo = (id: string): ModelPayer | null => {
@@ -1021,9 +1047,10 @@ async function serving(
   viaProxy = false,
 ): Promise<ServingOutcome<ConfigConnection>> {
   const connections = await listConfigConnections(orgId, [model.configId]);
-  return pickServing(candidatesFor(connections, model, payerUserId, viaProxy), (c) =>
-    connectionState(orgId, c, strict),
-  );
+  return pickServing(candidatesFor(connections, model, payerUserId, viaProxy), model.modelId, {
+    state: (c, spare) => connectionState(orgId, c, strict && !spare),
+    setAside: (c) => readQuotaSetAside({ orgId, credentialId: c.id }),
+  });
 }
 
 /**
@@ -1590,7 +1617,7 @@ async function loadOrgModelHead(orgId: string, modelDbId: string): Promise<DbOrg
   }
 }
 
-/** One custom model, served by the first candidate connection of its configuration. */
+/** One custom model, served by the connection of its configuration that {@link pickServing} picks. */
 async function resolveDbModel(
   orgId: string,
   modelDbId: string,
