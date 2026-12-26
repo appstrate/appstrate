@@ -32,7 +32,7 @@ import {
   parseBearerChallenge,
   requiredScopesFromChallenge,
 } from "@appstrate/core/www-authenticate";
-import { templateHost } from "@appstrate/afps-runtime/resolvers";
+import { relayableStatus, templateHost } from "@appstrate/afps-runtime/resolvers";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -44,6 +44,7 @@ import {
   proxyProblem,
   upstreamFailureDetail,
   upstreamProxyStatus,
+  type ProxyProblemCode,
 } from "../../lib/proxy-status.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { trackAudit } from "../audit.ts";
@@ -383,8 +384,8 @@ interface Exchange {
   init: RequestInit | undefined;
   /** The request's own signal joined to the operation's. */
   signal: AbortSignal;
-  /** Journals the exchange as having reached the server. */
-  reached: Reached;
+  /** Journals the exchange as having reached the server: the status it sent, or a failure's code. */
+  reached: (connectionId: string | null, outcome: number | ProxyProblemCode) => void;
   /** Fails the whole operation (see {@link McpOperation.guard}). */
   fail(err: Error): void;
 }
@@ -410,18 +411,19 @@ function mcpOperation(
     signal.throwIfAborted();
     const method = init?.method ?? "POST";
     const href = target instanceof Request ? target.url : String(target);
-    const res = await journal.exchange(method, href, mcpMethodOf(init?.body), (reached) =>
+    return journal.exchange(method, href, mcpMethodOf(init?.body), (reached) =>
       transport({
         method,
         href,
         init,
         signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-        reached,
+        reached: (connectionId, outcome) => {
+          if (typeof outcome === "number") receivedStatus = outcome;
+          reached(connectionId, String(outcome));
+        },
         fail,
       }),
     );
-    receivedStatus = res.status;
-    return res;
   }) as typeof fetch;
 
   return {
@@ -483,7 +485,7 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
       if (err instanceof ProxyCallError && err.connectionId) reached(err.connectionId, err.code);
       throw err;
     }
-    reached(result.connectionId, String(result.status));
+    reached(result.connectionId, result.receivedStatus);
     if (result.status === 401 || result.status === 403) {
       fail(
         new McpCredentialRejectedError(
@@ -647,7 +649,7 @@ export function directMcpOperation(
     } catch (err) {
       throw failed(err);
     }
-    reached(null, String(res.status));
+    reached(null, res.status);
     if (res.status === 401 || res.status === 403) {
       fail(new McpCredentialRejectedError(res.status, res.headers.get("www-authenticate"), null));
     }
@@ -658,7 +660,7 @@ export function directMcpOperation(
       readFailure: (err) => directFailure(err, target.origin),
       fail,
     });
-    return new Response(relayed, { status: res.status, headers: res.headers });
+    return new Response(relayed, { status: relayableStatus(res.status), headers: res.headers });
   });
 }
 

@@ -16,6 +16,7 @@ import {
   classifyApiCallFailure,
   fetchApiCall,
   mayHaveReachedUpstream,
+  type ApiCallAnswer,
   type ApiCallFailureClass,
   type FetchApiCallOptions,
 } from "./api-call-engine.ts";
@@ -45,12 +46,8 @@ export interface ApiCallCredentialSet {
   delivery: HttpDeliveryPlan | null;
 }
 
-export interface ApiCallExchange<C extends ApiCallCredentialSet> {
-  response: Response;
-  /** May carry credentials: never for a message. */
-  finalUrl: string;
-  hops: number;
-  credentialsForwarded: boolean;
+/** One answered attempt. Its `finalUrl` may carry credentials: never for a message. */
+export interface ApiCallExchange<C extends ApiCallCredentialSet> extends ApiCallAnswer {
   /** What the proxy injected in the request, or left to the caller's own value. */
   injection: HttpDeliveryInjectionDecision;
   /** The set the answer judges: injected and carried to the terminal hop. */

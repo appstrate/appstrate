@@ -442,7 +442,7 @@ async function callApi(
       signal,
       (bytes) => {
         received = true;
-        journal(result.connectionId, String(result.status));
+        journal(result.connectionId, String(result.receivedStatus));
         // `truncated` is known only once the body is read. A cut text stays useful; a cut binary
         // would only be a corrupt file.
         if (result.truncated && !isTextShapedContentType(result.headers.get("content-type"))) {

@@ -393,7 +393,7 @@ export function createCredentialProxyRouter() {
           connectionId: result.connectionId,
           method,
           target: loggedTarget,
-          status: result.status,
+          status: result.receivedStatus,
           runId,
           durationMs,
         });
@@ -411,7 +411,7 @@ export function createCredentialProxyRouter() {
             throw bodyReadError(err, result.redactedHost, result.connectionId);
           });
         }
-        journal(result.connectionId, String(result.status));
+        journal(result.connectionId, String(result.receivedStatus));
 
         // Strip hop-by-hop + stale content-encoding/length (shared helper),
         // plus the route-specific set (transport hints, Set-Cookie).
@@ -419,7 +419,7 @@ export function createCredentialProxyRouter() {
           result.headers,
           CALLER_RESPONSE_SKIP_HEADERS,
         );
-        responseHeaders.append("Proxy-Status", relayedProxyStatus(result.status));
+        responseHeaders.append("Proxy-Status", relayedProxyStatus(result.receivedStatus));
 
         // Streaming upload on a 401: credentials may be stale but the body
         // cannot be replayed. Signal the client to refresh and retry itself.

@@ -58,6 +58,7 @@ import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.
 import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { withEnv } from "../../helpers/env.ts";
+import { startInvalidStatusUpstream } from "../../helpers/invalid-status-upstream.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -1354,8 +1355,9 @@ describe("api_call tool source", () => {
   });
   afterAll(() => upstream.stop(true));
 
-  async function seedRest(): Promise<{ spec: IntegrationSpawnSpec }> {
-    const origin = `http://127.0.0.1:${upstream.port}`;
+  async function seedRest(
+    origin = `http://127.0.0.1:${upstream.port}`,
+  ): Promise<{ spec: IntegrationSpawnSpec }> {
     await seedProxyIntegration(
       ctx,
       apiIntegrationManifest({
@@ -1707,8 +1709,9 @@ describe("api_call tool source", () => {
       path: string,
       workspace?: WorkspacePort,
       args: Record<string, unknown> = {},
+      origin = `http://127.0.0.1:${upstream.port}`,
     ): Promise<string[]> {
-      const { spec } = await seedRest();
+      const { spec } = await seedRest(origin);
       await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
       const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
       const { tools } = await open([spec], {
@@ -1719,7 +1722,7 @@ describe("api_call tool source", () => {
       });
       const result = (await tools.get("rest__api_call")!.execute("c1", {
         method: "GET",
-        target: `http://127.0.0.1:${upstream.port}${path}`,
+        target: `${origin}${path}`,
         ...args,
       })) as { content: { text: string }[] };
       return result.content.map((block) => block.text);
@@ -1745,6 +1748,21 @@ describe("api_call tool source", () => {
       expect(status).toBe("[api_call status=404]");
       expect(notice).toStartWith("[Result too large to show inline");
       expect(rest).toEqual([]);
+    });
+
+    it("names a 502 for a status no response can carry, and journals the one received", async () => {
+      const invalid = startInvalidStatusUpstream();
+      try {
+        expect(await textsOf("/", undefined, {}, invalid.origin)).toEqual([
+          "[api_call status=502]",
+          "no",
+        ]);
+      } finally {
+        invalid.stop();
+      }
+      await drainAudits(5_000);
+      const journaled = await db.select().from(connectionCalls);
+      expect(journaled.map((row) => row.outcome)).toEqual(["999"]);
     });
 
     it("names the wait a throttling upstream asks for", async () => {
