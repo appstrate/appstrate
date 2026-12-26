@@ -80,8 +80,9 @@ describe("searchOpenRouterModels", () => {
           prompt: "0.000003",
           completion: "0.000015",
           input_cache_read: "0.0000003",
-          // Reported by OpenRouter but not mapped: never surfaced.
           input_cache_write: "0.00000375",
+          // Billed only for a long retention, which no request asks for: not read.
+          input_cache_write_1h: "0.000006",
         },
       },
     ]);
@@ -96,7 +97,13 @@ describe("searchOpenRouterModels", () => {
     expect(model!.cost!.input).toBeCloseTo(3);
     expect(model!.cost!.output).toBeCloseTo(15);
     expect(model!.cost!.cacheRead).toBeCloseTo(0.3);
-    expect(Object.keys(model!.cost!).sort()).toEqual(["cacheRead", "input", "output"]);
+    expect(model!.cost!.cacheWrite).toBeCloseTo(3.75);
+    expect(Object.keys(model!.cost!).sort()).toEqual([
+      "cacheRead",
+      "cacheWrite",
+      "input",
+      "output",
+    ]);
   });
 
   it("answers null for every capability the entry does not publish", async () => {
@@ -137,7 +144,12 @@ describe("searchOpenRouterModels", () => {
       { id: "vendor/neg-output", pricing: { prompt: "0.000001", completion: "-1" } },
       {
         id: "vendor/neg-cache",
-        pricing: { prompt: "0.000001", completion: "0.000002", input_cache_read: "-1" },
+        pricing: {
+          prompt: "0.000001",
+          completion: "0.000002",
+          input_cache_read: "-1",
+          input_cache_write: "-1",
+        },
       },
     ]);
 
@@ -147,6 +159,7 @@ describe("searchOpenRouterModels", () => {
     expect(negCache!.cost!.input).toBeCloseTo(1);
     expect(negCache!.cost!.output).toBeCloseTo(2);
     expect("cacheRead" in negCache!.cost!).toBe(false);
+    expect("cacheWrite" in negCache!.cost!).toBe(false);
   });
 
   it("filters by the query on id OR name, case-insensitively", async () => {

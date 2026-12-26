@@ -31,7 +31,9 @@
  *
  * The other two override Pi record fields: `allowedFallbackModels` would let the
  * vendor answer from a model billed at another rate, and `cacheControlFormat`
- * makes a gateway (OpenRouter) bill cache writes the catalog has no rate for.
+ * makes a gateway (OpenRouter) bill cache writes. Only the record's value is
+ * dropped: Pi still detects the format from OpenRouter's `anthropic/` ids, and
+ * those writes are priced at the model's `cacheWrite` rate.
  *
  * Coverage is pinned by `apps/api/test/unit/model-compat-coverage.test.ts`,
  * which enumerates the model builders and fails on a new one that omits this.

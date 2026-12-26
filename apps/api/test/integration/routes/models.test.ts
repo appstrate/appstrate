@@ -283,6 +283,11 @@ describe("Models API", () => {
           pricing: { prompt: "0.000003", completion: "0.000015", input_cache_read: "0.0000003" },
         },
         {
+          id: "vendor/with-cache-write",
+          name: "With cache write",
+          pricing: { prompt: "0.000002", completion: "0.00001", input_cache_write: "0.0000025" },
+        },
+        {
           id: "vendor/without-cache-read",
           name: "Without cache read",
           pricing: { prompt: "0.000001", completion: "0.000002" },
@@ -307,8 +312,10 @@ describe("Models API", () => {
       expect(withoutCacheRead.cost.output).toBeCloseTo(2);
       expect("cacheRead" in withoutCacheRead.cost).toBe(false);
 
-      // `cacheWrite` is never reported by this endpoint — it is never invented
-      // for either entry.
+      // `cacheWrite` by the same rule: served when published, never invented.
+      const withCacheWrite = body.data.find((m: any) => m.id === "vendor/with-cache-write");
+      expect(withCacheWrite.cost.cacheWrite).toBeCloseTo(2.5);
+      expect("cacheRead" in withCacheWrite.cost).toBe(false);
       expect("cacheWrite" in withCacheRead.cost).toBe(false);
       expect("cacheWrite" in withoutCacheRead.cost).toBe(false);
     });
