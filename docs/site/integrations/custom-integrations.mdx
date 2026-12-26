@@ -69,15 +69,19 @@ This is the shape of the shipped Stripe integration, with your own scope:
 
 ### Choose where the key goes
 
-| The API reads its key from | Declare                                       | Who places it in the request                           |
-| -------------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| A header                   | `delivery.http` with `"in": "header"`         | The platform, on every request                         |
-| A query parameter          | `delivery.http` with `"in": "query"`          | The platform, on every request                         |
-| The URL path, or the body  | `delivery.env`, and a `{{field}}` in the call | The agent writes `{{field}}`, the platform fills it in |
+| The API reads its key from  | Declare                                       | Who places it in the request                           |
+| --------------------------- | --------------------------------------------- | ------------------------------------------------------ |
+| A header                    | `delivery.http` with `"in": "header"`         | The platform, on every request                         |
+| A query parameter (Preview) | `delivery.http` with `"in": "query"`          | The platform, on every request                         |
+| The URL path, or the body   | `delivery.env`, and a `{{field}}` in the call | The agent writes `{{field}}`, the platform fills it in |
 
 Use a header whenever the API accepts one, even if its documentation also shows a query parameter: servers and proxies commonly write query strings in their logs. A cookie is a header too: write `"in": "header"`, `"name": "Cookie"` and `"prefix": "<cookie name>="`. `"in": "cookie"` is refused.
 
 #### In a query parameter
+
+<Callout type="info" title="Preview">
+  Delivering a key as a query parameter is not yet in the latest release.
+</Callout>
 
 For an API that reads its key only from the URL, such as `https://api.acme.com/v1/items?api_key=…`, change the `delivery` of the manifest above:
 
@@ -96,7 +100,7 @@ For an API that reads its key only from the URL, such as `https://api.acme.com/v
 - The agent writes the URL without the key. A parameter it writes under the same name is replaced, unless the manifest sets `allow_server_override: true`. Parameter names are case-sensitive.
 - The value is percent-encoded. `prefix` and `encoding` work as they do for a header.
 - `authorized_uris` is matched against the URL as the agent writes it, before the key is added, and the key is never sent outside it. The host rules of a header credential apply too.
-- The key does not appear in the platform's errors, logs or call journal. When a response header repeats the parameter, its value reads `REDACTED`. The agent can call such a URL as is: the platform puts the key back.
+- The key does not appear in the platform's errors, logs or call journal. When a response header repeats the parameter with its value (`api_key=…`), the value reads `REDACTED`. The agent can call such a URL as is: the platform puts the key back. A header that holds the value alone is not rewritten.
 - **The response body is not rewritten.** If the API repeats the request URL in its body, for example in a link to the next page, the agent sees the key. Check a real response before you choose `query`.
 
 #### In the URL path or in the body
@@ -317,7 +321,7 @@ Activate the integration in a space, register an OAuth client if it needs one, t
 | Symptom                                                                                                                  | Cause                                                                                                                                                                                                                            | Fix                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Import refused with a field error naming `identity_claims`, a `{$...}` expression, or `authorized_uris`                  | The manifest uses something the platform cannot evaluate or cannot bound                                                                                                                                                         | Fix the field the error names. Only `{$credential.<field>}` and a declared `{$variable.<name>}` are valid templates.                                              |
-| Import refused on `delivery.http.in`                                                                                     | The value is `cookie`, or `query` on an `oauth2` or `basic` auth                                                                                                                                                                 | See [Choose where the key goes](#choose-where-the-key-goes)                                                                                                       |
+| Import refused on `delivery.http.in`                                                                                     | The value is `cookie`, or `query` (Preview) on an `oauth2` or `basic` auth                                                                                                                                                       | See [Choose where the key goes](#choose-where-the-key-goes)                                                                                                       |
 | Saving or publishing an agent fails with `no_tools_selected` on `integrations_configuration.{id}.tools`                  | The integration exposes no callable tool for that selection                                                                                                                                                                      | Select a tool, give the integration `default_tools`, or remove the dependency                                                                                     |
 | Saving or importing is refused on `source.remote.transport`, or a run with `integration_transport_unsupported` (Preview) | The manifest declares the SSE transport; only Streamable HTTP is supported                                                                                                                                                       | Set `transport` to `streamable-http` and `url` to the server's Streamable HTTP URL                                                                                |
 | Connecting answers 409 `oauth_client_not_registered`                                                                     | An OAuth integration with no client reaching the space                                                                                                                                                                           | Register a client: your own, or the platform client when the operator provides one in `SYSTEM_INTEGRATIONS`                                                       |

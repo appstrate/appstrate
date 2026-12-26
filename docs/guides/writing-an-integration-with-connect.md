@@ -208,21 +208,15 @@ pre-empts the injection.
 
 An `mtls` auth takes no `delivery.http` at all.
 
-With `in: "query"`:
+With `in: "query"`, `prefix` and `encoding: "base64"` apply as for a header, then the value is
+percent-encoded.
 
-- The parameter is written on the request as it leaves, after every URL check: `authorized_uris`
-  is matched against the URL as the caller wrote it, so an exact entry
-  (`https://api.example.com/v1/items`) works when the caller leaves the parameter out. The rules
-  that bind a header credential bind it too: bounded hosts, no plain `http://`, the refresh and
-  reconnection on a `401`, and no credential on a hop to an origin the allowlist does not name.
-- A parameter the caller wrote under the same name (decoded, case-sensitive) is replaced, unless
-  `allow_server_override` is `true`. The other parameters keep their bytes and their order.
-- `prefix` and `encoding: "base64"` apply as for a header, then the value is percent-encoded.
-- Errors, logs, events and the call journal never carry the value. In any response header, a
-  repeated `name=value` pair reads `name=REDACTED`. A caller may follow such a URL as is: the
-  value `REDACTED` is replaced by the key, whatever `allow_server_override` says.
-- **A response body is not rewritten.** An API that repeats the request URL in its body (a
-  "next page" link) shows the key to the caller.
+**A response body is not rewritten.** An API that repeats the request URL in its body (a
+"next page" link) shows the key to the caller.
+
+How the parameter is checked against `authorized_uris`, written, and masked in response headers:
+[`INTEGRATIONS_RUNTIME.md`](../architecture/INTEGRATIONS_RUNTIME.md#afps-integrations-mitm-credential-injection-deliveryhttp),
+"`delivery.http.in: "query"`".
 
 ### A key in the URL path or in the body
 
