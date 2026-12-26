@@ -244,9 +244,18 @@ function decodePair(pair: string): [name: string, value: string] {
   return [...new URLSearchParams(`&${pair}`)][0] ?? ["", ""];
 }
 
-/** The decoded parameter names of `url`, repeats included. */
-export function queryParameterNames(url: string): string[] {
-  return splitQuery(url).pairs.map((pair) => decodePair(pair)[0]);
+/** What a masked credential value reads. */
+export const QUERY_CREDENTIAL_PLACEHOLDER = "REDACTED";
+
+/**
+ * Whether `url` gives `name` (decoded) a value of its writer's own. The placeholder is not one: it
+ * comes from following a URL {@link maskQueryCredential} went over.
+ */
+export function overridesQueryParameter(url: string, name: string): boolean {
+  return splitQuery(url).pairs.some((pair) => {
+    const [written, value] = decodePair(pair);
+    return written === name && value !== QUERY_CREDENTIAL_PLACEHOLDER;
+  });
 }
 
 /**
@@ -272,10 +281,14 @@ export function withoutQueryCredential(url: string, credential: QueryCredential)
 }
 
 /** A regex source matching `text` raw or percent-encoded, whole or in part, at any nesting. */
-function anySpelling(text: string): string {
+function anySpelling(text: string, anyCase = false): string {
   const utf8 = new TextEncoder();
   return [...text]
     .map((char) => {
+      const cases = new Set([char.toLowerCase(), char.toUpperCase()]);
+      if (anyCase && cases.size > 1) {
+        return `(?:${Array.from(cases, (spelling) => anySpelling(spelling)).join("|")})`;
+      }
       const bytes = Array.from(utf8.encode(char), (byte) => {
         const hex = byte.toString(16).padStart(2, "0");
         const digits = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
@@ -289,16 +302,21 @@ function anySpelling(text: string): string {
 }
 
 /**
- * `text` with the value of every `name=value` pair repeating `credential` replaced by `REDACTED`:
- * what an upstream echoes of its own query string, nested in a `return_to=` included. The pair is
- * matched, so a short value corrupts nothing else. A longer value starting with the credential
- * still holds it, hence no right boundary.
+ * Compiles the replacement of every `name=value` pair repeating the credential by one whose value is
+ * {@link QUERY_CREDENTIAL_PLACEHOLDER}: what an upstream echoes of its own query string, nested in a
+ * `return_to=` or after a JSON `\u0026` included. The pair is matched, its name in any case, so a
+ * short value corrupts nothing else. A longer value starting with the credential still holds it,
+ * hence no right boundary.
  */
-export function maskQueryCredential(text: string, credential: QueryCredential): string {
-  const { name, value } = credential;
+export function queryCredentialMask({ name, value }: QueryCredential): (text: string) => string {
   const pair = new RegExp(
-    `(?:(?<![\\w.~-])|(?<=%(?:25)*[\\dA-Fa-f]{2}))(${anySpelling(name)}${anySpelling("=")})${anySpelling(value)}`,
+    `(?:(?<![\\w.~-])|(?<=%(?:25)*[\\dA-Fa-f]{2}|\\\\u0026))(${anySpelling(name, true)}${anySpelling("=")})${anySpelling(value)}`,
     "g",
   );
-  return text.replace(pair, "$1REDACTED");
+  return (text) => text.replace(pair, `$1${QUERY_CREDENTIAL_PLACEHOLDER}`);
+}
+
+/** {@link queryCredentialMask} over one `text`. */
+export function maskQueryCredential(text: string, credential: QueryCredential): string {
+  return queryCredentialMask(credential)(text);
 }

@@ -122,10 +122,11 @@ describe("MITM listener — a credential in the query", () => {
     expect(sent).toEqual([]);
   });
 
-  it("relays the answer with its echo masked in the URL-bearing headers", async () => {
+  it("relays the answer with its echo masked in every header", async () => {
     const headers = new Headers({
       location: `/next?${SENT}&page=2`,
       link: `<${EXACT}?${SENT}>; rel="self"`,
+      "www-authenticate": `Bearer resource_metadata="${EXACT}?${SENT}"`,
       "x-request-id": "r",
     });
     headers.append("set-cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
@@ -134,10 +135,53 @@ describe("MITM listener — a credential in the query", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("/next?key=REDACTED&page=2");
     expect(response.headers.get("link")).toBe(`<${EXACT}?key=REDACTED>; rel="self"`);
+    expect(response.headers.get("www-authenticate")).toBe(
+      `Bearer resource_metadata="${EXACT}?key=REDACTED"`,
+    );
     expect(response.headers.get("x-request-id")).toBe("r");
     expect(response.headers.getSetCookie()).toHaveLength(2);
     expect(await response.text()).toBe("moved");
   });
+
+  it("sends a followed masked redirect with the credential, even when an override is allowed", async () => {
+    const authorizedUris = ["https://api.maps.test/**"];
+    const plans = [plan({ allowServerOverride: true })];
+    const { response } = await send({
+      plans,
+      authorizedUris,
+      answers: [new Response(null, { status: 301, headers: { location: `/geocode/?${SENT}` } })],
+    });
+    const path = response.headers.get("location")!;
+    expect(path).toBe("/geocode/?key=REDACTED");
+    const { sent } = await send({ path, plans, authorizedUris });
+    expect(sent.map((s) => s.url)).toEqual([`${EXACT}/?${SENT}`]);
+  });
+
+  it.each(["header", "query"] as const)(
+    "relays an answer whose status is no HTTP status as a 502, the credential in the %s",
+    async (placement) => {
+      const upstream = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data: (socket) =>
+            void socket.end("HTTP/1.1 999 Denied\r\nX-Why: bot\r\nContent-Length: 2\r\n\r\nno"),
+        },
+      });
+      try {
+        const { response, journaled } = await send({
+          plans: [plan({ in: placement, value: "m1tm" })],
+          fetchFn: () => fetch(`http://127.0.0.1:${upstream.port}/`),
+        });
+        expect(response.status).toBe(502);
+        expect(response.headers.get("x-why")).toBe("bot");
+        expect(await response.text()).toBe("no");
+        expect(journaled).toMatchObject([{ outcome: placement === "header" ? "999" : "502" }]);
+      } finally {
+        upstream.stop(true);
+      }
+    },
+  );
 
   it("masks the refreshed value on the replay's answer", async () => {
     const { response } = await send({

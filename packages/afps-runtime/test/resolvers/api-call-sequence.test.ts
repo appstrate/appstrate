@@ -170,16 +170,19 @@ describe("runApiCall — a credential in the query", () => {
     expect(outcome).toMatchObject({ ok: true, exchange: { answered: null } });
   });
 
-  it("masks its echo in the URL-bearing headers only, everything else as sent", async () => {
+  it("masks its echo in every header, the rest and the body as sent", async () => {
     const answer = new Response(`see ?${SENT}`, {
       status: 200,
       headers: {
         "content-location": `/v1?${SENT}&page=1`,
         link: `<https://api.acme.com/v1?page=2&${SENT}>; rel="next"`,
         refresh: `5; url=/v1?${SENT}`,
-        "x-request-id": SENT,
+        "www-authenticate": `Bearer resource_metadata="/m?${SENT}", scope="a b"`,
+        "x-goog-upload-url": `https://api.acme.com/up?${SENT}&upload_id=1`,
+        "x-request-id": "r-1",
       },
     });
+    answer.headers.append("set-cookie", `back=/v1?${SENT}; Path=/`);
     answer.headers.append("set-cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
     answer.headers.append("set-cookie", "b=2");
     const { outcome } = await callWithQueryKey([answer]);
@@ -190,9 +193,37 @@ describe("runApiCall — a credential in the query", () => {
       '<https://api.acme.com/v1?page=2&key=REDACTED>; rel="next"',
     );
     expect(response.headers.get("refresh")).toBe("5; url=/v1?key=REDACTED");
-    expect(response.headers.get("x-request-id")).toBe(SENT);
-    expect(response.headers.getSetCookie()).toHaveLength(2);
+    expect(response.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="/m?key=REDACTED", scope="a b"',
+    );
+    expect(response.headers.get("x-goog-upload-url")).toBe(
+      "https://api.acme.com/up?key=REDACTED&upload_id=1",
+    );
+    expect(response.headers.get("x-request-id")).toBe("r-1");
+    expect(response.headers.getSetCookie()).toEqual([
+      "back=/v1?key=REDACTED; Path=/",
+      "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
+      "b=2",
+    ]);
     expect(await response.text()).toBe(`see ?${SENT}`);
+  });
+
+  it("calls a masked Link again with the credential, the caller's own value allowed or not", async () => {
+    for (const allowServerOverride of [false, true]) {
+      const credentials = credentialSet(SECRET, {
+        authorizedUris: ["https://api.acme.com/**"],
+        delivery: { in: "query", name: "key", prefix: "", value: SECRET, allowServerOverride },
+      });
+      const link = `<https://api.acme.com/v1?page=2&${SENT}>; rel="next"`;
+      const first = await callWithQueryKey([new Response("1", { headers: { link } })], {
+        credentials,
+      });
+      if (!first.outcome.ok) throw new Error("expected an answer");
+      const next = /<([^>]+)>/.exec(first.outcome.exchange.response.headers.get("link")!)![1]!;
+      expect(next).toBe("https://api.acme.com/v1?page=2&key=REDACTED");
+      const second = await callWithQueryKey([], { credentials, target: next });
+      expect(second.requested).toEqual([`https://api.acme.com/v1?page=2&${SENT}`]);
+    }
   });
 
   it("masks an echo nested in the final URL of a followed redirect", async () => {
@@ -266,6 +297,33 @@ describe("runApiCall — a credential in the query", () => {
   });
 
   describe("over Bun's own transport", () => {
+    it("relays an answer whose status is no HTTP status as a 502", async () => {
+      const server = Bun.listen<undefined>({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data: (socket) =>
+            void socket.end("HTTP/1.1 999 Denied\r\nX-Why: bot\r\nContent-Length: 2\r\n\r\nno"),
+        },
+      });
+      const origin = `http://127.0.0.1:${server.port}`;
+      try {
+        const { outcome } = await callWithQueryKey([], {
+          target: `${origin}/v1`,
+          credentials: credentialSet(SECRET, { authorizedUris: [`${origin}/**`] }),
+          internalHost: () => true,
+          fetchFn: undefined,
+        });
+        if (!outcome.ok) throw new Error("expected an answer");
+        const { response } = outcome.exchange;
+        expect(response.status).toBe(502);
+        expect(response.headers.get("x-why")).toBe("bot");
+        expect(await response.text()).toBe("no");
+      } finally {
+        server.stop(true);
+      }
+    });
+
     /** An upstream that resets the connection, after its headers when `answered`. */
     async function reset(answered: boolean) {
       const server = Bun.listen<undefined>({

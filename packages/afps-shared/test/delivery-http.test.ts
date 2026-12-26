@@ -10,7 +10,8 @@ import {
   isHttpFieldValue,
   maskQueryCredential,
   projectHttpDeliveryConfig,
-  queryParameterNames,
+  overridesQueryParameter,
+  QUERY_CREDENTIAL_PLACEHOLDER,
   UnencodableParameterError,
   assertEncodableParameter,
   withoutQueryCredential,
@@ -157,17 +158,20 @@ describe("assertHttpFieldValue", () => {
   });
 });
 
-describe("queryParameterNames", () => {
-  it("lists decoded names, in order, the fragment left out", () => {
-    expect(queryParameterNames("https://h/p?a=1&api%5Fkey=2&a+b=3&c&&=4#x?y=1")).toEqual([
-      "a",
-      "api_key",
-      "a b",
-      "c",
-      "",
-      "",
-    ]);
-    expect(queryParameterNames("https://h/p#?a=1")).toEqual([]);
+describe("overridesQueryParameter", () => {
+  it("finds a decoded name, the fragment left out", () => {
+    const url = "https://h/p?a=1&api%5Fkey=2&a+b=3&c&&=4#x?y=1";
+    for (const name of ["a", "api_key", "a b", "c"]) {
+      expect(overridesQueryParameter(url, name)).toBe(true);
+    }
+    for (const name of ["y", "A", "b"]) expect(overridesQueryParameter(url, name)).toBe(false);
+  });
+
+  it("takes the placeholder for no value of the caller's, whatever else it wrote", () => {
+    const masked = `https://h/p?key=${QUERY_CREDENTIAL_PLACEHOLDER}`;
+    expect(overridesQueryParameter(masked, "key")).toBe(false);
+    expect(overridesQueryParameter(`${masked}&key=mine`, "key")).toBe(true);
+    expect(overridesQueryParameter(`${masked}2`, "key")).toBe(true);
   });
 });
 
@@ -267,8 +271,23 @@ describe("maskQueryCredential", () => {
     );
   });
 
+  it("masks the name in any case, the value in its own alone", () => {
+    const secret = { name: "api_key", value: "Ab1" };
+    expect(maskQueryCredential("/p?API_KEY=Ab1&Api%5fKey=Ab1&%41pi_key=Ab1", secret)).toBe(
+      "/p?API_KEY=REDACTED&Api%5fKey=REDACTED&%41pi_key=REDACTED",
+    );
+    expect(maskQueryCredential("/p?api_key=ab1", secret)).toBe("/p?api_key=ab1");
+  });
+
+  it("masks a pair after a JSON-escaped ampersand", () => {
+    const secret = { name: "key", value: "Ab1" };
+    expect(maskQueryCredential(String.raw`{"u":"/p?a=1\u0026key=Ab1"}`, secret)).toBe(
+      String.raw`{"u":"/p?a=1\u0026key=REDACTED"}`,
+    );
+  });
+
   it("matches the pair, never the value or a longer name alone", () => {
-    const text = "https://h/p/1?page=1&monkey=1&x-key=1&KEY=1";
+    const text = "https://h/p/1?page=1&monkey=1&x-key=1";
     expect(maskQueryCredential(text, { name: "key", value: "1" })).toBe(text);
   });
 });

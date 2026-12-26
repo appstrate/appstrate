@@ -252,7 +252,7 @@ An `api_call` is checked against the run's access rule (`run-integration-access.
 2. **Substitutes** the `{{field}}` placeholders the call wrote in the URL, a header or, when asked, the body
 3. **Validates** the resolved URL against `authorized_uris` (see [Layer 3](#layer-3--url-authorization))
 4. **Forwards** the request to the target API, the credential injected where the integration's manifest declares it (a header or a query parameter)
-5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large
+5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large. A credential sent as a query parameter reads `REDACTED` in every response header that repeats it; the body is not rewritten
 
 ### What the agent sees vs. what is transmitted
 

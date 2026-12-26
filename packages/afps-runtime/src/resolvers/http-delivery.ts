@@ -28,7 +28,7 @@ import {
   assertEncodableParameter,
   AUTH_TYPE_HTTP_DEFAULTS,
   httpDeliveryTarget,
-  queryParameterNames,
+  overridesQueryParameter,
   type HttpDeliveryConfig,
   type HttpDeliveryPlacement,
   type QueryCredential,
@@ -94,7 +94,7 @@ export function planHttpDeliveryInjection(
 
   const callerWroteIt =
     plan.in === "query"
-      ? queryParameterNames(request.url).includes(name)
+      ? overridesQueryParameter(request.url, name)
       : request.headerNames.some((h) => h.toLowerCase() === name.toLowerCase());
   if (plan.allowServerOverride && callerWroteIt) {
     return { kind: "caller_override", in: plan.in, name };

@@ -253,6 +253,13 @@ describe("planHttpDeliveryInjection", () => {
       });
     });
 
+    it("injects over the placeholder a masked URL brought back, override allowed or not", () => {
+      const followed = request([], "?a=1&api_key=REDACTED");
+      for (const allowServerOverride of [false, true]) {
+        expect(planHttpDeliveryInjection(query({ allowServerOverride }), followed)).toEqual(inject);
+      }
+    });
+
     it("compares parameter names case-sensitively, and never with a header", () => {
       expect(
         planHttpDeliveryInjection(

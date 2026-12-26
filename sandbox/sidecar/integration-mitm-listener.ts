@@ -94,6 +94,7 @@ import {
   HOP_BY_HOP_HEADERS,
   injectedQueryCredential,
   redactQueryCredential,
+  relayableStatus,
   RequestTemplateError,
   substituteRequest,
   UnencodableInputError,
@@ -1231,7 +1232,7 @@ function passthroughResponse(response: Response): Response {
   const setCookies = typeof getSetCookie === "function" ? getSetCookie.call(response.headers) : [];
   for (const cookie of setCookies) headers.append("set-cookie", cookie);
   return new Response(response.body, {
-    status: response.status,
+    status: relayableStatus(response.status),
     statusText: response.statusText,
     headers,
   });

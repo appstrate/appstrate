@@ -122,6 +122,7 @@ export {
   mayHaveReachedUpstream,
   redactCredentialHost,
   redactQueryCredential,
+  relayableStatus,
   RESPONSE_COOKIE_HEADERS,
   type ApiCallFailureClass,
 } from "./api-call-engine.ts";

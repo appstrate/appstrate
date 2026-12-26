@@ -34,8 +34,10 @@ consumer's publish rather than the first user's `npm install`.
 - **A credential in the query** (`./delivery-http`): `HttpDeliveryPlacement` (`"header" | "query"`) and
   `httpDeliveryTarget` say where `delivery.http` puts a credential. `QueryCredential` is one to send as
   a parameter, `{ name, value }`: `withQueryParameter` writes the pair on a URL,
-  `withoutQueryCredential` removes it, `maskQueryCredential` replaces its value by `REDACTED` in a text
-  that repeats it, and `queryParameterNames` lists a URL's decoded names. `assertEncodableParameter`
+  `withoutQueryCredential` removes it, `maskQueryCredential` replaces its value by
+  `QUERY_CREDENTIAL_PLACEHOLDER` (`REDACTED`) in a text that repeats it (`queryCredentialMask`
+  compiles that once for several texts), and `overridesQueryParameter` says whether a URL gives a
+  parameter a value of its own, the placeholder not being one. `assertEncodableParameter`
   throws `UnencodableParameterError` on a pair percent-encoding cannot write; that error and
   `InvalidHeaderValueError` extend `UnsendableValueError`. (#2867)
 - **`queryCredential`**, an option of `guardedFetchChain` and `guardedFetch` (`./guarded-fetch`): a

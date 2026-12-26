@@ -218,9 +218,9 @@ With `in: "query"`:
 - A parameter the caller wrote under the same name (decoded, case-sensitive) is replaced, unless
   `allow_server_override` is `true`. The other parameters keep their bytes and their order.
 - `prefix` and `encoding: "base64"` apply as for a header, then the value is percent-encoded.
-- Errors, logs, events and the call journal never carry the value. In the `Location`,
-  `Content-Location`, `Link` and `Refresh` response headers, a repeated `name=value` pair reads
-  `name=REDACTED`.
+- Errors, logs, events and the call journal never carry the value. In any response header, a
+  repeated `name=value` pair reads `name=REDACTED`. A caller may follow such a URL as is: the
+  value `REDACTED` is replaced by the key, whatever `allow_server_override` says.
 - **A response body is not rewritten.** An API that repeats the request URL in its body (a
   "next page" link) shows the key to the caller.
 

@@ -17,7 +17,7 @@ import {
 import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
 import {
   assertHttpFieldValue,
-  maskQueryCredential,
+  queryCredentialMask,
   UnsendableValueError,
   type QueryCredential,
 } from "@appstrate/afps-shared/delivery-http";
@@ -203,8 +203,13 @@ function scrubTransportError(err: unknown, fields: Readonly<Record<string, strin
   return clean;
 }
 
-/** Response headers a URL travels in, where an upstream repeats the query it was called with. */
-const URL_BEARING_HEADERS = ["location", "content-location", "link", "refresh"] as const;
+/**
+ * The status to relay for an upstream's: an invalid one is a server error (RFC 9110 §15), and no
+ * `Response` can be built with it.
+ */
+export function relayableStatus(status: number): number {
+  return status >= 200 && status <= 599 ? status : 502;
+}
 
 /**
  * `response` under `headers`, without its `url`, a failing body read scrubbed of `values` as a
@@ -232,25 +237,27 @@ function withScrubbedBody(
       })
     : null;
   const { status, statusText } = response;
-  return new Response(body, { status, statusText, headers });
+  return new Response(body, { status: relayableStatus(status), statusText, headers });
 }
 
 /**
  * The response to a request whose query carried `credential`, as its caller may hold it: the pair
- * masked in the URL-bearing headers, the rest as {@link withScrubbedBody} leaves it. `REDACTED`
- * rather than `{{field}}`: the caller can call the URL as is.
+ * masked in every header, an upstream repeating its request URL in any of them (`Location`,
+ * `Link`, `WWW-Authenticate`, a vendor's own), the rest as {@link withScrubbedBody} leaves it.
  */
-export function redactQueryCredential(
+export function redactQueryCredential(response: Response, credential: QueryCredential): Response {
+  return maskedResponse(response, queryCredentialMask(credential), scrubbedValues({}, credential));
+}
+
+function maskedResponse(
   response: Response,
-  credential: QueryCredential,
-  fields: Readonly<Record<string, string>> = {},
+  mask: (text: string) => string,
+  values: Readonly<Record<string, string>>,
 ): Response {
-  const headers = new Headers(response.headers);
-  for (const name of URL_BEARING_HEADERS) {
-    const value = headers.get(name);
-    if (value !== null) headers.set(name, maskQueryCredential(value, credential));
-  }
-  return withScrubbedBody(response, headers, scrubbedValues(fields, credential));
+  const headers = new Headers();
+  // Iterating yields each `Set-Cookie` apart, and `append` keeps them so.
+  for (const [name, value] of response.headers) headers.append(name, mask(value));
+  return withScrubbedBody(response, headers, values);
 }
 
 function scrubbedValues(
@@ -317,8 +324,9 @@ export interface FetchApiCallOptions {
  * refused), {@link UnsendableValueError} (nothing sent) or the scrubbed transport error. A
  * redirect off `authorized_uris` (when gated) is returned unfollowed, its 3xx as the upstream sent
  * it, unless the call substitutes a credential (then refused); so is any redirect of a
- * `ReadableStream` body, which cannot be replayed. The answer to a `queryCredential` goes through
- * {@link redactQueryCredential}, that to any other templated call through {@link withScrubbedBody}.
+ * `ReadableStream` body, which cannot be replayed. The answer to a `queryCredential` is masked as by
+ * {@link redactQueryCredential}, that to any other templated call goes through
+ * {@link withScrubbedBody}.
  */
 export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFetchResult> {
   const { credentialFields: fields, queryCredential } = opts;
@@ -425,10 +433,11 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
       if (!substitutesCredential) return result;
       return { ...result, response: withScrubbedBody(response, response.headers, fields) };
     }
+    const mask = queryCredentialMask(queryCredential);
     return {
       ...result,
-      response: redactQueryCredential(response, queryCredential, fields),
-      finalUrl: maskQueryCredential(result.finalUrl, queryCredential),
+      response: maskedResponse(response, mask, scrubbedValues(fields, queryCredential)),
+      finalUrl: mask(result.finalUrl),
     };
   } catch (err) {
     if (err instanceof ApiCallRefusedError || err instanceof UnsendableValueError) throw err;
