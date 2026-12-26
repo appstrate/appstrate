@@ -1278,7 +1278,7 @@ export interface paths {
          *
          *     Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.
          *
-         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
+         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
          */
         get: operations["credentialProxyGet"];
         /**
@@ -1313,7 +1313,7 @@ export interface paths {
          *
          *     Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.
          *
-         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
+         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
          */
         put: operations["credentialProxyPut"];
         /**
@@ -1348,7 +1348,7 @@ export interface paths {
          *
          *     Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.
          *
-         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
+         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
          */
         post: operations["credentialProxyPost"];
         /**
@@ -1383,7 +1383,7 @@ export interface paths {
          *
          *     Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.
          *
-         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
+         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
          */
         delete: operations["credentialProxyDelete"];
         options?: never;
@@ -1420,7 +1420,7 @@ export interface paths {
          *
          *     Control headers that are on or off take `1` or `0`; any other value is a 400. An `Idempotency-Key` is forwarded to the upstream; Appstrate does not de-duplicate on it.
          *
-         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status; `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
+         *     Every response carries `Proxy-Status` (RFC 9209): `appstrate; received-status=<n>` for an upstream answer, relayed at any status (one outside 200-599 as a 502); `appstrate; error=<type>` for an answer of the proxy, whose `code` names the cause.
          */
         patch: operations["credentialProxyPatch"];
         trace?: never;
@@ -17643,7 +17643,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
+            /** @description An upstream response relayed with its headers and body, at the upstream's own status (a status listed above included) or as a 502 when that is outside 200-599, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -17886,7 +17886,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
+            /** @description An upstream response relayed with its headers and body, at the upstream's own status (a status listed above included) or as a 502 when that is outside 200-599, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -18129,7 +18129,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
+            /** @description An upstream response relayed with its headers and body, at the upstream's own status (a status listed above included) or as a 502 when that is outside 200-599, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -18367,7 +18367,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
+            /** @description An upstream response relayed with its headers and body, at the upstream's own status (a status listed above included) or as a 502 when that is outside 200-599, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -18610,7 +18610,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
+            /** @description An upstream response relayed with its headers and body, at the upstream's own status (a status listed above included) or as a 502 when that is outside 200-599, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24295,7 +24295,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24465,7 +24465,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24630,7 +24630,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24795,7 +24795,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24960,7 +24960,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -44741,7 +44741,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -44882,7 +44882,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -45018,7 +45018,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -45154,7 +45154,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -45290,7 +45290,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
+            /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included), or as a 502 when that is outside 200-599, with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. For a managed (aliased) model the body is a neutral error, and `<n>` is the response's own status: a code specific to one provider is replaced by 400 or 502 in both. */
             default: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */

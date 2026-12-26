@@ -190,7 +190,9 @@ const baseResponses = {
       "non-2xx, a status listed above included), or as a 502 when that is outside 200-599, " +
       "with its body, marked " +
       "`Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it " +
-      "from the proxy's own problem document. No usage recorded.",
+      "from the proxy's own problem document. No usage recorded. For a managed (aliased) model " +
+      "the body is a neutral error, and `<n>` is the response's own status: a code specific to " +
+      "one provider is replaced by 400 or 502 in both.",
     headers: PROXY_STATUS_HEADER,
     content: { "application/json": { schema: { type: "object" } } },
   },

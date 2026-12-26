@@ -427,7 +427,7 @@ async function callApi(
     throw err;
   }
   const upstream: UpstreamMeta = {
-    status: result.status,
+    status: result.receivedStatus,
     headers: Object.fromEntries(
       [...result.headers].filter(([key]) => UPSTREAM_HEADER_ALLOWLIST.has(key.toLowerCase())),
     ),
@@ -442,12 +442,12 @@ async function callApi(
       signal,
       (bytes) => {
         received = true;
-        journal(result.connectionId, String(result.status));
+        journal(result.connectionId, String(upstream.status));
         // `truncated` is known only once the body is read. A cut text stays useful; a cut binary
         // would only be a corrupt file.
         if (result.truncated && !isTextShapedContentType(result.headers.get("content-type"))) {
           throw new Error(
-            `upstream_response_too_large: the request was sent and answered HTTP ${result.status}, ` +
+            `upstream_response_too_large: the request was sent and answered HTTP ${upstream.status}, ` +
               `but its binary body is over the ${maxResponseBytes}-byte limit and was not kept. ` +
               "Ask for a smaller part of it.",
           );

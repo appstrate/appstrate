@@ -2,9 +2,10 @@
 
 /**
  * A provider that answers with a status no HTTP response can carry (`999`), through the LLM proxy:
- * the caller gets a 502 with the provider's headers and body, or the alias envelope, while
- * `Proxy-Status` and the upstream-error log keep the status the provider sent. The model
- * connection that was called stays in service.
+ * the caller gets a 502 with the provider's headers and body, and `Proxy-Status` keeps the status
+ * the provider sent. Under an alias it gets the neutral envelope, and `Proxy-Status` says 502 too.
+ * Either way the upstream-error log keeps the status the provider sent, and the model connection
+ * that was called stays in service.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -136,7 +137,7 @@ describe("a provider status no HTTP response can carry, through the LLM proxy", 
         code: 502,
       },
     });
-    expect(res.headers.get("proxy-status")).toBe("appstrate; received-status=999");
+    expect(res.headers.get("proxy-status")).toBe("appstrate; received-status=502");
     expect(left).toEqual(untouched);
   });
 });

@@ -36,6 +36,7 @@ import {
   cookieScope,
   credentialUnusableMessage,
   mayHaveReachedUpstream,
+  relayableStatus,
   runApiCall,
   templateHost,
   templateTarget,
@@ -184,7 +185,10 @@ interface ProxyCallResult {
   connectionId: string;
   /** The target's host as its template names it: what a message about the upstream echoes. */
   redactedHost: string;
+  /** What an HTTP response relays it with: `receivedStatus`, or 502 for one it cannot carry. */
   status: number;
+  /** The status the upstream sent. */
+  receivedStatus: number;
   headers: Headers;
   body: ReadableStream<Uint8Array> | null;
   /** True when the proxy had to truncate the response body. */
@@ -504,6 +508,13 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   const res = answer.response;
+  const relayed = {
+    connectionId,
+    redactedHost,
+    status: relayableStatus(answer.receivedStatus),
+    receivedStatus: answer.receivedStatus,
+    headers: res.headers,
+  };
   const credentialInjected = answer.injection.kind === "inject";
   const credentialForwarded = answer.credentialsForwarded;
 
@@ -549,10 +560,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       logRefreshFault(err, input.integrationId, connectionId);
     }
     return {
-      connectionId,
-      redactedHost,
-      status: res.status,
-      headers: res.headers,
+      ...relayed,
       body: res.body,
       ...(forced?.kind === "replay" ? { authRefreshed: true } : {}),
       ...credentialOf(forced),
@@ -566,10 +574,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     // forward it as a live getter — snapshotting it here (the old
     // `const { truncated } = …`) always captured the initial `false`.
     return {
-      connectionId,
-      redactedHost,
-      status: res.status,
-      headers: res.headers,
+      ...relayed,
       body: capped.body,
       ...credentialOf(forced),
       get truncated() {
@@ -578,14 +583,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     };
   }
 
-  return {
-    connectionId,
-    redactedHost,
-    status: res.status,
-    headers: res.headers,
-    body: res.body,
-    ...credentialOf(forced),
-  };
+  return { ...relayed, body: res.body, ...credentialOf(forced) };
 }
 
 function unusableCredential(

@@ -281,8 +281,12 @@ forgotten surface is a new leak.
 On the **gateway** (`/api/llm-proxy/*`, and a run's `/internal/llm-proxy/*`),
 which proxies a real upstream response:
 
-- **Non-2xx upstream bodies** → envelope at the upstream status; the original
-  body goes to server logs (truncated).
+- **Non-2xx upstream bodies** → envelope at the upstream status, projected by
+  `projectAliasUpstreamStatus`; the original body goes to server logs (truncated).
+- **`Proxy-Status`** → `received-status` repeats the response's own status, so a
+  provider's `529` reads `502` in both. A `2xx` the gateway answers as a `502` (a
+  body that is not JSON, or that carries an error) reads `502` there too. The
+  status the provider sent goes to server logs.
 - **Mid-stream SSE error frames** (Anthropic `type:"error"`, OpenAI-family
   and Google standalone top-level `error`, OpenAI Responses `response.failed`/
   `response.incomplete` with a nested `response.error`) → replaced in-stream,
@@ -434,6 +438,7 @@ otherwise appear in an Appstrate surface for free:
 | protocol family on the DTO | `projectAliasedModel` nulls `apiShape` (but see the oracle below)                                  |
 | provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                                  |
 | vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                                      |
+| vendor status codes        | projected by `projectAliasUpstreamStatus`, in the response and in its `Proxy-Status`               |
 
 Two routes on `/api/models`, both reachable with `models:write` (an
 admin/owner grant, or an API key minted with the scope), keep the same promise:

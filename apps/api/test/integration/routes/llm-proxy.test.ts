@@ -37,6 +37,7 @@ import { db } from "@appstrate/db/client";
 import { llmUsage, modelConfigs, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
+import { isRelayedResponse } from "../../../src/lib/proxy-status.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { flushRedis } from "../../helpers/redis.ts";
@@ -1412,6 +1413,55 @@ describe("POST /api/llm-proxy/* — model-alias swap", () => {
     expect(text).toContain("Upstream model error");
     expect(text).not.toContain("deepseek-chat-SECRET");
     expect(text).not.toContain("overloaded");
+  });
+
+  describe("the status `Proxy-Status` discloses", () => {
+    /** Calls a preset whose provider answers `status` with `body`, and collects the statuses logged. */
+    async function callUpstreamAnswering(aliased: boolean, status: number, body: string) {
+      const h = await buildHarness({ aliased });
+      mockUpstream(
+        async () => new Response(body, { status, headers: { "content-type": "application/json" } }),
+      );
+      const warn = spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
+          method: "POST",
+          headers: authHeaders(h),
+          body: JSON.stringify({ model: h.presetId, messages: [{ role: "user", content: "hi" }] }),
+        });
+        const loggedStatuses = warn.mock.calls
+          .filter(([message]) => String(message).startsWith("llm-proxy: "))
+          .map(([, fields]) => (fields as { status?: number }).status);
+        return { res, loggedStatuses };
+      } finally {
+        warn.mockRestore();
+      }
+    }
+
+    const refusal = JSON.stringify({ error: { message: "Overloaded" } });
+
+    it.each([
+      ["a vendor's own overload code", 529, refusal, 502],
+      ["an edge's own code", 520, refusal, 502],
+      ["a permanent code only some providers use", 422, refusal, 400],
+      ["a refused key", 401, refusal, 401],
+      ["a 2xx that is not JSON", 200, "<html>", 502],
+      ["a 2xx that carries an error", 200, refusal, 502],
+    ])("is the response's own under an alias: %s (%i)", async (_, sent, body, disclosed) => {
+      const { res, loggedStatuses } = await callUpstreamAnswering(true, sent, body);
+      expect(res.status).toBe(disclosed);
+      expect(res.headers.get("proxy-status")).toBe(`appstrate; received-status=${disclosed}`);
+      // Still the provider's refusal, not the caller's key being refused.
+      expect(isRelayedResponse(res.headers)).toBe(true);
+      expect(res.headers.get("www-authenticate")).toBeNull();
+      expect(loggedStatuses).toEqual([sent]);
+    });
+
+    it("is the provider's without an alias", async () => {
+      const { res } = await callUpstreamAnswering(false, 529, refusal);
+      expect(res.status).toBe(529);
+      expect(res.headers.get("proxy-status")).toBe("appstrate; received-status=529");
+    });
   });
 });
 

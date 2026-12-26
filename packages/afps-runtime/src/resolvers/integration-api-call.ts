@@ -568,11 +568,13 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         }
       }
 
-      return serializeFetchResponse(outcome.exchange.response, {
+      const { response, receivedStatus } = outcome.exchange;
+      const serialized = await serializeFetchResponse(response, {
         workspace: ctx.workspace,
         toolCallId: ctx.toolCallId,
         ...(req.responseMode ? { responseMode: req.responseMode } : {}),
       });
+      return { ...serialized, status: receivedStatus };
     };
   }
 }
