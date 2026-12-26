@@ -222,6 +222,7 @@ function DeliveryFields({
         value={auth.deliveryName}
         onChange={(v) => onChange({ deliveryName: v })}
         placeholder={inQuery ? "api_key" : "Authorization"}
+        description={t("integrationEditor.auths.deliveryNameDesc")}
       />
       <FormField
         id={`auth-delivery-prefix-${idx}`}

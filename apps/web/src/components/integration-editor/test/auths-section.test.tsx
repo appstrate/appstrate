@@ -75,6 +75,14 @@ describe("AuthsSection, delivery", () => {
     expect(html).toContain("Préférez l'en-tête");
   });
 
+  it("ties the absence of injection to an empty name, not to an empty value", () => {
+    const html = draw("api_key", query);
+    const skip = html.indexOf("Vide pour ne pas injecter");
+    expect(skip).toBeGreaterThan(html.indexOf("auth-delivery-name-0"));
+    expect(skip).toBeLessThan(html.indexOf("auth-delivery-prefix-0"));
+    expect(html.lastIndexOf("Vide pour ne pas injecter")).toBe(skip);
+  });
+
   it("shows a placement the type refuses, so that it can be changed", () => {
     expect(draw("oauth2", query)).toContain("auth-delivery-placement-0");
   });
