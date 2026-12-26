@@ -1,158 +1,97 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Tests for the shared credential-proxy primitives.
- * These must match the behaviour both the credential-proxy route and
- * the sidecar rely on — any change here affects both
- * entrypoints simultaneously.
- */
+/** Tests for the injection primitive of the platform's credential proxy. */
 
 import { describe, it, expect } from "bun:test";
+import { applyHttpDelivery } from "../src/proxy-primitives.ts";
 import {
-  buildInjectedCredentialHeader,
-  applyInjectedCredentialHeaderToHeaders,
-  credentialCarryingHeader,
-} from "../src/proxy-primitives.ts";
+  buildProxyCredentialsPayload,
+  type HttpDeliveryPlan,
+} from "../src/integration-credentials.ts";
 import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
 
-describe("buildInjectedCredentialHeader", () => {
-  it("builds `Bearer <token>` when prefix is set", () => {
-    const out = buildInjectedCredentialHeader({
-      credentials: { access_token: "abc" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialFieldName: "access_token",
+const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+  in: "header",
+  name: "Authorization",
+  prefix: "Bearer ",
+  value: "server",
+  allowServerOverride: false,
+  ...overrides,
+});
+
+describe("buildProxyCredentialsPayload", () => {
+  it("carries the stored fields as they are, and the plan beside them", () => {
+    const fields = { username: "u", password: "p" };
+    const payload = buildProxyCredentialsPayload({
+      fields,
+      plan: plan({ prefix: "Basic ", value: "dTpw" }),
+      authorizedUris: ["https://api.example.com/**"],
     });
-    expect(out).toEqual({ name: "Authorization", value: "Bearer abc" });
-  });
-
-  it("keeps a composite Authorization prefix literal", () => {
-    const out = buildInjectedCredentialHeader({
-      credentials: { api_key: "abc" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Token token=",
-      credentialFieldName: "api_key",
+    expect(payload).toEqual({
+      credentials: fields,
+      authorizedUris: ["https://api.example.com/**"],
+      allowAllUris: false,
+      delivery: plan({ prefix: "Basic ", value: "dTpw" }),
     });
-    expect(out).toEqual({ name: "Authorization", value: "Token token=abc" });
-  });
-
-  it("omits the space when no prefix", () => {
-    const out = buildInjectedCredentialHeader({
-      credentials: { api_key: "secret" },
-      credentialHeaderName: "X-Api-Key",
-      credentialFieldName: "api_key",
-    });
-    expect(out).toEqual({ name: "X-Api-Key", value: "secret" });
-  });
-
-  it("returns undefined when header name is absent (no injection)", () => {
-    expect(
-      buildInjectedCredentialHeader({
-        credentials: { access_token: "abc" },
-        credentialFieldName: "access_token",
-      }),
-    ).toBeUndefined();
-  });
-
-  it("returns undefined when the referenced field is empty", () => {
-    expect(
-      buildInjectedCredentialHeader({
-        credentials: { access_token: "" },
-        credentialHeaderName: "Authorization",
-        credentialFieldName: "access_token",
-      }),
-    ).toBeUndefined();
   });
 });
 
-describe("credentialCarryingHeader", () => {
-  const creds = {
-    credentials: { access_token: "server" },
-    credentialHeaderName: "X-Token",
-    credentialFieldName: "access_token",
-  };
-
-  const inject = (
-    credentials: Parameters<typeof applyInjectedCredentialHeaderToHeaders>[1],
-    caller: Record<string, string> = {},
-  ) => applyInjectedCredentialHeaderToHeaders(new Headers(caller), credentials);
-
-  it("names the injected header, or the caller's allowed override, never a no-op", () => {
-    expect(credentialCarryingHeader(inject(creds))).toBe("X-Token");
-    const override = inject(
-      { ...creds, credentialAllowServerOverride: true },
-      { "x-token": "caller" },
-    );
-    expect(credentialCarryingHeader(override)).toBe("X-Token");
-    const none = inject({ ...creds, credentialHeaderName: undefined });
-    expect(credentialCarryingHeader(none)).toBeUndefined();
-  });
-});
-
-describe("applyInjectedCredentialHeaderToHeaders", () => {
-  it("adds the header when absent", () => {
+describe("applyHttpDelivery", () => {
+  it("adds the prefixed credential when the caller wrote none", () => {
     const headers = new Headers();
-    applyInjectedCredentialHeaderToHeaders(headers, {
-      credentials: { access_token: "abc" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialFieldName: "access_token",
-    });
-    expect(headers.get("authorization")).toBe("Bearer abc");
-  });
-
-  it("replaces a case-insensitive caller header by default", () => {
-    const headers = new Headers({ Authorization: "Bearer caller" });
-    applyInjectedCredentialHeaderToHeaders(headers, {
-      credentials: { access_token: "server" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialFieldName: "access_token",
+    expect(applyHttpDelivery(headers, plan())).toEqual({
+      kind: "inject",
+      in: "header",
+      name: "Authorization",
+      value: "Bearer server",
     });
     expect(headers.get("authorization")).toBe("Bearer server");
   });
 
+  it("keeps a composite Authorization prefix literal", () => {
+    const headers = new Headers();
+    applyHttpDelivery(headers, plan({ prefix: "Token token=" }));
+    expect(headers.get("authorization")).toBe("Token token=server");
+  });
+
+  it("injects nothing without a plan, or with an empty value", () => {
+    for (const nothing of [null, plan({ value: "" })]) {
+      const headers = new Headers();
+      expect(applyHttpDelivery(headers, nothing)).toEqual({ kind: "none" });
+      expect([...headers]).toEqual([]);
+    }
+  });
+
+  it("replaces a case-insensitive caller header by default", () => {
+    const headers = new Headers({ authorization: "Bearer caller" });
+    applyHttpDelivery(headers, plan());
+    expect(headers.get("authorization")).toBe("Bearer server");
+  });
+
   it("respects a case-insensitive caller override when explicitly allowed", () => {
-    const headers = new Headers({ Authorization: "Bearer caller" });
-    const decision = applyInjectedCredentialHeaderToHeaders(headers, {
-      credentials: { access_token: "server" },
-      credentialHeaderName: "Authorization",
-      credentialHeaderPrefix: "Bearer ",
-      credentialAllowServerOverride: true,
-      credentialFieldName: "access_token",
-    });
+    const headers = new Headers({ authorization: "Bearer caller" });
+    const decision = applyHttpDelivery(headers, plan({ allowServerOverride: true }));
     expect(headers.get("authorization")).toBe("Bearer caller");
-    expect(decision).toEqual({ kind: "caller_override", headerName: "Authorization" });
+    expect(decision).toEqual({ kind: "caller_override", in: "header", name: "Authorization" });
   });
 
-  it("identifies an allowed caller override when the platform field is empty", () => {
+  it("identifies an allowed caller override when the platform value is empty", () => {
     const headers = new Headers({ "x-api-key": "caller" });
-    const decision = applyInjectedCredentialHeaderToHeaders(headers, {
-      credentials: { api_key: "" },
-      credentialHeaderName: "X-Api-Key",
-      credentialAllowServerOverride: true,
-      credentialFieldName: "api_key",
-    });
+    const decision = applyHttpDelivery(
+      headers,
+      plan({ name: "X-Api-Key", prefix: "", value: "", allowServerOverride: true }),
+    );
     expect(headers.get("x-api-key")).toBe("caller");
-    expect(decision).toEqual({ kind: "caller_override", headerName: "X-Api-Key" });
-  });
-});
-
-describe("injecting a credential that is no HTTP field value", () => {
-  const secret = "SECRETKEY";
-  const creds = (value: string) => ({
-    credentials: { api_key: value },
-    credentialHeaderName: "X-Api-Key",
-    credentialHeaderPrefix: "",
-    credentialFieldName: "api_key",
+    expect(decision).toEqual({ kind: "caller_override", in: "header", name: "X-Api-Key" });
   });
 
   // Bun's `Headers` TypeError quotes the value: the injector refuses before it can be raised.
-  it("throws an error naming the header, never the value", () => {
+  it("throws an error naming the header, never a value that is no HTTP field value", () => {
+    const secret = "SECRETKEY";
     for (const value of [`${secret}\r\nX-Evil: 1`, `${secret}\u20ac`, `${secret}\u0000`]) {
       let caught: unknown;
       try {
-        applyInjectedCredentialHeaderToHeaders(new Headers(), creds(value));
+        applyHttpDelivery(new Headers(), plan({ value }));
       } catch (err) {
         caught = err;
       }

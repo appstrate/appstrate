@@ -12,14 +12,16 @@ import { describe, it, expect } from "bun:test";
 import {
   planHttpDeliveryInjection,
   resolveHttpDelivery,
+  type HttpDeliveryPlan,
 } from "../../src/resolvers/http-delivery.ts";
 
 describe("resolveHttpDelivery — defaults per auth type", () => {
   it("oauth2 → Authorization: Bearer <accessToken>", () => {
     const plan = resolveHttpDelivery("oauth2", { access_token: "tok" }, {});
     expect(plan).toEqual({
-      headerName: "Authorization",
-      headerPrefix: "Bearer ",
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
       value: "tok",
       allowServerOverride: false,
     });
@@ -28,8 +30,9 @@ describe("resolveHttpDelivery — defaults per auth type", () => {
   it("api_key → X-Api-Key: <apiKey>", () => {
     const plan = resolveHttpDelivery("api_key", { api_key: "k" }, {});
     expect(plan).toEqual({
-      headerName: "X-Api-Key",
-      headerPrefix: "",
+      in: "header",
+      name: "X-Api-Key",
+      prefix: "",
       value: "k",
       allowServerOverride: false,
     });
@@ -37,8 +40,8 @@ describe("resolveHttpDelivery — defaults per auth type", () => {
 
   it("basic → Authorization: Basic <base64(user:pass)>", () => {
     const plan = resolveHttpDelivery("basic", { username: "u", password: "p" }, {});
-    expect(plan!.headerName).toBe("Authorization");
-    expect(plan!.headerPrefix).toBe("Basic ");
+    expect(plan!.name).toBe("Authorization");
+    expect(plan!.prefix).toBe("Basic ");
     expect(plan!.value).toBe(Buffer.from("u:p", "utf8").toString("base64"));
   });
 
@@ -49,19 +52,21 @@ describe("resolveHttpDelivery — defaults per auth type", () => {
 });
 
 describe("resolveHttpDelivery — explicit overrides", () => {
-  it("respects explicit headerName / headerPrefix / valueFrom", () => {
+  it("respects explicit name / prefix / valueFrom", () => {
     const plan = resolveHttpDelivery(
       "oauth2",
       { access_token: "tok" },
       {
-        headerName: "X-Token",
-        headerPrefix: "Token ",
+        in: "header",
+        name: "X-Token",
+        prefix: "Token ",
         valueFrom: { template: "{$credential.access_token}" },
       },
     );
     expect(plan).toEqual({
-      headerName: "X-Token",
-      headerPrefix: "Token ",
+      in: "header",
+      name: "X-Token",
+      prefix: "Token ",
       value: "tok",
       allowServerOverride: false,
     });
@@ -97,7 +102,7 @@ describe("resolveHttpDelivery — explicit overrides", () => {
       resolveHttpDelivery(
         "custom",
         { token: "t" },
-        { headerName: "Authorization", valueFrom: { template: "Bearer {$outputs.token}" } },
+        { in: "header", name: "Authorization", valueFrom: { template: "Bearer {$outputs.token}" } },
       ),
     ).toThrow("unsupported template expression '{$outputs.token}'");
   });
@@ -113,16 +118,10 @@ describe("resolveHttpDelivery — explicit overrides", () => {
 });
 
 describe("planHttpDeliveryInjection", () => {
-  const plan = (
-    overrides: Partial<{
-      headerName: string;
-      headerPrefix: string;
-      value: string;
-      allowServerOverride: boolean;
-    }> = {},
-  ) => ({
-    headerName: "Authorization",
-    headerPrefix: "Bearer ",
+  const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+    in: "header",
+    name: "Authorization",
+    prefix: "Bearer ",
     value: "secret",
     allowServerOverride: false,
     ...overrides,
@@ -135,46 +134,56 @@ describe("planHttpDeliveryInjection", () => {
     // quietly regrow a separator-guessing branch.
     expect(
       planHttpDeliveryInjection(
-        plan({ headerPrefix: "Bearer", value: "bearerXYZ-tokenlive_sk_123" }),
+        plan({ prefix: "Bearer", value: "bearerXYZ-tokenlive_sk_123" }),
         [],
       ),
     ).toEqual({
       kind: "inject",
-      header: { name: "Authorization", value: "BearerbearerXYZ-tokenlive_sk_123" },
+      in: "header",
+      name: "Authorization",
+      value: "BearerbearerXYZ-tokenlive_sk_123",
     });
   });
 
   it("keeps canonical, vendor-composite, and custom-header prefixes literal", () => {
     expect(planHttpDeliveryInjection(plan(), [])).toEqual({
       kind: "inject",
-      header: { name: "Authorization", value: "Bearer secret" },
+      in: "header",
+      name: "Authorization",
+      value: "Bearer secret",
     });
-    expect(planHttpDeliveryInjection(plan({ headerPrefix: "Token token=" }), [])).toEqual({
+    expect(planHttpDeliveryInjection(plan({ prefix: "Token token=" }), [])).toEqual({
       kind: "inject",
-      header: { name: "Authorization", value: "Token token=secret" },
+      in: "header",
+      name: "Authorization",
+      value: "Token token=secret",
     });
     expect(
       planHttpDeliveryInjection(
-        plan({ headerName: "Cookie", headerPrefix: "session=", value: "SESS" }),
+        plan({ in: "header", name: "Cookie", prefix: "session=", value: "SESS" }),
         [],
       ),
     ).toEqual({
       kind: "inject",
-      header: { name: "Cookie", value: "session=SESS" },
+      in: "header",
+      name: "Cookie",
+      value: "session=SESS",
     });
   });
 
   it("supports arbitrary auth schemes, each carrying its own separator", () => {
     for (const scheme of ["Basic", "Zoho-oauthtoken", "AWS4-HMAC-SHA256"]) {
-      expect(planHttpDeliveryInjection(plan({ headerPrefix: `${scheme} ` }), [])).toEqual({
+      expect(planHttpDeliveryInjection(plan({ prefix: `${scheme} ` }), [])).toEqual({
         kind: "inject",
-        header: { name: "Authorization", value: `${scheme} secret` },
+        in: "header",
+        name: "Authorization",
+        value: `${scheme} secret`,
       });
     }
   });
 
   it("returns none for an empty header name or credential value", () => {
-    expect(planHttpDeliveryInjection(plan({ headerName: "" }), [])).toEqual({ kind: "none" });
+    expect(planHttpDeliveryInjection(plan({ name: "" }), [])).toEqual({ kind: "none" });
     expect(planHttpDeliveryInjection(plan({ value: "" }), ["Authorization"])).toEqual({
       kind: "none",
     });
@@ -183,10 +192,12 @@ describe("planHttpDeliveryInjection", () => {
   it("lets a case-insensitive caller header win only when explicitly allowed", () => {
     expect(
       planHttpDeliveryInjection(plan({ allowServerOverride: true }), ["authorization"]),
-    ).toEqual({ kind: "caller_override", headerName: "Authorization" });
+    ).toEqual({ kind: "caller_override", in: "header", name: "Authorization" });
     expect(planHttpDeliveryInjection(plan(), ["authorization"])).toEqual({
       kind: "inject",
-      header: { name: "Authorization", value: "Bearer secret" },
+      in: "header",
+      name: "Authorization",
+      value: "Bearer secret",
     });
   });
 
@@ -194,14 +205,15 @@ describe("planHttpDeliveryInjection", () => {
     expect(
       planHttpDeliveryInjection(
         plan({
-          headerName: "X-Api-Key",
-          headerPrefix: "",
+          in: "header",
+          name: "X-Api-Key",
+          prefix: "",
           value: "",
           allowServerOverride: true,
         }),
         ["x-api-key"],
       ),
-    ).toEqual({ kind: "caller_override", headerName: "X-Api-Key" });
+    ).toEqual({ kind: "caller_override", in: "header", name: "X-Api-Key" });
   });
 });
 
@@ -210,7 +222,11 @@ describe("resolveHttpDelivery — connection variables (AFPS §7.12)", () => {
     const plan = resolveHttpDelivery(
       "api_key",
       { api_key: "k" },
-      { headerName: "X-Key", valueFrom: { template: "{$variable.tenant}/{$credential.api_key}" } },
+      {
+        in: "header",
+        name: "X-Key",
+        valueFrom: { template: "{$variable.tenant}/{$credential.api_key}" },
+      },
       { tenant: "acme" },
     );
     expect(plan!.value).toBe("acme/k");
@@ -220,7 +236,7 @@ describe("resolveHttpDelivery — connection variables (AFPS §7.12)", () => {
     const plan = resolveHttpDelivery(
       "api_key",
       {},
-      { headerName: "X-Key", valueFrom: { template: "{$variable.tenant}" } },
+      { in: "header", name: "X-Key", valueFrom: { template: "{$variable.tenant}" } },
     );
     expect(plan!.value).toBe("");
   });

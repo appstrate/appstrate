@@ -18,13 +18,15 @@ describe("projectHttpDeliveryConfig", () => {
 
   it("carries the value template verbatim", () => {
     const cfg = projectHttpDeliveryConfig({
+      in: "header",
       name: "Authorization",
       prefix: "Bearer ",
       value: "{$credential.token_type} {$credential.access_token}",
     });
     expect(cfg).toEqual({
-      headerName: "Authorization",
-      headerPrefix: "Bearer ",
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
       valueFrom: { template: "{$credential.token_type} {$credential.access_token}" },
     });
   });
@@ -37,13 +39,13 @@ describe("projectHttpDeliveryConfig", () => {
     });
     expect(cfg).toEqual({
       valueFrom: { template: "{$credential.user}:{$credential.pass}", encoding: "base64" },
-      headerName: "Authorization",
+      name: "Authorization",
     });
   });
 
   it("carries allow_server_override → allowServerOverride", () => {
     const cfg = projectHttpDeliveryConfig({ name: "X", allow_server_override: true });
-    expect(cfg).toEqual({ headerName: "X", allowServerOverride: true });
+    expect(cfg).toEqual({ name: "X", allowServerOverride: true });
   });
 });
 

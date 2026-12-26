@@ -17,7 +17,7 @@ From `@appstrate/connect`:
 | `resolveOAuthEndpoints`                                                | Endpoint discovery (RFC 8414 / OIDC)                      |
 | `discoverProtectedResourceMetadata` / `registerDynamicClient`          | RFC 9728 discovery and RFC 7591 client registration       |
 | `resolveAfpsHttpDelivery` / `buildProxyCredentialsPayload`             | `delivery.http` planning and the credential-proxy payload |
-| `applyInjectedCredentialHeaderToHeaders`                               | Header injection of the platform's credential proxy       |
+| `applyHttpDelivery`                                                    | Credential injection of the platform's credential proxy   |
 | `mintConnectSession` / `verifyConnectSession`                          | Signed tokens of the hosted connect page                  |
 
 Subpaths, for what the barrel does not carry:
@@ -27,7 +27,7 @@ Subpaths, for what the barrel does not carry:
 | `./connect`                                           | The `connect.login` engine (`runLogin`, `renderTokenGrant`)             |
 | `./integration-mitm-planner`                          | `planMitmAction`, the pure per-integration MITM strip/inject planner    |
 | `./proxy-ca-planner`                                  | `planCaBundle`, the run's CA for the MITM listener                      |
-| `./proxy-primitives`                                  | `buildInjectedCredentialHeader` and the header primitives               |
+| `./proxy-primitives`                                  | The credential proxy's injection and header primitives                  |
 | `./llm-request-headers`, `./platform-request-headers` | Which request headers a proxy forwards upstream                         |
 | `./integration-credentials`, `./afps-delivery`        | Credential resolution and delivery planning without the encryption code |
 

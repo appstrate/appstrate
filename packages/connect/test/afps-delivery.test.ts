@@ -13,8 +13,9 @@ describe("resolveAfpsHttpDelivery — defaults per auth type", () => {
   it("oauth2 → Authorization: Bearer <access_token> via template default", () => {
     const plan = resolveAfpsHttpDelivery("oauth2", { access_token: "tok" }, undefined);
     expect(plan).toEqual({
-      headerName: "Authorization",
-      headerPrefix: "Bearer ",
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
       value: "tok",
       allowServerOverride: false,
     });
@@ -23,8 +24,9 @@ describe("resolveAfpsHttpDelivery — defaults per auth type", () => {
   it("api_key → X-Api-Key: <api_key>", () => {
     const plan = resolveAfpsHttpDelivery("api_key", { api_key: "k" }, undefined);
     expect(plan).toEqual({
-      headerName: "X-Api-Key",
-      headerPrefix: "",
+      in: "header",
+      name: "X-Api-Key",
+      prefix: "",
       value: "k",
       allowServerOverride: false,
     });
@@ -32,8 +34,8 @@ describe("resolveAfpsHttpDelivery — defaults per auth type", () => {
 
   it("basic → Authorization: Basic <base64(user:pass)>", () => {
     const plan = resolveAfpsHttpDelivery("basic", { username: "u", password: "p" }, undefined);
-    expect(plan!.headerName).toBe("Authorization");
-    expect(plan!.headerPrefix).toBe("Basic ");
+    expect(plan!.name).toBe("Authorization");
+    expect(plan!.prefix).toBe("Basic ");
     expect(plan!.value).toBe(Buffer.from("u:p", "utf8").toString("base64"));
   });
 
@@ -50,8 +52,9 @@ describe("resolveAfpsHttpDelivery — value-template resolution", () => {
       { in: "header", name: "X-Token", prefix: "T ", value: "{$credential.token}" },
     );
     expect(plan).toEqual({
-      headerName: "X-Token",
-      headerPrefix: "T ",
+      in: "header",
+      name: "X-Token",
+      prefix: "T ",
       value: "abc123",
       allowServerOverride: false,
     });
@@ -109,8 +112,9 @@ describe("resolveAfpsHttpDelivery — value-template resolution", () => {
     );
     // value falls back to the oauth2 default template {$credential.access_token}.
     expect(plan).toEqual({
-      headerName: "X-Access",
-      headerPrefix: "Token ",
+      in: "header",
+      name: "X-Access",
+      prefix: "Token ",
       value: "tok",
       allowServerOverride: false,
     });
@@ -137,8 +141,9 @@ describe("resolveAfpsHttpDelivery — value-template resolution", () => {
       { in: "header", name: "X-Empty", value: "" },
     );
     expect(plan).toEqual({
-      headerName: "X-Empty",
-      headerPrefix: "",
+      in: "header",
+      name: "X-Empty",
+      prefix: "",
       value: "",
       allowServerOverride: false,
     });
@@ -162,8 +167,8 @@ describe("resolveAfpsHttpDelivery — value-template resolution", () => {
         encoding: "base64",
       },
     );
-    expect(plan!.headerName).toBe("Authorization");
-    expect(plan!.headerPrefix).toBe("Basic ");
+    expect(plan!.name).toBe("Authorization");
+    expect(plan!.prefix).toBe("Basic ");
     expect(plan!.value).toBe(Buffer.from("alice@example.com/token:ABC", "utf8").toString("base64"));
   });
 });

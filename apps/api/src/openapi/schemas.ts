@@ -3096,7 +3096,7 @@ export const schemas = {
   IntegrationCredentialsResponse: {
     type: "object",
     description:
-      "Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value its header carries. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default).",
+      "Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value the proxy injects. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default).",
     required: ["auths", "delivery_plans"],
     properties: {
       auths: {
@@ -3115,10 +3115,11 @@ export const schemas = {
         type: "object",
         additionalProperties: {
           type: "object",
-          required: ["header_name", "header_prefix", "value", "allow_server_override"],
+          required: ["in", "name", "prefix", "value", "allow_server_override"],
           properties: {
-            header_name: { type: "string" },
-            header_prefix: { type: "string" },
+            in: { type: "string", enum: ["header"] },
+            name: { type: "string" },
+            prefix: { type: "string" },
             value: { type: "string" },
             allow_server_override: { type: "boolean" },
           },

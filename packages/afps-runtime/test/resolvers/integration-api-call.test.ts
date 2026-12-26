@@ -208,7 +208,7 @@ describe("readApiCallIntegrationMetas", () => {
     expect(meta.authType).toBe("api_key");
     expect(meta.authorizedUris).toEqual(["https://api.acme.com/**"]);
     expect(meta.allowAllUris).toBe(false);
-    expect(meta.http?.headerName).toBe("X-Api-Key");
+    expect(meta.http?.name).toBe("X-Api-Key");
     expect(apiCallToolName(meta)).toBe("acme_api__api_call");
   });
 

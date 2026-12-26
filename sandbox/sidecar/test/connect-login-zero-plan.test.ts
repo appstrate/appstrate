@@ -2,11 +2,11 @@
 
 /**
  * R8a — `runConnectLogin` must refuse to install a zero-value delivery plan
- * (empty `headerName`) when the manifest declares neither a usable
+ * (empty `name`) when the manifest declares neither a usable
  * `delivery.env` nor a non-empty `delivery.http.name`.
  *
  * Rationale: the previous behaviour silently installed
- * `{ headerName: "", value: "" }`, which produced cryptic upstream 401s
+ * `{ name: "", value: "" }`, which produced cryptic upstream 401s
  * with no operator-visible cause. The runtime now fails closed at boot so
  * the misconfiguration is surfaced where it can actually be fixed.
  */
@@ -113,7 +113,7 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
     });
 
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
+    expect(plans.primary?.name).toBe("Authorization");
     expect(plans.primary?.value).toBe("TOK");
   });
 

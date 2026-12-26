@@ -14,7 +14,7 @@
  *
  * The resolver is credential-source agnostic: it takes the auth type, the
  * decrypted credential fields, and the manifest's `delivery.http` block, and
- * returns the header name + rendered value the proxy injects (or `null` when
+ * returns the plan of what the proxy injects (or `null` when
  * nothing should be injected).
  */
 
@@ -27,37 +27,39 @@ export type { HttpDeliveryConfig } from "@appstrate/afps-shared/delivery-http";
 import {
   AUTH_TYPE_HTTP_DEFAULTS,
   type HttpDeliveryConfig,
+  type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 
 /**
  * Plan returned by {@link resolveHttpDelivery}. The proxy uses this to decide
- * whether to inject a header and what value to set; `allowServerOverride`
- * mirrors the manifest setting (default `false` → the proxy strips any
- * caller-supplied header of the same name before injection).
+ * whether to inject the credential, where, and with what value;
+ * `allowServerOverride` mirrors the manifest setting (default `false` → the
+ * proxy replaces whatever the caller wrote under the same name).
  */
 export interface HttpDeliveryPlan {
-  headerName: string;
-  headerPrefix: string;
-  /** Rendered, post-encoding value ready to be sent as the header value. */
+  in: HttpDeliveryPlacement;
+  name: string;
+  prefix: string;
+  /** Rendered, post-encoding value, `prefix` not included. */
   value: string;
   /** Mirrors manifest; default `false` means the proxy MUST strip caller overrides. */
   allowServerOverride: boolean;
 }
 
 /**
- * Credential-header decision shared by every HTTP delivery topology.
+ * Credential-injection decision shared by every HTTP delivery topology.
  *
  * `caller_override` is distinct from `none`: callers use it to preserve the
- * manifest-authorised header while avoiding a refresh / reconnection verdict
+ * manifest-authorised value while avoiding a refresh / reconnection verdict
  * for a 401 that did not use the platform credential.
  */
 export type HttpDeliveryInjectionDecision =
   | { kind: "none" }
-  | { kind: "caller_override"; headerName: string }
-  | { kind: "inject"; header: { name: string; value: string } };
+  | { kind: "caller_override"; in: HttpDeliveryPlacement; name: string }
+  | { kind: "inject"; in: HttpDeliveryPlacement; name: string; value: string };
 
 /**
- * Plan the observable credential-header mutation for one outgoing request.
+ * Plan the observable credential mutation of one outgoing request.
  *
  * This is the single rendering + override-policy seam for remote MCP, MITM,
  * credential-proxy, and portable `api_call` callers. It never inspects or
@@ -75,31 +77,24 @@ export type HttpDeliveryInjectionDecision =
  * is read ({@link ./integration-api-call.ts}). Nothing repairs it here.
  */
 export function planHttpDeliveryInjection(
-  plan: Pick<HttpDeliveryPlan, "headerName" | "headerPrefix" | "value" | "allowServerOverride">,
+  plan: HttpDeliveryPlan,
   callerHeaderNames: readonly string[],
 ): HttpDeliveryInjectionDecision {
-  if (plan.headerName.length === 0) return { kind: "none" };
+  const { name } = plan;
+  if (name.length === 0) return { kind: "none" };
 
-  const callerSetHeader = callerHeaderNames.some(
-    (name) => name.toLowerCase() === plan.headerName.toLowerCase(),
-  );
-  if (plan.allowServerOverride && callerSetHeader) {
-    return { kind: "caller_override", headerName: plan.headerName };
+  const callerWroteIt = callerHeaderNames.some((h) => h.toLowerCase() === name.toLowerCase());
+  if (plan.allowServerOverride && callerWroteIt) {
+    return { kind: "caller_override", in: plan.in, name };
   }
   if (plan.value.length === 0) return { kind: "none" };
 
-  return {
-    kind: "inject",
-    header: {
-      name: plan.headerName,
-      value: `${plan.headerPrefix}${plan.value}`,
-    },
-  };
+  return { kind: "inject", in: plan.in, name, value: `${plan.prefix}${plan.value}` };
 }
 
 /**
- * Resolve a `delivery.http` plan for a single auth. Returns `null` when no
- * header can be injected (e.g. `custom` auth without explicit `delivery.http`)
+ * Resolve a `delivery.http` plan for a single auth. Returns `null` when
+ * nothing can be injected (e.g. `custom` auth without explicit `delivery.http`)
  * — callers treat that as "the proxy injects nothing for this auth".
  *
  * Defaults are derived from the auth type per AFPS spec §4.1.4 — `oauth2` sends
@@ -115,16 +110,17 @@ export function resolveHttpDelivery(
   variables: Readonly<Record<string, string>> = {},
 ): HttpDeliveryPlan | null {
   const defaults = AUTH_TYPE_HTTP_DEFAULTS[authType];
-  const headerName = http?.headerName ?? defaults?.headerName ?? "";
-  if (!headerName) return null;
+  const name = http?.name ?? defaults?.name ?? "";
+  if (!name) return null;
 
   const valueFrom = http?.valueFrom ?? defaults?.valueFrom;
   let value = valueFrom ? renderCredentialTemplate(valueFrom.template, fields, { variables }) : "";
   if (valueFrom?.encoding === "base64") value = Buffer.from(value, "utf8").toString("base64");
 
   return {
-    headerName,
-    headerPrefix: http?.headerPrefix ?? defaults?.headerPrefix ?? "",
+    in: http?.in ?? "header",
+    name,
+    prefix: http?.prefix ?? defaults?.prefix ?? "",
     value,
     allowServerOverride: http?.allowServerOverride === true,
   };

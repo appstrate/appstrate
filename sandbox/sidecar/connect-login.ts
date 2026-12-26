@@ -149,7 +149,7 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
         plan,
       );
     } else {
-      // Refuse a plan with nothing to inject. An empty headerName masks two
+      // Refuse a plan with nothing to inject. An empty name masks two
       // real misconfigurations:
       //   (a) the manifest declared `delivery.http` with an empty `name`
       //       (schema enforces minLength: 1, but a hand-crafted spec /

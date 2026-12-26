@@ -195,8 +195,8 @@ describe("runConnectLogin", () => {
 
     // The session header now renders from the captured outputs.
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
-    expect(plans.primary?.headerPrefix).toBe("Bearer ");
+    expect(plans.primary?.name).toBe("Authorization");
+    expect(plans.primary?.prefix).toBe("Bearer ");
     expect(plans.primary?.value).toBe("TOK");
 
     // Bundle carries outputs; never the inputs.
@@ -394,12 +394,12 @@ describe("runConnectLogin", () => {
     });
 
     const plans = source.deliveryPlans();
-    expect(plans.primary?.headerName).toBe("Authorization");
+    expect(plans.primary?.name).toBe("Authorization");
     expect(plans.primary?.value).toBe(Buffer.from("u:p", "utf8").toString("base64"));
   });
 
   it("refuses to install a zero-plan injection when no header is injectable (R8a hardening)", async () => {
-    // R8a — the previous behaviour silently installed a `{ headerName: "" }`
+    // R8a — the previous behaviour silently installed a `{ name: "" }`
     // delivery plan, masking misconfigurations where the manifest declared
     // neither `delivery.env` nor a non-empty `delivery.http.name`. The
     // runtime now refuses the boot so operators see a clear error instead
@@ -459,8 +459,9 @@ describe("IntegrationCredentialsSource active-input window", () => {
         authorizedUris: ["https://api.example.com/**"],
       },
       {
-        headerName: "Authorization",
-        headerPrefix: "Bearer ",
+        in: "header",
+        name: "Authorization",
+        prefix: "Bearer ",
         value: "TOK",
         allowServerOverride: false,
       },

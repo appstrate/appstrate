@@ -24,11 +24,7 @@
  * (spaceId, integrationId) and focuses purely on the mechanics.
  */
 
-import { applyInjectedCredentialHeaderToHeaders } from "@appstrate/connect";
-import {
-  buildInjectedCredentialHeader,
-  credentialCarryingHeader,
-} from "@appstrate/connect/proxy-primitives";
+import { applyHttpDelivery } from "@appstrate/connect";
 import {
   apiMethodAllowed,
   apiOverrideHeader,
@@ -41,6 +37,7 @@ import {
   cookieScope,
   credentialUnusableMessage,
   mayHaveReachedUpstream,
+  planHttpDeliveryInjection,
   runApiCall,
   templateHost,
   templateTarget,
@@ -350,11 +347,11 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       body: typeof input.body === "string" && input.substituteBody ? input.body : null,
       declaredUris,
       credentials: resolved,
-      injectsCredential: (_request, set) => buildInjectedCredentialHeader(set) !== undefined,
+      injectsCredential: (_request, { delivery }) =>
+        delivery !== null && planHttpDeliveryInjection(delivery, []).kind === "inject",
       attempt: (request, set) => {
         const headers = new Headers(literal ? input.headers : request.headers);
-        const injection = applyInjectedCredentialHeaderToHeaders(headers, set);
-        const carrier = credentialCarryingHeader(injection);
+        const injection = applyHttpDelivery(headers, set.delivery);
         const init: BunFetchRequestInit & { duplex?: string } = {
           method: input.method,
           headers,
@@ -364,11 +361,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
         };
         // fetch spec: streaming body requires `duplex: "half"`.
         if (isStreamBody) init.duplex = "half";
-        return {
-          init,
-          ...(carrier ? { credentialHeader: carrier } : {}),
-          injection: injection.kind,
-        };
+        return { init, injection };
       },
       cookies: async (allowlist) => {
         literalAllowlist = allowlist;
@@ -517,10 +510,10 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   const res = answer.response;
-  const credentialInjection = answer.attempt.injection;
+  const credentialInjected = answer.attempt.injection.kind === "inject";
   const credentialForwarded = answer.credentialsForwarded;
 
-  if (res.ok && credentialInjection === "inject" && credentialForwarded && rejectionStreak > 0) {
+  if (res.ok && credentialInjected && credentialForwarded && rejectionStreak > 0) {
     clearUpstreamRejections(connectionId, input.integrationId, selection).catch((err: unknown) =>
       logger.warn("credential-proxy: could not clear the connection's rejection streak", {
         connectionId,
@@ -530,7 +523,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   // A 403 `insufficient_scope` naming scopes: the connection's demand, offered to its owner.
-  if (res.status === 403 && credentialInjection === "inject" && credentialForwarded) {
+  if (res.status === 403 && credentialInjected && credentialForwarded) {
     const asked = requiredScopesFromChallenge(res.status, res.headers.get("www-authenticate"));
     if (asked) {
       recordRequestedScopes(
@@ -554,7 +547,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   // can signal the client to retry itself with a fresh body stream. Only
   // when the refresh served a credential to retry with: on a verdict it
   // alone is relayed, a retry would meet the same 401.
-  if (res.status === 401 && isStreamBody && credentialInjection === "inject") {
+  if (res.status === 401 && isStreamBody && credentialInjected) {
     try {
       forced = await forceRefreshIntegrationProxyCredentials(refreshSelection, credentialRevision);
     } catch (err) {

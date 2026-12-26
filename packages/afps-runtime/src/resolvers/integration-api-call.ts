@@ -463,7 +463,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
       const deliveryPlan = resolveLocalDeliveryPlan(meta, entry);
       const allowsAuthorizationOverride =
         deliveryPlan?.allowServerOverride === true &&
-        deliveryPlan.headerName.toLowerCase() === "authorization";
+        deliveryPlan.name.toLowerCase() === "authorization";
 
       // Strip Appstrate transport headers before substitution. Authorization
       // survives on this LOCAL path only when the delivery plan targets that
@@ -487,13 +487,17 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         // A string body is the only one substituted (never multipart), on the caller's opt-in.
         body: typeof req.body === "string" && req.substituteBody ? req.body : null,
         declaredUris: meta.authorizedUris,
-        credentials: { credentials: fields, authorizedUris, allowAllUris: meta.allowAllUris },
+        credentials: {
+          credentials: fields,
+          authorizedUris,
+          allowAllUris: meta.allowAllUris,
+          delivery: deliveryPlan,
+        },
         injectsCredential: (request) =>
           deliveryPlan !== null &&
           planHttpDeliveryInjection(deliveryPlan, Object.keys(request.headers)).kind !== "none",
         attempt: async (request) => {
           const { headers } = request;
-          // Injected locally; its header is named so a hop leaving the allowlist strips it.
           const injection = deliveryPlan
             ? applyDeliveryPlan(headers, deliveryPlan)
             : ({ kind: "none" } as const);
@@ -515,17 +519,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
             signal: ctx.signal,
           };
           if (resolvedBody.kind === "stream") init.duplex = "half";
-          const credentialHeader =
-            injection.kind === "inject"
-              ? injection.header.name
-              : injection.kind === "caller_override"
-                ? injection.headerName
-                : undefined;
-          return {
-            init,
-            ...(credentialHeader ? { credentialHeader } : {}),
-            injection: injection.kind,
-          };
+          return { init, injection };
         },
         // The caller's own machine and network: a host the manifest names literally is theirs.
         internalHost: () => true,
@@ -629,11 +623,10 @@ function resolveLocalDeliveryPlan(
       ? substituteVars(entry.injection.template, fields)
       : (fields.api_key ?? fields.access_token);
     if (!rendered) return null;
-    const headerName = entry.injection.headerName ?? "Authorization";
-    const headerPrefix = entry.injection.headerPrefix ?? "";
     return {
-      headerName,
-      headerPrefix,
+      in: "header",
+      name: entry.injection.headerName ?? "Authorization",
+      prefix: entry.injection.headerPrefix ?? "",
       value: rendered,
       allowServerOverride: false,
     };
@@ -650,9 +643,9 @@ function applyDeliveryPlan(
   const decision = planHttpDeliveryInjection(plan, Object.keys(headers));
   if (decision.kind !== "inject") return decision;
   for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === decision.header.name.toLowerCase()) delete headers[key];
+    if (key.toLowerCase() === decision.name.toLowerCase()) delete headers[key];
   }
-  headers[decision.header.name] = decision.header.value;
+  headers[decision.name] = decision.value;
   return decision;
 }
 

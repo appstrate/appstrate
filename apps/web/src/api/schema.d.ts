@@ -9760,7 +9760,7 @@ export interface components {
                 allowed_actions: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
             }[];
         };
-        /** @description Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value its header carries. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default). */
+        /** @description Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value the proxy injects. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default). */
         IntegrationCredentialsResponse: {
             auths: {
                 auth_key: string;
@@ -9769,8 +9769,10 @@ export interface components {
             }[];
             delivery_plans: {
                 [key: string]: {
-                    header_name: string;
-                    header_prefix: string;
+                    /** @enum {string} */
+                    in: "header";
+                    name: string;
+                    prefix: string;
                     value: string;
                     allow_server_override: boolean;
                 };

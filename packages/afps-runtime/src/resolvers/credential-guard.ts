@@ -11,6 +11,7 @@ import {
   matchesAuthorizedUriSpec,
   wildcardMatchStaysWithinBound,
 } from "@appstrate/afps-shared/authorized-uris";
+import type { HttpDeliveryPlan } from "./http-delivery.ts";
 import { referencesField } from "./template-vars.ts";
 
 /** Why a call is refused before anything is sent; {@link urlPolicyRefusalMessage} says it. */
@@ -81,12 +82,18 @@ export function beyondBoundReason(host: string): string {
   return `${host}'s registrable domain lies outside the literal part of every wildcard entry that matches it; list that host in authorized_uris`;
 }
 
-/** Values to scrub from an echoed host: none when untemplated, where scrubbing is an oracle. */
+/**
+ * Values to scrub from an echoed host, the injected one included (`base64(user:password)` is no
+ * field's value): none when untemplated, where scrubbing is an oracle.
+ */
 export function redactionFields(
   policy: CredentialUrlPolicy,
   fields: Readonly<Record<string, string>>,
+  delivery: HttpDeliveryPlan | null,
 ): Readonly<Record<string, string>> {
-  return policy.substitutesCredential ? fields : {};
+  if (!policy.substitutesCredential) return {};
+  // A key no manifest field can have: it never shadows one.
+  return delivery ? { ...fields, "injected credential": delivery.value } : fields;
 }
 
 /** The `credential_unusable` message of an `api_call`; `problem` names no value. */

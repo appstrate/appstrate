@@ -115,8 +115,8 @@ function payload(
   };
 }
 
-function plan(headerName: string, value: string, prefix = "Bearer "): HttpDeliveryPlan {
-  return { headerName, headerPrefix: prefix, value, allowServerOverride: false };
+function plan(name: string, value: string, prefix = "Bearer "): HttpDeliveryPlan {
+  return { in: "header", name, prefix, value, allowServerOverride: false };
 }
 
 /**
@@ -503,8 +503,9 @@ describe("MITM listener — 401 refresh + retry", () => {
 
     const dp: Record<string, HttpDeliveryPlan> = {
       vendor: {
-        headerName: "X-Api-Key",
-        headerPrefix: "",
+        in: "header",
+        name: "X-Api-Key",
+        prefix: "",
         value: "secret",
         allowServerOverride: false,
       },
@@ -563,8 +564,9 @@ describe("MITM listener — 401 refresh + retry", () => {
       const journaled: DispatchedCall[] = [];
       const dp: Record<string, HttpDeliveryPlan> = {
         vendor: {
-          headerName: "X-Api-Key",
-          headerPrefix: "",
+          in: "header",
+          name: "X-Api-Key",
+          prefix: "",
           value: "secret",
           allowServerOverride: false,
         },
@@ -627,8 +629,9 @@ describe("MITM listener — 401 refresh + retry", () => {
       const journaled: DispatchedCall[] = [];
       const dp: Record<string, HttpDeliveryPlan> = {
         vendor: {
-          headerName: "X-Api-Key",
-          headerPrefix: "",
+          in: "header",
+          name: "X-Api-Key",
+          prefix: "",
           value: "secret",
           allowServerOverride: false,
         },
@@ -702,8 +705,9 @@ describe("MITM listener — 401 refresh + retry", () => {
       });
       const dp: Record<string, HttpDeliveryPlan> = {
         vendor: {
-          headerName: "X-Api-Key",
-          headerPrefix: "",
+          in: "header",
+          name: "X-Api-Key",
+          prefix: "",
           value: "secret",
           allowServerOverride: false,
         },

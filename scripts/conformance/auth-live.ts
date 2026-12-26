@@ -96,9 +96,9 @@ export function applyAuth(
     headers: {
       Accept: "application/json",
       "User-Agent": "Appstrate",
-      [plan.headerName]: `${plan.headerPrefix}${plan.value}`,
+      [plan.name]: `${plan.prefix}${plan.value}`,
     },
-    credentialHeader: plan.headerName,
+    credentialHeader: plan.name,
   };
 }
 

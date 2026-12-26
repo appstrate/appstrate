@@ -23,14 +23,18 @@
  * re-implemented here.
  */
 
+/** Where the proxy writes a credential on the request. */
+export type HttpDeliveryPlacement = "header";
+
 /**
  * Resolver config consumed by `resolveHttpDelivery`
  * (`@appstrate/afps-runtime/resolvers`). This zero-internal-dependency package is the single
  * source of truth for the shape; afps-runtime re-exports it.
  */
 export interface HttpDeliveryConfig {
-  headerName?: string;
-  headerPrefix?: string;
+  in?: HttpDeliveryPlacement;
+  name?: string;
+  prefix?: string;
   /** A `{$credential.<field>}` template, base64-encoded after rendering when asked. */
   valueFrom?: { template: string; encoding?: "base64" };
   allowServerOverride?: boolean;
@@ -42,8 +46,8 @@ export interface HttpDeliveryConfig {
  * credential bag.
  */
 export interface AfpsHttpDelivery {
-  /** Delivery channel discriminant — always `"header"` for http delivery. */
-  in?: "header";
+  /** Where the credential goes. */
+  in?: HttpDeliveryPlacement;
   /** Header name. */
   name?: string;
   /** Header value prefix, e.g. `"Bearer "`. */
@@ -66,8 +70,9 @@ export function projectHttpDeliveryConfig(
 ): HttpDeliveryConfig | undefined {
   if (!http) return undefined;
   const cfg: HttpDeliveryConfig = {};
-  if (typeof http.name === "string") cfg.headerName = http.name;
-  if (typeof http.prefix === "string") cfg.headerPrefix = http.prefix;
+  if (http.in !== undefined) cfg.in = http.in;
+  if (typeof http.name === "string") cfg.name = http.name;
+  if (typeof http.prefix === "string") cfg.prefix = http.prefix;
   if (typeof http.allow_server_override === "boolean") {
     cfg.allowServerOverride = http.allow_server_override;
   }
@@ -82,24 +87,24 @@ export function projectHttpDeliveryConfig(
 
 /** Auth-type defaults for `delivery.http` (AFPS §4.1.4), in manifest form. */
 export const AUTH_TYPE_HTTP_DEFAULTS: Readonly<
-  Record<
-    string,
-    Required<Pick<HttpDeliveryConfig, "headerName" | "headerPrefix">> & HttpDeliveryConfig
-  >
+  Record<string, Required<Pick<HttpDeliveryConfig, "in" | "name" | "prefix">> & HttpDeliveryConfig>
 > = {
   oauth2: {
-    headerName: "Authorization",
-    headerPrefix: "Bearer ",
+    in: "header",
+    name: "Authorization",
+    prefix: "Bearer ",
     valueFrom: { template: "{$credential.access_token}" },
   },
   api_key: {
-    headerName: "X-Api-Key",
-    headerPrefix: "",
+    in: "header",
+    name: "X-Api-Key",
+    prefix: "",
     valueFrom: { template: "{$credential.api_key}" },
   },
   basic: {
-    headerName: "Authorization",
-    headerPrefix: "Basic ",
+    in: "header",
+    name: "Authorization",
+    prefix: "Basic ",
     valueFrom: { template: "{$credential.username}:{$credential.password}", encoding: "base64" },
   },
 };
@@ -112,8 +117,8 @@ export function injectsHttpCredential(
   authType: string,
   http: AfpsHttpDelivery | undefined,
 ): boolean {
-  const name = projectHttpDeliveryConfig(http)?.headerName;
-  return (name ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.headerName ?? "").length > 0;
+  const name = projectHttpDeliveryConfig(http)?.name;
+  return (name ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.name ?? "").length > 0;
 }
 
 /**

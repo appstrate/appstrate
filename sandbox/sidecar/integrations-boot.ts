@@ -550,7 +550,7 @@ async function startLocalIntegration(params: {
       onEvent: (event) => {
         // Surface enough to debug auth-injection bugs without leaking
         // signed query params. URL is reduced to `host + path` (no
-        // query); `headerInjected` (bool only — never the value) tells
+        // query); `credentialInjected` (bool only — never the value) tells
         // operators a missing-auth scenario apart from an upstream
         // 401 in one glance.
         const safe = (() => {
@@ -562,7 +562,7 @@ async function startLocalIntegration(params: {
               url: u,
               status: event.status,
               authKey: event.authKey,
-              headerInjected: event.headerInjected,
+              credentialInjected: event.credentialInjected,
               retried: event.retried,
             };
           }

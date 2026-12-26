@@ -96,6 +96,7 @@ import {
   substituteRequest,
   UnencodableInputError,
   unresolvedPlaceholders,
+  type HttpDeliveryInjectionDecision,
 } from "@appstrate/afps-runtime/resolvers";
 import {
   isHostUnboundedUriPattern,
@@ -214,13 +215,13 @@ export type MitmListenerEvent =
       authKey: string | null;
       retried: boolean;
       /**
-       * Whether the planner produced a header to inject (i.e. the auth
+       * Whether the planner produced a credential to inject (i.e. the auth
        * matched the URL AND the resolved credential value was non-empty).
        * The value itself is NEVER surfaced — `true`/`false` only — so a
        * platform operator reading the log line can tell a missing-auth
        * scenario apart from an upstream 401 in a single glance.
        */
-      headerInjected: boolean;
+      credentialInjected: boolean;
     }
   | { kind: "request-refused"; url: string; reason: string }
   | { kind: "tls-error"; error: string }
@@ -992,7 +993,9 @@ async function forwardInnerRequest(
     const planned = { ...planMitmAction(ctx, held), credentialRevision: held.credentialRevision };
     const bound = planned.matchedAuth?.authorizedUris;
     const refusal =
-      planned.injectedHeader && bound ? credentialBoundRefusal(targetUrl, bound, url) : null;
+      planned.injection.kind === "inject" && bound
+        ? credentialBoundRefusal(targetUrl, bound, url)
+        : null;
     if (refusal) {
       emit({ kind: "request-refused", url, reason: refusal.reason });
       return { refusal };
@@ -1008,7 +1011,7 @@ async function forwardInnerRequest(
     headersForOutbound,
     authority,
     action.strippedHeaderNames,
-    action.injectedHeader,
+    action.injection,
   );
   if (!outboundHeaders) return refuseInvalidCredential(url, emit);
 
@@ -1070,13 +1073,14 @@ async function forwardInnerRequest(
   //     refresh after a 401, so it flags the connection needsReconnection and
   //     returns false — no retry. This is what restores "a terminal 401
   //     invalidates the connection" for EVERY auth type (the 401-is-about-our-
-  //     credential gate = injectedHeader !== null; a 403 is left untouched).
+  //     credential gate = an `inject` decision; a 403 is left untouched).
   //   - connect.tool re-login (P3): a status the manifest's `reauth_on`
   //     declares (default `[401]`) re-runs the login tool; `setSessionOutputs`
   //     updates the source's deliveryPlans so the rebuilt action injects the
   //     fresh session header.
   const matchedAuthKey = action.matchedAuth?.authKey ?? null;
-  const got401 = response.status === 401 && !!action.matchedAuth && action.injectedHeader !== null;
+  const got401 =
+    response.status === 401 && !!action.matchedAuth && action.injection.kind === "inject";
   const connectReauth =
     !!action.matchedAuth &&
     matchedAuthKey !== null &&
@@ -1108,7 +1112,7 @@ async function forwardInnerRequest(
       headersForOutbound,
       authority,
       a.strippedHeaderNames,
-      a.injectedHeader,
+      a.injection,
     );
     if (!outbound) {
       emit({ kind: "request-refused", url, reason: INVALID_CREDENTIAL });
@@ -1145,9 +1149,10 @@ async function forwardInnerRequest(
     }
   }
 
+  const credentialInjected = lastAction.injection.kind === "inject";
   journalCall(
     String(response.status),
-    lastAction.injectedHeader !== null ? { revision: lastAction.credentialRevision } : null,
+    credentialInjected ? { revision: lastAction.credentialRevision } : null,
     response.headers.get("www-authenticate"),
   );
   emit({
@@ -1157,7 +1162,7 @@ async function forwardInnerRequest(
     status: response.status,
     authKey: lastAction.matchedAuth?.authKey ?? null,
     retried,
-    headerInjected: lastAction.injectedHeader !== null,
+    credentialInjected,
   });
   return passthroughResponse(response);
 }
@@ -1269,7 +1274,7 @@ function buildOutboundHeaders(
   incoming: Headers,
   authority: string,
   strip: readonly string[],
-  inject: { name: string; value: string } | null,
+  injection: HttpDeliveryInjectionDecision,
 ): Headers | null {
   const stripLower = new Set(strip.map((s) => s.toLowerCase()));
   const out = new Headers();
@@ -1282,9 +1287,9 @@ function buildOutboundHeaders(
     out.set(k, v);
   });
   out.set("Host", authority);
-  if (inject) {
-    if (!isHttpFieldValue(inject.value)) return null;
-    out.set(inject.name, inject.value);
+  if (injection.kind === "inject") {
+    if (!isHttpFieldValue(injection.value)) return null;
+    out.set(injection.name, injection.value);
   }
   return out;
 }

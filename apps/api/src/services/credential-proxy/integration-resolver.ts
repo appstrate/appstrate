@@ -8,7 +8,7 @@
  * machinery that backs the sidecar's `/internal/integration-credentials/*`
  * surface — `integration_connections` rows + the manifest's `delivery.http`
  * plan — and synthesises a {@link ProxyCredentialsPayload} that
- * {@link proxyCall} consumes verbatim (header injection +
+ * {@link proxyCall} consumes verbatim (credential injection +
  * `{{var}}` substitution + `authorized_uris` allowlist).
  *
  * `X-Integration-Id` carries the integration package id (`@scope/name`); which

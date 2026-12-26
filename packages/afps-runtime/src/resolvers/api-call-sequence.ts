@@ -20,6 +20,7 @@ import {
 } from "./api-call-engine.ts";
 import { URL_POLICY_REFUSAL_CODE, type ApiCallFailureCode } from "./api-call-failure-codes.ts";
 import type { CookieScope } from "./cookie-jar.ts";
+import type { HttpDeliveryInjectionDecision, HttpDeliveryPlan } from "./http-delivery.ts";
 import {
   credentialUrlPolicy,
   redactionFields,
@@ -34,15 +35,15 @@ export interface ApiCallCredentialSet {
   /** Null or empty authorizes nothing. */
   authorizedUris: readonly string[] | null;
   allowAllUris: boolean;
+  /** What the proxy injects itself; null when it injects nothing. */
+  delivery: HttpDeliveryPlan | null;
 }
 
 /** One attempt's request, as its caller writes it for a credential set. */
 export interface ApiCallAttempt {
   /** Headers with the credential injected, body, signal, transport options. */
   init: RequestInit;
-  /** The header carrying the credential, injected or the caller's allowed override. */
-  credentialHeader?: string;
-  injection: "inject" | "caller_override" | "none";
+  injection: HttpDeliveryInjectionDecision;
 }
 
 export interface ApiCallExchange<C extends ApiCallCredentialSet> {
@@ -186,11 +187,12 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
       return { ok: false, stage: "inject", error, failure, dispatched: false, replayOf };
     }
     for (const name of request.credentialHeaders) credentialHeaders.add(name);
-    if (attempt.credentialHeader) credentialHeaders.add(attempt.credentialHeader);
+    const { injection } = attempt;
+    if (injection.kind !== "none") credentialHeaders.add(injection.name);
     // Siblings share cookies only across hosts the manifest names literally, never a rendered one.
     cookies ??= Promise.resolve(call.cookies?.(policy.allowAllUris ? null : declaredUris));
     const jar = await cookies;
-    const credentialFields = redactionFields(policy, set.credentials);
+    const credentialFields = redactionFields(policy, set.credentials, set.delivery);
     try {
       const { integrationId, internalHost, refusedTarget, followsRedirect, bodyLength } = call;
       const { fetchFn, resolveHost, logger } = call;
@@ -215,7 +217,7 @@ export async function runApiCall<C extends ApiCallCredentialSet>(
         ...(resolveHost ? { resolveHost } : {}),
         ...(logger ? { logger } : {}),
       });
-      const answered = attempt.injection === "inject" && sent.credentialsForwarded ? set : null;
+      const answered = injection.kind === "inject" && sent.credentialsForwarded ? set : null;
       return { ...sent, attempt, answered, credentialFields };
     } catch (error) {
       const failure = classifyApiCallFailure(error);
