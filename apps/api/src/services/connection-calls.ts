@@ -97,7 +97,7 @@ export interface SpaceCallFilters extends ConnectionCallFilters {
   /** Names one action within its run only: read with `runId`. */
   toolCallId?: string;
   toolName?: string;
-  /** Matches nothing in a space whose agents the reader may not see called ({@link namesCallers}). */
+  /** Matches nothing where the reader may not be told the agent ({@link namesAgent}). */
   agentId?: string;
   origin?: CallOrigin;
   failed?: true;
@@ -174,13 +174,12 @@ export function callFailed(): SQL<boolean> {
   return sql<boolean>`(${connectionCalls.toolError} IS TRUE OR ${connectionCalls.outcome} !~ '^([1-3][0-9]{2}|cancelled)$')`;
 }
 
-/** The run a call belongs to: joined by every query that reads {@link callOrigin}. */
+/**
+ * The run a call belongs to: joined by every query that reads {@link callOrigin}. One holding
+ * Appstrate's tools runs in its person's own space and calls in any space of theirs.
+ */
 export function callRun(): SQL {
-  return and(
-    eq(runs.id, connectionCalls.runId),
-    eq(runs.orgId, connectionCalls.orgId),
-    eq(runs.spaceId, connectionCalls.spaceId),
-  )!;
+  return and(eq(runs.id, connectionCalls.runId), eq(runs.orgId, connectionCalls.orgId))!;
 }
 
 /** Over {@link callRun}. An inline run outlives its shadow package: its stamped scope still says so. */
@@ -198,9 +197,9 @@ function namedSpaces(reader: CallReader): string[] {
   return reader.grants.filter((g) => canReadEveryRun(g.permissions)).map((g) => g.spaceId);
 }
 
-/** The call was made where `reader` may be told which agent and which person made it. */
-export function namesCallers(reader: CallReader): SQL {
-  return inArray(connectionCalls.spaceId, namedSpaces(reader));
+/** `reader` may be told which agent made the call: they read its run, one of the call's own space. */
+export function namesAgent(reader: CallReader): SQL<boolean> {
+  return sql<boolean>`(${runs.spaceId} = ${connectionCalls.spaceId} AND ${inArray(connectionCalls.spaceId, namedSpaces(reader))})`;
 }
 
 function callFilter(
@@ -234,7 +233,7 @@ export function spaceCallFilter(reader: CallReader, filters: SpaceCallFilters): 
       ? and(
           eq(runs.packageId, filters.agentId),
           isNull(connectionCalls.chatSessionId),
-          namesCallers(reader),
+          namesAgent(reader),
         )
       : undefined,
     filters.origin ? eq(callOrigin(), filters.origin) : undefined,
@@ -263,6 +262,7 @@ export async function listSpaceConnectionCalls(
       runNamed: namedRun(reader.messages),
       origin: callOrigin(),
       failed: callFailed(),
+      agentNamed: namesAgent(reader),
       agentId: runs.packageId,
       agentName: runs.agentName,
       userName: profiles.displayName,
@@ -293,15 +293,14 @@ export async function listSpaceConnectionCalls(
   const named = new Set(namedSpaces(reader));
   return pageOf(
     rows.map((row) => {
-      const names = named.has(row.call.spaceId);
-      const ofAgent = names && (row.origin === "agent" || row.origin === "deleted_agent");
+      const ofAgent = row.origin === "agent" || row.origin === "deleted_agent";
       return {
         ...toView(row),
         origin: row.origin,
         failed: row.failed,
-        agent_package_id: names && row.origin !== "chat" ? row.agentId : null,
-        agent_name: ofAgent ? row.agentName : null,
-        actor_name: names ? (row.userName ?? row.endUserName) : null,
+        agent_package_id: row.agentNamed && row.origin !== "chat" ? row.agentId : null,
+        agent_name: row.agentNamed && ofAgent ? row.agentName : null,
+        actor_name: named.has(row.call.spaceId) ? (row.userName ?? row.endUserName) : null,
         connection_label: row.connectionLabel,
       };
     }),
