@@ -715,6 +715,14 @@ describe("integration-editor delivery on a type switch", () => {
     );
   });
 
+  it("declares a new integration's API key a secret, as an added method does", () => {
+    const { auths } = defaultIntegrationManifest() as any;
+    expect(auths).toEqual(setAuths({}, [emptyAuth("primary")]).auths);
+    expect(auths.primary.credentials.schema.properties).toEqual({
+      api_key: { type: "string", writeOnly: true },
+    });
+  });
+
   it("restarts the delivery of an integration the editor has just created", () => {
     expect(switched(defaultIntegrationManifest(), "oauth2").delivery.http).toEqual(started.oauth2);
     expect(switched(defaultIntegrationManifest(), "custom", "basic").delivery.http).toEqual(
