@@ -61,6 +61,7 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
   return {
     id: next.id,
     status: next.status,
+    error: next.error ?? held?.error,
     packageId: next.packageId ?? held?.packageId,
     agentName: next.agentName ?? held?.agentName,
     duration: next.duration ?? held?.duration,
@@ -157,7 +158,9 @@ export function useAwaited(askedRunId: string | undefined, since: readonly strin
       enabled: false,
     })),
     combine: ([asked, ...later]): Awaited => {
+      const by = asked?.data?.answeredBy;
       if (later.some(({ data }) => data?.previousRunId === askedRunId)) return "answered";
+      if (by && since.includes(by)) return "answered";
       return !asked?.data || asked.data.status === "input_required" ? "open" : "closed";
     },
   });

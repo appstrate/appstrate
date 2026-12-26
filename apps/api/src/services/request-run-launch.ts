@@ -15,6 +15,7 @@ import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
 import { internalError, invalidRequest } from "../lib/errors.ts";
 import { dispatchOrigin } from "../lib/internal-dispatch.ts";
+import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
   assertDependencyDraftOverridesAllowed,
@@ -42,7 +43,6 @@ import {
 import {
   inlineDefinition,
   launchRun,
-  presentOrUndefined,
   savedAgentDefinition,
   type LaunchOptions,
   type RunDefinition,
@@ -117,17 +117,16 @@ export const continuesAs = (c: Context<AppEnv>) => ({
 export async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
-  { saved, replays }: { saved?: SavedAgentLaunch; replays?: string | undefined } = {},
+  how: { saved?: SavedAgentLaunch } & Pick<RunContinuation, "replays" | "resends"> = {},
 ): Promise<RunContinuation | undefined> {
   if (previousRunId === undefined) return undefined;
   const permissions = callerPermissions(c);
   const by = continuesAs(c);
   return resolveRunContinuation(getSpaceScope(c), {
-    saved,
+    ...how,
     previousRunId,
     mayContinue: (run) => continuesRun(permissions, by.actor, run),
     by,
-    replays,
   });
 }
 
@@ -164,6 +163,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
     replays: replayed?.runId,
+    resends: application !== undefined,
   });
   const opening = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)

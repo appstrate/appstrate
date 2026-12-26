@@ -32,7 +32,7 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
 
 This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
 
-You can continue the same run several times. Each new run starts from that one and knows nothing of the others. A run that asked a question is the exception: it is [answered once](#answer-a-run-that-asked).
+You can continue the same run several times, unless it [asked a question](#answer-a-run-that-asked). Each new run starts from that one and knows nothing of the others.
 
 `previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). In the web app, you continue your own exchange with a saved agent from [the conversation's page](#read-a-conversation). In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
 
@@ -63,7 +63,7 @@ A draft continues a run of the draft. When the draft is identical to the latest 
 
 ## Answer a run that asked
 
-A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) waits for one answer (Preview). Send it to the run:
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) waits for an answer (Preview). Send it to the run:
 
 ```bash
 curl -X POST https://your-instance/api/runs/run_0194.../answer \
@@ -78,20 +78,22 @@ This creates the run that continues the one that asked, and answers `201` with i
 
 **Who can answer.** The one the run waits for, and nobody else, whatever they can read:
 
-| The run was launched                   | It is answered by                                                                 |
-| -------------------------------------- | --------------------------------------------------------------------------------- |
-| For a person, by them or a schedule    | That person, signed in, with an API key they created, or through a run of theirs. |
-| For an [end-user](/features/end-users) | That end-user.                                                                    |
-| By another run                         | The run that launched it, or a later run of the same conversation as that one.    |
-| By a chat                              | That chat.                                                                        |
+| The run was launched                   | It is answered by                                                              |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| For a person, by them or a schedule    | That person, signed in, with an API key they created, or in a chat of theirs.  |
+| For an [end-user](/features/end-users) | That end-user.                                                                 |
+| By another run                         | The run that launched it, or a later run of the same conversation as that one. |
+| By a chat                              | That chat.                                                                     |
 
-Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`.
+Once the run or the chat that launched it was deleted, it waits for the person or the end-user it was launched for.
 
-**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer.
+Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`. A run does not answer for the person it works for: launched for them, it is refused too, unless it launched the run that asked.
+
+**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends its answer again](/api/responses-api#questions-of-the-agent) instead.
 
 **Abandon.** `POST /api/runs/{id}/abandon` ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, for an inline run whose details were deleted too, which can no longer be answered.
 
-A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. `answered_by_run_id`, in the lists too, names the run that answered, when you may read it.
+A run read by its id says all this in `question`: what was `asked`, whether it was `answered`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. `answered_by_run_id`, in the lists too, names the run that answered, when you may read it.
 
 **From a tool.** An agent or an MCP client that launched the run with `start_run` reads the questions in its result, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
 
@@ -187,7 +189,7 @@ A message of your chat opens the chat instead. A run your [personal assistant](/
 
 Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview).
 
-A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, or launch a new run. **Re-run** is disabled on such a run (Preview).
+A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, an answer to a question included, or launch a new run. **Re-run** is disabled on such a run (Preview).
 
 The new run is given what the first one was, so you must be able to read all of it (Preview). Any other run answers `404`, as a missing one does:
 

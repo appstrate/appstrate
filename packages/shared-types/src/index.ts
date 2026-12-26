@@ -364,6 +364,8 @@ export type EnrichedRun = RunWireDto & {
 export interface RunQuestion {
   /** Null once the run's transcript was deleted. */
   asked: { call_id: string; questions: AskedQuestion[] } | null;
+  /** Whether a run continues it, one the caller may not read included. */
+  answered: boolean;
   /**
    * Whom the run waits for: the person or the end-user it acts for, the run or the conversation that
    * launched it. Null once it was answered or abandoned, or when nobody is left who may answer.

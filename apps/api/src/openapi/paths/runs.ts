@@ -49,7 +49,7 @@ const inlineRunPermission =
 
 /** Whom a run that asked waits for (`services/run-answer.ts`). */
 const ANSWERERS =
-  "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. A run launched by another run is answered by that run, and one launched from a chat in that chat: `403 run_answer_not_yours` here.";
+  "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.";
 
 const ASKING_REFUSALS =
   "- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n" +
@@ -1317,7 +1317,7 @@ const canonicalRunsPaths = {
       operationId: "getRun",
       tags: ["Runs"],
       summary: "Get run status/result (optionally long-poll until terminal)",
-      description: `One run: status, result, input, duration, cost and the rest of the run object.\n\n**Waiting for the end.** \`?wait=<seconds>\` (or \`?wait=true\` for the maximum) holds the request until the run ends (\`success\`, \`failed\`, \`timeout\`, \`cancelled\`) or the wait elapses, then answers the run as it stands. A non-terminal \`status\` means the wait timed out: call again.\n\n**Limits.** The wait is capped at **${MAX_WAIT_SECONDS} seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without \`wait\`.`,
+      description: `One run: status, result, input, duration, cost and the rest of the run object.\n\n**Waiting for the end.** \`?wait=<seconds>\` (or \`?wait=true\` for the maximum) holds the request until the run ends (\`success\`, \`input_required\`, \`failed\`, \`timeout\`, \`cancelled\`) or the wait elapses, then answers the run as it stands. A non-terminal \`status\` means the wait timed out: call again.\n\n**Limits.** The wait is capped at **${MAX_WAIT_SECONDS} seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without \`wait\`.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

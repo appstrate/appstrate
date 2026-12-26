@@ -53,6 +53,7 @@ const CALLERS = [
   "a later run of its exchange",
   "a message of the launching conversation",
   "a message of another conversation",
+  "a run of another organization",
   "a colleague who reads every run",
   "a colleague's API key",
   "the end-user",
@@ -60,18 +61,21 @@ const CALLERS = [
 ] as const;
 type CallerName = (typeof CALLERS)[number];
 
+const PERSON: CallerName[] = [
+  "the person",
+  "their API key",
+  "a message of the launching conversation",
+  "a message of another conversation",
+];
+
 /** Each kind of asking run, and who may answer it; `hidden`: who does not read it at all. */
 const KINDS: Record<string, { allowed: CallerName[]; hidden: CallerName[] }> = {
   "launched for a person": {
-    allowed: [
-      "the person",
-      "their API key",
-      "an unrelated run of theirs",
-      "the launching run",
-      "a later run of its exchange",
-      "a message of the launching conversation",
-      "a message of another conversation",
-    ],
+    allowed: PERSON,
+    hidden: ["the end-user", "another end-user"],
+  },
+  "launched by a run that was deleted": {
+    allowed: PERSON,
     hidden: ["the end-user", "another end-user"],
   },
   "launched for an end-user": { allowed: ["the end-user"], hidden: ["another end-user"] },
@@ -140,6 +144,15 @@ describe("a run that asked", () => {
     parent = running;
     const colleague = await memberContext(ctx, "admin");
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+    const abroad = await createTestContext({ orgSlug: "abroad" });
+    const foreignId = `@${abroad.org.slug}/assistant`;
+    await seedAgent({
+      id: foreignId,
+      orgId: abroad.orgId,
+      homeSpaceId: abroad.defaultSpaceId,
+      createdBy: abroad.user.id,
+    });
+    const foreign = await seedTurn(abroad, foreignId, { userId: ctx.user.id });
     const stranger = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
     endUserId = endUser.id;
     const session = authHeaders(ctx);
@@ -153,6 +166,7 @@ describe("a run that asked", () => {
       "a later run of its exchange": { headers: session, from: later.id },
       "a message of the launching conversation": { headers: session, from: message.id },
       "a message of another conversation": { headers: session, from: elsewhere.id },
+      "a run of another organization": { headers: session, from: foreign.id },
       "a colleague who reads every run": { headers: authHeaders(colleague) },
       "a colleague's API key": {
         headers: await keyOf(colleague.user.id, "runs:read-all", "agents:read"),
@@ -178,6 +192,8 @@ describe("a run that asked", () => {
         return { userId: null, endUserId };
       case "launched by a run":
         return { originRunId: parent.id, rootRunId: parent.id };
+      case "launched by a run that was deleted":
+        return { rootRunId: parent.id };
       case "launched by a conversation":
         return { originChatSessionId: conversation };
       default:

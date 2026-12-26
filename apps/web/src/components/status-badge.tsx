@@ -60,7 +60,11 @@ export function RunStatusBadge({
 }) {
   const { t } = useTranslation();
   if (status === null) {
-    return unread ? <span className="bg-destructive size-2 shrink-0 rounded-full" /> : null;
+    return unread ? (
+      <span className="bg-destructive relative size-2 shrink-0 rounded-full">
+        <span className="sr-only">{t("status.unread")}</span>
+      </span>
+    ) : null;
   }
   const variant: RunStatus = runStatusValues.find((known) => known === status) ?? "pending";
   const icon = <RunStatusIcon status={status} className="h-3 w-3" />;

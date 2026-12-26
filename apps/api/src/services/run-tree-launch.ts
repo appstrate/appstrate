@@ -40,7 +40,7 @@ import { issuingMessageReader } from "../lib/named-run.ts";
 import { ceilingReach } from "../lib/run-bearer.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun, type JudgedRun } from "../lib/run-visibility.ts";
-import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
+import { connectionOverridesSchema, presentOrUndefined } from "../lib/launch-schemas.ts";
 import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -55,7 +55,6 @@ import {
 import {
   inlineDefinition,
   launchRun,
-  presentOrUndefined,
   savedAgentDefinition,
   type LaunchOptions,
   type RunLaunchDoor,
@@ -95,13 +94,6 @@ export type ChildRunRequest = StartRunRequest & {
   /** Another space than its parent's to run in, which only a run holding Appstrate's tools names. */
   spaceId?: string;
 };
-
-/** What a child that answers one that asked launches with, beside what that one was. */
-interface ChildAnswer {
-  answer: QuestionReply;
-  /** The dependencies the run that asked ran at another version than its manifest names. */
-  dependencyOverrides: Record<string, string>;
-}
 
 /** One launch under way: who launches, for which call, and the call's signal. */
 interface LaunchContext {
@@ -629,14 +621,20 @@ async function launchInlineChild(
 ): Promise<LaunchedChild> {
   const { caller, parent, place } = launch;
   await assertChildModel(request.modelId, caller.orgId, parent.hosted.payerUserId, place.held);
-  return launchComposedChild(launch, request, {});
+  return launchComposedChild(launch, request);
 }
 
-/** Launch the inline child of `request`; `answer` and `dependencyOverrides`: of one that answers. */
+/**
+ * Launch the inline child of `request`. One that answers a run brings its `answer`, and the
+ * dependencies that run ran at another version than its manifest names.
+ */
 async function launchComposedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
-  { answer, dependencyOverrides = {} }: Partial<ChildAnswer>,
+  {
+    answer,
+    dependencyOverrides = {},
+  }: { answer?: QuestionReply; dependencyOverrides?: Record<string, string> | undefined } = {},
 ): Promise<LaunchedChild> {
   const { caller, parent, place } = launch;
   const { orgId } = caller;

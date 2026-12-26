@@ -111,9 +111,9 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
+import { answerDoor } from "../chat-messages/agent-answer.ts";
 import { awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
-  answerDoor,
   continuedRunId,
   continuedTurn,
   previousContextUnavailable,
@@ -960,7 +960,7 @@ async function holdContinuation(
       .for("key share");
   }
   const by = { actor, runId: launchOrigin?.runId ?? null };
-  await settleAskingRun(tx, scope, runId, answerDoor(by, continuation.replays));
+  await settleAskingRun(tx, scope, runId, answerDoor(by, continuation));
 }
 
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
@@ -1275,7 +1275,7 @@ export async function updateRun(
   updates: { status: RunStatus },
 ): Promise<MaybeMessage | null> {
   // Monotone status invariant, enforced in the WHERE (not read-then-write):
-  // a run that reached a terminal status (success|failed|timeout|cancelled)
+  // a run that reached a terminal status (success|input_required|failed|timeout|cancelled)
   // can never be flipped back to an active one. Without this guard a late
   // "flip to running" (e.g. event ingestion racing finalize) would resurrect
   // a finished run. Terminal → terminal updates stay allowed; only updates

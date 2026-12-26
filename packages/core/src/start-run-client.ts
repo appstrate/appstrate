@@ -387,7 +387,7 @@ const ANSWER_ARGUMENTS: readonly StartRunArgument[] = [
 ];
 
 /** Whether an argument says anything: a model may fill those it leaves out with nothing. */
-function saysSomething(value: unknown): boolean {
+export function saysSomething(value: unknown): boolean {
   if (value === undefined || value === null || value === "") return false;
   return typeof value !== "object" || Object.keys(value).length > 0;
 }

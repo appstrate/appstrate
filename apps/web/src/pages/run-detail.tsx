@@ -143,10 +143,11 @@ function RunDetailBody() {
   const reply = useReplyToRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const resultsAlone = !!run && launchedOnResultsAlone(run, canReadAgent);
+  const handsOver = !!run && handsOverCalls(run);
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
       running: isRunning,
-      handsOver: handsOverCalls(status),
+      handsOver,
       resultsAlone,
     });
     return {
@@ -162,7 +163,7 @@ function RunDetailBody() {
       answer: openingAnswer(items),
       launches: runLaunches(transcript.entries),
     };
-  }, [transcript.entries, isRunning, status, resultsAlone]);
+  }, [transcript.entries, isRunning, handsOver, resultsAlone]);
   const { structuredOutput, turnRows, journalCounts, handedOver } = facts;
   const { externalResults, answer, launches } = facts;
 

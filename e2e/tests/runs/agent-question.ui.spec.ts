@@ -3,6 +3,7 @@
 /** An agent's question, asked and answered for real: the notice, the form, the run the answer opens. */
 
 import type { Page } from "@playwright/test";
+import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
 import { createAuthedContext, expect, test } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
@@ -36,7 +37,7 @@ test("from the notification to the answer, then to the next run and the next mes
     await page.getByRole("link", { name: new RegExp(FOLDER.question.replace("?", "\\?")) }).click();
     await expect(page).toHaveURL(new RegExp(`${at.studio(runRest(agent, asking))}$`));
     await expect(form(page)).toHaveAccessibleName("L’agent pose une question");
-    await expect(form(page)).toContainText("ne répondez jamais par un mot de passe");
+    await expect(form(page)).toContainText("N’y répondez jamais par un mot de passe");
     // It asks until it is answered.
     await expect(bell).toHaveAccessibleName(/1/);
 
@@ -159,6 +160,64 @@ test("a question is abandoned after a confirmation, and its reader keeps the exc
     await expect(form(page)).toHaveCount(0);
     await expect(page.getByRole("article")).toContainText("Sa question a été abandonnée");
     await expect(page.getByRole("textbox", { name: "Message à Rangement" })).toBeVisible();
+  });
+});
+
+test("a message refused for want of a chosen connection leaves again at its reader's word alone", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  const scope = `@${org.orgSlug}`;
+  await withAskingModel(apiClient, [NAME], async () => {
+    const id = `${scope}/keyed`;
+    const created = await apiClient.post("/packages/integrations", {
+      publish: true,
+      manifest: apiIntegrationManifest({
+        name: id,
+        displayName: "Keyed",
+        auths: { api: { type: "api_key", credentialFields: ["api_key"] } },
+        apiCall: { authKey: "api" },
+      }),
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const connect = async (api_key: string) => {
+      const path = `/integrations/${id}/auths/api/connect/fields`;
+      const connected = await apiClient.post(path, { credentials: { api_key } });
+      expect(connected.ok(), await connected.text()).toBe(true);
+      return ((await connected.json()) as { id: string }).id;
+    };
+    const agent = await createAskingAgent(apiClient, scope, "rangement", id);
+    const first = await connect("k1");
+    const launched = await apiClient.post(`/agents/${agent}/run`, {
+      input: { message: "Et maintenant ?" },
+    });
+    expect(launched.status(), await launched.text()).toBe(201);
+    const run = ((await launched.json()) as { id: string }).id;
+    const ended = await apiClient.get(`/runs/${run}?wait=true`);
+    expect(await ended.json()).toMatchObject({ status: "success", error: null });
+    // Between two connections, the launch asks which.
+    await connect("k2");
+
+    let launches = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/run$/.test(new URL(request.url()).pathname)) launches++;
+    });
+    await page.goto(addressesOf(org).studio(`runs/conversations/${run}`));
+    await page.getByRole("textbox", { name: "Message à Rangement" }).fill("Et maintenant ?");
+    await page.keyboard.press("Enter");
+    await page.getByTestId(`member-pick-edit-${id}`).click();
+    await page.getByTestId(`member-pick-option-${first}`).click();
+    const save = page.getByTestId(`member-pick-save-${id}`);
+    await save.click();
+    await expect(save).toHaveCount(0);
+    const again = page.getByTestId("missing-connections-retry");
+    await expect(again).toBeEnabled();
+    expect(launches).toBe(1);
+    await again.click();
+    await expect(page.getByRole("article")).toHaveCount(2);
+    expect(launches).toBe(2);
   });
 });
 

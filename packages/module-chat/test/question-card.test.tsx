@@ -409,6 +409,32 @@ describe("a question of an agent the assistant launched", () => {
     expect(card).not.toContain("<button");
   });
 
+  it("of two agents asking at once, is answered under the one replied to and open under the other", () => {
+    const asking = inTurn(
+      "trn_q",
+      userEntry("1", "prépare"),
+      assistantEntry("2", [
+        toolCallPart("c1", "start_run", { scope: "@acme", name: "digest" }),
+        toolCallPart("c3", "start_run", { scope: "@acme", name: "tri" }),
+      ]),
+      toolEntry("3", [toolResponsePart("c1", askingRunResponse("run_1", [FORMAT]))]),
+      toolEntry("4", [toolResponsePart("c3", askingRunResponse("run_3", [NAME]))]),
+      turnEndEntry("4.5"),
+    );
+    const phases = (
+      entries: Parameters<typeof render>[0],
+      options?: Parameters<typeof render>[1],
+    ) =>
+      [...render(entries, options).html.matchAll(/data-phase="(\w+)"/g)].map(([, phase]) => phase);
+    expect(phases(asking)).toEqual(["open", "open"]);
+    const rows = [
+      { id: "run_1", status: "input_required" },
+      { id: "run_2", status: "success", previousRunId: "run_1" },
+      { id: "run_3", status: "input_required" },
+    ] as const;
+    expect(phases([...asking, ...replied], { rows: [...rows] })).toEqual(["answered", "open"]);
+  });
+
   it.each([
     ["run_already_answered", "answered"],
     ["run_not_awaiting_answer", "closed"],

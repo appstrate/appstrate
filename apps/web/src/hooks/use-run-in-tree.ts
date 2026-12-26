@@ -97,6 +97,7 @@ export function useLaunchedRunFacts(
           launched.id,
           {
             status: launched.status,
+            error: launched.error,
             name: agentName(launched),
             duration: launched.duration,
             toolCalls: launched.tool_call_count,

@@ -29,7 +29,7 @@ export const RUN_TREE_FIELDS = [
   "runNumber",
   "runOrigin",
   "status",
-  "answered_by_run_id",
+  "error",
   "interaction_mode",
   "unread",
   "metadata",

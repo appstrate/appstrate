@@ -82,6 +82,7 @@ export function ConversationMessage({
     spaceId: row.spaceId,
     read: near,
     status: run.status,
+    error: run.error,
     goes: !over,
     onFilesPublished: over ? undefined : refreshFiles,
   });

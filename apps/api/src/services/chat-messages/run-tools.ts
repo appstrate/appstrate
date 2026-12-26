@@ -10,6 +10,7 @@
 
 import {
   isStartRunTerminalStatus,
+  saysSomething,
   START_RUN_CHAT_RESUME,
   type InlineRunModel,
 } from "@appstrate/core/start-run-client";
@@ -243,12 +244,6 @@ function inlineLaunch(
   };
 }
 
-/** Models fill an optional argument they have nothing for with an empty one. */
-const isGiven = (value: unknown): boolean =>
-  typeof value === "object" && value !== null
-    ? Object.keys(value).length > 0
-    : value !== undefined && value !== null && value !== "";
-
 /** The refusal of an agent that takes more or other than a text. */
 function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undefined {
   if (!Object.hasOwn(input.schema.properties ?? {}, "message")) {
@@ -349,7 +344,7 @@ async function planContinue(
   }
   const written = call.message?.trim() ? call.message : undefined;
   const followsUp =
-    written !== undefined && !isGiven(call.answer) && run.status !== "input_required";
+    written !== undefined && !saysSomething(call.answer) && run.status !== "input_required";
   if (!replied && run.waiting && !followsUp) return { refusal: await ambiguousAnswer(ctx, run) };
   const { inline } = run;
   const at = launchSpace(ctx.organization, run.spaceId, inline !== undefined);
@@ -374,8 +369,8 @@ async function planContinue(
   }
 
   const message = written ?? sentText(ctx.userParts);
-  const answer = isGiven(call.answer) ? readQuestionReply(call.answer) : undefined;
-  if (isGiven(call.answer) && !answer) {
+  const answer = saysSomething(call.answer) ? readQuestionReply(call.answer) : undefined;
+  if (saysSomething(call.answer) && !answer) {
     return {
       refusal: {
         code: "invalid_argument",
@@ -482,7 +477,13 @@ const SHOWN_QUESTION_NOTE =
 const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\` or \`warnings\` says.`;
 
 /** What a question that comes back to the model asks of it. */
-const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of \`continue_run\` what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
+export const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of \`continue_run\` what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
+
+/** `payload`, a run that ended on a question, with the chat's own way to answer it. */
+export const withHowToAnswer = (payload: Payload, note: string): Payload => ({
+  ...payload,
+  question: { ...(payload.question as Payload), how_to_answer: note },
+});
 
 /**
  * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
@@ -615,6 +616,9 @@ function runToolExtension(
         }
         const recompose = refusedAsComposed(finalPayload) ? planned.recompose : undefined;
         if (recompose) finalPayload = { ...finalPayload, ...recompose };
+        // One way to answer is told, the chat's.
+        const asked = questionToUser(planned.answerTo, finalPayload);
+        if (asked) finalPayload = withHowToAnswer(finalPayload, asked.note);
         // The final step is the call's response, the budget note appended to its `content`.
         const { id, done } = finalPayload;
         const result = toPiToolResult(finalPayload, scope);
@@ -623,7 +627,7 @@ function runToolExtension(
         const answer =
           answerToUser(planned.answerTo, read) ?? questionToUser(planned.answerTo, read);
         let nextStep: string | undefined;
-        if (answer) nextStep = answer.note;
+        if (answer) nextStep = asked ? undefined : answer.note;
         else if (done === false) nextStep = START_RUN_CHAT_RESUME;
         else if (recompose) nextStep = RECOMPOSE_NOTE;
         return withTurnBudgetNote(

@@ -581,7 +581,6 @@
   "run.question.title_other": "L’agent pose {{count}} questions",
   "run.question.titleAsked_one": "L’agent a posé une question",
   "run.question.titleAsked_other": "L’agent a posé {{count}} questions",
-  "run.question.secrets": "Cette question est écrite par l’agent : ne répondez jamais par un mot de passe, une clé ou un code.",
   "run.question.draft": "L’agent continue sur son brouillon actuel.",
   "run.question.abandon": "Abandonner",
   "run.question.abandonTitle": "Abandonner cette question ?",

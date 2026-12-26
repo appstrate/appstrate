@@ -262,6 +262,32 @@ describe("« Tout marquer comme lu »", () => {
   });
 });
 
+describe("« Tout marquer comme lu », beside questions that still wait", () => {
+  const RUNNER = [testSpace("spc_a", [...MEMBER, "agents:run"])];
+  const question = makeNotification("run_input_required");
+  const disabled = async (rows: Notification[], spaces: readonly unknown[] = RUNNER) => {
+    unmount();
+    pages = [rows];
+    unreadCount = rows.length;
+    const page = await mountNode(container(), <MeNotificationsPage />, spaces, PAGE);
+    unmount = page.unmount;
+    await settle();
+    return page
+      .buttons()
+      .find(({ textContent }) => textContent === "Tout marquer comme lu")!
+      .attributes.has("disabled");
+  };
+
+  it("has nothing to read when they alone are unread, and reads the rest otherwise", async () => {
+    expect(await disabled([question])).toBe(true);
+    expect(await disabled([question, makeNotification("agent_message", { id: "ntf_2" })])).toBe(
+      false,
+    );
+    // One who may not run agents there reads theirs as any other.
+    expect(await disabled([question], SPACES)).toBe(false);
+  });
+});
+
 describe("a row's menu", () => {
   type Actions = NonNullable<Parameters<typeof TableRowActions>[0]["actions"]>;
 

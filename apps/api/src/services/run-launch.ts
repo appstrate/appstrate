@@ -94,10 +94,6 @@ export interface LaunchOptions {
   dependencyOverrides?: Record<string, string>;
 }
 
-export function presentOrUndefined<T extends object>(value: T | undefined): T | undefined {
-  return value && Object.keys(value).length > 0 ? value : undefined;
-}
-
 /** What a preflight is told of a remote run, which is not launched here. */
 type RemoteRunOnly = "remoteRunner" | "noServeWithoutConnection";
 

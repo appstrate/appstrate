@@ -2,10 +2,7 @@
 
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-type AskingRun = Pick<
-  EnrichedRun,
-  "status" | "question" | "answered_by_run_id" | "can_reply" | "userId"
->;
+type AskingRun = Pick<EnrichedRun, "status" | "question" | "can_reply" | "userId">;
 
 /**
  * What the reader of a run that waits for an answer may do about it: `answer` it; `reply` to their
@@ -16,21 +13,17 @@ export type PendingQuestion =
   "answer" | "reply" | "conversation" | "purged" | "nobody" | "unable" | "others";
 
 /** {@link PendingQuestion}; `null` for a run that waits for no answer, or whose detail is not read. */
-export function pendingQuestion(run: AskingRun, viewerId: string | undefined) {
-  const { question } = run;
-  if (run.status !== "input_required" || !question || run.answered_by_run_id !== null) return null;
-  return caseOf(run, question, viewerId);
-}
-
-function caseOf(
-  { can_reply, userId }: AskingRun,
-  { asked, awaiting, can_answer, can_abandon }: NonNullable<EnrichedRun["question"]>,
+export function pendingQuestion(
+  run: AskingRun,
   viewerId: string | undefined,
-): PendingQuestion {
+): PendingQuestion | null {
+  const { question, can_reply, userId } = run;
+  if (run.status !== "input_required" || !question || question.answered) return null;
+  const { asked, awaiting, can_answer, can_abandon } = question;
   if (awaiting === null) return "nobody";
   if (can_reply) return "reply";
   if (awaiting === "chat" && userId === viewerId) return "conversation";
-  if (asked === null) return "purged";
+  if (asked === null) return can_abandon ? "purged" : "others";
   if (can_answer) return "answer";
   // Awaited, but what the run executed is not theirs to launch, or is gone.
   return can_abandon ? "unable" : "others";

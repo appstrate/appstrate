@@ -7,10 +7,11 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Route, Routes, useLocation, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -589,6 +590,7 @@ describe("a question between two messages", () => {
   const ASKED = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
   const question = (over: object = {}) => ({
     asked: { call_id: "c1", questions: ASKED },
+    answered: false,
     awaiting: "user",
     can_answer: false,
     can_abandon: false,
@@ -608,7 +610,10 @@ describe("a question between two messages", () => {
   });
 
   it("is followed by its answer and who gave it, in place of the message there is none of", async () => {
-    const first = asking({ answered_by_run_id: "run_2", question: question({ awaiting: null }) });
+    const first = asking({
+      answered_by_run_id: "run_2",
+      question: question({ answered: true, awaiting: null }),
+    });
     const next = message(2, 1, { input: null });
     const response = { answers: [{ choices: ["PDF"] }] };
     const page = await view([first, next], {
@@ -622,11 +627,61 @@ describe("a question between two messages", () => {
   it("ends the page on what its reader may do: the form for who is expected, nobody else", async () => {
     const expected = await view([asking({ question: question({ can_answer: true }) })]);
     expect(expected.names()).toEqual(expect.arrayContaining(["Répondre", "Passer"]));
-    expect(expected.text()).toContain("ne répondez jamais par un mot de passe");
+    expect(expected.text()).toContain("N’y répondez jamais par un mot de passe");
     const other = await view([asking({ userId: "usr_other" })]);
     expect(other.text()).toContain("En attente de la réponse de Alice");
     expect(other.names()).not.toContain("Répondre");
     expect(other.names()).not.toContain("Abandonner");
+  });
+
+  it("keeps what is being written with its version, and says it unsent once settled elsewhere", async () => {
+    const free = { asked: { call_id: "c1", questions: [{ question: "Quel nom ?" }] } };
+    const waits = message(2, 1, {
+      status: "input_required",
+      userId: "usr_me",
+      question: question({ ...free, can_answer: true }),
+    } as Partial<EnrichedRun>);
+    const other = message(3, 1);
+    const page = await view([message(1, null), waits, other], { named: "run_2" });
+    const UNSENT = "n’a pas été envoyé";
+    const written = () =>
+      page
+        .elements()
+        .filter(({ tagName }) => tagName === "TEXTAREA")
+        .map((area) => (propsOf(area) as unknown as { value: string }).value);
+    await page.type(
+      "factures.pdf",
+      page.elements().find((at) => at.tagName === "TEXTAREA"),
+    );
+    await page.press("Branche suivante");
+    await page.settle();
+    expect(page.address()).toContain("run_3");
+    expect(page.text()).not.toContain(UNSENT);
+    await page.press("Branche précédente");
+    await page.settle();
+    expect(written()).toEqual(["factures.pdf"]);
+
+    await page.moves(() =>
+      Object.assign(waits, {
+        answered_by_run_id: "run_4",
+        question: question({ ...free, awaiting: null }),
+      }),
+    );
+    expect(page.text()).toContain(UNSENT);
+    expect(page.text()).toContain("factures.pdf");
+  });
+
+  it("abandoned, is left as asked: no call was cut short", async () => {
+    const call = { type: "tool_call", id: "c1", name: "ask_user", arguments: { questions: ASKED } };
+    const transcripts = { run_1: [{ ...said(""), parts: [{ ...call, question: true }] }] };
+    const labels = async (error: string) => {
+      const page = await view([asking({ status: "cancelled", question: null, error })], {
+        transcripts,
+      });
+      return page.elements().map((at) => at.attributes.get("aria-label"));
+    };
+    expect(await labels(CANCELLED_BY_USER)).toContain("Appel interrompu, sans réponse");
+    expect(await labels(QUESTION_ABANDONED)).not.toContain("Appel interrompu, sans réponse");
   });
 
   it("at rest, ends on the conversation that launched the run, for its author alone", async () => {

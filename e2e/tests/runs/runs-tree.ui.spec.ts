@@ -90,6 +90,24 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await everyFailure();
 });
 
+test("the filter on what waits for the reader is read whole, in both languages", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  for (const [language, filter, option] of [
+    ["fr", "À faire", "En attente de ma réponse"],
+    ["en", "To do", "Waiting for my answer"],
+  ] as const) {
+    expect((await apiClient.patch("/profile", { language })).ok()).toBe(true);
+    await page.goto(addressesOf(browserCtx.org).studio("runs"));
+    await page.getByRole("button", { name: new RegExp(`^${filter}`) }).click();
+    const label = page.getByRole("option", { name: option, exact: true }).getByText(option);
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
 test("a conversation held with runs is one line, which leads to its page and has a filter", async ({
   authedPage: page,
   browserCtx,

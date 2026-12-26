@@ -35,6 +35,7 @@ import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 export interface RunUpdate {
   id: string;
   status: RunStatus;
+  error?: string | null | undefined;
   packageId?: string | null | undefined;
   agentName?: string | null | undefined;
   duration?: number | null | undefined;
@@ -52,6 +53,7 @@ const runResourceSchema = z
   .object({
     id: z.string(),
     status: z.enum(runStatusValues),
+    error: z.string().nullable().optional(),
     packageId: z.string().nullable().optional(),
     agent_name: z.string().nullable().optional(),
     duration: z.number().nullable().optional(),
@@ -90,6 +92,7 @@ export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
 
 export function runFactsOf({
   status,
+  error,
   agentName,
   duration,
   toolCalls,
@@ -98,6 +101,7 @@ export function runFactsOf({
 }: RunUpdate): RunFacts {
   return {
     status,
+    error,
     name: agentName ?? null,
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,

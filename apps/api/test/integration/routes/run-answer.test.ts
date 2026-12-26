@@ -51,6 +51,7 @@ interface RunBody {
   answered_by_run_id: string | null;
   question: {
     asked: { call_id: string; questions: unknown[] } | null;
+    answered: boolean;
     awaiting: string | null;
     can_answer: boolean;
     can_abandon: boolean;
@@ -139,7 +140,7 @@ describe("a question a run asked", () => {
     expect(await read(id)).toMatchObject({
       status: "input_required",
       answered_by_run_id: null,
-      question: { awaiting: "user", can_answer: true, can_abandon: true },
+      question: { answered: false, awaiting: "user", can_answer: true, can_abandon: true },
     });
   }
 
@@ -168,7 +169,7 @@ describe("a question a run asked", () => {
       expect(await read(asked.id)).toMatchObject({
         status: "input_required",
         answered_by_run_id: run.id,
-        question: { awaiting: null, can_answer: false, can_abandon: false },
+        question: { answered: true, awaiting: null, can_answer: false, can_abandon: false },
       });
       const again = await refusal(await answer(asked.id));
       expect(again).toMatchObject({
@@ -368,6 +369,7 @@ describe("a question a run asked", () => {
       expect(await compactInlineRuns(2)).toMatchObject({ compactedPackages: 1 });
       expect((await read(purged.id)).question).toEqual({
         asked: null,
+        answered: false,
         awaiting: "user",
         can_answer: false,
         can_abandon: true,
@@ -439,6 +441,7 @@ describe("a question a run asked", () => {
           status: "cancelled",
           question: {
             asked: { call_id: "call_ask" },
+            answered: false,
             awaiting: null,
             can_answer: false,
             can_abandon: false,
@@ -491,19 +494,51 @@ describe("a question a run asked", () => {
     // Neither may answer: one is not asked, the other may run no agent.
     expect(await read(theirs.id, authHeaders(member))).toMatchObject({
       answered_by_run_id: null,
-      question: { awaiting: null, can_answer: false, can_abandon: false },
+      question: { answered: true, awaiting: null, can_answer: false, can_abandon: false },
     });
     expect((await read(theirs.id)).answered_by_run_id).toBe(id);
   });
 
-  it("asked by a run waits for the run that launched it, and for nobody once that one is gone", async () => {
-    const parent = await seedTurn(ctx, agentId);
-    const asked = await seedAskingTurn(ctx, agentId, {
+  it("asked by a run waits for it, and for its person once the runs of that parent are deleted", async () => {
+    const agentOf = async (name: string) => {
+      const id = `@${ctx.org.slug}/${name}`;
+      await seedAgent({
+        id,
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+      });
+      await activatePackage(scope(), id);
+      return id;
+    };
+    const deleteRuns = async (id: string) => {
+      const headers = authHeaders(ctx);
+      const res = await app.request(`/api/agents/${id}/runs`, { method: "DELETE", headers });
+      expect(res.status, await res.clone().text()).toBe(200);
+    };
+    const [rootAgent, parentAgent] = [await agentOf("root"), await agentOf("parent")];
+    const root = await seedTurn(ctx, rootAgent);
+    const parent = await seedTurn(ctx, parentAgent, { originRunId: root.id, rootRunId: root.id });
+    const child = await seedAskingTurn(ctx, agentId, { originRunId: root.id, rootRunId: root.id });
+    const deeper = await seedAskingTurn(ctx, agentId, {
       originRunId: parent.id,
-      rootRunId: parent.id,
+      rootRunId: root.id,
     });
-    expect((await read(asked.id)).question).toMatchObject({ awaiting: "run", can_answer: false });
-    await db.update(runs).set({ originRunId: null }).where(eq(runs.id, asked.id));
-    expect((await read(asked.id)).question).toMatchObject({ awaiting: null, can_answer: false });
+    const waits = async (id: string) => (await read(id)).question;
+    const forRun = { awaiting: "run", can_answer: false, can_abandon: false };
+    const forPerson = { awaiting: "user", can_answer: true, can_abandon: true };
+    expect(await waits(child.id)).toMatchObject(forRun);
+    expect(await waits(deeper.id)).toMatchObject(forRun);
+
+    await deleteRuns(parentAgent);
+    // Still in its tree, whose root did not launch it.
+    expect(await rowOf(deeper.id)).toMatchObject({ originRunId: null, rootRunId: root.id });
+    expect(await waits(child.id)).toMatchObject(forRun);
+    expect(await waits(deeper.id)).toMatchObject(forPerson);
+    await created(await answer(deeper.id));
+
+    await deleteRuns(rootAgent);
+    expect(await waits(child.id)).toMatchObject(forPerson);
+    expect((await abandon(child.id)).status).toBe(200);
   });
 });

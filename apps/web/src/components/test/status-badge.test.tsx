@@ -43,6 +43,11 @@ describe("RunStatusBadge", () => {
   });
 });
 
+it("RunStatusBadge says an unread dot in words when no status goes with it", () => {
+  expect(render(<RunStatusBadge status={null} compact unread />)).toContain(">non lue<");
+  expect(render(<RunStatusBadge status={null} compact />)).toBe("");
+});
+
 describe("RunStatusBadge compact", () => {
   const html = render(<RunStatusBadge status="success" compact />);
 

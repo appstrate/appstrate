@@ -18,13 +18,13 @@ import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import { runNamed } from "../lib/db-helpers.ts";
+import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
+import { answerDoor } from "./chat-messages/agent-answer.ts";
 import { listReachableConnections } from "./integration-connections.ts";
-import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswerRun } from "./run-answer.ts";
-import { presentOrUndefined } from "./run-launch.ts";
-import { answerDoor } from "./run-continuation.ts";
+import { answerState, askingColumns, assertAwaits, mayAnswerRun } from "./run-answer.ts";
 import { questionOf } from "./run-question.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
@@ -148,7 +148,9 @@ export async function readRunQuestion(
     questionOf(scope, run.id),
     abandoned ? null : readAskedRun(scope, run.id),
   ]);
-  const awaiting = stored && (await awaitedAnswerer(scope, stored));
+  const { answered, awaiting } = stored
+    ? await answerState(scope, stored)
+    : { answered: false, awaiting: null };
   const settles =
     awaiting !== null &&
     permissions.has("agents:run") &&
@@ -157,6 +159,7 @@ export async function readRunQuestion(
   const launches = stored?.inline ? permissions.has("agents:write") : !!stored?.packageId;
   return {
     asked: question ? { call_id: question.callId, questions: question.questions } : null,
+    answered,
     awaiting: awaiting === "message" ? "chat" : awaiting,
     can_answer: settles && launches && question !== undefined,
     can_abandon: settles,

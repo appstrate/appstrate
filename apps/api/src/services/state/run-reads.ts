@@ -107,6 +107,7 @@ export async function resolveRunRecipients(
       packageEphemeral: packages.ephemeral,
       messageSessionId: runs.messageSessionId,
       originChatSessionId: runs.originChatSessionId,
+      originRunId: runs.originRunId,
       rootRunId: runs.rootRunId,
     })
     .from(runs)
@@ -134,7 +135,7 @@ export async function resolveRunRecipients(
     }),
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
-    childOfRun: row.rootRunId !== null,
+    childOfRun: row.originRunId !== null && row.rootRunId !== null,
     awaits: row.status === "input_required" ? expectedAnswerer(row) : null,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
@@ -165,7 +166,7 @@ export async function resolveRunRecipients(
  * result, live in the turn that waits for it or as the notice the chat posts
  * when it finishes with no turn generating, and is itself unread then. Nor
  * does a child of a run tree: its end is told to its parent, and the end of the
- * tree's root is what the person is told. A run launched through the MCP server
+ * tree's root is what the person is told; its parent deleted, it is told as any other. A run launched through the MCP server
  * from a run has no root: it is recorded. A message of a conversation is read
  * there: its close never calls this.
  *

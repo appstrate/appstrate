@@ -85,7 +85,7 @@ export function RunExecutionView({
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
-  const handsOver = handsOverCalls(run.status);
+  const handsOver = handsOverCalls(run);
   const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
   const actionId = useSearchParams()[0].get(ACTION_PARAM);
   const navigation = useNavigationType();

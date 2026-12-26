@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
   ChatTransportProvider,
@@ -24,7 +25,7 @@ const container = installPlainDocument();
 
 const RUN = "run_1";
 const FIELDS =
-  "fields=id%2Cstatus%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered_by_run_id&limit=100";
+  "fields=id%2Cstatus%2Cerror%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered_by_run_id&limit=100";
 const rowsPath = (...ids: string[]) => `/api/orgs/org_1/runs?id=${ids.join("%2C")}&${FIELDS}`;
 const filesPath = (...ids: string[]) =>
   `/api/orgs/org_1/files?runId=${ids.join("%2C")}&purpose=agent_output&limit=100`;
@@ -686,14 +687,27 @@ describe("useAwaited", () => {
     unmount();
   });
 
+  it("is answered by such a run though no line reads it", async () => {
+    const asked = { status: "input_required", answered_by_run_id: NEXT };
+    const read = await card(asked, {}, [RUN]);
+    expect(read.said()).toBe("answered");
+    read.unmount();
+    // On another version of the conversation, it is still to answer here.
+    const elsewhere = await card({ ...asked, answered_by_run_id: "run_9" }, {}, [RUN]);
+    expect(elsewhere.said()).toBe("open");
+    elsewhere.unmount();
+  });
+
   it("is closed as soon as the run is abandoned", async () => {
-    const asked = { status: "input_required" };
-    const { said, stream, unmount } = await card(asked, { status: "success" });
+    const asked: Record<string, unknown> = { status: "input_required" };
+    const { said, facts, stream, unmount } = await card(asked, { status: "success" });
     expect(said()).toBe("open");
     asked.status = "cancelled";
+    asked.error = QUESTION_ABANDONED;
     stream.update({ id: RUN, status: "cancelled" });
     await settle();
     expect(said()).toBe("closed");
+    expect(facts()).toMatchObject({ status: "cancelled", error: QUESTION_ABANDONED });
     unmount();
   });
 });

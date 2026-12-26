@@ -39,18 +39,19 @@ const run: AskingRun = {
   endUserId: null,
   messageSessionId: null,
   originChatSessionId: null,
+  originRunId: null,
   rootRunId: null,
   parentExchange: null,
 };
 
 /** Who may answer each line. */
 const ALLOWED: Record<keyof typeof ASKING_LINES, (keyof typeof CONTINUERS)[]> = {
-  person: ["person", "parent", "unrelatedRun", "message", "otherMessage"],
+  person: ["person", "message", "otherMessage"],
   endUser: ["endUser"],
-  outsideTree: ["person", "parent", "unrelatedRun", "message", "otherMessage"],
+  outsideTree: ["person", "message", "otherMessage"],
   // Whether the actor of that run reads the child is the door's own rule (`continuesRun`).
   child: ["parent", "parentOfColleague"],
-  orphan: [],
+  orphan: ["person", "message", "otherMessage"],
   chat: ["message"],
   message: [],
   nobody: [],

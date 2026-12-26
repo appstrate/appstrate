@@ -2,7 +2,7 @@
 
 /**
  * One rule says whom a run that asked waits for, and three places tell it: the run itself
- * (`awaitedAnswerer`), the lists (`awaitsAnswerOf`, in SQL) and the notice written as it ends. Every
+ * (`answerState`), the lists (`awaitsAnswerOf`, in SQL) and the notice written as it ends. Every
  * line of the truth table is held to the three, for every reader.
  */
 
@@ -10,11 +10,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { notifications, runs } from "@appstrate/db/schema";
 import { actorOwns, type Actor } from "../../../src/lib/actor.ts";
-import {
-  askingColumns,
-  awaitedAnswerer,
-  awaitsAnswerOf,
-} from "../../../src/services/run-answer.ts";
+import { answerState, askingColumns, awaitsAnswerOf } from "../../../src/services/run-answer.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { ASKING_LINES, type AskingLine } from "../../helpers/asking-runs.ts";
 import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
@@ -70,11 +66,11 @@ describe("whom a run waits for", () => {
       const asked = { status: "input_required" as const, ...row };
       return (await seedMessage(ctx, null, await seedConversation(ctx), asked)).id;
     }
-    const launcher = run.parentExchange || run.rootRunId ? await seedRun(place) : null;
+    const launcher = run.originRunId || run.rootRunId ? await seedRun(place) : null;
     const asked = await seedRun({
       ...place,
       status: "input_required",
-      originRunId: run.parentExchange ? launcher!.id : null,
+      originRunId: run.originRunId ? launcher!.id : null,
       rootRunId: run.rootRunId ? launcher!.id : null,
       originChatSessionId: run.originChatSessionId ? await seedConversation(ctx) : null,
       ...row,
@@ -94,10 +90,10 @@ describe("whom a run waits for", () => {
     }
     return held;
   }
-  /** Those of the readers `awaitedAnswerer` names, the only ones it can: whom the run acts for. */
+  /** Those of the readers `answerState` names, the only ones it can: whom the run acts for. */
   async function awaited(runId: string) {
     const row = await rowOf(runId);
-    const who = await awaitedAnswerer(scope(), row);
+    const { awaiting: who } = await answerState(scope(), row);
     if (who !== "user" && who !== "end_user") return [];
     return Object.keys(readers).filter((name) => actorOwns(readers[name]!, row));
   }

@@ -1026,7 +1026,8 @@ picks a model uses this component.
     space and the name of what the row opens. The date ends the title's line on a wide row and
     follows the space on a narrow one. An unread row has a dot and the foreground colour, a read one
     `text-muted-foreground`; a screen reader hears the kind and « non lue ». A question stays unread
-    until it is settled (`useIsNotificationHeld`). The whole row is one link; the history's « … » menu
+    until it is settled (`useIsNotificationHeld`); « Tout marquer comme lu » is disabled when only
+    such ones are unread. The whole row is one link; the history's « … » menu
     stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one list:
   `components/package-collection.tsx`, with `PackageCard` and `packages-table.tsx`. Do not build
@@ -1103,7 +1104,7 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   icon and translated label; `input_required` asks for something, so it takes the warning tone, with a
   border that tells it from a timeout. What a run shows is `shownRunStatus`: `answered`, neutral, once
   its question was; nothing for a conversation's message that went well. `compact` is a bare icon on a
-  phone, `unread` adds the dot.
+  phone, `unread` adds the dot, said in words when it stands alone.
   Other statuses have their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
   `ModelUnavailableBadge`, `HealthIssueBadge`; an integration's tool wears one badge from
   `toolStatusBadge` (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn
@@ -1559,7 +1560,7 @@ sous-agents (1 échec) », « En cours · 2 sous-agents » in flight (« sous-ru
 The run's row says it (`RunFacts`, given by the host), its agent's name included; the call and the
 transcript stand in for what no row tells. The runs one message launched stand in one frame under a
 header of their own (`RunsTogether`, `runs-together.tsx`: how many went together, how many are over
-once each is known, how many failed); a lone run has no frame.
+once each is known, how many wait for an answer, how many failed); a lone run has no frame.
 
 Both lines (`RunHead`, `run-head.tsx`) stack under 36rem of their OWN width (`@container/run`: a
 phone, a run nested in a run, a thread beside its panel): the name keeps the first row with the

@@ -487,15 +487,18 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   launched with (`answeringLaunch`, `services/asked-run.ts`, for the route and a child). `answered` is
   stored nowhere: a run continues it.
 - **Who answers** is one rule, narrower than who may continue a run (`mayAnswer`,
-  `services/run-answer.ts`): the person or the end-user the run acts for; for a child, the exchange of
-  the run that launched it; for a run a conversation launched, that conversation. Every door that
-  continues a run passes it in `resolveRunContinuation`. What a launch comes from is the origin the
-  server set on the dispatch, never a field of the request.
+  `services/run-answer.ts`): the person or the end-user the run acts for, themselves or in a message
+  of theirs, never through another run; for a child, the exchange of the run that launched it; for a
+  run a conversation launched, that conversation. A launcher that was deleted leaves the run to its
+  own person. Every door that continues a run passes it in `resolveRunContinuation`.
+  What a launch comes from is the origin the server set on the dispatch, never a field of the request.
 - **Once.** The run that asked is locked and judged again in the transaction that settles it
   (`settleAskingRun`): a launch, a message of the chat, or an abandon (`run-abandon.ts`), which ends it
-  `cancelled` under `QUESTION_ABANDONED`. Only a replay of the run that answered continues it again.
+  `cancelled` under `QUESTION_ABANDONED`. A replay of the run that answered continues it again, and so
+  does an application whose answer started a run that did not succeed (`AnswerDoor.resends`).
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
-  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does.
+  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, and
+  a message taken back makes it unread again (`reopenQuestionNotice`).
   `awaiting_answer=me` lists the same runs: `awaitsAnswerOf` is the rule in SQL, beside the rule.
 
 ## Waiting

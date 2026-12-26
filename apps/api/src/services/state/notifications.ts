@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, exists, inArray, isNull, count, desc, not, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  count,
+  desc,
+  not,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { AppearanceColor } from "@appstrate/core/appearance";
@@ -13,6 +26,7 @@ import {
   notifications,
   packages,
   runAlertStatusValues,
+  runs,
   spaces,
   type RunAlertStatus,
   type NotificationPayloads,
@@ -195,6 +209,20 @@ export async function readQuestionNotice(executor: DbOrTx, runId: string): Promi
         eq(notifications.runId, runId),
         eq(notifications.type, "run_input_required"),
         isNull(notifications.readAt),
+      ),
+    );
+}
+
+/** Unread again, unless a run still continues `runId`: its answer was taken back in this transaction. */
+export async function reopenQuestionNotice(executor: DbOrTx, runId: string): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: null })
+    .where(
+      and(
+        eq(notifications.runId, runId),
+        eq(notifications.type, "run_input_required"),
+        notExists(executor.select({ id: runs.id }).from(runs).where(eq(runs.previousRunId, runId))),
       ),
     );
 }

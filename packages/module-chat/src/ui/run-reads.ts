@@ -22,6 +22,7 @@ const PAGE_SIZE = 100;
 const RUN_FIELDS = [
   "id",
   "status",
+  "error",
   "packageId",
   "agent_name",
   "duration",

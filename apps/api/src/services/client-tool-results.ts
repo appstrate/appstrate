@@ -22,7 +22,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { invalidRequest } from "../lib/errors.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
-import { checkReply, openQuestion } from "./run-question.ts";
+import { checkReply, openQuestion, pendingCalls } from "./run-question.ts";
 import { listLastCalls } from "./state/transcript.ts";
 
 export interface ClientToolResult {
@@ -37,34 +37,10 @@ export interface PendingCall {
   arguments: unknown;
 }
 
-type ToolCallPart = Extract<
-  Extract<TranscriptEntryBody, { role: "assistant" }>["parts"][number],
-  { type: "tool_call" }
->;
-
 /** The refusals read as OpenAI's own: its clients meet them on `input`. */
 const refused = (detail: string) => invalidRequest(detail, "input");
 const noSuchCall = (callId: string) =>
   refused(`No tool call found for function call output with call_id ${callId}.`);
-
-/** The calls of `lastCalls` that `counts` and nothing answers, by id. */
-function pendingCalls(
-  lastCalls: readonly TranscriptEntryBody[],
-  counts: (call: ToolCallPart) => boolean | undefined,
-): Map<string, PendingCall> {
-  const pending = new Map<string, PendingCall>();
-  for (const entry of lastCalls) {
-    if (entry.kind !== "message") continue;
-    if (entry.role === "assistant") {
-      for (const part of entry.parts) {
-        if (part.type === "tool_call" && counts(part)) pending.set(part.id, part);
-      }
-    } else if (entry.role === "tool") {
-      for (const part of entry.parts) pending.delete(part.id);
-    }
-  }
-  return pending;
-}
 
 /**
  * `results` as the entries the next run opens on, in the order of the calls: every pending call of

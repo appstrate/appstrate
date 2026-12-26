@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -174,18 +175,26 @@ describe("a child's line in the Journal", () => {
     const deep = { root_run_id: "run_p", status: "success", duration: 72_000 } as const;
     queryClient.setQueryData(treeKey, [
       child({ ...deep, id: "run_c", origin_run_id: "run_p" }),
-      child({ ...deep, id: "run_d", origin_run_id: "run_c", agent_name: "Fiche" }),
+      child({
+        ...deep,
+        id: "run_d",
+        origin_run_id: "run_c",
+        agent_name: "Fiche",
+        error: QUESTION_ABANDONED,
+      }),
     ]);
-    const facts: [string, string | null][] = [];
+    const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name }] of useLaunchedRunFacts(run, cancelled)) facts.push([id, name]);
+      for (const [id, { name, error }] of useLaunchedRunFacts(run, cancelled)) {
+        facts.push([id, name, error]);
+      }
       return null;
     }
     inAtelier(<Probe />, queryClient);
     expect(facts).toEqual([
-      ["run_c", "reporter"],
-      ["run_d", "Fiche"],
+      ["run_c", "reporter", null],
+      ["run_d", "Fiche", QUESTION_ABANDONED],
     ]);
   });
 

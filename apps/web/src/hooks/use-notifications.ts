@@ -161,9 +161,15 @@ export function useReadWhenShown(notification: ReadableNotification | null | und
   }, [id, type, spaceId, read_at, read]);
 }
 
-/** `unavailable` until the spaces are known too: it would read nothing and say it did. */
-export function useMarkAllRead() {
+/**
+ * `unavailable` when it would read nothing: until the spaces are known, and while every unread
+ * notification is one of `shown` held unread ({@link useIsNotificationHeld}).
+ */
+export function useMarkAllRead(shown: readonly ReadableNotification[]) {
   const { data: spaces } = useSpaces();
+  const { data: unread = 0 } = useUnreadCount();
+  const isHeld = useIsNotificationHeld();
+  const held = shown.filter((row) => row.read_at === null && isHeld(row)).length;
   const mutation = useMutation({
     mutationFn: () =>
       markAllReadIn(
@@ -171,5 +177,6 @@ export function useMarkAllRead() {
         (init) => client.PUT("/api/notifications/read-all", init),
       ),
   });
-  return { ...mutation, unavailable: mutation.isPending || spaces === undefined };
+  const nothingToRead = spaces === undefined || (unread > 0 && held >= unread);
+  return { ...mutation, unavailable: mutation.isPending || nothingToRead };
 }

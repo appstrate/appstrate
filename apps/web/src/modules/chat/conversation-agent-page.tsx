@@ -151,7 +151,7 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
-  const handsOver = handsOverCalls(run.status);
+  const handsOver = handsOverCalls(run);
   const transcript = useRunTranscriptIn(active ? run : null);
   const calls = useMemo(
     () =>

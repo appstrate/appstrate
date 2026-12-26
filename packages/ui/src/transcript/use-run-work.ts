@@ -21,6 +21,7 @@ export function useRunWork({
   spaceId,
   read,
   status,
+  error,
   goes,
   onFilesPublished,
 }: {
@@ -30,6 +31,8 @@ export function useRunWork({
   read: boolean;
   /** What is known of the run's status; `undefined` when nothing is. */
   status: string | undefined;
+  /** What it ended on, as far as it is known. */
+  error?: string | null | undefined;
   /** Something says the run goes; its own transcript's end stops it, whatever that says. */
   goes: boolean;
   /** Called each time its transcript, once read, announces a file not seen yet. */
@@ -40,7 +43,7 @@ export function useRunWork({
   const alreadyOpen = runId !== null && ancestors.includes(runId);
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
   const over = isTerminalRunStatus(status);
-  const handsOver = handsOverCalls(status);
+  const handsOver = handsOverCalls({ status, error });
   const reading = useRunTranscript(read && !alreadyOpen && host && spaceId ? runId : null, {
     orgId: host?.orgId ?? "",
     spaceId: spaceId ?? "",

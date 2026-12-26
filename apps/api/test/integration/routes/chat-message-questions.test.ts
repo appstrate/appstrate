@@ -6,8 +6,14 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
-import { assistantProposals, packages, runs } from "@appstrate/db/schema";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  assistantProposals,
+  chatSessions,
+  notifications,
+  packages,
+  runs,
+} from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
@@ -27,6 +33,7 @@ import { runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import { answerEntry, ASK_USER_TOOL } from "../../../src/services/run-question.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -43,7 +50,13 @@ import {
 } from "../../helpers/chat.ts";
 import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
-import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
+import {
+  askedCall,
+  said,
+  seedConversation,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
@@ -410,6 +423,27 @@ describe("a question of the assistant", () => {
     expect(answerIn(await chat.transcript(id))!.response).toMatchObject({
       answers: answer.answers,
     });
+  });
+
+  it("asked by a run of theirs is open and notified again when the message is refused", async () => {
+    const { packageId, scope } = await assistantOf(ctx);
+    const run = await seedAskingTurn(ctx, packageId, {
+      spaceId: scope.spaceId,
+      versionRef: "draft",
+    });
+    await recordRunFinished(scope, run.id, db, [COUNTRY]);
+    const unread = () =>
+      db.$count(notifications, and(eq(notifications.runId, run.id), isNull(notifications.readAt)));
+    id = await seedConversation(ctx);
+    await db.update(chatSessions).set({ headRunId: run.id }).where(eq(chatSessions.id, id));
+    script(() => "Bien.");
+    const answer = { turn_id: run.id, call_id: "call_ask", answers: [{ choices: ["Monthly"] }] };
+    await failTranscriptInsert("question_answered", "40001");
+    expect((await chat.post(id, { answer })).status).toBe(500);
+    await clearTranscriptFault();
+    expect([await unread(), (await messages()).length]).toEqual([1, 0]);
+    await chat.open(id, { answer });
+    expect(await unread()).toBe(0);
   });
 
   describe("with other calls in its step", () => {

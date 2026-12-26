@@ -27,6 +27,7 @@ import { notFound } from "../../lib/errors.ts";
 import { savedInteractionMode } from "../../lib/run-conversation.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { settleAskingRun } from "../run-answer.ts";
+import { reopenQuestionNotice } from "../state/notifications.ts";
 import { appendTranscriptEntries } from "../state/transcript.ts";
 import { headOf } from "./path.ts";
 import { deleteMessageRuns } from "./delete.ts";
@@ -282,12 +283,18 @@ export async function releaseMessage(
 ): Promise<void> {
   await db.transaction(async (tx) => {
     await lockOrganizationRow(tx, scope.orgId);
-    await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
+    const [message] = await tx
+      .select({ previousRunId: runs.previousRunId })
+      .from(runs)
+      .where(eq(runs.id, runId))
+      .for("update");
     const taken = await tx
       .update(chatSessions)
       .set({ headRunId })
       .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
       .returning({ id: chatSessions.id });
-    if (taken.length > 0) await deleteMessageRuns(tx, scope.orgId, [runId]);
+    if (taken.length === 0) return;
+    await deleteMessageRuns(tx, scope.orgId, [runId]);
+    if (message?.previousRunId) await reopenQuestionNotice(tx, message.previousRunId);
   });
 }

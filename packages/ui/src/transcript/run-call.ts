@@ -10,6 +10,7 @@
  */
 
 import {
+  QUESTION_ABANDONED,
   terminalRunStatusValues,
   type RunStatus,
   type TerminalRunStatus,
@@ -62,9 +63,22 @@ export function isFailedRunStatus(status: string | undefined): boolean {
   return status === "failed" || status === "timeout";
 }
 
-/** The run ended on calls the platform does not answer: an external tool's, or the agent's question. */
-export function handsOverCalls(status: string | undefined): boolean {
-  return status === "success" || status === "input_required";
+/**
+ * The run ended on calls the platform does not answer: an external tool's, or the agent's question,
+ * even abandoned since.
+ */
+export function handsOverCalls({
+  status,
+  error,
+}: {
+  status?: string | undefined;
+  error?: string | null | undefined;
+}): boolean {
+  return (
+    status === "success" ||
+    status === "input_required" ||
+    (status === "cancelled" && error === QUESTION_ABANDONED)
+  );
 }
 
 export interface RunCall {
@@ -150,12 +164,16 @@ export function launchEndKey(
   return call.runId === null && item.state === "interrupted" ? "run.launchInterrupted" : null;
 }
 
-/** `finished` is `null` while nothing says where one is at: a call's stored `pending` does not. */
+/**
+ * `finished` is `null` while nothing says where one is at: a call's stored `pending` does not.
+ * `waiting`: those that asked, until they are answered.
+ */
 export function runsProgress(
   items: readonly ToolCallItem[],
   runs: NestedRunHost["runs"],
-): { finished: number | null; failed: number } {
+): { finished: number | null; waiting: number; failed: number } {
   let finished = 0;
+  let waiting = 0;
   let failed = 0;
   let known = true;
   for (const item of items) {
@@ -163,11 +181,12 @@ export function runsProgress(
     if (!call) continue;
     const facts = call.runId ? runs?.get(call.runId) : undefined;
     const status = runCallStatus(item, call, facts);
-    if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
+    if (status === "input_required" && !facts?.answered) waiting += 1;
+    else if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
     else if (!facts && item.state !== "running") known = false;
     if (call.launchFailed || isFailedRunStatus(status)) failed += 1;
   }
-  return { finished: known ? finished : null, failed };
+  return { finished: known ? finished : null, waiting, failed };
 }
 
 export function runStatusLabel(

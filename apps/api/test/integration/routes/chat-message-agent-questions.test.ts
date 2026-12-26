@@ -147,7 +147,9 @@ describe("a question of an agent the assistant launched", () => {
       status: "input_required",
       question: { questions: [PERIOD] },
     });
-    expect(response.content.at(-1)!.text).toContain("do not ask it again and add nothing about it");
+    const { how_to_answer } = JSON.parse(response.content[0]!.text).question;
+    expect(how_to_answer).toContain("do not ask it again and add nothing about it");
+    expect(JSON.stringify(response.content)).not.toContain('kind: \\"answer');
     expect(await chat.session(id)).toMatchObject({ generating: false });
   });
 

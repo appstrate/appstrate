@@ -7,7 +7,7 @@ import {
   type MutationMeta,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -329,17 +329,19 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
- * Opens the exchange page on the run just launched in it, in place of an earlier message's address.
- * Settled once that page has read the run: until then the one before still ends the exchange.
+ * Opens the exchange page on the run just launched in it, in place of an earlier message's address,
+ * unless the reader left the page they sent it from (`sentFrom`, its path). Settled once that page
+ * has read the run: until then the one before still ends the exchange.
  */
 function useOpenInExchange() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
   const conversationHref = useConversationPageLink();
-  return (launched: Parameters<typeof conversationHref>[0]) => {
+  return (launched: Parameters<typeof conversationHref>[0], sentFrom: string) => {
     const href = conversationHref(launched);
-    if (href) navigate(href, { replace: href.split("?")[0] === pathname });
+    if (href && window.location.pathname === sentFrom) {
+      navigate(href, { replace: href.split("?")[0] === sentFrom });
+    }
     return refreshRuns(qc);
   };
 }
@@ -351,31 +353,60 @@ function useOpenInExchange() {
 export type SettleState = "sending" | "taken" | "refused";
 type OnSettle = { onSettle: (state: SettleState) => void };
 
-export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
+/** `settle` a question, then what follows from it on the page it was sent from (`sentFrom`, its path). */
+function useSettleQuestion<Sent, Settled>({
+  onSettle,
+  settle,
+  then,
+  meta,
+}: OnSettle & {
+  settle: (sent: Sent) => Promise<Settled>;
+  then: (settled: Settled, sentFrom: string) => Promise<unknown>;
+  meta?: MutationMeta;
+}) {
   const qc = useQueryClient();
+  return useMutation({
+    meta,
+    mutationFn: settle,
+    onMutate: () => {
+      onSettle("sending");
+      return window.location.pathname;
+    },
+    onSuccess: (settled, _sent, sentFrom) => {
+      onSettle("taken");
+      return then(settled, sentFrom);
+    },
+    onError: (err) => {
+      onSettle("refused");
+      // Somebody else answered or abandoned it first: the page reads what they did.
+      if (err instanceof ApiError && SETTLED_CODES.has(err.code)) void refreshRuns(qc);
+    },
+  });
+}
+const SETTLED_CODES: ReadonlySet<string> = new Set([
+  "run_already_answered",
+  "run_not_awaiting_answer",
+]);
+
+export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
   const open = useOpenInExchange();
   const toastWarnings = useLaunchWarningsToast();
-  const { mutateAsync, error } = useMutation({
+  const { mutateAsync, error } = useSettleQuestion({
+    onSettle,
     // Said where the question is.
     meta: { errorHandledByCaller: true },
-    mutationFn: async (reply: QuestionReply) => {
+    settle: async (reply: QuestionReply) => {
       const { data } = await client.POST("/api/runs/{id}/answer", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
         body: reply,
       });
       return data!;
     },
-    onMutate: () => onSettle("sending"),
-    onSuccess: (launched) => {
-      onSettle("taken");
+    then: (launched, sentFrom) => {
       if (run.packageId) {
         toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
       }
-      return open(launched);
-    },
-    onError: (err) => {
-      onSettle("refused");
-      refreshIfSettled(qc, err);
+      return open(launched, sentFrom);
     },
   });
   const launcher = useLauncher<QuestionReply>(
@@ -385,33 +416,17 @@ export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
   return { ...launcher, error };
 }
 
-/** Somebody else answered or abandoned it first: the page reads what they did. */
-function refreshIfSettled(qc: QueryClient, err: Error) {
-  if (err instanceof ApiError && SETTLED_CODES.has(err.code)) void refreshRuns(qc);
-}
-const SETTLED_CODES: ReadonlySet<string> = new Set([
-  "run_already_answered",
-  "run_not_awaiting_answer",
-]);
-
 export function useAbandonRun({ onSettle }: OnSettle) {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (run: ExchangeRun) => {
+  return useSettleQuestion({
+    onSettle,
+    settle: async (run: ExchangeRun) => {
       const { data } = await client.POST("/api/runs/{id}/abandon", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
       return data!;
     },
-    onMutate: () => onSettle("sending"),
-    onSuccess: () => {
-      onSettle("taken");
-      return refreshRuns(qc);
-    },
-    onError: (err) => {
-      onSettle("refused");
-      refreshIfSettled(qc, err);
-    },
+    then: () => refreshRuns(qc),
   });
 }
 
@@ -423,9 +438,10 @@ export function useSendMessage(
   const open = useOpenInExchange();
   const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
+    const sentFrom = window.location.pathname;
     const launched = await runAgent.mutateAsync({ launch, spaceId });
     onSent();
-    await open(launched);
+    await open(launched, sentFrom);
   }, retryLaunch);
   return {
     ...launcher,

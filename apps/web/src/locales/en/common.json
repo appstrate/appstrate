@@ -464,6 +464,7 @@
   "status.pending": "pending",
   "status.timeout": "timeout",
   "status.cancelled": "cancelled",
+  "status.unread": "unread",
   "packageSpaces.activeIn": "Active in {{names}}",
   "packageSpaces.alsoActiveIn": "Also active in {{names}}",
   "packageSpaces.availableIn": "Available in {{names}}",

@@ -12,7 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { chatSessions, notifications, runs, spaceMembers } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { AskedQuestion } from "@appstrate/core/question";
-import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
+import { claimMessage, releaseMessage } from "../../../src/services/chat-messages/claim.ts";
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
@@ -163,27 +163,18 @@ describe("the notification of a run that waits for an answer", () => {
       const { id } = await ask();
       const failed = await seedTurn(ctx, agentId, { status: "failed" });
       await recordRunFinished(scope(), failed.id);
+      const all = await send("PUT", "/api/notifications/read-all");
+      // The failure alone.
+      expect(await all.json()).toEqual({ updated_count: 1 });
       const notice = (await noticeOf(id))!;
       expect((await send("PUT", `/api/notifications/${notice.id}/read`)).status).toBe(204);
       expect((await send("PUT", `/api/runs/${id}/read`)).status).toBe(204);
       expect((await send("PUT", "/api/runs/read-all")).status).toBe(200);
-      const all = await send("PUT", "/api/notifications/read-all");
-      // The failure was read with its run: nothing is left that this reads.
-      expect(await all.json()).toEqual({ updated_count: 0 });
       expect(await kinds("?unread=true")).toEqual(["run_input_required"]);
       const count = await send("GET", "/api/notifications/unread-count");
       expect(await count.json()).toEqual({ count: 1 });
       const across = await send("GET", `/api/orgs/${ctx.orgId}/notifications/unread-count`);
       expect(await across.json()).toEqual({ count: 1 });
-    });
-
-    it("and leaves the others to be read, counted without it", async () => {
-      await ask();
-      const failed = await seedTurn(ctx, agentId, { status: "failed" });
-      await recordRunFinished(scope(), failed.id);
-      const all = await send("PUT", "/api/notifications/read-all");
-      expect(await all.json()).toEqual({ updated_count: 1 });
-      expect(await kinds("?unread=true")).toEqual(["run_input_required"]);
     });
 
     it("when an answer is refused, or its launch is", async () => {
@@ -241,7 +232,7 @@ describe("the notification of a run that waits for an answer", () => {
       expect((await noticeOf(id))!.read_at).toBe(read);
     });
 
-    it("by a message of the chat that goes on from the run", async () => {
+    it("by a message of the chat that goes on from the run, until it is taken back", async () => {
       const assistant = await assistantOf(ctx);
       const asked = await seedAskingTurn(ctx, assistant.packageId, {
         spaceId: assistant.scope.spaceId,
@@ -259,12 +250,25 @@ describe("the notification of a run that waits for an answer", () => {
         .set({ headRunId: asked.id })
         .where(eq(chatSessions.id, chatSessionId));
       const read = { spaceId: ctx.defaultSpaceId, restricted: false, headRunId: asked.id };
-      expect(await claimMessage(messageClaim(assistant, { chatSessionId, read }))).toEqual({
-        claimed: true,
-      });
+      const claim = async (headRunId: string) => {
+        const message = messageClaim(assistant, {
+          chatSessionId,
+          read: { ...read, headRunId },
+          previousRunId: asked.id,
+        });
+        expect(await claimMessage(message)).toEqual({ claimed: true });
+        return message;
+      };
+      await releaseMessage(await claim(asked.id), asked.id);
+      expect(await readAt()).toEqual([false]);
+
+      const { runId } = await claim(asked.id);
       expect(await readAt()).toEqual([true]);
       // Claimed, and played by no loop.
-      await db.update(runs).set({ status: "success" }).where(eq(runs.previousRunId, asked.id));
+      await db.update(runs).set({ status: "success" }).where(eq(runs.id, runId));
+      // Another version of it is taken back: the first is still an answer.
+      await releaseMessage(await claim(runId), runId);
+      expect(await readAt()).toEqual([true]);
     });
   });
 

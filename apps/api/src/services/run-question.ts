@@ -111,21 +111,34 @@ export interface Question {
   questions: AskedQuestion[];
 }
 
-/** The first question among the entries of one run that nothing answers. */
-export function openQuestion(entries: readonly TranscriptEntryBody[]): Question | undefined {
-  const pending = new Map<string, Question>();
+type ToolCallPart = Extract<
+  Extract<TranscriptEntryBody, { role: "assistant" }>["parts"][number],
+  { type: "tool_call" }
+>;
+
+/** The calls among the entries of one run that `counts` and nothing answers, by id. */
+export function pendingCalls(
+  entries: readonly TranscriptEntryBody[],
+  counts: (call: ToolCallPart) => boolean | undefined,
+): Map<string, ToolCallPart> {
+  const pending = new Map<string, ToolCallPart>();
   for (const entry of entries) {
     if (entry.kind !== "message") continue;
     if (entry.role === "assistant") {
       for (const part of entry.parts) {
-        if (part.type !== "tool_call" || !part.question) continue;
-        pending.set(part.id, { callId: part.id, questions: askedQuestions(part.arguments) });
+        if (part.type === "tool_call" && counts(part)) pending.set(part.id, part);
       }
     } else if (entry.role === "tool") {
       for (const part of entry.parts) pending.delete(part.id);
     }
   }
-  return pending.values().next().value;
+  return pending;
+}
+
+/** The first question among the entries of one run that nothing answers. */
+export function openQuestion(entries: readonly TranscriptEntryBody[]): Question | undefined {
+  const [call] = pendingCalls(entries, ({ question }) => question).values();
+  return call && { callId: call.id, questions: askedQuestions(call.arguments) };
 }
 
 /** The question a run's last message asks, however the run ended. */

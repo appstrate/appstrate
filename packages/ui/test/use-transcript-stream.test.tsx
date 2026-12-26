@@ -8,7 +8,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import {
+  CANCELLED_BY_USER,
+  QUESTION_ABANDONED,
+  terminalRunStatusValues,
+} from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
@@ -352,13 +356,13 @@ describe("runTranscriptSource", () => {
 describe("useRunWork's stream", () => {
   /** Follows `run_9`, its pages read by `readPage`; `status` says what is known of it. */
   function follow(
-    initial: { status: string | undefined; goes: boolean },
+    initial: { status: string | undefined; error?: string; goes: boolean },
     readPage: NestedRunHost["readPage"] = async () => ({ data: [ENTRY], hasMore: false }),
   ) {
     const host: NestedRunHost = { orgId: "org_1", spaceId: "spc_1", readPage };
     let last: ReturnType<typeof useRunWork> | null = null;
-    function Probe({ status, goes }: typeof initial) {
-      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, status, goes });
+    function Probe(known: typeof initial) {
+      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, ...known });
       return null;
     }
     const root = createRoot(container());
@@ -407,6 +411,34 @@ describe("useRunWork's stream", () => {
       run.unmount();
     }
     expect(stream.opened()).toBe(0);
+  });
+
+  it("leaves a question abandoned since as asked, and says one cut short", async () => {
+    const asking = {
+      ...ENTRY,
+      role: "assistant",
+      parts: [
+        {
+          type: "tool_call",
+          id: "c1",
+          name: "ask_user",
+          arguments: { questions: [] },
+          question: true,
+        },
+      ],
+    } as PublicTranscriptEntry;
+    const stateOf = async (error: string) => {
+      const run = follow({ status: "cancelled", error, goes: false }, async () => ({
+        data: [asking],
+        hasMore: false,
+      }));
+      await until(() => run.read().reading.status === "ready");
+      const [call] = run.read().items;
+      run.unmount();
+      return call;
+    };
+    expect(await stateOf(QUESTION_ABANDONED)).toMatchObject({ state: "handed_over" });
+    expect(await stateOf(CANCELLED_BY_USER)).toMatchObject({ state: "interrupted" });
   });
 
   it("is opened while nothing says how the run stands", async () => {

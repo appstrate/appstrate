@@ -8,7 +8,6 @@
 
 import { catalogueSources } from "@appstrate/shared-types/chat/commands";
 import { SESSION_ID_PATTERN } from "./session-id.ts";
-import { ANSWER_TEXT_MAX_CHARS } from "@appstrate/core/question";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -43,24 +42,7 @@ const replyFields = {
     type: "array",
     description:
       "One item per question, in their order, `{}` for one left without an answer; one of them at least says something.",
-    items: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        choices: {
-          type: "array",
-          items: { type: "string" },
-          minItems: 1,
-          description: "Labels the question offers; one, unless it is `multiple`.",
-        },
-        text: {
-          type: "string",
-          minLength: 1,
-          maxLength: ANSWER_TEXT_MAX_CHARS,
-          description: "The person's own words, alone or beside their choices.",
-        },
-      },
-    },
+    items: { $ref: "#/components/schemas/QuestionAnswer" },
   },
   skipped: { type: "boolean", enum: [true], description: "The person chose not to answer." },
 } as const;
@@ -961,7 +943,7 @@ export const chatPaths = {
         "Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
         "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
         "**Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.",
-        "**A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ run_id, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.",
+        "**A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ runId, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.",
         "**Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.",
         "**Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
         "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
@@ -1079,8 +1061,7 @@ export const chatPaths = {
                     description:
                       "How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message (a question of the assistant only).",
                     properties: {
-                      answers: replyFields.answers,
-                      skipped: { type: "boolean", enum: [true] },
+                      ...replyFields,
                       in_message: { type: "boolean", enum: [true] },
                     },
                   },

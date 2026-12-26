@@ -20,7 +20,7 @@ import { QUESTION_REPLY_FORMS } from "@appstrate/core/question";
 import { runs } from "@appstrate/db/schema";
 import { openingAnswer } from "../../../src/services/run-question.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { authHeaders } from "../../helpers/auth.ts";
+import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";
 import { runEnded, scriptModel } from "../../helpers/scripted-model.ts";
@@ -164,6 +164,59 @@ describe("a question of an agent on the Responses API", () => {
         });
       }
     }
+  });
+
+  it("is answered again only once the run its answer started did not succeed", async () => {
+    serve({ calls: [paints, asks(COUNTRY)] });
+    const asked = await create({ tools: [PAINT] });
+    const given = [output("call_p", "Blue."), output("call_q", "France")];
+    const raw = (path: string, body: object, headers = authHeaders(api.ctx)) =>
+      getTestApp().request(path, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const colleague = authHeaders(await memberContext(api.ctx, "admin"));
+    let last = await goOn(asked, ...given);
+    for (const status of ["failed", "timeout", "cancelled"] as const) {
+      expect(await refusal(goOn(asked, ...given))).toMatchObject({ code: "run_already_answered" });
+      await db.update(runs).set({ status: "running" }).where(eq(runs.id, last.id));
+      expect(await refusal(goOn(asked, ...given))).toMatchObject({ code: "run_already_answered" });
+      await db.update(runs).set({ status }).where(eq(runs.id, last.id));
+
+      const theirs = { model: agent, previous_response_id: asked.id, input: given };
+      const refused = await raw("/api/responses", theirs, colleague);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: { code: "run_answer_not_yours" } });
+      // The other doors have the replay of that run.
+      const other = await raw(`/api/runs/${asked.id}/answer`, { skipped: true });
+      expect(await other.json()).toMatchObject({ code: "run_already_answered" });
+
+      last = await goOn(asked, ...given);
+      expect(last).toMatchObject({ output_text: "Done.", previous_response_id: asked.id });
+      expect(results(bodies.at(-1)!)).toEqual([
+        ["call_p", "Blue."],
+        ["call_q", expect.stringContaining("Written: France")],
+      ]);
+    }
+  });
+
+  it("answered elsewhere is settled, the calls beside it too", async () => {
+    serve({ calls: [paints, asks(COUNTRY)] });
+    const asked = await create({ tools: [PAINT] });
+    const answered = await getTestApp().request(`/api/runs/${asked.id}/answer`, {
+      method: "POST",
+      headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ answers: [{ choices: ["France"] }] }),
+    });
+    expect(answered.status, await answered.clone().text()).toBe(201);
+    const { id } = (await answered.json()) as { id: string };
+    expect((await runEnded(id)).status).toBe("success");
+    const given = [output("call_p", "Blue."), output("call_q", "France")];
+    expect(await refusal(goOn(asked, ...given))).toMatchObject({
+      status: 409,
+      code: "run_already_answered",
+    });
   });
 
   it("is owed beside the calls of the application's tools, or left to a message", async () => {

@@ -10,6 +10,7 @@ import { pendingQuestion } from "../pending-question.ts";
 type Question = NonNullable<EnrichedRun["question"]>;
 const QUESTION: Question = {
   asked: { call_id: "c1", questions: [{ question: "Quel format ?" }] },
+  answered: false,
   awaiting: "user",
   can_answer: false,
   can_abandon: false,
@@ -28,7 +29,7 @@ describe("pendingQuestion", () => {
   it("is nothing once answered, abandoned, or while the detail is not read", () => {
     const answer = { can_answer: true };
     expect(read(waiting(answer))).toBe("answer");
-    expect(read(waiting(answer, { answered_by_run_id: "run_2" }))).toBeNull();
+    expect(read(waiting({ answered: true, awaiting: null }))).toBeNull();
     expect(read(waiting(answer, { status: "cancelled" }))).toBeNull();
     expect(read(makeRun({ status: "input_required", question: null }))).toBeNull();
   });
@@ -46,6 +47,8 @@ describe("pendingQuestion", () => {
     const purged = { asked: null, can_abandon: true };
     expect(read(waiting(purged))).toBe("purged");
     expect(read(waiting({ ...purged, can_answer: true }))).toBe("purged");
+    // Only who may abandon it is told so.
+    expect(read(waiting({ asked: null }))).toBe("others");
   });
 
   it("tells one who is awaited but may not launch from one who is not awaited", () => {

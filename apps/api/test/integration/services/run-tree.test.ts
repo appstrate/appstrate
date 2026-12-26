@@ -747,14 +747,11 @@ describe("run trees", () => {
       const elsewhere = await seedAskingTurn(ctx, agentId, {
         originChatSessionId: await seedConversation(ctx),
       });
-      for (const { id } of [await by(other), elsewhere]) {
+      // Its person's own too: the parent acts for them, and does not answer in their place.
+      for (const { id } of [await by(other), elsewhere, await seedAskingTurn(ctx, agentId)]) {
         for (const how of [continuing, answering]) {
           expect(await refusalCode(launch(parent.id, how(id)))).toBe("run_answer_not_yours");
         }
-      }
-      // The person's own run: its parent acts for them.
-      for (const how of [continuing, answering]) {
-        await launch(parent.id, how((await seedAskingTurn(ctx, agentId)).id));
       }
     });
 

@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from "bun:test";
 import type { ComponentProps, ReactElement } from "react";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
@@ -303,10 +304,12 @@ describe("a run with external tools", () => {
     }
   });
 
-  it("says a call its run did not hand over was interrupted", () => {
+  it("says a call its run did not hand over was interrupted, none a question abandoned since", () => {
     const html = shownWith([], run({ status: "failed" }));
     expect(html).not.toContain(AWAITED);
     expect(html).toContain("Appel interrompu");
+    const abandoned = shownWith([], run({ status: "cancelled", error: QUESTION_ABANDONED }));
+    expect(abandoned).not.toContain("Appel interrompu");
   });
 
   it("folds the platform's launch message with the instructions when it was told nothing else", () => {

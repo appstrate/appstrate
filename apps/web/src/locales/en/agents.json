@@ -581,7 +581,6 @@
   "run.question.title_other": "The agent asks {{count}} questions",
   "run.question.titleAsked_one": "The agent asked a question",
   "run.question.titleAsked_other": "The agent asked {{count}} questions",
-  "run.question.secrets": "The agent wrote this question: never answer with a password, a key or a code.",
   "run.question.draft": "The agent goes on with its current draft.",
   "run.question.abandon": "Abandon",
   "run.question.abandonTitle": "Abandon this question?",

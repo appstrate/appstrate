@@ -113,6 +113,15 @@ describe("an agent that asks a question", () => {
   const contentOf = (turn: Turn, role: string) =>
     JSON.stringify(messagesOf(turn).findLast((message) => message.role === role)?.content);
 
+  const CHILD = { kind: "agent", scope: "@acting", name: "child" };
+  const starting = (call: Record<string, unknown>) => () => ({
+    name: "start_run",
+    arguments: call,
+  });
+  /** The children of `parents`, oldest first. */
+  const childrenOf = (...parents: string[]) =>
+    db.select().from(runs).where(inArray(runs.originRunId, parents)).orderBy(asc(runs.startedAt));
+
   describe("asks, and its run ends on the question", () => {
     it("launched by hand", async () => {
       const turns = serveScripts({ "You are asker": [() => ASK] });
@@ -158,13 +167,7 @@ describe("an agent that asks a question", () => {
       const child = await seedAsker("child");
       const turns = serveScripts({
         "You are child": [() => ASK],
-        "You are parent": [
-          () => ({
-            name: "start_run",
-            arguments: { kind: "agent", scope: `@${ctx.org.slug}`, name: "child" },
-          }),
-          () => "Done.",
-        ],
+        "You are parent": [starting(CHILD), () => "Done."],
       });
       const parent = await launch(await seedAsker("parent", ["start_run"]));
       expect((await runEnded(parent)).status).toBe("success");
@@ -218,10 +221,8 @@ describe("an agent that asks a question", () => {
     });
 
     it("as an inline child that does not name it, and is when it does", async () => {
-      const start = (prompt: string, manifest: Record<string, unknown>) => () => ({
-        name: "start_run",
-        arguments: { kind: "inline", prompt, manifest: { display_name: "Child", ...manifest } },
-      });
+      const start = (prompt: string, manifest: Record<string, unknown>) =>
+        starting({ kind: "inline", prompt, manifest: { display_name: "Child", ...manifest } });
       const turns = serveScripts({
         "You are parent": [
           start("Inherit all", {}),
@@ -233,7 +234,7 @@ describe("an agent that asks a question", () => {
       });
       const parent = await launch(await seedAsker("parent", [...TOOLS, "start_run"]));
       expect((await runEnded(parent)).status).toBe("success");
-      const children = await db.select().from(runs).where(eq(runs.originRunId, parent));
+      const children = await childrenOf(parent);
       const byStatus = (status: string) => children.find((run) => run.status === status)!.id;
       await expectWithout(byStatus("success"), turns, "Inherit all");
       await expectAsked(byStatus("input_required"));
@@ -336,15 +337,14 @@ describe("an agent that asks a question", () => {
 
     it("by the run that launched it", async () => {
       await seedAsker("child");
-      const at = { kind: "agent", scope: `@${ctx.org.slug}`, name: "child" };
       const turns = serveScripts({
         "You are child": [() => ASK, () => "In France, then."],
         "You are parent": [
-          () => ({ name: "start_run", arguments: at }),
+          starting(CHILD),
           ({ results }) => ({
             name: "start_run",
             arguments: {
-              ...at,
+              ...CHILD,
               previous_response_id: /run_[\w-]+/.exec(results.at(-1)!)![0],
               input: { message: "France" },
             },
@@ -354,7 +354,7 @@ describe("an agent that asks a question", () => {
       });
       const parent = await launch(await seedAsker("parent", ["start_run"]));
       expect((await runEnded(parent)).status).toBe("success");
-      const children = await db.select().from(runs).where(eq(runs.originRunId, parent));
+      const children = await childrenOf(parent);
       const next = children.find((run) => run.previousRunId !== null)!;
       expect(next.status).toBe("success");
       expect(opening(await runTranscript(next.id))[0]).toMatchObject(IN_MESSAGE);
@@ -363,7 +363,6 @@ describe("an agent that asks a question", () => {
   });
 
   describe("answered by the run that launched it, with `start_run`", () => {
-    const CHILD = { kind: "agent", scope: "@acting", name: "child" };
     /** The answer to the run the last result of `turn` names. */
     const answering = (answer: unknown) => (turn: Turn) => ({
       name: "start_run",
@@ -373,13 +372,6 @@ describe("an agent that asks a question", () => {
         answer,
       },
     });
-    const starting = (call: Record<string, unknown>) => () => ({
-      name: "start_run",
-      arguments: call,
-    });
-    /** The children of `parents`, oldest first. */
-    const childrenOf = (...parents: string[]) =>
-      db.select().from(runs).where(inArray(runs.originRunId, parents)).orderBy(asc(runs.startedAt));
     const succeeds = async (runId: string) =>
       expect(await runEnded(runId)).toMatchObject({ status: "success", error: null });
 
@@ -454,12 +446,11 @@ describe("an agent that asks a question", () => {
     });
 
     it("by its next run, once the person answered that one", async () => {
-      const again = { name: "ask_user", arguments: { questions: QUESTIONS } };
       const turns = serveScripts({
         "You are child": [() => ASK, () => "In Canada, then."],
         "You are parent": [
           starting(CHILD),
-          () => again,
+          () => ASK,
           ({ results }) => answering("Canada")({ results: [results[0]!] } as Turn),
           () => "Done.",
         ],

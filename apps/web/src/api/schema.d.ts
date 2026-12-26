@@ -4972,7 +4972,7 @@ export interface paths {
          *
          *     **Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.
          *
-         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ run_id, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
+         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ runId, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
          *
          *     **Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.
          *
@@ -7070,7 +7070,7 @@ export interface paths {
          *
          *     **Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.
          *
-         *     **A question of the agent.** An agent that asks its person a question ends the run on it: the last item is a `function_call` named `ask_user`, its `arguments` holding the `questions`, whether tools were declared or not. Answer with the call's `function_call_output`, whose `output` is a body of `answerRun` as JSON (`answers` or `skipped`) or, for a single question, a text; or with a message. The calls beside it still each need their output. It is answered once, by the one the run waits for.
+         *     **A question of the agent.** An agent that asks its person a question ends the run on it: the last item is a `function_call` named `ask_user`, its `arguments` holding the `questions`, whether tools were declared or not. Answer with the call's `function_call_output`, whose `output` is a body of `answerRun` as JSON (`answers` or `skipped`) or, for a single question, a text; or with a message. The calls beside it still each need their output. It is answered once, by the one the run waits for; the answer can be sent again when the run it started failed, timed out or was cancelled.
          *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
@@ -7328,7 +7328,7 @@ export interface paths {
          * Get run status/result (optionally long-poll until terminal)
          * @description One run: status, result, input, duration, cost and the rest of the run object.
          *
-         *     **Waiting for the end.** `?wait=<seconds>` (or `?wait=true` for the maximum) holds the request until the run ends (`success`, `failed`, `timeout`, `cancelled`) or the wait elapses, then answers the run as it stands. A non-terminal `status` means the wait timed out: call again.
+         *     **Waiting for the end.** `?wait=<seconds>` (or `?wait=true` for the maximum) holds the request until the run ends (`success`, `input_required`, `failed`, `timeout`, `cancelled`) or the wait elapses, then answers the run as it stands. A non-terminal `status` means the wait timed out: call again.
          *
          *     **Limits.** The wait is capped at **55 seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without `wait`.
          */
@@ -7354,7 +7354,7 @@ export interface paths {
          * Abandon the question a run ended on
          * @description Ends the wait of a run which ended `input_required`, without a run to answer it. Its status becomes `cancelled`; its end, duration and cost stay what they were, and `run.cancelled` is sent. Returns the run, in the shape of `GET /api/runs/{id}`. It works on a run whose transcript was deleted too.
          *
-         *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. A run launched by another run is answered by that run, and one launched from a chat in that chat: `403 run_answer_not_yours` here.
+         *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.
          */
         post: operations["abandonRun"];
         delete?: never;
@@ -7378,7 +7378,7 @@ export interface paths {
          *
          *     **What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, connection and dependency overrides. A model or a connection that is gone falls back as if it had not been chosen. No input is taken, and none is required.
          *
-         *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. A run launched by another run is answered by that run, and one launched from a chat in that chat: `403 run_answer_not_yours` here. The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.
+         *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`. The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.
          *
          *     **Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.
          *
@@ -11745,8 +11745,10 @@ export interface components {
                     call_id: string;
                     questions: components["schemas"]["AskedQuestion"][];
                 } | null;
+                /** @description Whether a run or a chat message continues it: `answered_by_run_id` names it when the caller may read it. False for an abandoned question. */
+                answered: boolean;
                 /**
-                 * @description Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it. Null once it was answered or abandoned, and when nobody is left who may answer.
+                 * @description Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer.
                  * @enum {string|null}
                  */
                 awaiting: "user" | "end_user" | "run" | "chat" | null;
@@ -33151,12 +33153,7 @@ export interface operations {
                                 /** @description The run that asked. */
                                 runId: string;
                                 /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
-                                answers?: {
-                                    /** @description Labels the question offers; one, unless it is `multiple`. */
-                                    choices?: string[];
-                                    /** @description The person's own words, alone or beside their choices. */
-                                    text?: string;
-                                }[];
+                                answers?: components["schemas"]["QuestionAnswer"][];
                                 /**
                                  * @description The person chose not to answer.
                                  * @enum {boolean}
@@ -33176,12 +33173,7 @@ export interface operations {
                         /** @description The `id` of its call. */
                         call_id: string;
                         /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
-                        answers?: {
-                            /** @description Labels the question offers; one, unless it is `multiple`. */
-                            choices?: string[];
-                            /** @description The person's own words, alone or beside their choices. */
-                            text?: string;
-                        }[];
+                        answers?: components["schemas"]["QuestionAnswer"][];
                         /**
                          * @description The person chose not to answer.
                          * @enum {boolean}
@@ -33224,13 +33216,11 @@ export interface operations {
                         /** @description How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message (a question of the assistant only). */
                         answered: {
                             /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
-                            answers?: {
-                                /** @description Labels the question offers; one, unless it is `multiple`. */
-                                choices?: string[];
-                                /** @description The person's own words, alone or beside their choices. */
-                                text?: string;
-                            }[];
-                            /** @enum {boolean} */
+                            answers?: components["schemas"]["QuestionAnswer"][];
+                            /**
+                             * @description The person chose not to answer.
+                             * @enum {boolean}
+                             */
                             skipped?: true;
                             /** @enum {boolean} */
                             in_message?: true;

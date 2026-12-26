@@ -64,12 +64,13 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
   const abandon = (runId = asked) => abandonRun(scope, runId, { actor: person(), runId: null });
 
   /** A launch that answers `runId`, judged once as its door does: what is left is its transaction. */
-  async function answering(runId = asked, from: string | null = null) {
+  async function answering(runId = asked, from: string | null = null, resends = false) {
     const continuation = await resolveRunContinuation(scope, {
       saved: { agent: { id: agent, source: "local" } as never, overrideVersionLabel: undefined },
       previousRunId: runId,
       mayContinue: () => true,
       by: { actor: person(), runId: from },
+      resends,
     });
     return () =>
       createRun(scope, {
@@ -124,6 +125,16 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
       "run_already_answered",
     ]);
     expect(await answersOf(asked)).toBe(1);
+  });
+
+  it("an answer sent twice again, the run it started having failed: one run", async () => {
+    await (
+      await answering()
+    )();
+    await db.update(runs).set({ status: "failed" }).where(eq(runs.previousRunId, asked));
+    const again = () => answering(asked, null, true);
+    expect(await atOnce(await again(), await again())).toEqual(["settled", "run_already_answered"]);
+    expect(await answersOf(asked)).toBe(2);
   });
 
   it("an answer and an abandon: the first alone", async () => {
@@ -301,9 +312,9 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
       await waiting(2);
       await held.release();
       await deleting;
-      // No conversation is left to answer it: the run now waits for its person, who launches this one.
-      await launching;
-      expect(await answersOf(asked)).toBe(1);
+      // The run now waits for its person, whom a message that is gone does not answer for.
+      await expect(launching).rejects.toMatchObject({ code: "run_answer_not_yours" });
+      expect(await answersOf(asked)).toBe(0);
     });
 
     it("of the runs, begun first: nothing is left to answer, nor to abandon", async () => {

@@ -163,6 +163,26 @@ describe("their header", () => {
     expect(html).toMatch(/role="group" aria-labelledby="([^"]+)".*id="\1"/);
   });
 
+  const answered: Partial<RunFacts> = { answered: true };
+  it.each<[string, Partial<RunFacts>[], string]>([
+    ["apart, while all wait", [{}, {}, {}], "waiting:3"],
+    [
+      "beside those over",
+      [{ status: "success" }, {}, answered],
+      "over:2 · transcript.runs.waiting:1",
+    ],
+    ["among those over, once answered", [answered, answered, answered], "finished:3/3"],
+  ])("counts the runs that asked %s", (_, known, figures) => {
+    const runs = known.map((said, i): [string, RunFacts] => [
+      `run_${"abc"[i]}`,
+      { ...facts("input_required"), ...said },
+    ]);
+    const on = { ...host(), runs: new Map(runs) };
+    const html = renderToStaticMarkup(tree(fold(three, false), { on, running: false }));
+    // The title, the figures, then the first line.
+    expect(text(html)).toContain(`runs.together:3 transcript.runs.${figures} @acme/a `);
+  });
+
   it("counts a run that failed, timed out or never started among the finished, and says it", () => {
     const refused = [...three.slice(0, 3), answer("4", "c", "409", true)];
     const html = renderToStaticMarkup(

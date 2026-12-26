@@ -2321,7 +2321,7 @@ export const schemas = {
         type: ["object", "null"],
         description:
           "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
-        required: ["asked", "awaiting", "can_answer", "can_abandon"],
+        required: ["asked", "answered", "awaiting", "can_answer", "can_abandon"],
         properties: {
           asked: {
             type: ["object", "null"],
@@ -2332,11 +2332,16 @@ export const schemas = {
               questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
             },
           },
+          answered: {
+            type: "boolean",
+            description:
+              "Whether a run or a chat message continues it: `answered_by_run_id` names it when the caller may read it. False for an abandoned question.",
+          },
           awaiting: {
             type: ["string", "null"],
             enum: ["user", "end_user", "run", "chat", null],
             description:
-              "Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it. Null once it was answered or abandoned, and when nobody is left who may answer.",
+              "Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer.",
           },
           can_answer: {
             type: "boolean",

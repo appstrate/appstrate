@@ -40,11 +40,12 @@ export const withAskingModel = <T>(
     },
   );
 
-/** A published agent taking a `message`, which may ask. */
+/** A published agent taking a `message`, which may ask; `requires`: an integration it cannot do without. */
 export async function createAskingAgent(
   client: Pick<ApiClient, "post">,
   scope: string,
   name: string,
+  requires?: string,
 ): Promise<string> {
   const id = `${scope}/${name}`;
   const created = await client.post("/packages/agents", {
@@ -56,8 +57,13 @@ export async function createAskingAgent(
       display_name: "Rangement",
       _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
       input: { schema: { type: "object", properties: { message: { type: "string" } } } },
-      dependencies: { integrations: { "@appstrate/platform": "^1.0.0" } },
-      integrations_configuration: { "@appstrate/platform": { tools: ["ask_user"] } },
+      dependencies: {
+        integrations: { "@appstrate/platform": "^1.0.0", ...(requires && { [requires]: "1.0.0" }) },
+      },
+      integrations_configuration: {
+        "@appstrate/platform": { tools: ["ask_user"] },
+        ...(requires && { [requires]: { required: true, tools: ["api_call"] } }),
+      },
     },
     content: "File the invoices. Ask where when you do not know.",
   });
@@ -74,16 +80,10 @@ export async function launchUntilAsked(
   const launched = await client.post(`/agents/${agent}/run`, { input: { message } });
   if (!launched.ok()) throw new Error(`Launch failed: ${await launched.text()}`);
   const { id } = (await launched.json()) as { id: string };
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const { status, error } = (await (await client.get(`/runs/${id}`)).json()) as {
-      status: string;
-      error: string | null;
-    };
-    if (status === "input_required") return id;
-    if (["success", "failed", "timeout", "cancelled"].includes(status)) {
-      throw new Error(`The run ended ${status} without asking: ${error}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error("The run did not ask in time");
+  const { status, error } = (await (await client.get(`/runs/${id}?wait=true`)).json()) as {
+    status: string;
+    error: string | null;
+  };
+  if (status !== "input_required") throw new Error(`The run is ${status}, not asking: ${error}`);
+  return id;
 }

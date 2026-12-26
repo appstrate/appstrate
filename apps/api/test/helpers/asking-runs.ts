@@ -27,22 +27,32 @@ export const ASKING_LINES = {
   },
   outsideTree: {
     asking: "launched by a run outside a tree, through the platform's own tools",
-    run: { userId: "person", parentExchange: "exchange" },
+    run: { userId: "person", originRunId: "parent", parentExchange: "exchange" },
     expected: "user",
   },
   child: {
     asking: "launched by a parent run",
-    run: { userId: "person", rootRunId: "root", parentExchange: "exchange" },
+    run: {
+      userId: "person",
+      originRunId: "parent",
+      rootRunId: "root",
+      parentExchange: "exchange",
+    },
     expected: "run",
   },
   orphan: {
     asking: "launched by a parent run that was deleted",
     run: { userId: "person", rootRunId: "root" },
-    expected: "run",
+    expected: "user",
   },
   chat: {
     asking: "launched by a conversation",
-    run: { userId: "person", originChatSessionId: "chat", parentExchange: "turn" },
+    run: {
+      userId: "person",
+      originChatSessionId: "chat",
+      originRunId: "message",
+      parentExchange: "turn",
+    },
     expected: "chat",
   },
   message: {

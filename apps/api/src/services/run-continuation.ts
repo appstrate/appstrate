@@ -6,7 +6,7 @@
  * A message of a chat conversation is continued by the chat alone (`chat-messages/launch.ts`).
  */
 
-import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
@@ -18,7 +18,7 @@ import type { JudgedRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
-import { answeredOnOtherPaths } from "./chat-messages/agent-answer.ts";
+import { answerDoor } from "./chat-messages/agent-answer.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 import { askingColumns, assertAwaits, type AnswerDoor } from "./run-answer.ts";
@@ -53,6 +53,8 @@ export interface RunContinuation {
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
   /** The run that continued it before, which this launch does again (`rerun_from`). */
   replays?: string | undefined;
+  /** `AnswerDoor.resends`. */
+  resends?: boolean | undefined;
 }
 
 /** Whether `entry` is what a run outside the chat opens on: its task. */
@@ -106,10 +108,9 @@ export async function resolveRunContinuation(
     mayContinue: MayContinue;
     /** Who launches, for a run that asked: more is required to answer than to continue. */
     by: Pick<AnswerDoor, "actor" | "runId">;
-    replays?: string | undefined;
-  },
+  } & Pick<RunContinuation, "replays" | "resends">,
 ): Promise<RunContinuation> {
-  const { saved, previousRunId, mayContinue, by, replays } = launch;
+  const { saved, previousRunId, mayContinue, by, replays, resends } = launch;
   const [previous] = await db
     .select({
       ...askingColumns,
@@ -122,7 +123,7 @@ export async function resolveRunContinuation(
     .limit(1);
   if (!previous || !mayContinue(previous)) throw notFound("Run not found");
   if (previous.status === "input_required") {
-    await assertAwaits(db, scope.orgId, previous, answerDoor(by, replays));
+    await assertAwaits(db, scope.orgId, previous, answerDoor(by, launch));
   }
   if (
     saved ? previous.packageId !== saved.agent.id : !isInlineShadowPackageId(previous.packageId)
@@ -152,19 +153,7 @@ export async function resolveRunContinuation(
   const turns = await readTurns(scope, previousRunId, mayContinue);
   // Complete when the walk reaches the run that opened the conversation.
   if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
-  return { conversationId, turns, replays };
-}
-
-/** `by`, for a launch that may do `replays` again, or answer on a path of its conversation of its own. */
-export function answerDoor(
-  by: Pick<AnswerDoor, "actor" | "runId">,
-  replays?: string | undefined,
-): AnswerDoor {
-  const again = or(
-    replays === undefined ? undefined : eq(runs.id, replays),
-    by.runId === null || by.actor === null ? undefined : answeredOnOtherPaths(by.runId, by.actor),
-  );
-  return again ? { ...by, again } : by;
+  return { conversationId, turns, replays, resends };
 }
 
 /**

@@ -48,52 +48,55 @@ export function MessageBox({
     if (!empty && rests && !launcher.isPending) send(message.trim());
   };
   return (
-    <form
-      data-testid="exchange-message"
-      className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <Textarea
-        aria-label={t("run.message.label", { agent: agentName })}
-        placeholder={t("run.message.label", { agent: agentName })}
-        rows={2}
-        enterKeyHint="send"
-        className="field-sizing-content max-h-60 min-h-14 resize-none border-0 bg-transparent px-2 focus-visible:ring-0 focus-visible:ring-offset-0"
-        value={message}
-        readOnly={launcher.isPending}
-        onChange={(event) => setMessage(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey) return;
-          // The key that confirms an IME composition is the IME's (Safari: 229).
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    <>
+      <form
+        data-testid="exchange-message"
+        className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"
+        onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
-      />
-      <div className="flex flex-wrap items-center justify-end gap-2 pl-2">
-        <p className="text-muted-foreground mr-auto min-w-0 text-xs">
-          {!rests
-            ? t("run.message.wait")
-            : run.version_ref === VERSION_DRAFT
-              ? t("run.question.draft")
-              : null}
-        </p>
-        <PendingButton
-          type="submit"
-          size="sm"
-          className="max-sm:h-10"
-          pending={launcher.isPending}
-          disabled={empty || !rests}
-        >
-          {t("run.message.send")}
-        </PendingButton>
-      </div>
-      <FieldError className="px-2">
-        {error && !launcher.isPending && !launcher.refusal ? errorMessage(error) : null}
-      </FieldError>
+      >
+        <Textarea
+          aria-label={t("run.message.label", { agent: agentName })}
+          placeholder={t("run.message.label", { agent: agentName })}
+          rows={2}
+          enterKeyHint="send"
+          className="field-sizing-content max-h-60 min-h-14 resize-none border-0 bg-transparent px-2 focus-visible:ring-0 focus-visible:ring-offset-0"
+          value={message}
+          readOnly={launcher.isPending}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey) return;
+            // The key that confirms an IME composition is the IME's (Safari: 229).
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            submit();
+          }}
+        />
+        <div className="flex flex-wrap items-center justify-end gap-2 pl-2">
+          <p className="text-muted-foreground mr-auto min-w-0 text-xs">
+            {!rests
+              ? t("run.message.wait")
+              : run.version_ref === VERSION_DRAFT
+                ? t("run.question.draft")
+                : null}
+          </p>
+          <PendingButton
+            type="submit"
+            size="sm"
+            className="max-sm:h-10"
+            pending={launcher.isPending}
+            disabled={empty || !rests}
+          >
+            {t("run.message.send")}
+          </PendingButton>
+        </div>
+        <FieldError className="px-2">
+          {error && !launcher.isPending && !launcher.refusal ? errorMessage(error) : null}
+        </FieldError>
+      </form>
+      {/* Outside the form: what its own forms submit would send the message. */}
       {run.packageId && (
         <RunLaunchRecovery
           launcher={launcher}
@@ -101,6 +104,6 @@ export function MessageBox({
           integrationEntries={agent.dependencies.integrations}
         />
       )}
-    </form>
+    </>
   );
 }

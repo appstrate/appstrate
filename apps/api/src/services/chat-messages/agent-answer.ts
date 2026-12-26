@@ -10,7 +10,7 @@
  * once on each.
  */
 
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { AGENT_ANSWER_PART_TYPE, type SubmittedChatMessage } from "@appstrate/core/chat-message";
@@ -21,8 +21,8 @@ import {
 } from "@appstrate/core/question";
 import type { AgentAnswerPart, TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { Actor } from "../../lib/actor.ts";
-import { conflict, invalidRequest } from "../../lib/errors.ts";
-import { notAwaitingAnswer } from "../run-answer.ts";
+import { invalidRequest } from "../../lib/errors.ts";
+import { alreadyAnswered, notAwaitingAnswer, type AnswerDoor } from "../run-answer.ts";
 import { answersText, checkReply, questionOf } from "../run-question.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { headOf, onPath, pathTo } from "./path.ts";
@@ -86,7 +86,7 @@ export async function askedOfConversation(
   const [run] = await db
     .select({ spaceId: runs.spaceId })
     .from(runs)
-    .where(and(launchedOn(path, orgId, sessionId, runId), eq(runs.status, "input_required")));
+    .where(and(launchedFrom(path, orgId, sessionId, runId), eq(runs.status, "input_required")));
   if (!run) return undefined;
   const [question, replied] = await Promise.all([
     questionOf({ orgId }, runId),
@@ -102,13 +102,15 @@ export async function askedOfConversation(
 }
 
 /** The run `runId`, launched by a message of `path` in the conversation `sessionId`. */
-const launchedOn = (path: SQL, orgId: string, sessionId: string, runId: string) =>
+const launchedFrom = (path: SQL, orgId: string, sessionId: string, runId: string) =>
   and(
     eq(runs.id, runId),
     eq(runs.orgId, orgId),
     eq(runs.originChatSessionId, sessionId),
     onPath(runs.originRunId, path),
   );
+
+type Submitted = Pick<AgentAnswerPart, "runId" | "reply">;
 
 /** The reply a new message brings, or the one its entry holds when it is said again. */
 export function submittedAgentAnswer(
@@ -117,12 +119,7 @@ export function submittedAgentAnswer(
 ): Submitted | undefined {
   const part = message?.parts.find(({ type }) => type === AGENT_ANSWER_PART_TYPE);
   if (part) return agentQuestionReplySchema.parse(part.data);
-  const said = again && agentAnswerIn(again);
-  return said && { runId: said.runId, reply: said.reply };
-}
-interface Submitted {
-  runId: string;
-  reply: QuestionReply;
+  return again && agentAnswerIn(again);
 }
 
 /**
@@ -141,7 +138,7 @@ export async function resolveAgentAnswer(
   const [asked] = await db
     .select({ status: runs.status, agent: runs.agentName, packageId: runs.packageId })
     .from(runs)
-    .where(and(launchedOn(path, orgId, sessionId, runId), eq(runs.userId, userId)));
+    .where(and(launchedFrom(path, orgId, sessionId, runId), eq(runs.userId, userId)));
   if (!asked) throw invalidRequest("This conversation launched no such run.", "message");
   const replied = await repliedOn(path, orgId, runId);
   if (replied) return { answered: { turnId: replied.turnId, answered: replied.reply } };
@@ -155,11 +152,7 @@ export async function resolveAgentAnswer(
       and(eq(runs.previousRunId, runId), eq(runs.orgId, orgId), onPath(runs.originRunId, path)),
     )
     .limit(1);
-  if (next) {
-    throw conflict("run_already_answered", `Run '${runId}' was answered already, by '${next.id}'`, {
-      answered_by_run_id: next.id,
-    });
-  }
+  if (next) throw alreadyAnswered(runId, next.id);
   const question = await questionOf({ orgId }, runId);
   if (!question) throw notAwaitingAnswer({ id: runId, status: asked.status });
   const { questions } = question;
@@ -185,7 +178,7 @@ export function agentAnswerText({ runId, agent, reply }: AgentAnswerPart): strin
  * question was put on that path too, and is answered once there. True of nothing but a run that this
  * same conversation launched, answered from it alone, for the same person.
  */
-export function answeredOnOtherPaths(messageRunId: string, actor: Actor): SQL {
+function answeredOnOtherPaths(messageRunId: string, actor: Actor): SQL {
   if (actor.type !== "user") return sql`false`;
   // The table is named: alone in its query, drizzle would leave it out, and the subqueries' own
   // columns would be read instead.
@@ -206,4 +199,19 @@ export function answeredOnOtherPaths(messageRunId: string, actor: Actor): SQL {
         AND (other.origin_chat_session_id IS DISTINCT FROM ${runs}.origin_chat_session_id
           OR ${onPath(sql`other.origin_run_id`, path)} IS NOT FALSE))
   )`;
+}
+
+/**
+ * The door of `by`, for a launch that may do `replays` again, send an answer again (`resends`), or
+ * answer on a path of its conversation of its own.
+ */
+export function answerDoor(
+  by: Pick<AnswerDoor, "actor" | "runId">,
+  { replays, resends }: { replays?: string | undefined; resends?: boolean | undefined } = {},
+): AnswerDoor {
+  const again = or(
+    replays === undefined ? undefined : eq(runs.id, replays),
+    by.runId === null || by.actor === null ? undefined : answeredOnOtherPaths(by.runId, by.actor),
+  );
+  return { ...by, resends, ...(again ? { again } : {}) };
 }
