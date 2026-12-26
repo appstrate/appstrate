@@ -3,7 +3,7 @@
 // The one row shape every package collection draws (cards and table), and its builders.
 
 import type { ReactNode } from "react";
-import type { PackageType } from "@appstrate/core/validation";
+import type { AgentInteractionMode, PackageType } from "@appstrate/core/validation";
 import type { AgentListIntegration, AgentListItem } from "@appstrate/shared-types";
 
 export interface CardItem {
@@ -27,6 +27,10 @@ export interface CardItem {
   icon?: ReactNode;
   /** An agent's chosen icon and colour. */
   identity?: { icon?: string | null; color?: string | null };
+  /** An agent's mark, `null` without one; undefined where the list does not carry it (the catalogue). */
+  interactionMode?: AgentInteractionMode | null;
+  /** An agent with a published version (or a system one). */
+  published?: boolean;
   /** The integrations an agent uses that take a connection, drawn as a stack of their logos. */
   integrations?: AgentListIntegration[];
   /** The agent's required integrations not active in the space, which refuse its launch (single-space index only). */
@@ -50,6 +54,8 @@ export function agentCardItem(agent: AgentListItem): CardItem {
     keywords: agent.keywords,
     unreadCount: agent.unread_count,
     identity: { icon: agent.icon, color: agent.color },
+    interactionMode: agent.interaction_mode,
+    published: agent.published,
     // Only those the reader connects: an unauthenticated one (the platform's own tools) asks
     // nothing of them, and would sit on every agent's stack.
     integrations: agent.integrations.filter((integration) => integration.authenticated),

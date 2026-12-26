@@ -479,7 +479,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   if (launch.length > 0) taskParts.push(["## Launch", ...launch].join("\n\n"));
 
   // --- User input ---
-  const inputProps = opts.inputSchema?.properties;
+  const declaredProps = opts.inputSchema?.properties ?? {};
+  // A schema that declares no field lists none: the values given are then shown as they are.
+  const inputProps = Object.keys(declaredProps).length > 0 ? declaredProps : undefined;
   const inputRequired = opts.inputSchema?.required ?? [];
   const nonFileInputEntries = Object.entries(input).filter(([key]) => {
     const prop = inputProps?.[key];
@@ -488,10 +490,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
 
   // Launched on the application's results alone, it was given no input to list the fields of.
   const answersAlone = opts.continues?.answered && Object.keys(input).length === 0;
-  if (
-    nonFileInputEntries.length > 0 ||
-    (inputProps && Object.keys(inputProps).length > 0 && !answersAlone)
-  ) {
+  if (nonFileInputEntries.length > 0 || (inputProps && !answersAlone)) {
     const lines = ["## User Input\n"];
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {

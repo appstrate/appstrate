@@ -93,6 +93,8 @@ export interface AgentHit {
   display_name: string;
   description: string;
   published: boolean;
+  /** The home space, `null` where the index withholds it. */
+  home_space_id: string | null;
   icon: string | null;
   color: string | null;
   /** The index's `integrations`, as the launch prompts draw them. */
@@ -135,6 +137,7 @@ export async function listAgents(
         display_name: name || id,
         description: typeof row?.description === "string" ? row.description : "",
         published: row?.published === true,
+        home_space_id: typeof row?.home_space_id === "string" ? row.home_space_id : null,
         icon: typeof row?.icon === "string" ? row.icon : null,
         color: typeof row?.color === "string" ? row.color : null,
         integrations: Array.isArray(row?.integrations)

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `renderPlatformPrompt` lists the values given under `## User Input` when the input schema declares no property, as it does without a schema. It listed none (#2850).
 - `renderPlatformPrompt` takes `clientTools`, the names of the tools the calling application executes itself: the task says that calling one ends the run. `continues.answered` says that the application answered the calls of the run before; launched on those results alone, the task has no `## User Input` (#2839).
 - `TerminalRunResult` takes `handedOver: true`: the run succeeded by handing a call over to the application that launched it, and owes no `output`. The platform does not read it off a remote runner's finalize body (#2839).
 - An `api_call` body `{ fromFile }` naming a `.json` file is sent with `Content-Type: application/json` unless the call sets one, as a JSON object body is. `normalizeJsonBody` (resolvers subpath) replaces `withJsonBodyAsText` and applies both rules before the arguments are parsed.

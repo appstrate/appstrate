@@ -67,6 +67,7 @@ function agent(over: Partial<AgentDetail> = {}): AgentDetail {
     id: "@acme/worker",
     icon: null,
     color: null,
+    interaction_mode: null,
     source: "local",
     dependencies: { skills: [], integrations: [] },
     input: {
@@ -83,6 +84,7 @@ function agent(over: Partial<AgentDetail> = {}): AgentDetail {
     scope: "@acme",
     version: "1.0.0",
     definition: "published",
+    published: true,
     home_space_id: "spc_1",
     home_writable: false,
     home_deletable: false,

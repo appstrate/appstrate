@@ -380,10 +380,10 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
   `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
   passes siblings and never wraps them.
-  - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
+  - They come in one order: the page's deed (Lancer or Discuter, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
-    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton` given that class,
+    `HeaderActionButton` (`components/header-action-button.tsx`), `AgentMainButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`
@@ -884,7 +884,8 @@ picks a model uses this component.
 - **Rows that unfold** (`DataTable`'s `lead`, `rowMuted`, `rowBelow`): the rows under a row are
   plain rows of the same table, on the `muted` tone. The button that unfolds them comes before the
   row's link, never inside it (`aria-expanded`, named after the row), and the link's label says the
-  level; no `treegrid`. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
+  level; no `treegrid`. One button unfolds everything a row holds; a kind of row that unfolds nothing
+  carries its icon in the button's place (`UnfoldLead`'s `mark`). The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
   from there): the name it leads to keeps its room. While they load, placeholder rows; a failed read
   is one row with a retry.
 
@@ -893,20 +894,29 @@ picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
   output, files) lives on the run's own page.
   - A list is on one « Niveau »: « Racines » (the runs page's default) unfolds each run's sub-runs
-    in place, « Tous » (an agent's tab's) is flat. When the filters also match sub-runs, or their
-    count failed, a strip above the roots says so and leads to « Tous ».
+    in place, « Tous » (an agent's tab's) is flat: only conversations unfold there. When the filters
+    also match sub-runs, or their count failed, a strip above the roots says so and leads to « Tous ».
   - A run takes two lines at every width (`RunIdentity`), wherever it is listed: what does not fit
-    is cut, whole on hover, its duration never. On a line under 20rem the pill keeps its figures
+    is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
-  - `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
-    name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
-    and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
+  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
+    for a read that counts runs and draws none). The line shows the message the API chose, and says
+    of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
+    messages on, their number (`MessagesPill`). It unfolds the others under it, newest first, after
+    the sub-runs of its own run; a message there keeps its pill and unfolds nothing. « Mode »
+    (« Tâches », « Conversations ») is another filter than « Type » (agent, inline).
+  - `SubRunsPill` says how many runs are below one, how many failed or still go. Beside a
+    `MessagesPill`, whose counts are words from 24rem, its own leave a line under 20rem and are words
+    from 32rem; both share their drawing (`RunCountPill`). An inline run has a name and no number.
+    Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
+    nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
   - The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`, drawn with `RunLine`,
-    `components/run-line.tsx`, the one line that ties a run to another), is a second line there, a
-    link of its own over the row's; in the tree it stands under the name, on the dashboard before
-    the status, its icon alone under 32rem. Without a run to open it is words alone: « Poursuit un
-    autre run » for one the reader may not read, « Poursuit un run supprimé ».
+    `components/run-line.tsx`, the one line that ties a run to another), is a second line there,
+    unless the row carries a `MessagesPill`, a link of its own over the row's; in the tree it stands
+    under the name, on the dashboard before the status, its icon alone under 32rem. Without a run to
+    open it is words alone: « Poursuit un autre run » for one the reader may not read, « Poursuit un
+    run supprimé ».
 
 ### Model configurations
 
@@ -1079,7 +1089,8 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   tints the surface, border and icon, never the text. `size="sm"` inside a form or a dialog. A
   static fact passes `role="note"` (`RoleLimitNotice`).
   - `MetaBadge` (same file) is the outline badge that says WHAT a row is (Inline, Supprimé), not how
-    it ended. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
+    it ended. `ConversationBadge` wears it on an agent, after its name; in a narrow table, its icon
+    alone. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
     from its last published version (or has none) wears « Brouillon » in its place, and only then; a
     disabled reason hangs on `DisabledReasonTooltip`.
 

@@ -6,9 +6,14 @@
  */
 
 import { z } from "zod";
+import type { ErrorObject } from "ajv";
+import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
+import { compileCached } from "@appstrate/core/schema-validation";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
+import { runInputSchema } from "../../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../../types/index.ts";
 import type { ClientToolResult } from "../client-tool-results.ts";
 import { functionToolsSchema } from "./tools.ts";
@@ -295,24 +300,84 @@ export function readInput(
   return { results, message, earlier };
 }
 
+/**
+ * What `schema` holds against a value of its field `name`, whatever it says of the other fields.
+ * Without the coercion of a launch, which would take `"42"` for a number.
+ */
+function fieldJudge(schema: JSONSchemaObject, name: string): (value: unknown) => ErrorObject[] {
+  const validate = compileCached(schema, { coerceTypes: false });
+  return (value) => {
+    if (validate({ [name]: value })) return [];
+    return (validate.errors ?? []).filter(({ instancePath }) => instancePath !== "");
+  };
+}
+
+/** The JSON `text` holds, made storable: an escaped NUL is none in the text the body was cleaned of. */
+function parseJson(text: string): unknown {
+  try {
+    return toPgSafe(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `text` as the value of the field `name`: the JSON it holds where the field takes that and not the
+ * text. A field that takes neither is given the one of its type, for the launch to refuse.
+ */
+function fieldValue(schema: JSONSchemaObject, name: string, text: string): unknown {
+  const value = parseJson(text);
+  if (value === undefined) return text;
+  let errorsOf: ReturnType<typeof fieldJudge>;
+  try {
+    errorsOf = fieldJudge(schema, name);
+  } catch {
+    // A schema that cannot be compiled: the launch says so.
+    return text;
+  }
+  const errors = errorsOf(text);
+  if (errors.length === 0) return text;
+  const takesNoText = errors.every(({ keyword }) => ["type", "anyOf", "oneOf"].includes(keyword));
+  const takesValue = typeof value !== "string" && errorsOf(value).length === 0;
+  return takesNoText || takesValue ? value : text;
+}
+
+/** The fields `schema` declares: a required one counts even where `properties` do not list it. */
+const declaredFields = (schema: JSONSchemaObject): string[] => [
+  ...new Set([...Object.keys(schema.properties ?? {}), ...(schema.required ?? [])]),
+];
+
+/**
+ * The input a text makes for an agent that declares no `message`. Only what the schema declares
+ * counts: a value or a lock stored for a field later must not change how a client's text is read.
+ */
+function readText(agentId: string, schema: JSONSchemaObject, text: string) {
+  const declared = declaredFields(schema);
+  if (declared.length === 0) return { message: text };
+  const isRequired = (name: string) => !!schema.required?.includes(name);
+  // The request fills `history` itself.
+  const open = declared.filter((name) => name !== "history");
+  const required = open.filter(isRequired);
+  const [only, ...others] = required.length > 0 ? required : open;
+  if (only !== undefined && others.length === 0) return { [only]: fieldValue(schema, only, text) };
+  const values = runInputSchema.safeParse(parseJson(text));
+  if (values.success) return values.data;
+  const names = declared.map((name) => `\`${name}\`${isRequired(name) ? " (required)" : ""}`);
+  throw invalidRequest(
+    `The text of \`input\` must be a JSON object of the fields agent '${agentId}' takes: ${names.join(", ")}`,
+    "input",
+  );
+}
+
 /** The input of `agent` for a conversation, whose schema judges it as at any launch; none without a message. */
 export function toAgentInput(
   agent: LoadedPackage,
   { message, earlier }: ConversationInput,
 ): Record<string, unknown> | undefined {
   if (message === undefined) return undefined;
-  const fields = agent.manifest.input?.schema.properties ?? {};
-  if (!Object.hasOwn(fields, "message")) {
-    throw new ApiError({
-      status: 400,
-      code: "agent_has_no_message_input",
-      title: "Agent Takes No Message",
-      detail: `Agent '${agent.id}' takes no message: declare a text field named \`message\` in its input schema`,
-      param: "model",
-    });
-  }
-  if (earlier.length === 0) return { message };
-  if (!Object.hasOwn(fields, "history")) {
+  const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
+  const declared = declaredFields(schema);
+  if (earlier.length > 0 && !declared.includes("history")) {
     throw new ApiError({
       status: 400,
       code: "agent_has_no_history_input",
@@ -321,5 +386,6 @@ export function toAgentInput(
       param: "input",
     });
   }
-  return { message, history: earlier };
+  const said = declared.includes("message") ? { message } : readText(agent.id, schema, message);
+  return earlier.length > 0 ? { ...said, history: earlier } : said;
 }

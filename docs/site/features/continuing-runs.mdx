@@ -106,7 +106,18 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-In the web app, a line of the runs list and the head of a run's page say **Continues run #N** and link to it. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+A run belongs to a conversation when it continues a run, when a run you may read continues it, or when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+
+The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
+
+- `total`: its runs, one per message. Their [child runs](/features/child-runs) are not counted.
+- `active` and `failed`: those still in progress, and those that failed or timed out.
+- `unread`: whether you have not read one of them (see [Unread runs](/features/notifications#unread-runs)).
+- `cost` and `cost_pricing_status`: what they cost with every run below them, each run counted once.
+
+It is `null` for a run that belongs to no conversation. A conversation held with runs is not a chat conversation: the runs a chat launched are listed with `chat_session_id`.
+
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), with its number of messages (Preview). Unfold the line to see the others, each a link to its run. The head of a run's page, and each message under an unfolded line, say **Continues run #N** and link to that run. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
 
 ## Repeat a run with the same input
 

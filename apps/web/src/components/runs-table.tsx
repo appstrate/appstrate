@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { MessageSquare } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { DataTable, type DataColumn, type RowBelow } from "./data-table";
 import type { RunTableRow } from "./run-columns";
@@ -11,7 +12,9 @@ import { RunsReadError } from "./runs-read-error";
 import { UnfoldLead } from "./unfold-lead";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
+import type { RunsAwaited } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
+import { describeMessages, heldConversation, runRowKey } from "../lib/run-conversation";
 import { shownRunNumber } from "../lib/run-title";
 import { describeSubRuns } from "../lib/sub-runs";
 
@@ -30,7 +33,7 @@ export function RunsTable({
   /** From `useRunColumns`, minus whatever the reader hid. */
   columns: DataColumn<RunTableRow>[];
   agentName: (run: NamedRun) => string;
-  /** The runs are roots, and unfold — see `use-unfolded-runs.ts`. */
+  /** The lines unfold — see `use-unfolded-runs.ts`. */
   unfolding?: RunUnfolding;
   isLoading?: boolean;
   /** The request failed — which is not the same thing as an empty list. */
@@ -45,39 +48,52 @@ export function RunsTable({
   const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
 
-  const belowRoot = new Map(runs.map((run) => [run.id, unfolding?.below(run)]));
-  const rows = runs.flatMap((run): RunTableRow[] => [
-    { sub: false, run },
-    ...(belowRoot.get(run.id)?.rows ?? []).map((row) => ({ sub: true as const, ...row })),
-  ]);
-
-  const rowBelow = (row: RunTableRow): RowBelow | undefined => {
-    const below = row.sub ? undefined : belowRoot.get(row.run.id);
-    if (!below) return undefined;
-    const { loading, failure } = below;
-    if (loading > 0) {
-      return {
-        muted: true,
-        placeholders: loading,
-        lead: <UnfoldLead level={1} />,
-        cells: { run: <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />, trigger: null },
-      };
-    }
-    if (!failure) return undefined;
-    return {
-      muted: true,
-      message: <RunsReadError message={t("runs.subRunsError")} {...failure} />,
-    };
+  const awaited = (
+    { loading, failure }: RunsAwaited,
+    message: string,
+    held: Omit<Extract<RowBelow, { placeholders: number }>, "placeholders">,
+  ): RowBelow[] => {
+    if (loading > 0) return [{ muted: true, placeholders: loading, ...held }];
+    if (!failure) return [];
+    return [{ muted: true, message: <RunsReadError message={message} {...failure} /> }];
   };
 
-  /** The link's whole name: the level and the sub-runs are drawn, and a label hides what it covers. */
+  /** What stands under a row for the runs still to read there. */
+  const rowsBelow = new Map<RunTableRow, RowBelow[]>();
+  const rows = runs.flatMap((run): RunTableRow[] => {
+    const line: RunTableRow = { kind: "line", run };
+    if (!unfolding?.isUnfolded(runRowKey(line))) return [line];
+    const { subRuns, messages } = unfolding.below(run);
+    const above: RunTableRow[] = [
+      line,
+      ...subRuns.rows.map((row) => ({ kind: "sub" as const, ...row })),
+    ];
+    rowsBelow.set(above[above.length - 1]!, [
+      ...awaited(subRuns, t("runs.subRunsError"), {
+        lead: <UnfoldLead level={1} />,
+        cells: { run: <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />, trigger: null },
+      }),
+      ...awaited(messages, t("runs.messagesError"), {
+        lead: <UnfoldLead level={1} mark={MessageSquare} />,
+      }),
+    ]);
+    return [
+      ...above,
+      ...messages.rows.map((message) => ({ kind: "message" as const, run: message })),
+    ];
+  });
+
+  /** The link's whole name: the level and the pills are drawn, and a label hides what it covers. */
   const rowLabel = (row: RunTableRow) => {
     const number = shownRunNumber(row.run);
     const agent = agentName(row.run);
+    const conversation = heldConversation(row.run);
     return [
       number === null ? agent : t("runs.rowLabel", { number, agent }),
-      row.sub && t("runs.rowLevel", { level: row.level }),
+      row.kind === "sub" && t("runs.rowLevel", { level: row.level }),
+      row.kind === "message" && t("runs.rowMessage"),
       row.run.sub_runs && describeSubRuns(row.run.sub_runs, t).sentence,
+      conversation && describeMessages(conversation, t).sentence,
     ]
       .filter(Boolean)
       .join(", ");
@@ -97,13 +113,13 @@ export function RunsTable({
       error={error}
       empty={empty}
       banner={banner}
-      rowKey={({ run }) => run.id}
+      rowKey={runRowKey}
       // A run whose page would 404 (a deleted agent's) stays static rather than leading nowhere.
       rowHref={({ run }) => runHref(run)}
       rowLabel={rowLabel}
       rowState={({ run }) => ({ runNumber: run.runNumber })}
-      rowMuted={(row) => row.sub}
-      rowBelow={rowBelow}
+      rowMuted={(row) => row.kind !== "line"}
+      rowBelow={(row) => rowsBelow.get(row)}
     />
   );
 }

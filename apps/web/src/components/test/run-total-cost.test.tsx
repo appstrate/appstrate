@@ -6,10 +6,11 @@ import { describe, expect, it } from "bun:test";
 import type { SubRunsSummary } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
-import { makeSubRuns } from "../../test/run-fixture.ts";
+import { makeConversation, makeSubRuns } from "../../test/run-fixture.ts";
 import {
   COST_UNAVAILABLE,
   describeRunCost,
+  lineCost,
   summarizeSubRuns,
   totalRunCost,
   type CostedRun,
@@ -64,6 +65,31 @@ describe("totalRunCost", () => {
     expect(inFlight({ status: "pending" })).toBe(true);
     expect(inFlight({ sub_runs: below({ active: 1 }) })).toBe(true);
     expect(inFlight({ status: "failed", sub_runs: below() })).toBe(false);
+  });
+});
+
+describe("lineCost", () => {
+  const conversation = makeConversation({ total: 3, cost: 2, cost_pricing_status: "partial" });
+
+  it("is the whole conversation's, which already holds the run's and its sub-runs'", () => {
+    expect(lineCost({ ...run({ sub_runs: below() }), conversation })).toEqual({
+      cost: 2,
+      pricingStatus: "partial",
+      inFlight: false,
+    });
+  });
+
+  it("is a floor while a message goes, or a run below the one shown", () => {
+    const inFlight = (over: Partial<CostedRun>, active = 0) =>
+      lineCost({ ...run(over), conversation: { ...conversation, active } }).inFlight;
+    expect(inFlight({}, 1)).toBe(true);
+    expect(inFlight({ sub_runs: below({ active: 1 }) })).toBe(true);
+    expect(inFlight({})).toBe(false);
+  });
+
+  it("is the run's with its sub-runs' in no conversation", () => {
+    const alone = run({ sub_runs: below() });
+    expect(lineCost({ ...alone, conversation: null })).toEqual(totalRunCost(alone));
   });
 });
 

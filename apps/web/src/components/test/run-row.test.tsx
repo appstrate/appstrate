@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { continuing, makeRun } from "../../test/run-fixture.ts";
+import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { RunRow } from "../run-row.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -83,6 +83,40 @@ describe("RunRow — a run that continues another", () => {
     const html = drawn({});
     const id = html.match(/<a [^>]*aria-describedby="([^"]*)"/)![1];
     expect(html.slice(html.indexOf(`id="${id}"`))).toContain("succès");
+  });
+});
+
+describe("RunRow — a line that stands for a conversation", () => {
+  const drawn = (over: Parameters<typeof makeRun>[0]) =>
+    renderInSpace(<RunRow run={makeRun(over)} agentName="Reporter" />, {
+      spanning: false,
+      queryClient: memberSpaceClient([]),
+    });
+  const DOT = "bg-destructive";
+
+  it("counts the messages instead of naming the run before, beside the sub-runs", () => {
+    const html = drawn({
+      ...continuing(),
+      sub_runs: makeSubRuns(),
+      conversation: makeConversation({ total: 3 }),
+    });
+    expect(html).not.toContain("Poursuit");
+    expect(html.indexOf("1 sous-run<")).toBeGreaterThan(-1);
+    expect(html.indexOf("3 messages<")).toBeGreaterThan(html.indexOf("1 sous-run<"));
+  });
+
+  it("names the run before while the reader reads one message only", () => {
+    const conversation = makeConversation({ total: 1 });
+    const html = drawn({ ...continuing({ packageId: null }), conversation });
+    expect(html).toContain("Poursuit le run #41");
+    expect(html).not.toContain("1 message");
+  });
+
+  it("is unread as long as one of the messages is", () => {
+    const conversation = (unread: boolean) => makeConversation({ unread });
+    expect(drawn({ unread: false, conversation: conversation(true) })).toContain(DOT);
+    expect(drawn({ unread: true, conversation: null })).toContain(DOT);
+    expect(drawn({ unread: false, conversation: conversation(false) })).not.toContain(DOT);
   });
 });
 

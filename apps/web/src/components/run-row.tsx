@@ -8,13 +8,15 @@ import { RunStatusBadge } from "./status-badge";
 import { PreviousTurnLine } from "./previous-turn-line";
 import { RunIdentity } from "./run-identity";
 import { useRunPageHref } from "../hooks/use-run-page-href";
+import { heldConversation, isLineUnread } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
 import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 
 /**
  * A run as a dense list row on the dashboard, where runs are listed outside a table: its identity
  * (`RunIdentity`, the runs table's « Run » column), then the run's space in a list spanning spaces
- * (the runs table's « Espace » cell), the run it continues, then its status.
+ * (the runs table's « Espace » cell), the run it continues unless the line stands for their
+ * conversation, then its status.
  * The whole row opens the run when it still has an agent to live under and its page opens for the
  * reader: its link covers the row, under the one to the run it continues.
  */
@@ -58,10 +60,12 @@ export function RunRow({
       ) : (
         named
       )}
-      <PreviousTurnLine run={run} name={runReference(agentName, run)} compact />
+      {!heldConversation(run) && (
+        <PreviousTurnLine run={run} name={runReference(agentName, run)} compact />
+      )}
       {/* Over the link's cover, whose click it would take. */}
       <span id={statusId} className="pointer-events-none contents">
-        <RunStatusBadge status={run.status} compact unread={run.unread} />
+        <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />
       </span>
     </div>
   );

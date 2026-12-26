@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CSSProperties } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 
 /**
@@ -21,13 +21,16 @@ export function LevelIndent({ level }: { level: number }) {
 
 /**
  * The room before a row's identity: its level's indentation, then the button that unfolds it, left
- * empty for a row with nothing to unfold.
+ * empty for a row with nothing to unfold, or holding its `mark`.
  */
 export function UnfoldLead({
   level,
+  mark: Mark,
   unfold,
 }: {
   level: number;
+  /** Tells the kind of a row that unfolds nothing. */
+  mark?: LucideIcon;
   unfold?: { label: string; open: boolean; onToggle: () => void };
 }) {
   return (
@@ -49,7 +52,12 @@ export function UnfoldLead({
           />
         </button>
       ) : (
-        <span aria-hidden className="size-6 shrink-0" />
+        <span
+          aria-hidden
+          className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"
+        >
+          {Mark && <Mark size={12} />}
+        </span>
       )}
     </>
   );

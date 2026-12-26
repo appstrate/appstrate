@@ -1051,6 +1051,13 @@
       "when": 1798056158436,
       "tag": "0149_transcript_entry_json",
       "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1798056218436,
+      "tag": "0150_run_interaction_mode",
+      "breakpoints": true
     }
   ]
 }

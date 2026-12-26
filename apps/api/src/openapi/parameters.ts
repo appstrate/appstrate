@@ -97,6 +97,31 @@ export const parameters = {
       "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
+  RunInConversation: {
+    name: "in_conversation",
+    in: "query" as const,
+    required: false,
+    description:
+      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it. `false`: only the others. Not about chat sessions (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+    schema: { type: "boolean" },
+  },
+  RunConversationId: {
+    name: "conversation_id",
+    in: "query" as const,
+    required: false,
+    description:
+      "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
+    schema: { type: "string" },
+  },
+  RunFold: {
+    name: "fold",
+    in: "query" as const,
+    required: false,
+    description:
+      "`conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.\n\n" +
+      "A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.",
+    schema: { type: "string", enum: ["conversation"] },
+  },
   RunFields: {
     name: "fields",
     in: "query" as const,

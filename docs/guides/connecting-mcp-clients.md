@@ -349,14 +349,15 @@ space alone.
   words. The model builds the run's `input` from it against the agent's schema,
   and asks only for a missing required field.
 - **Text.** `prompts/get` returns one `user` message: the steps to launch the
-  agent at its latest published version with this server's `start_run`
+  agent with this server's `start_run`, at its draft when you can write the
+  agent, else at its latest published version
   (in the agent's space, `space_id`), to follow a run still going with
   `getRun`, to upload a file input, and to handle warnings and errors, followed
   by the agent's input contract (its JSON Schema and which fields are prompted,
   prefilled or locked; never a stored value) and the request. An agent with no
-  published version has no prompt.
+  published version has a prompt in its home space only, for who can write it.
 - **Errors.** A name `prompts/list` would not return you — unknown, in a space
-  you cannot launch from, or unpublished — is answered `-32602`
+  you cannot launch from, or unpublished and not yours to write — is answered `-32602`
   `Invalid prompt name`, the same for each.
 
 A prompt is user-controlled: clients expose it as a command (Claude Code as

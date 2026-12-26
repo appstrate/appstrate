@@ -112,7 +112,7 @@ function PackageIndexBody({
     integrationId: string | null;
     spaceId: string;
   } | null>(null);
-  const list = useListParams(["origin", "activity", "space"]);
+  const list = useListParams(["origin", "activity", "space", "interaction"]);
   const [view, setView] = useListView(type);
   const { columns, menu } = useColumnVisibility(
     `packages-${type}`,

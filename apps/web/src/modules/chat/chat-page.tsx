@@ -64,7 +64,7 @@ import {
   useChatTranslate,
 } from "./use-chat-runtime";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
-import { readChatComposerDraft } from "../../lib/creation-handoff";
+import { readChatHandoff } from "../../lib/creation-handoff";
 import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
@@ -121,7 +121,7 @@ export function ChatModulePage() {
     [],
   );
   const contextViews = useConversationContextViews(selectContextTab);
-  const initialComposerDraft = readChatComposerDraft(location.state);
+  const handoff = useMemo(() => readChatHandoff(location.state), [location.state]);
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
@@ -299,7 +299,7 @@ export function ChatModulePage() {
             transport={transport}
             conversationId={conversationId ?? null}
             newChatKey={location.key}
-            initialComposerDraft={initialComposerDraft}
+            handoff={handoff}
             onConversationChange={onConversationChange}
             composerBand={runningAgents}
             onOpenFile={presentFile}
