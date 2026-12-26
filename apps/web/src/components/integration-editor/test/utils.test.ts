@@ -12,6 +12,7 @@ import {
   setAuths,
   setSource,
   setToolsPolicy,
+  type AuthState,
 } from "../utils";
 
 describe("integration-editor source", () => {
@@ -315,6 +316,58 @@ describe("integration-editor auths", () => {
     expect(a.delivery.env).toEqual({ MY_TOKEN: { value: "{$credential.api_key}" } });
     // credential property description preserved.
     expect(a.credentials.schema.properties.api_key.description).toBe("key");
+  });
+
+  describe("credentials.schema", () => {
+    // `properties` in the order the server returns them (jsonb), `required` in the author's.
+    const schema = {
+      type: "object",
+      required: ["site_url", "api_key"],
+      properties: {
+        region: { type: "string", title: "Region", enum: ["eu", "us"] },
+        api_key: { type: "string", writeOnly: true },
+        site_url: { type: "string", format: "uri" },
+      },
+      additionalProperties: false,
+      dependentRequired: { region: ["site_url"] },
+      $defs: { host: { type: "string" } },
+    };
+    const imported = {
+      auths: {
+        primary: {
+          type: "api_key",
+          authorized_uris: ["https://x.test/**"],
+          credentials: { schema },
+        },
+      },
+    };
+    const edit = (patch: Partial<AuthState>, manifest: Record<string, unknown> = imported) =>
+      (setAuths(manifest, [{ ...getAuths(manifest)[0]!, ...patch }]).auths as any).primary
+        .credentials.schema;
+
+    it("survives an unrelated edit whole, the optional field and the order of `required` included", () => {
+      expect(edit({ deliveryHeaderName: "X-Api-Key" })).toEqual(schema);
+    });
+
+    it("requires a field added in the editor, and only that one", () => {
+      const next = edit({ credentialFields: ["region", "api_key", "site_url", "account"] });
+      expect(next.required).toEqual(["site_url", "api_key", "account"]);
+      expect(next.properties).toEqual({ ...schema.properties, account: { type: "string" } });
+    });
+
+    it("drops a removed field from both lists", () => {
+      const next = edit({ credentialFields: ["region", "api_key"] });
+      expect(next.required).toEqual(["api_key"]);
+      expect(Object.keys(next.properties)).toEqual(["region", "api_key"]);
+    });
+
+    it("requires nothing of a schema that required nothing", () => {
+      const { required: _none, ...optional } = schema;
+      const manifest = {
+        auths: { primary: { ...imported.auths.primary, credentials: { schema: optional } } },
+      };
+      expect(edit({ deliveryHeaderName: "X-Api-Key" }, manifest).required).toEqual([]);
+    });
   });
 
   it("keeps the credentials and connect block of an oauth2 auth acquired by connect.login", () => {

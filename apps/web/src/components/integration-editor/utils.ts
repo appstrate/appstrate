@@ -224,14 +224,21 @@ function mergeScopeCatalog(baseRaw: unknown, entries: ScopeCatalogEntry[]): Rec[
   });
 }
 
-/** Rebuilds credentials.schema from the field names, keeping surviving property definitions. */
+/**
+ * Rebuilds credentials.schema from the field names. A surviving field keeps its definition and its
+ * place in `required`, or out of it; a new one is a required string.
+ */
 function mergeCredentials(baseRaw: unknown, fields: string[]): Rec {
   const base = asRec(baseRaw);
   const baseSchema = asRec(base.schema);
   const baseProps = asRec(baseSchema.properties);
   const properties: Rec = {};
   for (const f of fields) properties[f] = baseProps[f] ?? { type: "string" };
-  return { ...base, schema: { ...baseSchema, type: "object", required: fields, properties } };
+  const required = [
+    ...asStringArray(baseSchema.required).filter((f) => fields.includes(f)),
+    ...fields.filter((f) => !(f in baseProps)),
+  ];
+  return { ...base, schema: { ...baseSchema, type: "object", required, properties } };
 }
 
 /** Patches form-owned fields onto the EXISTING raw auth: unsurfaced ones (`connect`, `identity_claims`, `resource`, …) must survive. */
