@@ -26,6 +26,7 @@ import {
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import { useActiveSessionRead } from "@appstrate/module-chat/unread";
+import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
@@ -81,6 +82,7 @@ export function ChatModulePage() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const firstName = useFirstName();
+  const { modelCompaction } = useAppConfig().features;
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
   // Conversation id lives in the URL (`/o/:org/s/:space/chat/:conversationId`) so a refresh or
   // deep-link restores the open conversation. `replace` keeps message/title
@@ -331,6 +333,7 @@ export function ChatModulePage() {
             modelCredentials={modelCredentials}
             formatBytes={formatBytes}
             lang={i18n.language}
+            modelCompaction={modelCompaction}
             onPackagesChanged={onPackagesChanged}
             deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
             ProposalCard={ProposalCard}

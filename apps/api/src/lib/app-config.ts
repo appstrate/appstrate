@@ -52,6 +52,7 @@ export function buildAppConfig(): AppConfig {
       // A local-source integration runs in the run's sandbox: only an instance with a
       // sandbox backend (`SANDBOX_ADAPTER`) can serve one.
       localIntegrations: getSandboxBackend() !== null,
+      modelCompaction: env.MODEL_COMPACTION_ENABLED,
     },
     ...(legalTerms && legalPrivacy
       ? {

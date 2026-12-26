@@ -144,6 +144,7 @@ function hostWith(granted: string[]): ChatHost {
     deleteMemory: async () => {},
     ProposalCard: () => null,
     modelSends: { image: true, pdf: true },
+    modelCompaction: true,
     renderSpaces: () => null,
     // The host owns the address: a run opens in the space its call named.
     runHref: (packageId, runId, spaceId) =>

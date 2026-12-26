@@ -17,6 +17,7 @@ const DEFAULT_CONFIG: AppConfig = {
     signupDisabled: false,
     bootstrapTokenPending: false,
     localIntegrations: false,
+    modelCompaction: true,
   },
   trustedOrigins: [],
 };

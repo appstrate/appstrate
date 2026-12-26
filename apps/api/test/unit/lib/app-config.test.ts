@@ -250,3 +250,22 @@ describe("buildAppConfig — localIntegrations", () => {
     expect(buildAppConfig().features.localIntegrations).toBe(true);
   });
 });
+
+describe("buildAppConfig — modelCompaction", () => {
+  const saved = process.env.MODEL_COMPACTION_ENABLED;
+
+  function configure(value: string | undefined): void {
+    if (value === undefined) delete process.env.MODEL_COMPACTION_ENABLED;
+    else process.env.MODEL_COMPACTION_ENABLED = value;
+    _resetCacheForTesting();
+  }
+
+  afterEach(() => configure(saved));
+
+  it("is true unless the operator turns it off", () => {
+    configure(undefined);
+    expect(buildAppConfig().features.modelCompaction).toBe(true);
+    configure("false");
+    expect(buildAppConfig().features.modelCompaction).toBe(false);
+  });
+});

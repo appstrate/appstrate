@@ -22,22 +22,17 @@ import type { OrgModelOption } from "./models-data.ts";
 import { selectedModel, type ModelPickerProps } from "./model-picker.ts";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { useChatHost } from "./runtime-context.ts";
-import { modelFit, modelSizing, type ModelFit } from "./model-fit.ts";
+import { fitSentenceKey, modelFit, modelSizing, type ModelFit } from "./model-fit.ts";
 import { useConversationContext } from "./use-conversation-context.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
-const FIT_KEY: Record<ModelFit, string> = {
-  window: "model.fit.window",
-  threshold: "model.fit.threshold",
-};
-
 /** Under the name, as the picker's reason line: legible on touch, no tooltip needed. */
 function FitNote({ fit }: { fit: ModelFit }) {
-  const { t } = useChatHost();
+  const { t, modelCompaction } = useChatHost();
   return (
     <div className="text-muted-foreground flex items-start gap-1 text-xs">
       <TriangleAlertIcon aria-hidden className="text-warning mt-px size-3 shrink-0" />
-      <span>{t(FIT_KEY[fit])}</span>
+      <span>{t(fitSentenceKey(fit, modelCompaction))}</span>
     </div>
   );
 }
@@ -67,7 +62,7 @@ export function ModelPanel({
   /** After a pick from the list. */
   onPicked: () => void;
 }) {
-  const { t, can, orgHref, modelConfigs, modelCredentials } = useChatHost();
+  const { t, can, orgHref, modelConfigs, modelCredentials, modelCompaction } = useChatHost();
   const translateSettings = (key: string, values?: Record<string, string>) =>
     t(`settings:${key}`, values);
   const active = selectedModel(models, selectedId);
@@ -91,10 +86,10 @@ export function ModelPanel({
         : new Map(
             models.map((model) => [
               model.id,
-              modelFit(tokens, modelSizing(model), model.id !== measuredModelId),
+              modelFit(tokens, modelSizing(model, modelCompaction), model.id !== measuredModelId),
             ]),
           ),
-    [models, tokens, measuredModelId],
+    [models, tokens, measuredModelId, modelCompaction],
   );
   const hasOverrides = hasGenerationOverrides(generation);
   const hasNoGenerationControls =
