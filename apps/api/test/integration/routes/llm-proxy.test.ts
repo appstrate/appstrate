@@ -32,8 +32,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn
 import { classifyModelError } from "@appstrate/core/model-error";
 import { isRetryableAssistantError, llmProxyClientTarget } from "@appstrate/runner-pi";
 import { and, eq } from "drizzle-orm";
+import { encryptCredentials } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
-import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
+import { llmUsage, modelConfigs, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -54,15 +55,24 @@ import {
   seedSpace,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
-import { listOrgModelProviderCredentials } from "../../../src/services/model-providers/credentials.ts";
+import {
+  listOrgModelProviderCredentials,
+  updateModelProviderCredential,
+} from "../../../src/services/model-providers/credentials.ts";
+import { getCache } from "../../../src/infra/index.ts";
 import {
   LlmProxyUnsupportedModelError,
   proxyLlmCall,
 } from "../../../src/services/llm-proxy/core.ts";
+import { drainProxyMetering } from "../../../src/services/llm-proxy/metering.ts";
 import { openaiResponsesAdapter } from "../../../src/services/llm-proxy/openai-responses.ts";
 import type { LlmProxyPrincipal } from "../../../src/services/llm-proxy/types.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModel } from "../../../src/services/org-models.ts";
+import {
+  isSetAside,
+  readQuotaSetAside,
+} from "../../../src/services/model-providers/quota-set-aside.ts";
 
 const app = getTestApp();
 
@@ -1488,20 +1498,36 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
   }
 
   /**
-   * Proxy one non-streaming call as `principal`, paid by `payerUserId` (the public
-   * route's `requestPayerUserId(c)`, or the payer a run recorded), served by a run's
-   * launch credential when `runCredentialId` is set. Returns the key the upstream saw.
+   * Proxy one call (non-streaming unless `options.stream`) as `principal`, paid by
+   * `payerUserId` (the public route's `requestPayerUserId(c)`, or the payer a run recorded),
+   * served by a run's launch credential when `runCredentialId` is set. Returns the reply and
+   * the keys the upstream saw, `authorization` being the last one.
    */
   async function proxyAs(
     principal: LlmProxyPrincipal,
     presetId: string,
     payment: { payerUserId: string | null; runCredentialId?: string | null },
-    onUpstream: () => void = () => {},
-  ): Promise<{ status: number; authorization: string | null }> {
-    let authorization: string | null = null;
+    onUpstream: (
+      authorization: string | null,
+      body: Record<string, unknown>,
+    ) => Response | void | Promise<Response | void> = () => {},
+    options: { stream?: boolean; beforeUpstream?: () => Promise<void> } = {},
+  ): Promise<{
+    status: number;
+    authorization: string | null;
+    called: Array<string | null>;
+    headers: Headers;
+    body: string;
+  }> {
+    const called: Array<string | null> = [];
     const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
-      onUpstream();
-      authorization = new Headers(init?.headers as Record<string, string>).get("authorization");
+      const authorization = new Headers(init?.headers as Record<string, string>).get(
+        "authorization",
+      );
+      called.push(authorization);
+      const sent = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+      const reply = await onUpstream(authorization, sent);
+      if (reply) return reply;
       return new Response(
         JSON.stringify({ id: "resp_personal", usage: { input_tokens: 11, output_tokens: 3 } }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -1516,11 +1542,20 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       presetId,
       requestId: `req_personal_${crypto.randomUUID()}`,
       incomingHeaders: new Headers(),
-      rawBody: new TextEncoder().encode(JSON.stringify({ model: presetId, input: "hi" })),
+      rawBody: new TextEncoder().encode(
+        JSON.stringify({ model: presetId, input: "hi", stream: options.stream }),
+      ),
       fetchImpl,
+      beforeUpstream: options.beforeUpstream,
     });
-    await response.text();
-    return { status: response.status, authorization };
+    const body = await response.text();
+    return {
+      status: response.status,
+      authorization: called.at(-1) ?? null,
+      called,
+      headers: response.headers,
+      body,
+    };
   }
 
   const userPrincipal = (ctx: TestContext) =>
@@ -1632,6 +1667,378 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       payerUserId: h.ctx.user.id,
     });
     expect(publicCall.authorization).toBe("Bearer sk-added-later");
+  });
+
+  describe("an exhausted quota", () => {
+    /** Ranks a second key after the first, whatever the clock's resolution. */
+    const LATER = new Date("2099-01-01");
+    const FIRST = "Bearer sk-org";
+    const SECOND = "Bearer sk-org-2";
+    const MODEL = "gpt-4o-2024-08-06";
+    /** A code whose limit is the called model's: it is remembered under the provider's own id. */
+    const exhausted = () =>
+      Response.json({ error: { message: "Exhausted", code: "quota_exceeded" } }, { status: 429 });
+    const refusing =
+      (...keys: string[]) =>
+      (authorization: string | null) =>
+        keys.includes(authorization ?? "") ? exhausted() : undefined;
+
+    /** An organization whose model two keys serve, called with no payer. */
+    async function twoKeys() {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org-2", LATER);
+      const call = (
+        onUpstream?: Parameters<typeof proxyAs>[3],
+        options?: Parameters<typeof proxyAs>[4],
+      ) => proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: null }, onUpstream, options);
+      return { ...h, call };
+    }
+
+    const insufficientQuota = () =>
+      Response.json(
+        { error: { message: "You exceeded your current quota", code: "insufficient_quota" } },
+        { status: 429 },
+      );
+    for (const [what, refusal] of [
+      ["insufficient_quota", insufficientQuota],
+      ["a 402", () => new Response("Payment required", { status: 402 })],
+    ] as const) {
+      for (const stream of [false, true]) {
+        it(`${what}: the same ${stream ? "streaming" : "non-streaming"} call is served by the next key`, async () => {
+          const h = await twoKeys();
+          const run = { kind: "run", orgId: h.ctx.orgId } as const;
+          const bodies: unknown[] = [];
+          let admissions = 0;
+          const answer =
+            `data: {"type":"response.completed","response":{"usage":` +
+            `{"input_tokens":11,"output_tokens":3}}}\n\n`;
+
+          const reply = await proxyAs(
+            run,
+            h.presetId,
+            runPayment(h.orgCredentialId, null),
+            (authorization, body) => {
+              bodies.push(body);
+              if (authorization === FIRST) return refusal();
+              if (!stream) return;
+              return new Response(answer, { headers: { "content-type": "text/event-stream" } });
+            },
+            {
+              stream,
+              beforeUpstream: async () => {
+                admissions++;
+              },
+            },
+          );
+
+          expect(reply.status).toBe(200);
+          expect(reply.body).toContain('"input_tokens":11');
+          expect(reply.called).toEqual([FIRST, SECOND]);
+          expect(bodies[0]).toMatchObject({ model: MODEL, input: "hi" });
+          expect(bodies[1]).toEqual(bodies[0]);
+          expect(admissions).toBe(1);
+          await drainProxyMetering(2_000);
+          // The refusal writes no row, as any provider error.
+          const rows = await db.select().from(llmUsage).where(eq(llmUsage.orgId, h.ctx.orgId));
+          expect(rows.map((row) => [row.inputTokens, row.outputTokens])).toEqual([[11, 3]]);
+        });
+      }
+    }
+
+    it("relays the last key's refusal whole when every key is exhausted, each called once", async () => {
+      const h = await twoKeys();
+      const refusal = (authorization: string | null) =>
+        Response.json(
+          { error: { message: `No credit on ${authorization}`, code: "insufficient_quota" } },
+          { status: 429, headers: { "retry-after": "7200", "x-request-id": `${authorization}` } },
+        );
+
+      const reply = await h.call(refusal);
+
+      expect(reply.called).toEqual([FIRST, SECOND]);
+      expect(reply.status).toBe(429);
+      expect(reply.headers.get("retry-after")).toBe("7200");
+      expect(reply.headers.get("x-request-id")).toBe(SECOND);
+      expect(reply.body).toBe(await refusal(SECOND).text());
+      expect(await db.select().from(llmUsage)).toHaveLength(0);
+    });
+
+    it("releases the refusal it does not relay", async () => {
+      const h = await twoKeys();
+      let released = false;
+      const reply = await h.call((authorization) => {
+        if (authorization !== FIRST) return;
+        // Past what is read of an error, and never closed by the provider.
+        const body = new ReadableStream<Uint8Array>({
+          start: (controller) => controller.enqueue(new Uint8Array(80 * 1024)),
+          cancel: () => {
+            released = true;
+          },
+        });
+        return new Response(body, { status: 402 });
+      });
+
+      expect(reply.called).toEqual([FIRST, SECOND]);
+      expect(released).toBe(true);
+    });
+
+    it("sends a transient 429 to no other key", async () => {
+      const h = await twoKeys();
+      const throttled = () =>
+        Response.json(
+          { error: { code: "rate_limit_exceeded" } },
+          { status: 429, headers: { "retry-after": "20" } },
+        );
+
+      expect(await h.call(throttled)).toMatchObject({ status: 429, called: [FIRST] });
+      expect(await h.call()).toMatchObject({ status: 200, called: [FIRST] });
+
+      // Nor back to one known exhausted.
+      await h.call(refusing(FIRST));
+      expect(await h.call(throttled)).toMatchObject({ status: 429, called: [SECOND] });
+    });
+
+    it("tries the key known exhausted once, when the one that took over is exhausted too", async () => {
+      const h = await twoKeys();
+      await h.call(refusing(FIRST));
+
+      expect(await h.call(refusing(FIRST, SECOND))).toMatchObject({
+        status: 429,
+        called: [SECOND, FIRST],
+      });
+    });
+
+    it("calls a single key once", async () => {
+      const h = await buildOrganizationHarness();
+      const reply = await proxyAs(
+        userPrincipal(h.ctx),
+        h.presetId,
+        { payerUserId: null },
+        insufficientQuota,
+      );
+      expect(reply).toMatchObject({ status: 429, called: [FIRST] });
+    });
+
+    it("starts at the first key when every one is known exhausted, and keeps it once it answers", async () => {
+      const h = await twoKeys();
+      await h.call(refusing(FIRST, SECOND));
+
+      expect(await h.call()).toMatchObject({ status: 200, called: [FIRST] });
+      const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+      // Lifted without holding the answer back.
+      while (isSetAside(await readQuotaSetAside(connection), MODEL)) {
+        await Bun.sleep(5);
+      }
+      expect((await h.call()).called).toEqual([FIRST]);
+    });
+
+    it("leaves a key replaced during the call in service, and calls it with its new secret", async () => {
+      const h = await twoKeys();
+      const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+      const admin = {
+        orgId: h.ctx.orgId,
+        userId: null,
+        readsOrg: true,
+        writesOrg: true,
+        deletesOrg: true,
+        connects: true,
+        createsConfigs: true,
+      };
+      const reply = await h.call(async (authorization) => {
+        if (authorization !== FIRST) return;
+        await updateModelProviderCredential(admin, h.orgCredentialId, { apiKey: "sk-org-new" });
+        return insufficientQuota();
+      });
+
+      expect(await readQuotaSetAside(connection)).toEqual({ models: {} });
+      expect(reply).toMatchObject({ status: 200, called: [FIRST, "Bearer sk-org-new"] });
+      expect((await h.call()).called).toEqual(["Bearer sk-org-new"]);
+    });
+
+    it("calls a replaced key with its new secret when this process had not heard of the change", async () => {
+      const h = await twoKeys();
+      // Resolves the model here, with the old secret; another process then replaces it.
+      await h.call();
+      await db
+        .update(modelProviderCredentials)
+        .set({
+          credentialsEncrypted: encryptCredentials({ kind: "api_key", apiKey: "sk-org-new" }),
+        })
+        .where(eq(modelProviderCredentials.id, h.orgCredentialId));
+
+      expect(await h.call(refusing(FIRST))).toMatchObject({
+        status: 200,
+        called: [FIRST, "Bearer sk-org-new"],
+      });
+    });
+
+    it("reaches the key that comes after two connections holding the same exhausted one", async () => {
+      const h = await buildOrganizationHarness();
+      await addKey(h.ctx, h.configId, null, "sk-org", LATER);
+      await addKey(h.ctx, h.configId, null, "sk-org-3", new Date(+LATER + 1_000));
+
+      const payment = { payerUserId: null };
+      expect(
+        await proxyAs(userPrincipal(h.ctx), h.presetId, payment, refusing(FIRST)),
+      ).toMatchObject({ status: 200, called: [FIRST, FIRST, "Bearer sk-org-3"] });
+    });
+
+    it("is served by the next key when this process had not heard of the set-aside", async () => {
+      const h = await twoKeys();
+      // Resolves the model here, to the first key; another process then sets that key aside.
+      await h.call();
+      const cache = await getCache();
+      await cache.set(
+        `quota-set-aside:${h.ctx.orgId}:${h.orgCredentialId}`,
+        JSON.stringify({ models: { [MODEL]: Date.now() + 3_600_000 } }),
+        { ttlSeconds: 3_600 },
+      );
+
+      expect(await h.call(refusing(FIRST))).toMatchObject({
+        status: 200,
+        called: [FIRST, SECOND],
+      });
+    });
+
+    describe("told in a 200 reply", () => {
+      const sse = (...events: unknown[]) =>
+        new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
+      const created = {
+        type: "response.created",
+        response: { status: "in_progress", error: null },
+      };
+      const failed = (code: string) => ({
+        type: "response.failed",
+        response: { status: "failed", error: { code, message: "No." }, usage: null },
+      });
+      const only = (reply: () => Response) => (authorization: string | null) =>
+        authorization === FIRST ? reply() : undefined;
+
+      for (const [what, stream, reply] of [
+        ["a response.failed event", true, () => sse(created, failed("insufficient_quota"))],
+        [
+          "an error event",
+          true,
+          () => sse(created, { type: "error", code: "insufficient_quota", message: "No." }),
+        ],
+        [
+          "a failed JSON response",
+          false,
+          () => Response.json({ status: "failed", error: { code: "insufficient_quota" } }),
+        ],
+      ] as const) {
+        it(`${what} is relayed, and the next call goes to the next key`, async () => {
+          const h = await twoKeys();
+          expect(await h.call(only(reply), { stream })).toMatchObject({
+            status: 200,
+            called: [FIRST],
+            body: await reply().text(),
+          });
+          await drainProxyMetering(2_000);
+
+          expect((await h.call()).called).toEqual([SECOND]);
+        });
+      }
+
+      it("lifts a set-aside when the stream ends without an error, and only then", async () => {
+        const h = await twoKeys();
+        await h.call(refusing(FIRST, SECOND));
+        const connection = { orgId: h.ctx.orgId, credentialId: h.orgCredentialId };
+        const setAside = async () => isSetAside(await readQuotaSetAside(connection), MODEL);
+
+        for (const event of [
+          failed("insufficient_quota"),
+          failed("server_error"),
+          { error: "insufficient_quota" },
+        ]) {
+          await h.call(
+            only(() => sse(created, event)),
+            { stream: true },
+          );
+          await drainProxyMetering(2_000);
+          expect(await setAside()).toBe(true);
+        }
+
+        const usage = { input_tokens: 11, output_tokens: 3 };
+        const completed = { type: "response.completed", response: { error: null, usage } };
+        await h.call(
+          only(() => sse(created, completed)),
+          { stream: true },
+        );
+        const deadline = Date.now() + 2_000;
+        while ((await setAside()) && Date.now() < deadline) await Bun.sleep(5);
+        expect(await setAside()).toBe(false);
+      });
+    });
+
+    it("answers what the next key answers, a failure to reach it included", async () => {
+      const h = await twoKeys();
+      await expect(
+        h.call((authorization) => {
+          if (authorization === FIRST) return exhausted();
+          throw new Error("connection reset");
+        }),
+      ).rejects.toMatchObject({ status: 502, code: "upstream_unreachable" });
+    });
+
+    it("relays the refusal when the model can no longer be resolved", async () => {
+      const h = await twoKeys();
+      const reply = await h.call(async () => {
+        await db.update(orgModels).set({ enabled: false }).where(eq(orgModels.id, h.presetId));
+        return exhausted();
+      });
+      expect(reply).toMatchObject({ status: 429, called: [FIRST] });
+      expect(reply.body).toBe(await exhausted().text());
+    });
+
+    it("keeps a run on the personal key it launched with, and never spends another member's", async () => {
+      const h = await buildPersonalHarness();
+      await addKey(h.ctx, h.configId, h.ctx.user.id, "sk-personal-2", LATER);
+      const bob = await memberContext(h.ctx, "member");
+      await addKey(h.ctx, h.configId, bob.user.id, "sk-bob");
+      const run = { kind: "run", orgId: h.ctx.orgId } as const;
+      const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
+
+      expect(await proxyAs(run, h.presetId, launched, exhausted)).toMatchObject({
+        status: 429,
+        called: ["Bearer sk-personal"],
+      });
+      expect((await proxyAs(run, h.presetId, launched)).called).toEqual(["Bearer sk-personal"]);
+      // The payer's own public call has their second key, and nobody else's.
+      const publicCall = await proxyAs(
+        userPrincipal(h.ctx),
+        h.presetId,
+        { payerUserId: h.ctx.user.id },
+        exhausted,
+      );
+      expect(publicCall.called.toSorted()).toEqual(["Bearer sk-personal", "Bearer sk-personal-2"]);
+    });
+
+    it("stays with the payer the call was admitted for", async () => {
+      const h = await buildPersonalHarness();
+      const reply = await proxyAs(
+        userPrincipal(h.ctx),
+        h.presetId,
+        { payerUserId: h.ctx.user.id },
+        async () => {
+          // An administrator turns the configuration over to the organization meanwhile.
+          await db
+            .update(modelConfigs)
+            .set({ providedBy: "organization" })
+            .where(eq(modelConfigs.id, h.configId));
+          await addKey(h.ctx, h.configId, null, "sk-org");
+          return exhausted();
+        },
+      );
+      expect(reply).toMatchObject({ status: 429, called: ["Bearer sk-personal"] });
+      // Control: the next call, admitted for the organization, goes to its key.
+      const next = await proxyAs(userPrincipal(h.ctx), h.presetId, {
+        payerUserId: h.ctx.user.id,
+      });
+      expect(next.called).toEqual([FIRST]);
+    });
   });
 
   it("a run whose personal credential was deleted is refused, never served by another member's key nor by its payer's new one", async () => {

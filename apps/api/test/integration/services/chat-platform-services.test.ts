@@ -222,6 +222,41 @@ describe("resolveChatModel", () => {
     });
   });
 
+  it("hands the next turn to the payer's API key once the subscription's quota is exhausted", async () => {
+    await seedOauthCredential();
+    await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: "openai",
+      label: "My key",
+      ownerUserId: ctx.user.id,
+      createdBy: ctx.user.id,
+    });
+    const presetId = await createSubscriptionModel("Subscribed");
+    const turn = await resolveChatModel(ctx.orgId, presetId, ctx.user.id);
+    if (!turn.subscription || !("requests" in turn)) {
+      throw new Error("expected a subscription binding");
+    }
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      Response.json(
+        { error: { type: "usage_limit_reached" } },
+        { status: 429 },
+      )) as unknown as typeof fetch;
+    try {
+      const refused = await turn.requests.fetch("https://provider.test/responses", {
+        headers: { authorization: `Bearer ${await turn.requests.auth.current()}` },
+      });
+      expect(refused.status).toBe(429);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
+      subscription: false,
+      connectionLabel: "My key",
+    });
+  });
+
   it("asks to reconnect when the payer's only subscription is dead", async () => {
     await seedOrgModelProviderOAuth({
       orgId: ctx.orgId,

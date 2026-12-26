@@ -142,7 +142,7 @@ export async function resolveChatModel(
       credentialId,
       accessToken: token.accessToken,
     },
-    requests: subscriptionModelRequests({
+    requests: subscriptionModelRequests({ orgId, credentialId }, resolved.modelId, {
       read: () => resolveOAuthModelProviderToken(credentialId, orgId),
       refresh: () => forceRefreshOAuthModelProviderToken(credentialId, orgId),
     }),

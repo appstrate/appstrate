@@ -152,6 +152,17 @@ describe("completeText", () => {
     expect(captured[0]!.body.generationConfig).toEqual({ maxOutputTokens: 1_000, thinkingConfig });
   });
 
+  it("tells an exhausted quota its answer's headers alone tell", async () => {
+    respond = () =>
+      Response.json(
+        { error: { message: "Slow down." } },
+        { status: 429, headers: { "retry-after": "97879" } },
+      );
+    await expect(
+      completeText({ model: model(), systemPrompt: "s", prompt: "p", apiKey: "k", maxTokens: 10 }),
+    ).rejects.toThrow(/^Server requested 97879s retry delay \(max: 60s\)\. 429: /);
+  });
+
   it("throws on a provider error rather than answering empty", async () => {
     respond = () => new Response(JSON.stringify({ error: { message: "quota" } }), { status: 429 });
     await expect(

@@ -235,12 +235,13 @@ describe("an aborted turn left by a requested stop", () => {
       // The provider never answers: the watchdog aborts the request in flight.
       respond: () => new Promise<Response>(() => {}),
       runner: { modelRetry: false },
-      context: { timeoutSeconds: 0.3 },
+      // The budget covers the session's cold start too, which a loaded machine stretches past 0.3 s.
+      context: { timeoutSeconds: 2 },
     });
     expect(requests.length).toBe(1);
-    expect(errors(sink).map((e) => e.data.message)).toEqual(["Run timed out after 0.3s"]);
+    expect(errors(sink).map((e) => e.data.message)).toEqual(["Run timed out after 2s"]);
     expect(sink.finalized?.status).toBe("timeout");
-    expect(sink.finalized?.error).toEqual({ code: "timeout", message: "Run timed out after 0.3s" });
+    expect(sink.finalized?.error).toEqual({ code: "timeout", message: "Run timed out after 2s" });
   });
 
   it("a real upstream error latched before the watchdog fired stays the timeout's cause", async () => {

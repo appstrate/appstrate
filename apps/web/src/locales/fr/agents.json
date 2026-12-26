@@ -644,6 +644,7 @@
   "run.error.modelRateLimited": "Le fournisseur du modèle limite le débit (trop de requêtes). Relancez le run dans un moment.",
   "run.error.model": "Le fournisseur du modèle a répondu par une erreur ({{status}}) : {{message}}",
   "run.error.runtimeVersionTooOld": "Le fournisseur refuse ce modèle pour la version du runtime Appstrate utilisée avec cet abonnement. Le runtime doit être mis à jour par une version d'Appstrate. En attendant, choisissez un autre modèle pour l'agent.",
+  "run.error.quotaExhausted": "Le quota de la connexion au modèle est épuisé. Un nouveau lancement utilise la connexion suivante de la configuration, s'il y en a une. Sinon, choisissez un autre modèle pour l'agent.",
   "run.infoRunner": "Runner",
   "run.infoRunnerPlatform": "Plateforme",
   "run.infoRunnerRemote": "Distant",

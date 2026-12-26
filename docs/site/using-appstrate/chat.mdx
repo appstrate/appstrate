@@ -160,6 +160,6 @@ If the list of launch instructions cannot be fetched, the launch fails with a ga
 ## For administrators
 
 - Every chat turn runs inside the API process. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps concurrent turns per process, and a full process answers new turns with `429`. Size it from measured capacity before opening the chat to many users. See [Environment Variables](/self-hosting/environment-variables).
-- Model calls go through the platform's LLM proxy: the model key is added on the server, and usage is metered like a run. With the billing module, a chat can stop on an exhausted quota.
+- Model calls go through the platform's LLM proxy: the model key is added on the server, and usage is metered like a run. With the billing module, a chat can stop when the organization is out of credits. The quota of a model connection is another matter: see [When a quota is exhausted](/integrations/llm-models#when-a-quota-is-exhausted) (Preview).
 - The assistant drives the platform through the same [MCP tools](/using-appstrate/mcp-tools) as an external client. Every call is checked against your permissions.
 - Developers reach the same surface with `POST /api/orgs/{orgId}/chat` and `/api/orgs/{orgId}/chat/sessions`. See the [API reference](/api).

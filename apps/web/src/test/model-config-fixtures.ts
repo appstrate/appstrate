@@ -78,6 +78,7 @@ export function connectionFixture(
     suspended: false,
     suspended_at: null,
     suspended_by: null,
+    quota_exhausted: null,
     serves_model_ids: [],
     needs_reconnection: false,
     createdAt: CREATED,

@@ -106,6 +106,7 @@
     "./appearance": "./src/appearance.ts",
     "./chat-turn-metadata": "./src/chat-turn-metadata.ts",
     "./model-error": "./src/model-error.ts",
+    "./model-quota": "./src/model-quota.ts",
     "./bearer": "./src/bearer.ts",
     "./url": "./src/url.ts",
     "./start-run-client": "./src/start-run-client.ts",
