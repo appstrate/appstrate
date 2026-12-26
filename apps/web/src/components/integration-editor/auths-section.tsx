@@ -15,6 +15,7 @@ import { AUTH_TYPE_HTTP_PLACEMENTS } from "@appstrate/core/integration";
 import { HTTP_DELIVERY_PLACEMENTS } from "@appstrate/afps-shared/delivery-http";
 import {
   changeAuthType,
+  changeCredentialFields,
   getAuths,
   setAuths,
   emptyAuth,
@@ -169,7 +170,7 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
             <StringListInput
               label={t("integrationEditor.auths.credentialFields")}
               values={auth.credentialFields}
-              onChange={(credentialFields) => updateAuth(idx, { credentialFields })}
+              onChange={(fields) => updateAuth(idx, changeCredentialFields(auth, fields))}
               placeholder="api_key"
               description={t("integrationEditor.auths.credentialFieldsDesc")}
             />

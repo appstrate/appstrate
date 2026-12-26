@@ -164,18 +164,18 @@ export interface AuthState {
   credentialFields: string[];
   /** `_meta["dev.appstrate/api"].auths[key]` present: exposes the api_call tool. Orthogonal to source.kind. */
   apiCallEnabled: boolean;
+  /**
+   * The raw auth and its api_call entry as read, empty for one added in the editor. Writes merge
+   * onto them, so that what the form does not show survives a new key or type.
+   */
+  stored: Rec;
+  storedApiCall: Rec;
 }
 
 /** Every AFPS §7.2 auth type. A type missing here is read back as `api_key` and rewritten as one. */
 export const AUTH_TYPES = ["api_key", "oauth2", "basic", "custom", "mtls"] as const;
 
-/** Keys under `_meta["dev.appstrate/api"].auths`: each opts that auth into api_call. */
-function getApiMetaAuthKeys(manifest: Rec): Set<string> {
-  const api = asRec(asRec(manifest._meta)[API_META_KEY]);
-  return new Set(Object.keys(asRec(api.auths)));
-}
-
-function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
+function readAuth(key: string, raw: Rec, apiCalls: Rec): AuthState {
   const type = AUTH_TYPES.includes(raw.type as AuthType) ? (raw.type as AuthType) : "api_key";
   const delivery = asRec(raw.delivery);
   const http = asRec(delivery.http);
@@ -205,14 +205,17 @@ function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
       };
     }),
     credentialFields: Object.keys(credProps),
-    apiCallEnabled,
+    apiCallEnabled: Object.keys(apiCalls).includes(key),
+    stored: raw,
+    storedApiCall: asRec(apiCalls[key]),
   };
 }
 
 export function getAuths(manifest: Rec): AuthState[] {
   const auths = asRec(manifest.auths);
-  const apiKeys = getApiMetaAuthKeys(manifest);
-  return Object.entries(auths).map(([key, raw]) => readAuth(key, asRec(raw), apiKeys.has(key)));
+  // Each entry opts the auth of that key into api_call.
+  const apiCalls = asRec(asRec(asRec(manifest._meta)[API_META_KEY]).auths);
+  return Object.entries(auths).map(([key, raw]) => readAuth(key, asRec(raw), apiCalls));
 }
 
 /** Merges onto the base entry by `value` to keep `implies` and other per-entry fields. */
@@ -233,14 +236,27 @@ function mergeScopeCatalog(baseRaw: unknown, entries: ScopeCatalogEntry[]): Rec[
   });
 }
 
-/** Rebuilds credentials.schema from the field names, keeping surviving property definitions. */
+/**
+ * Rebuilds credentials.schema from the field names. A surviving field keeps its definition and its
+ * place in `required`, or out of it; a new one is a required string.
+ */
 function mergeCredentials(baseRaw: unknown, fields: string[]): Rec {
   const base = asRec(baseRaw);
   const baseSchema = asRec(base.schema);
   const baseProps = asRec(baseSchema.properties);
   const properties: Rec = {};
   for (const f of fields) properties[f] = baseProps[f] ?? { type: "string" };
-  return { ...base, schema: { ...baseSchema, type: "object", required: fields, properties } };
+  const required = [
+    ...asStringArray(baseSchema.required).filter((f) => fields.includes(f)),
+    ...fields.filter((f) => !(f in baseProps)),
+  ];
+  return { ...base, schema: { ...baseSchema, type: "object", required, properties } };
+}
+
+/** `a` with these credential fields. A removed one is forgotten: added again, it is a new one. */
+export function changeCredentialFields(a: AuthState, credentialFields: string[]): AuthState {
+  const credentials = mergeCredentials(a.stored.credentials, credentialFields);
+  return { ...a, credentialFields, stored: { ...a.stored, credentials } };
 }
 
 /** Patches form-owned fields onto the EXISTING raw auth: unsurfaced ones (`connect`, `identity_claims`, `resource`, …) must survive. */
@@ -305,7 +321,6 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 function setApiMeta(manifest: Rec, list: AuthState[]): Rec {
   const meta = asRec(manifest._meta);
   const api = asRec(meta[API_META_KEY]);
-  const existingAuths = asRec(api.auths);
   const enabled = list.filter((a) => a.key.trim() && a.apiCallEnabled);
 
   if (enabled.length === 0) {
@@ -317,16 +332,15 @@ function setApiMeta(manifest: Rec, list: AuthState[]): Rec {
   }
 
   const metaAuths: Rec = {};
-  for (const a of enabled) metaAuths[a.key] = asRec(existingAuths[a.key]);
+  for (const a of enabled) metaAuths[a.key] = a.storedApiCall;
   return { ...manifest, _meta: { ...meta, [API_META_KEY]: { ...api, auths: metaAuths } } };
 }
 
 export function setAuths(manifest: Rec, list: AuthState[]): Rec {
-  const existing = asRec(manifest.auths);
   const auths: Rec = {};
   for (const a of list) {
     if (!a.key.trim()) continue;
-    auths[a.key] = patchAuth(asRec(existing[a.key]), a);
+    auths[a.key] = patchAuth(a.stored, a);
   }
   // AFPS §7.2: no auth is spelled by leaving `auths` out, never as an empty map.
   if (Object.keys(auths).length === 0) {
@@ -377,6 +391,8 @@ export function emptyAuth(key: string): AuthState {
     scopeCatalog: [],
     credentialFields: ["api_key"],
     apiCallEnabled: false,
+    stored: {},
+    storedApiCall: {},
   };
 }
 
