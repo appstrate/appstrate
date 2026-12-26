@@ -12,6 +12,7 @@ import { FormField } from "../form-field";
 import { RowsEditor } from "../rows-editor";
 import { StringListInput } from "../app-ui/string-list-input";
 import {
+  changeCredentialFields,
   getAuths,
   setAuths,
   emptyAuth,
@@ -197,7 +198,7 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
             <StringListInput
               label={t("integrationEditor.auths.credentialFields")}
               values={auth.credentialFields}
-              onChange={(credentialFields) => updateAuth(idx, { credentialFields })}
+              onChange={(fields) => updateAuth(idx, changeCredentialFields(auth, fields))}
               placeholder="api_key"
               description={t("integrationEditor.auths.credentialFieldsDesc")}
             />

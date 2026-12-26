@@ -4,6 +4,7 @@ import { describe, it, expect } from "bun:test";
 import { findUnboundedInjectedCredentials } from "@appstrate/core/integration";
 import { defaultIntegrationManifest } from "../../agent-editor/utils";
 import {
+  changeCredentialFields,
   getAuths,
   getSource,
   getToolsPolicy,
@@ -367,6 +368,119 @@ describe("integration-editor auths", () => {
         auths: { primary: { ...imported.auths.primary, credentials: { schema: optional } } },
       };
       expect(edit({ deliveryHeaderName: "X-Api-Key" }, manifest).required).toEqual([]);
+    });
+  });
+
+  describe("what the form does not show", () => {
+    // ActiveCampaign's shape, plus the other keys the form leaves to the JSON editor.
+    const primary = {
+      type: "api_key",
+      authorized_uris: ["{$credential.api_url}/**"],
+      credentials: {
+        schema: {
+          type: "object",
+          properties: {
+            account_name: { type: "string", description: "Account subdomain" },
+            api_url: { type: "string", format: "uri", title: "API URL" },
+            api_key: { type: "string", writeOnly: true },
+          },
+          required: ["api_url", "api_key"],
+        },
+      },
+      identity_claims: { account_id: "$.user.id" },
+      delivery: {
+        http: { in: "header", name: "Api-Token", value: "{$credential.api_key}" },
+        env: { API_KEY: { value: "{$credential.api_key}" } },
+      },
+      _meta: { "dev.appstrate/auth": { required: true } },
+    };
+    const manifestOf = (auths: Record<string, unknown>) => ({
+      auths,
+      _meta: {
+        "dev.appstrate/package": { author: "Appstrate" },
+        "dev.appstrate/api": {
+          auths: Object.fromEntries(
+            Object.keys(auths).map((key) => [key, { upload_protocols: [`${key}-protocol`] }]),
+          ),
+        },
+      },
+    });
+    const imported = manifestOf({ primary });
+
+    /** As the section does: rows read once, then each edit written over the last manifest. */
+    const edit = (
+      manifest: Record<string, unknown>,
+      idx: number,
+      ...steps: ((a: AuthState) => AuthState)[]
+    ) => {
+      let rows = getAuths(manifest);
+      return steps.reduce((written, step) => {
+        rows = rows.map((a, i) => (i === idx ? step(a) : a));
+        return setAuths(written, rows);
+      }, manifest);
+    };
+    const type = (text: string) =>
+      Array.from(text, (_, i) => (a: AuthState) => ({ ...a, key: text.slice(0, i + 1) }));
+
+    it("follows a new key, typed one letter at a time from an empty field", () => {
+      const connect = { login: { request: { method: "POST", url: "https://x.test/token" } } };
+      const auth = { ...primary, type: "custom", connect };
+      const next = edit(
+        manifestOf({ primary: auth }),
+        0,
+        (a) => ({ ...a, key: "" }),
+        ...type("main"),
+      );
+      expect(next.auths).toEqual({ main: auth });
+      expect((next._meta as any)["dev.appstrate/api"].auths).toEqual({
+        main: { upload_protocols: ["primary-protocol"] },
+      });
+    });
+
+    it("stays with its own auth when the key typed passes through another's", () => {
+      const other = { ...primary, identity_claims: { account_id: "$.other" } };
+      const next = edit(manifestOf({ main: primary, other }), 1, ...type("main2"));
+      expect(next).toMatchObject({
+        auths: { main: primary, main2: other },
+        _meta: {
+          "dev.appstrate/api": {
+            auths: {
+              main: { upload_protocols: ["main-protocol"] },
+              main2: { upload_protocols: ["other-protocol"] },
+            },
+          },
+        },
+      });
+    });
+
+    it("comes back whole from a switch to oauth2", () => {
+      const oauth2 = edit(imported, 0, (a) => ({ ...a, type: "oauth2" }));
+      expect((oauth2.auths as any).primary.credentials).toBeUndefined();
+      const back = edit(
+        imported,
+        0,
+        (a) => ({ ...a, type: "oauth2" }),
+        (a) => ({ ...a, type: "api_key" }),
+      );
+      expect(JSON.stringify(back)).toBe(JSON.stringify(imported));
+    });
+
+    it("is forgotten with a removed credential field: added again, it is a new, required one", () => {
+      const fields = ["account_name", "api_url", "api_key"];
+      const next = edit(
+        imported,
+        0,
+        (a) => changeCredentialFields(a, fields.slice(1)),
+        (a) => ({ ...a, type: "oauth2" }),
+        (a) => ({ ...a, type: "api_key" }),
+        (a) => changeCredentialFields(a, [...fields.slice(1), "account_name"]),
+      );
+      const { schema } = (next.auths as any).primary.credentials;
+      expect(schema.required).toEqual(["api_url", "api_key", "account_name"]);
+      expect(schema.properties).toEqual({
+        ...primary.credentials.schema.properties,
+        account_name: { type: "string" },
+      });
     });
   });
 
