@@ -126,7 +126,7 @@ The server declares a small set of tools that lets the client find and call any 
 | `get_runtime_capabilities`                       | the right to launch an inline run                                         |
 | `call_integration_tool`, integration tool search | `mcp:invoke` and `credential-proxy:call-own` (or `credential-proxy:call`) |
 
-A space whose admin turned off direct connection access offers no `call_integration_tool` and no integration tool search. Runs there keep their connections.
+A space whose admin turned off direct connection access offers no `call_integration_tool` and no integration tool search. Runs there keep their connections. An agent running on Appstrate, your assistant included, is not offered `call_integration_tool` either: it uses [the integrations of its own list](/using-appstrate/mcp-tools#call-your-integrations).
 
 An operation your role cannot perform is not shown, and every call is checked again when it runs. A client can never do more than the same credentials could over REST. If your role changes or the platform is upgraded, list the tools again in your client.
 

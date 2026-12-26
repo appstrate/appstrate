@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What an agent sees of integrations on the real `/api/mcp/o/:org` endpoint: with the bearer of a
+ * run or of a chat message it is offered no direct call, and `search` and `describe` answer with
+ * the integrations its person could put on its list. An external client, with a real minted
+ * instance token, keeps the direct call and its search (`integration-tools.test.ts`).
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { packages } from "@appstrate/db/schema";
+import { assistantOf, runHeaders } from "../../../../../test/helpers/assistant.ts";
+import {
+  createTestContext,
+  memberContext,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../../../../test/helpers/auth.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+} from "../../../../../test/helpers/credential-proxy-fixtures.ts";
+import { db, truncateAll } from "../../../../../test/helpers/db.ts";
+import { getTestApp } from "../../../../../test/helpers/app.ts";
+import {
+  apiIntegrationManifest,
+  localIntegrationManifest,
+  remoteIntegrationManifest,
+} from "../../../../../test/helpers/integration-manifests.ts";
+import { MCP_ACCEPT, mintMcpInstanceToken } from "../../../../../test/helpers/mcp.ts";
+import type { JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
+import { seedConversation, seedMessage } from "../../../../../test/helpers/message-fixtures.ts";
+import { everyPermission, messageHeaders } from "../../../../../test/helpers/message-headers.ts";
+import { ensurePersonalSpaceFor } from "../../../../../test/helpers/personal-space.ts";
+import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
+import {
+  seedAgent,
+  seedPackage,
+  seedPublishedVersion,
+  seedRun,
+  seedSpace,
+  seedSpaceMember,
+  seedSpacePackage,
+} from "../../../../../test/helpers/seed.ts";
+import { snapshotTools, tool } from "../../../../../test/helpers/tool-policy.ts";
+import type { IntegrationManifest } from "@appstrate/core/integration";
+
+const app = getTestApp();
+await registerTestPlatformApp();
+
+type Item = Record<string, unknown> & {
+  id: string;
+  tools: unknown[];
+  next_step: string;
+};
+
+/** The upstream of every remote integration here: nothing may reach it. */
+let upstream: ReturnType<typeof Bun.serve>;
+let upstreamHits = 0;
+
+beforeAll(() => {
+  upstream = Bun.serve({
+    port: 0,
+    fetch: () => {
+      upstreamHits += 1;
+      return new Response("no", { status: 500 });
+    },
+  });
+});
+afterAll(() => void upstream.stop(true));
+
+describe("integrations, for an agent", () => {
+  /** A member of the organization, `builder` in its default space, and their personal space. */
+  let member: TestContext;
+  let owner: TestContext;
+  let personal: string;
+
+  beforeEach(async () => {
+    await truncateAll();
+    upstreamHits = 0;
+    owner = await createTestContext({ orgSlug: "acme" });
+    member = await memberContext(owner, "member", "builder");
+    personal = (await ensurePersonalSpaceFor(member.orgId, member.user.id)).id;
+  });
+
+  const auths = { api: bearerApiKeyAuth(["https://api.example.com/**"]) };
+  const api = (name: string, displayName: string) =>
+    apiIntegrationManifest({ name, displayName, auths, apiCall: { authKey: "api" } });
+  const remote = (name: string, displayName: string, withAuth = true) =>
+    remoteIntegrationManifest({
+      name,
+      displayName,
+      url: `http://127.0.0.1:${upstream.port}/mcp`,
+      allowUndeclaredTools: true,
+      ...(withAuth ? { auths } : {}),
+    });
+
+  /** A published integration at home in `spaceId`, switched on or off there. */
+  async function seedIntegration(manifest: IntegrationManifest, spaceId: string, enabled = true) {
+    await seedPackage({
+      id: manifest.name,
+      orgId: member.orgId,
+      homeSpaceId: spaceId,
+      type: "integration",
+      draftManifest: manifest,
+    });
+    await seedPublishedVersion(manifest.name, "1.0.0");
+    await seedSpacePackage(spaceId, manifest.name, { enabled });
+  }
+
+  const connect = (id: string) =>
+    seedProxyConnection({ ...member, defaultSpaceId: personal }, id, "api", { token: "t" });
+
+  /** The headers of a message of `member`, its assistant holding `list`. */
+  async function message(
+    list: readonly string[] = [],
+    limit: { spaceIds?: string[]; permissions?: string[] } = {},
+  ) {
+    const { packageId } = await assistantOf(member);
+    const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
+    const manifest = row!.draftManifest as { dependencies?: { integrations?: object } };
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...manifest,
+          dependencies: {
+            ...manifest.dependencies,
+            integrations: {
+              ...manifest.dependencies?.integrations,
+              ...Object.fromEntries(list.map((id) => [id, "^1.0.0"])),
+            },
+          },
+        },
+      })
+      .where(eq(packages.id, packageId));
+    const run = await seedMessage(member, packageId, await seedConversation(member));
+    return messageHeaders(member, member.orgId, {
+      permissions: everyPermission(),
+      ...limit,
+      run: { id: run.id, injectedSkills: { skills: {} } },
+    });
+  }
+
+  /** The headers of a run of a saved agent `member` launched, holding `list`. */
+  async function run(list: readonly string[] = []) {
+    const agent = await seedAgent({
+      id: "@acme/report",
+      orgId: member.orgId,
+      homeSpaceId: member.defaultSpaceId,
+    });
+    const { id } = await seedRun({
+      packageId: agent.id,
+      orgId: member.orgId,
+      spaceId: member.defaultSpaceId,
+      userId: member.user.id,
+      status: "running",
+      resolvedIntegrationVersions: Object.fromEntries(
+        list.map((id) => [id, { version: "1.0.0", source: "version" as const }]),
+      ),
+    });
+    const { Authorization, "X-Org-Id": org } = await runHeaders(member, id);
+    return { Authorization: Authorization!, "X-Org-Id": org! };
+  }
+
+  async function mcp(
+    headers: Record<string, string>,
+    method: string,
+    params: Record<string, unknown> = {},
+    query = "",
+  ) {
+    const res = await app.request(`/api/mcp/o/${member.orgId}${query}`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json", Accept: MCP_ACCEPT },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    return (JSON.parse(text) as JsonRpcEnvelope).result!;
+  }
+
+  async function call(
+    headers: Record<string, string>,
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    const result = await mcp(headers, "tools/call", { name, arguments: args });
+    return {
+      isError: Boolean(result.isError),
+      data: JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, unknown>,
+      result,
+    };
+  }
+
+  async function search(headers: Record<string, string>, args: Record<string, unknown> = {}) {
+    const { data, isError } = await call(headers, "search", {
+      kinds: ["integration_tool"],
+      ...args,
+    });
+    expect(isError, JSON.stringify(data)).toBe(false);
+    return (data.integration_tools as { total: number; items: Item[] }).items;
+  }
+  const find = (items: Item[], id: string) => items.find((item) => item.id === id);
+
+  const initialize = async (headers: Record<string, string>, query = "") =>
+    String(
+      (
+        await mcp(
+          headers,
+          "initialize",
+          {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" },
+          },
+          query,
+        )
+      ).instructions,
+    );
+  const listTools = async (headers: Record<string, string>, query = "") =>
+    (await mcp(headers, "tools/list", {}, query)).tools as {
+      name: string;
+      description: string;
+      annotations: { openWorldHint: boolean };
+      inputSchema: { properties: Record<string, { items?: { enum?: string[] } }> };
+    }[];
+
+  describe("the surface each audience is served", () => {
+    it("offers a run and a message no direct call, in no tool and in no sentence", async () => {
+      for (const [audience, headers, query] of [
+        ["run", await run(), ""],
+        ["chat", await message(), "?renders_cards=true"],
+      ] as const) {
+        const tools = await listTools(headers, query);
+        const names = tools.map(({ name }) => name);
+        expect(names, audience).not.toContain("call_integration_tool");
+        expect(names, audience).toContain("invoke_operation");
+
+        const kind = tools.find(({ name }) => name === "search")!;
+        expect(kind.inputSchema.properties.kinds!.items!.enum, audience).toContain(
+          "integration_tool",
+        );
+        // Nothing here is read from a third party's server, so nothing filters its catalog.
+        expect(kind.inputSchema.properties, audience).not.toHaveProperty("integration");
+        expect(kind.annotations.openWorldHint, audience).toBe(false);
+
+        const manual = await initialize(headers, query);
+        for (const text of [
+          manual,
+          ...tools.map((t) => JSON.stringify([t.description, t.inputSchema])),
+        ]) {
+          expect(text, audience).not.toMatch(
+            /call_integration_tool|direct (integration )?(tool )?call/i,
+          );
+          expect(text, audience).not.toContain("callable from a run");
+        }
+        expect(manual, audience).toContain("only those of your own list");
+      }
+    });
+
+    it("names no such act for a space in `get_me` either", async () => {
+      for (const headers of [await run(), await message()]) {
+        const { data } = await call(headers, "get_me", {});
+        const spaces = data.spaces as { can: string[] }[];
+        expect(spaces.length).toBeGreaterThan(0);
+        for (const space of spaces) expect(space.can).not.toContain("call_integration_tools");
+      }
+    });
+
+    it("refuses the call to an agent that makes it anyway", async () => {
+      const result = await app.request(`/api/mcp/o/${member.orgId}`, {
+        method: "POST",
+        headers: { ...(await message()), "content-type": "application/json", Accept: MCP_ACCEPT },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "call_integration_tool", arguments: { tool: "x__y", arguments: {} } },
+        }),
+      });
+      expect(((await result.json()) as { error?: { code: number } }).error?.code).toBe(-32602);
+    });
+
+    it("keeps it for an external client, `renders_cards` or not", async () => {
+      const token = { Authorization: `Bearer ${await mintMcpInstanceToken(app, member)}` };
+      for (const query of ["", "?renders_cards=true"]) {
+        const tools = await listTools(token, query);
+        expect(tools.map(({ name }) => name)).toContain("call_integration_tool");
+        const { inputSchema, description } = tools.find(({ name }) => name === "search")!;
+        expect(inputSchema.properties).toHaveProperty("integration");
+        expect(description).not.toContain("your own list");
+        const manual = await initialize(token, query);
+        expect(manual).toContain("`call_integration_tool`");
+        expect(manual).not.toContain("only those of your own list");
+      }
+    });
+  });
+
+  describe("what a search lists", () => {
+    it("tells the list, the switch, the account and the tools of each", async () => {
+      await seedIntegration(api("@acme/listed", "Listed"), personal);
+      await seedIntegration(api("@acme/off", "Off"), personal, false);
+      await seedIntegration(remote("@acme/reachable", "Reachable"), member.defaultSpaceId);
+      await seedIntegration(api("@acme/unused", "Unused"), member.defaultSpaceId, false);
+      await connect("@acme/listed");
+      const items = await search(await message(["@acme/listed"]));
+
+      expect(find(items, "@acme/listed")).toMatchObject({
+        display_name: "Listed",
+        on_list: true,
+        active: true,
+        account: "connected",
+        tools: ["api_call"],
+      });
+      expect(find(items, "@acme/listed")!.next_step).toContain("call its tools");
+      expect(find(items, "@acme/off")).toMatchObject({
+        on_list: false,
+        active: false,
+        account: "none",
+        tools: ["api_call"],
+      });
+      // Of the personal space through a team that uses it, placed there by nobody.
+      expect(find(items, "@acme/reachable")).toMatchObject({
+        on_list: false,
+        active: true,
+        account: "none",
+        tools: [],
+      });
+      // Off in its team space, it is not of the personal space: the button there answers 404.
+      expect(find(items, "@acme/unused")).toBeUndefined();
+      // Nothing to call one with.
+      expect(JSON.stringify(items)).not.toContain("connection_id");
+      expect(upstreamHits).toBe(0);
+    });
+
+    it("lists exactly what the activation button of the personal space accepts", async () => {
+      const board = await seedSpace({ orgId: member.orgId, name: "Board", visibility: "private" });
+      await seedIntegration(api("@acme/off", "Off"), personal, false);
+      await seedIntegration(api("@acme/reachable", "Reachable"), member.defaultSpaceId);
+      await seedIntegration(api("@acme/unused", "Unused"), member.defaultSpaceId, false);
+      await seedIntegration(api("@acme/hidden", "Hidden"), board.id);
+      const items = await search(await message());
+      for (const id of ["@acme/off", "@acme/reachable", "@acme/unused", "@acme/hidden"]) {
+        const pressed = await app.request(`/api/spaces/${personal}/packages`, {
+          method: "POST",
+          headers: { ...orgOnlyHeaders(member), "Content-Type": "application/json" },
+          body: JSON.stringify({ packageId: id }),
+        });
+        expect(find(items, id) !== undefined, `${id}: ${pressed.status}`).toBe(pressed.ok);
+      }
+      expect(items.map(({ id }) => id)).toEqual(
+        expect.arrayContaining(["@acme/off", "@acme/reachable"]),
+      );
+    });
+
+    it("reads the tools a server last listed, of the person's account before any other", async () => {
+      await seedIntegration(remote("@acme/docs", "Docs"), personal);
+      const target = { orgId: member.orgId, packageId: "@acme/docs" };
+      await snapshotTools(target, [tool("shared_only")]);
+      const headers = await message();
+      expect(find(await search(headers), "@acme/docs")!.tools).toEqual(["shared_only"]);
+
+      const connectionId = await connect("@acme/docs");
+      await snapshotTools(target, [tool("find_page", "Finds a page."), tool("write_page")], {
+        connectionId,
+      });
+      // The tools the words name come first.
+      const [docs] = await search(headers, { query: "write" });
+      expect(docs).toMatchObject({ id: "@acme/docs", tools: ["write_page", "find_page"] });
+      expect(await search(headers, { query: "nothing-like-it" })).toEqual([]);
+
+      const { data } = await call(headers, "describe", {
+        kind: "integration_tool",
+        id: "@acme/docs",
+      });
+      expect(data).toMatchObject({
+        kind: "integration_tool",
+        id: "@acme/docs",
+        account: "connected",
+        tools: expect.arrayContaining([{ name: "find_page", description: "Finds a page." }]),
+      });
+      expect(upstreamHits).toBe(0);
+    });
+
+    it("leaves out what the person may not see, whoever asks and however it is named", async () => {
+      const closed = await seedSpace({
+        orgId: member.orgId,
+        name: "Board",
+        visibility: "private",
+      });
+      await seedIntegration(api("@acme/hidden", "Hidden"), closed.id);
+      await seedIntegration(api("@acme/seen", "Seen"), personal);
+      for (const headers of [await message(["@acme/hidden"]), await run(["@acme/hidden"])]) {
+        const items = await search(headers);
+        expect(find(items, "@acme/hidden")).toBeUndefined();
+        expect(find(items, "@acme/seen")).toBeDefined();
+        const described = await call(headers, "describe", {
+          kind: "integration_tool",
+          ids: ["@acme/hidden", "@acme/seen", "@acme/no-such"],
+        });
+        const [hidden, seen, unknown] = described.data.items as Record<string, unknown>[];
+        expect(seen).toMatchObject({ kind: "integration_tool", id: "@acme/seen" });
+        // The same answer as for an id that names nothing.
+        expect(hidden).toMatchObject({ code: "not_found", kind: "tool_refusal" });
+        expect(String(hidden!.error).replace("hidden", "no-such")).toBe(String(unknown!.error));
+      }
+    });
+
+    it("leaves out another team space's in a conversation limited to one, not the person's own", async () => {
+      const other = await seedSpace({ orgId: member.orgId, name: "Atelier", visibility: "closed" });
+      await seedSpaceMember({ spaceId: other.id, userId: member.user.id, presetRole: "builder" });
+      await seedIntegration(api("@acme/elsewhere", "Elsewhere"), other.id);
+      await seedIntegration(api("@acme/here", "Here"), member.defaultSpaceId);
+      await seedIntegration(api("@acme/mine", "Mine"), personal);
+      const ids = async (headers: Record<string, string>) =>
+        (await search(headers)).map(({ id }) => id).filter((id) => id.startsWith("@acme/"));
+
+      expect((await ids(await message())).sort()).toEqual([
+        "@acme/elsewhere",
+        "@acme/here",
+        "@acme/mine",
+      ]);
+      const limited = await message([], { spaceIds: [member.defaultSpaceId] });
+      expect((await ids(limited)).sort()).toEqual(["@acme/here", "@acme/mine"]);
+      const described = await call(limited, "describe", {
+        kind: "integration_tool",
+        id: "@acme/elsewhere",
+      });
+      expect(described.data.code).toBe("not_found");
+    });
+
+    it("lists nothing to a message whose ceiling withholds integrations", async () => {
+      await seedIntegration(api("@acme/mine", "Mine"), personal);
+      const permissions = everyPermission().filter((p) => p !== "integrations:read");
+      expect(await search(await message([], { permissions }))).toEqual([]);
+    });
+
+    it("stays within `limit`, `total` telling the rest", async () => {
+      for (const name of ["a", "b", "c"]) {
+        await seedIntegration(api(`@acme/${name}`, `Ledger ${name}`), personal);
+      }
+      const { data } = await call(await message(), "search", {
+        kinds: ["integration_tool"],
+        query: "ledger",
+        limit: 2,
+      });
+      const section = data.integration_tools as { total: number; items: Item[] };
+      expect(section.total).toBe(3);
+      expect(section.items.map(({ id }) => id)).toEqual(["@acme/a", "@acme/b"]);
+    });
+  });
+
+  describe("how one is added", () => {
+    const step = async (headers: Record<string, string>, id: string) =>
+      find(await search(headers), id)!.next_step;
+
+    it("has the assistant propose what it knows the tools of, account or not", async () => {
+      await seedIntegration(api("@acme/crm", "CRM"), personal);
+      const headers = await message();
+      expect(await step(headers, "@acme/crm")).toContain("`propose_settings`");
+      expect(await step(headers, "@acme/crm")).not.toContain("initiateIntegrationConnect");
+    });
+
+    it("has it offer the account first when the tools depend on one", async () => {
+      await seedIntegration(remote("@acme/docs", "Docs"), personal);
+      const headers = await message();
+      const unknown = await step(headers, "@acme/docs");
+      expect(unknown.indexOf("`initiateIntegrationConnect`")).toBeGreaterThan(0);
+      expect(unknown.indexOf("`propose_settings`")).toBeGreaterThan(
+        unknown.indexOf("`initiateIntegrationConnect`"),
+      );
+      await connect("@acme/docs");
+      expect(await step(headers, "@acme/docs")).not.toContain("initiateIntegrationConnect");
+      expect(await step(headers, "@acme/docs")).toContain("`propose_settings`");
+    });
+
+    it("has it tell the person when every known tool waits for an approval", async () => {
+      await seedIntegration(
+        remoteIntegrationManifest({
+          name: "@acme/closed",
+          url: `http://127.0.0.1:${upstream.port}/mcp`,
+        }),
+        personal,
+      );
+      await snapshotTools({ orgId: member.orgId, packageId: "@acme/closed" }, [tool("wipe")]);
+      const closed = find(await search(await message()), "@acme/closed")!;
+      expect(closed).toMatchObject({ account: "not_needed", tools: [], pending_approval: 1 });
+      expect(closed.next_step).toContain("approval");
+      expect(closed.next_step).not.toContain("propose_settings");
+    });
+
+    it("sends the person to the page for a local server that declares no tool", async () => {
+      await seedIntegration(
+        { ...localIntegrationManifest({ name: "@acme/box", auths }), tools_policy: undefined },
+        personal,
+      );
+      const box = find(await search(await message()), "@acme/box")!;
+      expect(box.tools).toEqual([]);
+      expect(box.next_step).toContain("the page of their assistant");
+      expect(box.next_step).not.toContain("propose_settings");
+    });
+
+    it("has another agent say it in its answer, and names it no tool of the assistant's", async () => {
+      await seedIntegration(api("@acme/crm", "CRM"), personal);
+      await seedIntegration(remote("@acme/docs", "Docs"), personal);
+      await seedIntegration(api("@acme/listed", "Listed"), personal);
+      const items = await search(await run(["@acme/listed"]));
+      for (const id of ["@acme/crm", "@acme/docs"]) {
+        expect(find(items, id)).toMatchObject({ on_list: false });
+        expect(find(items, id)!.next_step).toContain("Say in your answer");
+      }
+      expect(find(items, "@acme/listed")).toMatchObject({ on_list: true, account: "none" });
+      expect(JSON.stringify(items)).not.toMatch(/propose_settings|initiateIntegrationConnect/);
+    });
+  });
+});

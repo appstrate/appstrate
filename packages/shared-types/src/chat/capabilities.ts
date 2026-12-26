@@ -85,15 +85,16 @@ export function turnCapabilities(
  */
 export function spaceActsInTurn(
   has: (permission: string) => boolean,
-  space: Pick<ReachableSpaceGrant, "permissions" | "credentialProxyOpen">,
+  space: Pick<ReachableSpaceGrant, "permissions">,
 ): SpaceAct[] {
   const holds = (permission: string) => has(permission) && space.permissions.includes(permission);
-  const capabilities = turnCapabilities(holds, [space]);
+  const capabilities = turnCapabilities(holds, []);
   return spaceActs({
     invoke_operations: capabilities.invokes,
     run_agents: reaches(capabilities.runLevel, "run"),
     inline_runs: reaches(capabilities.runLevel, "compose"),
-    call_integration_tools: capabilities.callsIntegrationTools,
+    // An agent uses the integrations of its own list, in no space it could name.
+    call_integration_tools: false,
     create_packages: capabilities.authorsPackages,
   });
 }

@@ -899,13 +899,17 @@ stop the others. The result is `isError` only when no request succeeded.
 Pass a previous result's `session_id` to keep the cookies the
 upstream set; omit it to start a session.
 
-#### The platform's own chat
+#### An agent running on Appstrate
 
-These numbers are an MCP client's. The
-dashboard's chat, recognised by the bearer the platform mints for it and
-never by anything a client sends, receives larger results, which it keeps
-out of its model's context and reads in pieces: see
-`docs/site/using-appstrate/chat.mdx`, "Large tool results".
+A run and the dashboard's chat, recognised by the bearer the platform mints
+for them and never by anything a client sends, are not offered
+`call_integration_tool`: an agent uses the integrations of its own list, each
+as tools of its own. For them the `integration_tool` kind of `search` and
+`describe` lists the integrations their person could put on that list, one item
+per integration: its known tools, `on_list`, `active` and `account` (in the
+person's personal space), and `next_step`, how it is added. It is read from what
+the platform stores, so no server is contacted, and the `integration` filter is
+not declared.
 
 #### Difference with a run's `api_call`
 
@@ -1011,7 +1015,8 @@ result's `content`; the schema is `toolPresentationSchema` in
   Nothing is fetched.
 - **Lookups.** A tool whose calls only look things up declares the standard
   `readOnlyHint: true`; `search` and `describe` declaring the `integration_tool`
-  kind add `openWorldHint: true` (they may read a third-party catalog).
+  kind to an external client add `openWorldHint: true` (they may read a
+  third-party catalog).
   `isLookupTool` reads `readOnlyHint` alone.
 - **Presentation.** A result carries `_meta["dev.appstrate/presentation"]`
   when the server knows more of the call than its tool's descriptor, a failed

@@ -207,6 +207,14 @@ export function resolveCallSpace(
           });
         return explicit === undefined || orgLevel ? { kind: "none" } : direct();
       }
+      // An agent's own integrations are its person's, of no space the call could name.
+      if (
+        args.kind === "integration_tool" &&
+        explicit === undefined &&
+        policy.reachable.some((space) => space.surface.ownIntegrations)
+      ) {
+        return { kind: "none" };
+      }
       if (args.kind !== "skill") return direct();
       const homes = new Set(named.map((id) => parseSkillUri(id)?.spaceId));
       const [home] = homes;

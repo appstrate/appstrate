@@ -25,7 +25,8 @@ import type {
 import {
   API_CALL_DESCRIPTION,
   API_CALL_USAGE,
-  apiCallSchemasFor,
+  API_CALL_INPUT_SCHEMA,
+  apiCallSchema,
   executeApiCall,
   jsonTextHead,
   type ApiCallArguments,
@@ -33,7 +34,7 @@ import {
   type ToolCallOutcome,
 } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH, REMOTE_TOOLS_CALL_PATH } from "./catalog.ts";
-import { resultBounds, type ResultBounds } from "./result-bounds.ts";
+import { MAX_RESULT_BYTES } from "./result-bounds.ts";
 import {
   asRecord,
   dispatchHeaders,
@@ -93,8 +94,8 @@ function connectionsUsage(typed: boolean): string {
   );
 }
 
-/** What `describe` says of a remote tool to a caller of `bounds`. */
-const remoteToolUsage = (bounds: ResultBounds) =>
+/** What `describe` says of a remote tool. */
+const REMOTE_TOOL_USAGE =
   "Pass the tool's own arguments in `arguments`, following its `input_schema`: the platform " +
   "checks that the required ones are present and, when the schema closes its properties " +
   "(`additionalProperties: false`), that no key is unknown (`unknown_argument`); the server " +
@@ -111,7 +112,7 @@ const remoteToolUsage = (bounds: ResultBounds) =>
   "`connection_ids` is empty is called without `connection_id`, and without a credential: its " +
   "integration binds no connection, or its connection is optional and none of yours is in " +
   "reach. The result is the server's own tool result, relayed as " +
-  `is up to ${bounds.resultBytes} bytes; past that the ` +
+  `is up to ${MAX_RESULT_BYTES} bytes; past that the ` +
   "tool has run: a text block that does not fit whole is cut, any other block that does not " +
   "fit is replaced by a note while one fits, a closing note counts what was cut or dropped, " +
   'and `_meta["dev.appstrate/truncated"]` is `true`. Such a result, the server\'s, carries ' +
@@ -136,20 +137,20 @@ const remoteToolUsage = (bounds: ResultBounds) =>
   "integration, through `errors[0].connect_url` when present). " +
   connectionsUsage(true);
 
-/** Appended to a text block cut at the result budget of `limit` bytes. */
-const cutMarker = (kept: number, total: number, limit: number) =>
-  `\n[cut: ${kept} of ${total} bytes kept, over the ${limit}-byte result budget]`;
+/** Appended to a text block cut at the result budget. */
+const cutMarker = (kept: number, total: number) =>
+  `\n[cut: ${kept} of ${total} bytes kept, over the ${MAX_RESULT_BYTES}-byte result budget]`;
 
-/** The closing note of a result bounded to `limit` bytes. */
-const truncationNote = (cut: number, omitted: number, droppedStructured: boolean, limit: number) =>
-  `The tool ran; its result exceeds ${limit} bytes: ${cut} text block(s) cut, ` +
+/** The closing note of a result bounded to {@link MAX_RESULT_BYTES}. */
+const truncationNote = (cut: number, omitted: number, droppedStructured: boolean) =>
+  `The tool ran; its result exceeds ${MAX_RESULT_BYTES} bytes: ${cut} text block(s) cut, ` +
   `${omitted} other block(s)${droppedStructured ? " and its structuredContent" : ""} ` +
   "dropped, the rest is as it answered.";
 
 /**
  * A bounded result's `_meta`: cut, and relayed — only a server's own result is ever bounded —,
- * with its closing note, which a reader of a result kept out of the model's context (the chat's
- * link) still finds there.
+ * with its closing note, which a reader of a result kept out of the model's context still finds
+ * there.
  */
 const boundedMeta = (note: string) =>
   markRelayedResult({
@@ -157,27 +158,27 @@ const boundedMeta = (note: string) =>
   })._meta;
 
 /**
- * A tool result over `limit` (the caller's result bytes), bounded so that its JSON is at most that
+ * A tool result over {@link MAX_RESULT_BYTES}, bounded so that its JSON is at most that
  * many bytes: its content blocks kept in order while they fit, the first text block that does not
  * fit cut to what is left (its text alone, on a character boundary, marked), any other block that
  * does not fit replaced by a note while one fits, `structuredContent` kept only if it still fits,
  * and a closing note counting what was cut or dropped. The call has run: nothing of what fits is
  * dropped.
  */
-function boundedResult(result: CallToolResult, limit: number): CallToolResult {
+function boundedResult(result: CallToolResult): CallToolResult {
   const encoder = new TextEncoder();
   const size = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
   const blocks = Array.isArray(result.content) ? result.content : [];
   const isError = result.isError ? { isError: true as const } : {};
   // The result with no block but the closing note, its counts at their widest.
-  const widest = truncationNote(blocks.length, blocks.length, true, limit);
+  const widest = truncationNote(blocks.length, blocks.length, true);
   const frame = size({
     content: [{ type: "text", text: widest }],
     ...isError,
     _meta: boundedMeta(widest),
   });
   // Each block added to the array costs its JSON and a comma.
-  let budget = limit - frame;
+  let budget = MAX_RESULT_BYTES - frame;
   const take = (bytes: number) => {
     if (bytes + 1 > budget) return false;
     budget -= bytes + 1;
@@ -195,13 +196,13 @@ function boundedResult(result: CallToolResult, limit: number): CallToolResult {
     }
     if (block.type === "text") {
       const total = encoder.encode(block.text).byteLength;
-      const marker = jsonTextHead(cutMarker(total, total, limit), Infinity).jsonBytes;
+      const marker = jsonTextHead(cutMarker(total, total), Infinity).jsonBytes;
       const head = jsonTextHead(block.text, budget - 1 - emptyText - marker);
       if (head.text.length > 0 && take(emptyText + head.jsonBytes + marker)) {
         cut += 1;
         content.push({
           type: "text",
-          text: head.text + cutMarker(encoder.encode(head.text).byteLength, total, limit),
+          text: head.text + cutMarker(encoder.encode(head.text).byteLength, total),
         });
         continue;
       }
@@ -209,7 +210,7 @@ function boundedResult(result: CallToolResult, limit: number): CallToolResult {
     omitted += 1;
     const note = {
       type: "text" as const,
-      text: `[content block ${index} omitted: ${bytes} bytes, over the ${limit}-byte result budget]`,
+      text: `[content block ${index} omitted: ${bytes} bytes, over the ${MAX_RESULT_BYTES}-byte result budget]`,
     };
     if (take(size(note))) content.push(note);
   }
@@ -220,7 +221,7 @@ function boundedResult(result: CallToolResult, limit: number): CallToolResult {
       : {};
   const droppedStructured =
     result.structuredContent !== undefined && !("structuredContent" in structured);
-  const note = truncationNote(cut, omitted, droppedStructured, limit);
+  const note = truncationNote(cut, omitted, droppedStructured);
   content.push({ type: "text", text: note });
   return { content, ...structured, ...isError, _meta: boundedMeta(note) };
 }
@@ -249,65 +250,58 @@ async function executeRemoteTool(
   extra: AppstrateRequestExtra,
   connectionId: string | undefined,
 ): Promise<ToolCallOutcome> {
-  const bounds = resultBounds(ctx);
-  // Admitted before it is sent: its exchange may carry up to 2 MiB, held until it is bounded.
-  return bounds.admit("exchange", extra.signal, async () => {
-    const response = await ctx.dispatch(
-      new Request(new URL(REMOTE_TOOLS_CALL_PATH, ctx.origin).toString(), {
-        method: "POST",
-        headers: toolRouteHeaders(ctx, "application/json"),
-        body: JSON.stringify({
-          integration_package_id: integrationId,
-          ...(connectionId ? { connection_id: connectionId } : {}),
-          name,
-          arguments: args,
-        }),
-        ...(extra.signal ? { signal: extra.signal } : {}),
+  const response = await ctx.dispatch(
+    new Request(new URL(REMOTE_TOOLS_CALL_PATH, ctx.origin).toString(), {
+      method: "POST",
+      headers: toolRouteHeaders(ctx, "application/json"),
+      body: JSON.stringify({
+        integration_package_id: integrationId,
+        ...(connectionId ? { connection_id: connectionId } : {}),
+        name,
+        arguments: args,
       }),
-    );
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(bytes));
-    } catch {
-      parsed = undefined;
-    }
-    const body = asRecord(parsed);
-    const result = asRecord(body?.result);
-    if (!response.ok || !result) {
-      return { result: jsonResult(body ?? { status: response.status }, true), shownCount: 0 };
-    }
-    // The server's own result, marked relayed (`boundedResult` marks its own): the platform's
-    // answers above are not.
-    if (bytes.byteLength > bounds.resultBytes) {
-      return {
-        result: boundedResult(result as CallToolResult, bounds.resultBytes),
-        shownCount: 1,
-      };
-    }
-    return { result: markRelayedResult(result as CallToolResult), shownCount: 1 };
-  });
+      ...(extra.signal ? { signal: extra.signal } : {}),
+    }),
+  );
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    parsed = undefined;
+  }
+  const body = asRecord(parsed);
+  const result = asRecord(body?.result);
+  if (!response.ok || !result) {
+    return { result: jsonResult(body ?? { status: response.status }, true), shownCount: 0 };
+  }
+  // The server's own result, marked relayed (`boundedResult` marks its own): the platform's
+  // answers above are not.
+  if (bytes.byteLength > MAX_RESULT_BYTES) {
+    return {
+      result: boundedResult(result as CallToolResult),
+      shownCount: 1,
+    };
+  }
+  return { result: markRelayedResult(result as CallToolResult), shownCount: 1 };
 }
 
 /** A listed tool with how the MCP tool calls it. */
 function callable(ctx: DispatchContext, tool: IntegrationTool): CallableTool {
-  // The numbers a caller reads are its own.
-  const bounds = resultBounds(ctx);
   if (tool.kind === "api_call") {
-    const { schema, inputSchema } = apiCallSchemasFor(bounds);
     return {
       ...tool,
       description: `${tool.description} ${API_CALL_DESCRIPTION}`,
       usage: `${API_CALL_USAGE} ${connectionsUsage(false)}`,
-      schema,
-      input_schema: inputSchema,
+      schema: apiCallSchema,
+      input_schema: API_CALL_INPUT_SCHEMA,
       execute: (args, extra, named) =>
         executeApiCall(ctx, tool, args as ApiCallArguments, extra, named),
     };
   }
   return {
     ...tool,
-    usage: remoteToolUsage(bounds),
+    usage: REMOTE_TOOL_USAGE,
     execute: (args, extra, named) =>
       executeRemoteTool(
         ctx,

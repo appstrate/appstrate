@@ -207,6 +207,18 @@ function spaceIdsWithReach(
     .map((space) => space.id);
 }
 
+/** The spaces of `accessible` that hold `level` on the package and where it is placed (`placedIn`). */
+function spaceIdsReaching(
+  pkg: { type: PackageType; source: string; homeSpaceId: string | null },
+  placedIn: readonly string[],
+  accessible: readonly PackageAccessSpace[],
+  level: PackageReachLevel,
+): string[] {
+  return spaceIdsWithReach(pkg.type, accessible, level).filter(
+    (id) => isSystemPackageRow(pkg) || placementGrantsRead(pkg, placedIn, new Set([id])),
+  );
+}
+
 /** All detail placements the caller can read, and the active subset. */
 export async function packageDetailSpaces(
   orgId: string,
@@ -362,6 +374,32 @@ export async function assertPackageReachableForPlacement(
   return assertPackageReachable(c, packageId, placementAccessSpaces, "sight");
 }
 
+/**
+ * {@link assertPackageReachableForPlacement} over a list, as data: the ids of `listed` in sight
+ * from `accessible`, in ONE query.
+ */
+export async function packagesInSight(
+  orgId: string,
+  listed: readonly {
+    id: string;
+    type: PackageType;
+    source: string;
+    homeSpaceId: string | null;
+  }[],
+  accessible: readonly PackageAccessSpace[],
+): Promise<Set<string>> {
+  const placed = await placedSpaceIdsByPackage(
+    orgId,
+    listed.map((pkg) => pkg.id),
+    accessible.map((space) => space.id),
+  );
+  return new Set(
+    listed.flatMap((pkg) =>
+      spaceIdsReaching(pkg, placed.get(pkg.id) ?? [], accessible, "sight").length ? [pkg.id] : [],
+    ),
+  );
+}
+
 /** The one reachability read; the callers differ only in the spaces the credential reaches. */
 async function assertPackageReachable(
   c: Context<AppEnv>,
@@ -403,12 +441,10 @@ function assertPackageIsReachable(
   accessible: readonly PackageAccessSpace[],
   level: PackageReachLevel,
 ): Pick<PackageReach, "readSpaceIds"> {
-  const placedAt = (at: PackageReachLevel) =>
-    spaceIdsWithReach(pkg.type, accessible, at).filter(
-      (id) => isSystemPackageRow(pkg) || placementGrantsRead(pkg, placedIn, new Set([id])),
-    );
-  const readSpaceIds = placedAt("read");
-  if (!(level === "read" ? readSpaceIds : placedAt("sight")).length) {
+  const readSpaceIds = spaceIdsReaching(pkg, placedIn, accessible, "read");
+  const reaching =
+    level === "read" ? readSpaceIds : spaceIdsReaching(pkg, placedIn, accessible, level);
+  if (!reaching.length) {
     throw notFound(`Package '${packageId}' not found`);
   }
   return { readSpaceIds };

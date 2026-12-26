@@ -173,6 +173,13 @@ import {
   TOOL_SPACE_RULES,
 } from "./call-space.ts";
 import { forbidden, notFound } from "../../lib/errors.ts";
+import type { AddableIntegrations } from "../../services/addable-integrations.ts";
+import {
+  OWN_INTEGRATIONS_DESCRIPTION,
+  OWN_INTEGRATION_DESCRIBED,
+  describeOwnIntegration,
+  searchOwnIntegrations,
+} from "./own-integrations.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
 import {
   grantedIn,
@@ -295,12 +302,10 @@ export interface McpToolContext {
   /** The skills the connection reaches, through the Skills extension's reader (`./skills.ts`). */
   skills: McpSkillReader;
   /**
-   * Set when the request authenticated with the bearer of a loop of this process (a chat turn, a
-   * run), by the router from the auth method and the bearer's own claims alone: the caller whose
-   * integration tool results are bounded by the loops' limits (`result-bounds.ts`). Absent, an
-   * external client.
+   * The `integration_tool` kind of a caller whose surface holds `ownIntegrations`: what its person
+   * could put on its list.
    */
-  loopCaller?: string;
+  addableIntegrations?: () => Promise<AddableIntegrations>;
 }
 
 /** Never let an observer error affect the tool result. */
@@ -553,7 +558,7 @@ const KINDS: Record<
     section: "integration_tools",
     use: { tool: "call_integration_tool", act: "proxies" },
     filter: "integration",
-    declared: (_granted, surface) => surface.proxies,
+    declared: (_granted, surface) => surface.proxies || surface.ownIntegrations,
     search: searchIntegrationKind,
   },
   agent: {
@@ -649,9 +654,9 @@ function invalidFilter(args: Record<string, unknown>): Refusal | undefined {
   return undefined;
 }
 
-/** Always read-only; open-world when the kind of integration tools is declared (third-party servers). */
-function discoveryHints(title: string, kinds: readonly DiscoveryKind[]): Pick<Tool, "annotations"> {
-  return kinds.includes("integration_tool")
+/** Always read-only; open-world for a caller whose integration tools are read from their servers. */
+function discoveryHints(title: string, surface: McpSurface): Pick<Tool, "annotations"> {
+  return surface.proxies
     ? { annotations: { title, ...INTEGRATION_KIND_ANNOTATIONS } }
     : { annotations: { title, readOnlyHint: true, idempotentHint: true, openWorldHint: false } };
 }
@@ -677,8 +682,9 @@ function buildSearchTool(
       "Without keywords, a section lists its kind (`tag` narrows operations). Operations your " +
       "role may not invoke are listed apart under `denied`, with the permissions they need: " +
       "report that to the user instead of trying them." +
-      (kinds.includes("integration_tool") ? INTEGRATION_TOOLS_DESCRIPTION : ""),
-    ...discoveryHints("Search", kinds),
+      (surface.proxies ? INTEGRATION_TOOLS_DESCRIPTION : "") +
+      (surface.ownIntegrations ? OWN_INTEGRATIONS_DESCRIPTION : ""),
+    ...discoveryHints("Search", surface),
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -694,13 +700,13 @@ function buildSearchTool(
           uniqueItems: true,
           description:
             `What to search: ${kinds.map((k) => `\`${k}\``).join(", ")}. Omitted, every kind is ` +
-            "searched, or only the kinds whose filter (`tag`, `integration`) is passed.",
+            `searched, or only the kinds whose filter (\`tag\`${surface.proxies ? ", `integration`" : ""}) is passed.`,
         },
         tag: {
           type: "string",
           description: "Operations only: restrict to one OpenAPI tag (e.g. 'Agents').",
         },
-        ...(kinds.includes("integration_tool")
+        ...(surface.proxies
           ? {
               integration: {
                 type: "string",
@@ -959,7 +965,8 @@ function integrationKindRefusal(ctx: McpToolContext): Refusal | undefined {
 }
 
 /**
- * The integration tools section: remote catalogs are read from their servers only when `kinds`
+ * The integration tools section, of the caller's own list or of what it may call directly. In the
+ * second case remote catalogs are read from their servers only when `kinds`
  * lists the kind, from the cache otherwise; across spaces, in those that allow it.
  */
 async function searchIntegrationKind({
@@ -973,6 +980,9 @@ async function searchIntegrationKind({
   start,
   signal,
 }: SearchCall) {
+  if (ctx.addableIntegrations) {
+    return searchOwnIntegrations(await ctx.addableIntegrations(), { tokens, limit });
+  }
   const allowed = spaces?.filter((space) => space.surface.proxies);
   const refusal = allowed?.length === 0 ? integrationKindRefusal(ctx) : undefined;
   if (refusal) return { refused: refusal };
@@ -1081,13 +1091,14 @@ function buildDescribeTool(
         ? " A `skill`: its frontmatter and the `skill://` URI of each of its files, to read " +
           "with read."
         : "") +
-      (kinds.includes("integration_tool")
+      (surface.ownIntegrations ? OWN_INTEGRATION_DESCRIBED : "") +
+      (surface.proxies
         ? " An `integration_tool`: its `input_schema`, a typed tool's `output_schema` when its " +
           "server declares one, the `connections` it reaches and its `usage`: how to call it " +
           "with call_integration_tool, how to read its result and what its connections' fields " +
           "mean. Its remote catalog is read from its server when not cached."
         : ""),
-    ...discoveryHints("Describe", kinds),
+    ...discoveryHints("Describe", surface),
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1101,8 +1112,10 @@ function buildDescribeTool(
           type: "string",
           description:
             "The item's `id`, as search returned it (or already known: an operationId, an agent's " +
-            "`@scope/name`, a skill's `skill://` URI, an integration tool's name). Pass `id` or " +
-            "`ids`, not both.",
+            "`@scope/name`, a skill's `skill://` URI" +
+            (surface.proxies ? ", an integration tool's name" : "") +
+            (surface.ownIntegrations ? ", an integration's `@scope/name`" : "") +
+            "). Pass `id` or `ids`, not both.",
         },
         ids: {
           type: "array",
@@ -1113,8 +1126,10 @@ function buildDescribeTool(
           description:
             `Several items of the same \`kind\`, at most ${MAX_DESCRIBE_IDS}: the answer lists ` +
             "each under `items`, in this order, each with its `id`; an item that cannot be " +
-            "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others. " +
-            "A `usage` every described integration tool shares is given once, at the top.",
+            "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others." +
+            (surface.proxies
+              ? " A `usage` every described integration tool shares is given once, at the top."
+              : ""),
         },
         include_responses: {
           type: "boolean",
@@ -1172,15 +1187,29 @@ function buildDescribeTool(
         arguments: ["include_responses"],
       });
     }
-    if (kind === "integration_tool") {
+    const addable =
+      kind === "integration_tool" && ctx.addableIntegrations
+        ? await ctx.addableIntegrations()
+        : undefined;
+    if (kind === "integration_tool" && !addable) {
       const refusal = integrationKindRefusal(ctx);
       if (refusal) return refusalResult(refusal);
     }
-    const describe = (one: string) =>
-      describeOne(kind!, one, args.space_id, includeResponses === true, extra);
+    const describe = async (one: string) =>
+      addable
+        ? describeAddable(addable, one)
+        : describeOne(kind!, one, args.space_id, includeResponses === true, extra);
     if (!ids.list) return describe(id!);
     const results = await Promise.all(ids.list.map(describe));
     return batchDescribeResult(kind!, ids.list, results);
+  };
+
+  const describeAddable = (addable: AddableIntegrations, id: string): CallToolResult => {
+    const start = performance.now();
+    const own = describeOwnIntegration(addable, id);
+    if ("refusal" in own) return refusalResult(own.refusal);
+    emit(ctx, { tool: "describe", durationMs: performance.now() - start });
+    return jsonResult(own.described);
   };
 
   const describeOne = async (
@@ -2594,9 +2623,15 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +
       "its owner must reconnect it); `source_kind`, how its tools are reached (`source` says whose " +
-      "the connections are): `remote`, an MCP server over HTTP whose tools are callable from a run " +
-      "and outside one; `local`, an MCP server run in a sandbox, its tools callable from a run " +
-      "only; `none`, its `api_call` tools on the service's HTTP API. " +
+      "the connections are): `remote`, an MCP server over HTTP" +
+      (surface.ownIntegrations ? "" : ", whose tools are callable from a run and outside one") +
+      "; `local`, an MCP server run in a sandbox" +
+      (surface.ownIntegrations ? "" : ", its tools callable from a run only") +
+      "; `none`, its `api_call` tools on the service's HTTP API. " +
+      (surface.ownIntegrations
+        ? "None of this is yours to call: you use the integrations of your own list, and `search` " +
+          "(`integration_tool` kind) says how one is added to it. "
+        : "") +
       (surface.proxies
         ? "The tools of these integrations are listed by `search` (`integration_tool` kind), with " +
           "those of active integrations usable without a connection; active ones that need one and " +
@@ -2613,17 +2648,20 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`unauthenticated_integrations` names the integrations active in THIS space used without a " +
       "connection: those that declare no authentication, which bind none, so neither list above " +
       "names them, and those whose connection is optional while `connections` names none of " +
-      "theirs, called without a credential (outside a run, a tool the server reserves to an account answers " +
-      "`upstream_connection_required`; `connectable_integrations` names one a connect flow can " +
-      "start for). An integration with an optional connection is listed while nothing of the " +
+      "theirs, called without a credential (" +
+      (surface.ownIntegrations
+        ? ""
+        : "outside a run, a tool the server reserves to an account answers " +
+          "`upstream_connection_required`; ") +
+      "`connectable_integrations` names one a connect flow can start for). An integration with an optional connection is listed while nothing of the " +
       "caller's is connected; a run whose layer chose no connection (`[]`) or registered via " +
       "`POST /api/runs/remote` does not call it without a credential. An agent uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
       "`published` false: it has no published version, so only a run of a draft reaches it). " +
       "A remote one carries `tools`, read from its server's last stored listing without " +
       "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +
       "the approval of someone who manages the organization's integrations, `listed_at` null when its server was " +
-      "never listed; with no tool available, say which of the two it is rather than offering it, " +
-      "and `search` with `integration` reads its server now. " +
+      "never listed; with no tool available, say which of the two it is rather than offering it" +
+      (surface.proxies ? ", and `search` with `integration` reads its server now. " : ". ") +
       "Whole or withheld the same way. " +
       `\`agents\` and \`skills\` are listed whole, by id, or not at all: past ${DEFAULT_PACKAGE_HINT_LIMIT} entries a list is ` +
       "empty, with `truncated` true and `total` counting it, and `search` finds its entries by keyword.",
@@ -2701,18 +2739,29 @@ export interface McpSurface {
   /** `search`'s and `describe`'s integration tools, and `call_integration_tool`: the credential proxy outside a run. */
   proxies: boolean;
   /**
+   * An agent's loop, which uses the integrations of its own list and no other: `search` and
+   * `describe` show it what its person could put there, and nothing calls one directly.
+   */
+  ownIntegrations: boolean;
+  /**
    * The integration tools are withheld by the space's setting alone (`credential_proxy_open`),
    * not by the caller's grants: `get_me` says so, since an undeclared tool explains nothing.
    */
   proxiesClosed: boolean;
 }
 
+/**
+ * `own_list`: the bearer of a run or a message, whose agent has a list of integrations. `proxy`: a
+ * credential the credential proxy accepts outside a run. `none`: any other.
+ */
+export type IntegrationUse = "own_list" | "proxy" | "none";
+
 export function deriveMcpSurface(
   permissions: ReadonlySet<string>,
   ceiling: ReadonlySet<string> | undefined,
   actor: Actor,
-  /** The credential proxy accepts the credential this request carries (it is bearer-only). */
-  proxyAcceptsCredential: boolean,
+  /** How the credential this request carries uses integrations. */
+  integrationUse: IntegrationUse,
   /** The space, whose setting the proxy's access rule reads (`reachOutsideRunIfPermitted`). */
   space: Pick<SpaceContextRow, "credentialProxyOpen">,
 ): McpSurface {
@@ -2722,7 +2771,8 @@ export function deriveMcpSurface(
   const runs = invokes && granted("runAgent") && granted("getRun");
   // `credential-proxy:call-own` (implied by `credential-proxy:call`), read off the listing's
   // route, which guards as `/proxy` does. `mcp:invoke` is checked here and nowhere else.
-  const mayProxy = invokes && proxyAcceptsCredential && granted("listCredentialProxyConnections");
+  const mayProxy =
+    invokes && integrationUse === "proxy" && granted("listCredentialProxyConnections");
   const closed = reachOutsideRunIfPermitted(permissions, space) === "closed";
   const composes = runs && granted("runInline");
   // `import_package_file` calls the import service directly: it re-checks
@@ -2741,6 +2791,7 @@ export function deriveMcpSurface(
     importsPackages,
     validatesPackages: importsPackages || composes,
     proxies: mayProxy && !closed,
+    ownIntegrations: integrationUse === "own_list",
     proxiesClosed: mayProxy && closed,
   };
 }
@@ -2797,7 +2848,6 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
     origin: ctx.origin,
     authHeaders: ctx.authHeaders,
     dispatch: ctx.dispatch,
-    ...(ctx.loopCaller !== undefined ? { loopCaller: ctx.loopCaller } : {}),
     observe: (event) => emit(ctx, event),
     runs: surface.runs,
   };

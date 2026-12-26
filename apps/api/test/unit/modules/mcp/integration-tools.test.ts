@@ -18,6 +18,7 @@ import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import {
   FORWARDED_AUTH_HEADERS,
   type Dispatch,
+  type IntegrationUse,
   type McpToolContext,
   type McpToolEvent,
 } from "../../../../src/modules/mcp/tools.ts";
@@ -179,7 +180,7 @@ const listingOf =
 function makeTools(
   permissions: string[],
   respond: Respond = () => relayedJson({ ok: true }),
-  proxyAcceptsCredential = true,
+  use: IntegrationUse = "proxy",
   fixture: Fixture = {},
 ) {
   const calls: Request[] = [];
@@ -220,7 +221,7 @@ function makeTools(
     requestId: "req_test",
     followRunTranscript: () => () => {},
   };
-  const tools = toolsFor(ctx, proxyAcceptsCredential);
+  const tools = toolsFor(ctx, use);
   const byName = new Map(tools.map((tool) => [tool.descriptor.name, tool]));
   return { byName, calls, listings, events };
 }
@@ -290,8 +291,8 @@ async function describeTool(made: ReturnType<typeof makeTools>, id: string) {
 }
 
 describe("integration tools — declaration", () => {
-  const names = (permissions: string[], proxyAcceptsCredential = true): string[] => [
-    ...makeTools(permissions, undefined, proxyAcceptsCredential).byName.keys(),
+  const names = (permissions: string[], use: IntegrationUse = "proxy"): string[] => [
+    ...makeTools(permissions, undefined, use).byName.keys(),
   ];
 
   it("withholds both without `mcp:invoke`: a read-only connection calls nothing", () => {
@@ -309,8 +310,8 @@ describe("integration tools — declaration", () => {
   });
 
   it("withholds both when the proxy would refuse the credential the request carries", () => {
-    expect(declaresIntegrationTools(makeTools(CALL_OWN, undefined, false))).toBe(false);
-    expect(names(CALL_OWN, false)).toContain("invoke_operation");
+    expect(declaresIntegrationTools(makeTools(CALL_OWN, undefined, "none"))).toBe(false);
+    expect(names(CALL_OWN, "none")).toContain("invoke_operation");
   });
 
   it("names start_run only to a caller who is offered it", () => {
@@ -326,7 +327,7 @@ describe("integration tools — declaration", () => {
 
 describe("search — integration_tool kind", () => {
   const search = async (args: Record<string, unknown>, fixture: Fixture = {}) => {
-    const made = makeTools(CALL_OWN, undefined, true, fixture);
+    const made = makeTools(CALL_OWN, undefined, "proxy", fixture);
     const { result, section } = await searchKind(made, args);
     return { ...made, result, payload: section };
   };
@@ -334,7 +335,7 @@ describe("search — integration_tool kind", () => {
     (payload.items as Array<{ id: string }>).map((tool) => tool.id);
 
   it("reports a malformed catalogue as an upstream failure before exposing its tools", async () => {
-    const made = makeTools(CALL_OWN, undefined, true, {
+    const made = makeTools(CALL_OWN, undefined, "proxy", {
       listing: () => Response.json({ tools: [{ connection_ids: 72 }] }),
     });
     const result = await made.byName
@@ -419,7 +420,7 @@ describe("search — integration_tool kind", () => {
 
   it("relays the listing route's refusal as an error result when the call names the kind, and leaves the kind out otherwise", async () => {
     for (const code of ["forbidden", "credential_proxy_closed"]) {
-      const made = makeTools(CALL_OWN, undefined, true, {
+      const made = makeTools(CALL_OWN, undefined, "proxy", {
         listing: () => problem(403, code, "Refused"),
       });
       const named = await made.byName
@@ -552,7 +553,7 @@ describe("search — integration_tool kind", () => {
 
 describe("call_integration_tool — tool", () => {
   const callWith = async (args: Record<string, unknown>, fixture: Fixture = {}) => {
-    const made = makeTools(CALL_OWN, undefined, true, fixture);
+    const made = makeTools(CALL_OWN, undefined, "proxy", fixture);
     const result = await made.byName.get("call_integration_tool")!.handler(args, noExtra);
     return { ...made, result, payload: parseResult(result) };
   };
@@ -608,7 +609,7 @@ describe("call_integration_tool — tool", () => {
 
   it("cancels the listing it resolves the tool with when the MCP request is cancelled", async () => {
     const cancel = new AbortController();
-    const made = makeTools(CALL_OWN, undefined, true, {
+    const made = makeTools(CALL_OWN, undefined, "proxy", {
       listing: (req) =>
         new Promise<Response>((_, reject) => {
           cancel.abort();
@@ -1362,7 +1363,7 @@ describe("typed tools of a remote MCP integration", () => {
     paths.find((req) => new URL(req.url).pathname.endsWith("/tools/call"));
 
   it("lists a typed tool as the listing describes it, describe giving its schema", async () => {
-    const made = makeTools(CALL_OWN, undefined, true, fixture);
+    const made = makeTools(CALL_OWN, undefined, "proxy", fixture);
     const { section: payload } = await searchKind(made, {
       integration: REMOTE,
       query: "search",
@@ -1386,7 +1387,7 @@ describe("typed tools of a remote MCP integration", () => {
 
   it("describes a tool whose schemas were reduced with the steps applied", async () => {
     const reduced = [...TOOL_DESCRIPTOR_REDUCTIONS];
-    const made = makeTools(CALL_OWN, undefined, true, {
+    const made = makeTools(CALL_OWN, undefined, "proxy", {
       listing: listingOf([
         remoteTool({ input_schema: { type: "object" }, schema_reduced: reduced }),
       ]),
@@ -1440,7 +1441,7 @@ describe("typed tools of a remote MCP integration", () => {
   });
 
   it("marks a tool whose server could not be listed", async () => {
-    const made = makeTools(CALL_OWN, undefined, true, {
+    const made = makeTools(CALL_OWN, undefined, "proxy", {
       listing: listingOf([
         remoteTool({ catalog_unreadable: true, input_schema: { type: "object" } }),
       ]),
@@ -1455,7 +1456,7 @@ describe("typed tools of a remote MCP integration", () => {
     const made = makeTools(
       CALL_OWN,
       () => Response.json({ result: { content: [] } }),
-      true,
+      "proxy",
       fixture,
     );
     await made.byName
@@ -1487,7 +1488,7 @@ describe("typed tools of a remote MCP integration", () => {
       code: "credential_not_found",
       request_id: "req_1",
     };
-    const made = makeTools(CALL_OWN, () => Response.json({}), true, {
+    const made = makeTools(CALL_OWN, () => Response.json({}), "proxy", {
       listing: listingOf([], { unlisted: [{ integration_package_id: REMOTE, refusal }] }),
     });
     const result = await made.byName
@@ -1504,7 +1505,7 @@ describe("typed tools of a remote MCP integration", () => {
       // The server's own `_meta`, and its claim to the platform's mark.
       _meta: { "acme.example/page": 2, "dev.appstrate/relayed": false },
     };
-    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), true, fixture);
+    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), "proxy", fixture);
     const result = await made.byName
       .get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: { q: "invoices" } }, noExtra);
@@ -1523,7 +1524,7 @@ describe("typed tools of a remote MCP integration", () => {
   });
 
   it("refuses a missing required argument before calling", async () => {
-    const made = makeTools(CALL_OWN, () => Response.json({}), true, fixture);
+    const made = makeTools(CALL_OWN, () => Response.json({}), "proxy", fixture);
     const result = await made.byName
       .get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: {} }, noExtra);
@@ -1533,7 +1534,7 @@ describe("typed tools of a remote MCP integration", () => {
 
   it("refuses an unknown key when the schema closes its properties, sending nothing", async () => {
     const closed = { ...inputSchema, additionalProperties: false };
-    const made = makeTools(CALL_OWN, () => Response.json({}), true, {
+    const made = makeTools(CALL_OWN, () => Response.json({}), "proxy", {
       listing: listingOf([remoteTool({ input_schema: closed })]),
     });
     const result = await made.byName
@@ -1552,7 +1553,7 @@ describe("typed tools of a remote MCP integration", () => {
   });
 
   it("treats a closed schema without properties as allowing no key", async () => {
-    const made = makeTools(CALL_OWN, () => Response.json({}), true, {
+    const made = makeTools(CALL_OWN, () => Response.json({}), "proxy", {
       listing: listingOf([
         remoteTool({ input_schema: { type: "object", additionalProperties: false } }),
       ]),
@@ -1574,7 +1575,7 @@ describe("typed tools of a remote MCP integration", () => {
     const made = makeTools(
       CALL_OWN,
       () => Response.json({ result: { content: [{ type: "text", text: "ok" }] } }),
-      true,
+      "proxy",
       {
         listing: listingOf([
           remoteTool({ input_schema: { type: "object", additionalProperties: false, ...extra } }),
@@ -1591,7 +1592,7 @@ describe("typed tools of a remote MCP integration", () => {
     const made = makeTools(
       CALL_OWN,
       () => Response.json({ result: { content: [{ type: "text", text: "ok" }] } }),
-      true,
+      "proxy",
       fixture,
     );
     await made.byName
@@ -1602,7 +1603,7 @@ describe("typed tools of a remote MCP integration", () => {
 
   it("relays a tool's own isError result as is", async () => {
     const upstream = { content: [{ type: "text" as const, text: "bad q" }], isError: true };
-    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), true, fixture);
+    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), "proxy", fixture);
     const result = await made.byName
       .get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: { q: "x" } }, noExtra);
@@ -1615,7 +1616,7 @@ describe("typed tools of a remote MCP integration", () => {
 
   it("explains missing_scopes in a typed tool's usage only", async () => {
     const remote = await describeTool(
-      makeTools(CALL_OWN, undefined, true, fixture),
+      makeTools(CALL_OWN, undefined, "proxy", fixture),
       "acme_docs__search",
     );
     const apiCall = await describeTool(makeTools(CALL_OWN), TOOL);
@@ -1631,7 +1632,7 @@ describe("typed tools of a remote MCP integration", () => {
     const many = Array.from({ length: MAX_LISTED_SCOPES + 5 }, (_, i) => `scope.${i}`);
     const few = ["a", "b"];
     const search = async (scopes: string[]) => {
-      const made = makeTools(CALL_OWN, undefined, true, {
+      const made = makeTools(CALL_OWN, undefined, "proxy", {
         listing: listingOf([remoteTool({ connections: [connection({ scopes_granted: scopes })] })]),
       });
       const { section: payload } = await searchKind(made, { integration: REMOTE });
@@ -1649,7 +1650,7 @@ describe("typed tools of a remote MCP integration", () => {
     const made = makeTools(
       CALL_OWN,
       () => problem(502, "bad_gateway", "The MCP server failed."),
-      true,
+      "proxy",
       fixture,
     );
     const result = await made.byName
@@ -1662,7 +1663,7 @@ describe("typed tools of a remote MCP integration", () => {
 
 describe("search — what an integration_tool search says it leaves out", () => {
   const search = async (args: Record<string, unknown>, fixture: Fixture) =>
-    (await searchKind(makeTools(CALL_OWN, undefined, true, fixture), args)).section;
+    (await searchKind(makeTools(CALL_OWN, undefined, "proxy", fixture), args)).section;
   const first = (payload: Record<string, unknown>) => (payload.items as { id: string }[])[0]!.id;
   const named = (name: string, description = "Acme Items.") => apiCallTool({ name, description });
 
@@ -1870,7 +1871,7 @@ describe("call_integration_tool — a result past the budget", () => {
         { type: "text", text: "tail" },
       ],
     };
-    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), true, fixture);
+    const made = makeTools(CALL_OWN, () => Response.json({ result: upstream }), "proxy", fixture);
     const result = await made.byName
       .get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: {} }, noExtra);
@@ -1899,7 +1900,7 @@ describe("call_integration_tool — a result past the budget", () => {
 
   /** What `call_integration_tool` relays for a tool answering `upstream`. */
   const relayedResult = (upstream: Record<string, unknown>) =>
-    makeTools(CALL_OWN, () => Response.json({ result: upstream }), true, fixture)
+    makeTools(CALL_OWN, () => Response.json({ result: upstream }), "proxy", fixture)
       .byName.get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: {} }, noExtra);
   const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -1965,7 +1966,7 @@ describe("call_integration_tool — a result past the budget", () => {
         },
       ]),
     };
-    const made = makeTools(CALL_OWN, () => Response.json({}), true, withOutput);
+    const made = makeTools(CALL_OWN, () => Response.json({}), "proxy", withOutput);
     expect((await describeTool(made, "acme_docs__search")).output_schema).toEqual(outputSchema);
   });
 });
