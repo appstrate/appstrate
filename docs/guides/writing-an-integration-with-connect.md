@@ -130,11 +130,11 @@ sibling is never advertised as callable.
 Every auth method MUST declare a `delivery` block (§7.6). Three injection modes are
 defined; an auth method MUST NOT mix `http` with `env` / `files`.
 
-| Mode    | Vocabulary                                                          | Maps to                                                  | Use when                                                                                      |
-| ------- | ------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `http`  | `{ in, name, prefix?, value, encoding?, allow_server_override? }`   | OpenAPI Security Scheme location + AFPS `value` template | Server never sees the secret — sidecar injects it on outbound requests (MITM proxy injection) |
-| `env`   | Map of `ENV_NAME → { value, sensitive? }`                           | Kubernetes-style env                                     | `source.kind: "local"` — the MCP server reads the credential from its own env                 |
-| `files` | Map of `<path> → { value, mode? }` (octal string, default `"0400"`) | Kubernetes-style file mount                              | Tooling that reads a cert / key from disk (`mtls`, gcloud service-account JSON, …)            |
+| Mode    | Vocabulary                                                          | Maps to                                                  | Use when                                                                                                                                                                                                 |
+| ------- | ------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `http`  | `{ in, name, prefix?, value, encoding?, allow_server_override? }`   | OpenAPI Security Scheme location + AFPS `value` template | The platform injects the secret, in a header or a query parameter: on `api_call` and remote MCP requests, and through the sidecar's MITM proxy for a local server, which never sees it                   |
+| `env`   | Map of `ENV_NAME → { value, sensitive? }`                           | Kubernetes-style env                                     | `source.kind: "local"` — the MCP server reads the credential from its own env. With `source.kind: "none"`, declares a key the call places itself ([path or body](#a-key-in-the-url-path-or-in-the-body)) |
+| `files` | Map of `<path> → { value, mode? }` (octal string, default `"0400"`) | Kubernetes-style file mount                              | Tooling that reads a cert / key from disk (`mtls`, gcloud service-account JSON, …)                                                                                                                       |
 
 Value templates use the Arazzo runtime-expression grammar embedded as `{$expr}` —
 e.g. `{$credential.access_token}`, or `{$variable.<name>}` for a declared
@@ -151,6 +151,15 @@ imported, since the platform does not evaluate it.
     "name": "Authorization",
     "prefix": "Bearer ",
     "value": "{$credential.access_token}"
+  }
+}
+
+// http — query parameter, for an API that reads its key nowhere else
+"delivery": {
+  "http": {
+    "in": "query",
+    "name": "api_key",
+    "value": "{$credential.api_key}"
   }
 }
 
@@ -184,9 +193,58 @@ imported, since the platform does not evaluate it.
 }
 ```
 
-`allow_server_override` (default `false`) governs whether the source server may
-override the injected header. Keep it `false` unless you have a reason — defence in
-depth against an integration that accidentally pre-empts the injection.
+`allow_server_override` (default `false`) governs whether the caller (the source server, or
+the agent through `api_call`) may override the injected header or query parameter. Keep it
+`false` unless you have a reason — defence in depth against an integration that accidentally
+pre-empts the injection.
+
+### `delivery.http.in` — header or query parameter
+
+| `in`     | Accepted on                            | Notes                                                                                            |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `header` | `api_key`, `oauth2`, `basic`, `custom` | The choice whenever the API accepts it: servers and proxies write query strings in their logs    |
+| `query`  | `api_key`, `custom`                    | Refused on `oauth2` (RFC 9700 §4.3.2) and on `basic` (RFC 7617, a header scheme)                 |
+| `cookie` | none                                   | A cookie is a request header: write `in: "header"`, `name: "Cookie"`, `prefix: "<cookie name>="` |
+
+An `mtls` auth takes no `delivery.http` at all.
+
+With `in: "query"`:
+
+- The parameter is written on the request as it leaves, after every URL check: `authorized_uris`
+  is matched without it, so an exact entry (`https://api.example.com/v1/items`) works. The rules
+  that bind a header credential bind it too: bounded hosts, no plain `http://`, the refresh and
+  reconnection on a `401`, and no credential on a hop to an origin the allowlist does not name.
+- A parameter the caller wrote under the same name (decoded, case-sensitive) is replaced, unless
+  `allow_server_override` is `true`. The other parameters keep their bytes and their order.
+- `prefix` and `encoding: "base64"` apply as for a header, then the value is percent-encoded.
+- Errors, logs, events and the call journal never carry the value. In the `Location`,
+  `Content-Location`, `Link` and `Refresh` response headers, a repeated `name=value` pair reads
+  `name=REDACTED`.
+- **A response body is not rewritten.** An API that repeats the request URL in its body (a
+  "next page" link) shows the key to the caller.
+
+### A key in the URL path or in the body
+
+`delivery.http` has no such placement: the call places the key. Declare the credential under
+`delivery.env`, on a `source.kind: "none"` integration that exposes `api_call`. No server receives
+the variable; the block declares the credential without having the platform inject it.
+
+```jsonc
+"authorized_uris": ["https://push.example.com/**"],
+"delivery": {
+  "env": {
+    "PUSH_DEVICE_KEY": { "value": "{$credential.device_key}", "sensitive": true }
+  }
+}
+```
+
+The agent writes `{{device_key}}` in the `api_call` target
+(`https://push.example.com/{{device_key}}/send`), or in the body with substitution turned on:
+`substitute_body` in the chat and over MCP, `substituteBody` in a run. Name the field in
+`INTEGRATION.md`: a run does not list the fields of a credential. Such a call must match
+`authorized_uris` even when the auth sets `allow_all_uris`, and a redirect that leaves the list is
+refused. `integration-telegram` and `integration-webhooks` in `scripts/system-packages/` are the
+reference manifests.
 
 ---
 
@@ -805,8 +863,8 @@ fields under the `dev.appstrate/connect` vendor extension key in `_meta` (§10).
   returns: once declared, a login returning any other name fails. These are the names you can
   reference in `delivery.*.value` as `{$credential.<name>}`.
 - `delivery.http` — a session cookie is sent as a `Cookie` header whose value names the
-  cookie. AFPS also defines `in: "cookie"` and `in: "query"`; the import refuses both,
-  only `in: "header"` is implemented.
+  cookie. AFPS also defines `in: "cookie"`, which the import refuses in favour of that header.
+  See [`delivery.http.in`](#deliveryhttpin--header-or-query-parameter).
 
 > **Where the tool is named.** `connect.tool` must be present for either orchestrated mode.
 > The name is read from `connect._meta["dev.appstrate/connect"].tool`, else from the AFPS
@@ -1371,7 +1429,7 @@ rejects it.
 - `credentials.schema` `$ref` MUST be local fragment-only (`#/...`) — external or
   remote `$ref` is rejected to prevent schema-fetch SSRF (§7.5, §8.7).
 - `delivery.http` (proxy injection) and `delivery.env` / `delivery.files` (server
-  holds the secret) are mutually exclusive per auth method. Use `http` whenever the
+  holds the secret, or the call places it) are mutually exclusive per auth method. Use `http` whenever the
   source server has no business reading the credential.
 - For OAuth discovery, the consumer MUST validate `issuer` equality before using any
   endpoint from a `.well-known/` document (§7.3, §8.7).

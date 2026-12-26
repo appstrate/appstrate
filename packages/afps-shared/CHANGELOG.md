@@ -31,6 +31,18 @@ consumer's publish rather than the first user's `npm install`.
   `upstreamProxyAddress(proxy)` gives its `host:port`, IPv6 bracketed.
 - `TEXT_SHAPED_MEDIA_TYPES` (`mime`) gains `application/x-sql`, the type a `.sql` name maps to: such
   a file or response body is read as text (#2748).
+- **`HttpDeliveryPlacement`** (`./delivery-http`): `"header" | "query"`, where `delivery.http` puts a
+  credential. (#2867)
+- **`guardedFetchChain`** (`./guarded-fetch`) takes a credential to send as a query parameter. It is
+  written on a hop's request only while credentials are forwarded; the URL the callbacks and
+  `finalUrl` give does not hold it. (#2867)
+
+### Changed
+
+- **BREAKING: `HttpDeliveryConfig`** (`./delivery-http`) names a placement and a name:
+  `{ in?, name?, prefix?, valueFrom?, allowServerOverride? }`. `headerName` is `name` and
+  `headerPrefix` is `prefix`, in what `projectHttpDeliveryConfig` returns and in
+  `AUTH_TYPE_HTTP_DEFAULTS` too; `in` is `"header"` or `"query"`. (#2867)
 
 ## [0.14.1] — 2026-11-24
 

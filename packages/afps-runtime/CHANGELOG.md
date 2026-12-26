@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **BREAKING** — a `delivery.http` credential is a header or a query parameter (#2867), so the resolvers subpath names a placement and a name. `HttpDeliveryPlan` is `{ in, name, prefix, value, allowServerOverride }` (was `headerName`, `headerPrefix`). `HttpDeliveryInjectionDecision` is `none`, `{ kind: "caller_override", in, name }` or `{ kind: "inject", in, name, value }` (was `headerName`, and `header: { name, value }`).
+- `LocalIntegrationResolver` sends a credential declared `in: "query"` as a query parameter (#2867). `authorized_uris` are matched without it, and a `Location`, `Content-Location`, `Link` or `Refresh` response header that repeats it reads `REDACTED`. The local credentials file is unchanged: its `injection` is a header.
+- The `api_call` argument descriptions say that a `{{field}}` goes anywhere in the target, in a header, or in the body with `substituteBody` (#2867).
 - `renderPlatformPrompt` lists the values given under `## User Input` when the input schema declares no property, as it does without a schema. It listed none (#2850).
 - `renderPlatformPrompt` takes `clientTools`, the names of the tools the calling application executes itself: the task says that calling one ends the run. `continues.answered` says that the application answered the calls of the run before; launched on those results alone, the task has no `## User Input` (#2839).
 - `TerminalRunResult` takes `handedOver: true`: the run succeeded by handing a call over to the application that launched it, and owes no `output`. The platform does not read it off a remote runner's finalize body (#2839).

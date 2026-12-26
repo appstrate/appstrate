@@ -68,9 +68,9 @@ The agent's loop runs in the platform, which holds the credentials. A local inte
 
 1. **The agent never sees a credential.** For `api_call`, the platform checks the target against the connection's `authorized_uris`, adds the credential and forwards the request. The agent only gets the response (status, filtered headers, body).
 2. **Credentials are bound to hosts.** A request that carries a credential must match a pattern of `authorized_uris`, and so must every redirect hop.
-3. **With `http` delivery, a local integration's server never reads the token either.** A per-run proxy in the sidecar adds the header on the way out, refreshes an expiring OAuth token and retries once after a `401`.
+3. **With `http` delivery, a local integration's server never reads the token either.** A per-run proxy in the sidecar adds the credential on the way out, refreshes an expiring OAuth token and retries once after a `401`.
 
-How a credential reaches the service is the auth's `delivery` block: `http` (a header, cookie or similar), `env` (environment variables of a local runner) or `files` (a mounted file, for certificates and SSH keys). Only `env` and `files` hand the secret to a runner, and that runner reaches only the hosts its connection allows.
+How a credential reaches the service is the auth's `delivery` block: `http` (a request header, a `Cookie` header included, or a query parameter), `env` (environment variables of a local runner) or `files` (a mounted file, for certificates and SSH keys). Only `env` and `files` hand the secret to a runner, and that runner reaches only the hosts its connection allows. An API that wants its key in the URL path or in the body is covered in [Choose where the key goes](/integrations/custom-integrations#choose-where-the-key-goes).
 
 `authorized_uris` entries are glob patterns, such as `https://api.stripe.com/**`. A pattern may contain a connection field (`{$credential.site_url}/**` for WordPress) or a [connection variable](/integrations/custom-integrations#connection-variables). A credential cannot use `allow_all_uris`. The rules for host wildcards are in [Custom Integrations](/integrations/custom-integrations#several-fields-custom-auth). Private and loopback addresses are blocked by default, as are `localhost` and `*.localhost`.
 

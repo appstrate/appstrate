@@ -753,6 +753,11 @@ depends on one reads `{$credential.<field>}`, and you target it by writing
 is `{$credential.webhook_url}` alone, `https://{{host}}/v1/items` for
 `https://{$credential.host}/**`); the platform fills it in.
 
+A `{{<field>}}` works anywhere in `target`, a path segment or a query value included,
+in a header value, and in the body with `substitute_body: true`. That is how to call an
+API that wants its key in the URL path or in the body. The field names are in
+`getIntegration`, under `manifest.auths.<auth_key>.credentials.schema`.
+
 #### Calling an `api_call`
 
 `call_integration_tool` takes the `tool` (the integration tool's `id`) and its
@@ -770,7 +775,7 @@ shared one; required when the tool lists several and the integration also
 has connections of another auth). A batch therefore never mixes two
 integrations.
 
-The platform injects the credential: a
+The platform injects the credential, in a header or a query parameter: a
 header of your own platform request (`Authorization`, `Cookie`, …) or one of
 the proxy's control headers is refused in `headers`, and the whole call is
 refused before anything is sent when an argument is malformed. Requests run

@@ -128,7 +128,7 @@ If you author through an agent connected to the instance's MCP server, its `get_
 
 The auth's `delivery` says how the credential is used. There are two ways, and one auth cannot mix them.
 
-**The server never sees it.** `delivery.http` describes a request header. The run's sidecar adds it to the requests the server sends to the auth's `authorized_uris`, and refreshes an expiring OAuth token during the run. Prefer it when the server only makes HTTPS calls.
+**The server never sees it.** `delivery.http` describes a request header or, for an API that reads its key only from the URL, a [query parameter](/integrations/custom-integrations#choose-where-the-key-goes). The run's sidecar adds it to the requests the server sends to the auth's `authorized_uris`, and refreshes an expiring OAuth token during the run. Prefer it when the server only makes HTTPS calls.
 
 **The server receives it.** Use `delivery.env`, `delivery.files`, or both, when the program needs the secret itself (a CLI, an SSH key, a client certificate):
 
