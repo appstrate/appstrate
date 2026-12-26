@@ -151,6 +151,15 @@ describe("the creation of an assistant", () => {
     );
   });
 
+  it("is created in an organization that took a scope of the platform's before it was reserved", async () => {
+    for (const slug of ["appstrate", "inline"]) {
+      const early = await createTestContext({ orgSlug: slug });
+      const { sheet } = await open(early);
+      expect(sheet.id).toStartWith(`@${slug}-org/assistant-`);
+      expect((await open(early)).sheet.id).toBe(sheet.id);
+    }
+  });
+
   it("describes it with nothing, which a manifest may leave out", async () => {
     const { packageId } = await assistantOf(ctx);
     const manifest = (await savedAgents())[0]!.draftManifest;

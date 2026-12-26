@@ -11,6 +11,7 @@ import {
   PLATFORM_INTEGRATION_ID,
   PLATFORM_INTEGRATION_RANGE,
 } from "@appstrate/core/integration";
+import { isReservedScope } from "@appstrate/core/naming";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
@@ -167,8 +168,10 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
     .from(profiles)
     .where(eq(profiles.id, userId));
   const wording = WORDING[profile?.language === "en" ? "en" : "fr"];
+  // An organization may hold a slug since before the platform reserved it: no package goes under it.
+  const owner = isReservedScope(org!.slug) ? `${org!.slug}-org` : org!.slug;
   // Random: an id is read by others in a run's record, and says nothing of the person.
-  const packageId = `@${org!.slug}/assistant-${crypto.randomUUID().slice(0, 8)}`;
+  const packageId = `@${owner}/assistant-${crypto.randomUUID().slice(0, 8)}`;
 
   await createOrgItem(
     orgId,
