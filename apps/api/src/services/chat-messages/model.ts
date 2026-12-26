@@ -16,7 +16,7 @@ import { isModelSelectable } from "@appstrate/core/model-selectable";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
-import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 import { conflict, invalidRequest } from "../../lib/errors.ts";
 import { choosableModel } from "../assistant/settings.ts";
 import {
@@ -156,11 +156,11 @@ export interface MessageModel {
   served: BoundModel;
   /** The settings sent to it; `columns` keeps those asked for. */
   generation: ModelGenerationSettings;
-  binding: ResolvedPiChatModelBinding;
+  binding: LoopModelBinding;
   /** What the message's run records of what serves it. */
   columns: MessageClaim["model"];
   /** The binding the conversation's title is written with: its spend is the conversation's alone. */
-  titleBinding: ResolvedPiChatModelBinding;
+  titleBinding: LoopModelBinding;
 }
 
 export type MessageModelOutcome = { rejection: UsageRejection } | { model: MessageModel };

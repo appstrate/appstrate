@@ -37,7 +37,7 @@ import {
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
-import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 import {
   loadAttachmentImages,
   readPromptPdfs,
@@ -61,6 +61,7 @@ import { conversationHost, userModelText, type ConversationHostOptions } from ".
 import { afterSummary } from "./after-summary.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import { loopModelOptions } from "../run-loop/loop-model.ts";
+import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 
@@ -97,7 +98,7 @@ export interface MessageLoopInput {
   /** The model that answers. */
   model: Parameters<typeof loopModelOptions>[0];
   /** Resolved Pi model, authentication transport and metering ownership. */
-  modelBinding: ResolvedPiChatModelBinding;
+  modelBinding: LoopModelBinding;
   /** Appstrate preset id (org model row id). */
   presetId: string;
   /** The model's display name, frozen on the turn. */
@@ -129,12 +130,9 @@ export interface MessageLoopInput {
   /** The tool the message asks the person with, whose call ends it. */
   question?: ClientTool;
   /** The platform MCP server the turn's tools come from. */
-  platformMcp: {
-    url: string;
+  platformMcp: AppstrateMcpAccess & {
     /** What the tools read and record of the conversation. */
     organization: TurnSpaces;
-    headers: Record<string, string>;
-    fetch: typeof fetch;
     own?: Parameters<typeof buildPlatformMcpTools>[0]["own"];
     surfaceKey?: string;
     /** The model the turn's inline runs launch on — see `BuildPlatformMcpToolsOptions`. */

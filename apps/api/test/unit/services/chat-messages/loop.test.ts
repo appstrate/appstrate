@@ -938,7 +938,6 @@ describe("runMessageLoop against a stub provider", () => {
           modelId: "claude-sonnet-4-5",
           apiShape: "anthropic-messages",
           baseUrl: ORIGIN,
-          accessToken: "test-inline",
           input: ["text"],
           contextWindow: window,
           maxTokens: 8_192,
@@ -1006,6 +1005,14 @@ describe("runMessageLoop against a stub provider", () => {
       });
       // 21,000 tokens at $1 a million, then 112,000 at $5: the second call is past the tier.
       expect(endings[0]!.cost).toBeCloseTo(0.021 + 0.56, 6);
+    }, 30_000);
+
+    it("records what a model without a price used, and no cost: 0 would read as a free answer", async () => {
+      anthropicCompletion = () => ({ input: 12, output: 4 });
+      const model = { ...orgModel(), apiShape: "anthropic-messages", cost: null };
+      const { endings } = await runTurn({ model });
+      expect(endings[0]!.usage).toMatchObject({ input_tokens: 12, output_tokens: 4 });
+      expect(endings[0]!.cost).toBeUndefined();
     }, 30_000);
 
     it("records a settled provider call when the session then throws", async () => {
@@ -1752,7 +1759,6 @@ describe("runMessageLoop against a stub provider", () => {
             modelId: "codex-test",
             apiShape: "openai-codex-responses",
             baseUrl: codex.url.origin,
-            accessToken: `test.${claims}.test`,
             cost: null,
             contextWindow: 128000,
             maxTokens: 4096,
@@ -1762,7 +1768,7 @@ describe("runMessageLoop against a stub provider", () => {
           { pi_provider: "openai-codex", pi_dialect: null },
         );
         const { entries } = await runTurn({
-          binding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+          binding: { ...binding, requests: subscriptionRequests(`test.${claims}.test`) },
           ...attaching("pdf"),
           readAttachment: readFiles,
         });
@@ -2597,7 +2603,6 @@ describe("runMessageLoop against a stub provider", () => {
           modelId: "live-model",
           apiShape: "openai-completions",
           baseUrl: `${server.url.origin}/v1`,
-          accessToken: "tok",
           cost: null,
           contextWindow: 128_000,
           maxTokens: 4_096,

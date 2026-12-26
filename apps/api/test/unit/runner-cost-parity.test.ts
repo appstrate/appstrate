@@ -59,7 +59,6 @@ function hostedModel() {
       maxTokens: null,
       reasoning: false,
       input: null,
-      accessToken: "subscription",
     },
     { pi_provider: "anthropic", pi_dialect: null },
   ).model;

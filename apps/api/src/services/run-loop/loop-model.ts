@@ -11,7 +11,7 @@ import { PLATFORM_MODEL_TRANSPORT, type PiRunnerOptions } from "@appstrate/runne
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
-  type ResolvedPiChatModelBinding,
+  type LoopModelBinding,
 } from "@appstrate/runner-pi/model-binding";
 import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
 import { invalidRequest } from "../../lib/errors.ts";
@@ -58,12 +58,11 @@ export function bindLoopModel({
   proxy,
   onDead,
   deps = {},
-}: LoopModelInput): ResolvedPiChatModelBinding {
+}: LoopModelInput): LoopModelBinding {
   const delivery = resolveCredentialDelivery(model);
   assertOauthRunNotAliased({
     isOauthCredential: delivery.route === "sidecar",
     aliased: model.aliased,
-    providerId: model.providerId,
   });
   if (isBlockedEgressUrl(model.baseUrl)) throw blockedBaseUrl(model);
   const listed = { pi_provider: model.piProvider, pi_dialect: model.dialect };
@@ -80,11 +79,7 @@ export function bindLoopModel({
       refresh: () => refreshOAuthToken(credentialId, run.orgId),
       ...(onDead ? { onDead } : {}),
     });
-    // Pi only needs a key to count the provider as configured: every request carries the
-    // credential `requests` gives it, which shapes it too (an Anthropic subscription is
-    // recognised by its token).
-    const accessToken = "subscription";
-    return { ...createPiOAuthModelBinding({ ...model, accessToken }, listed), requests };
+    return { ...createPiOAuthModelBinding(model, listed), requests };
   }
   // The llm-proxy serves the model the run or the message is pinned to, whatever id the request
   // names: here the one its readers know.
@@ -104,7 +99,7 @@ export function bindLoopModel({
  */
 export function loopModelOptions(
   model: Pick<ResolvedModel, "aliased" | "aliasId" | "modelId" | "cost">,
-  binding: ResolvedPiChatModelBinding,
+  binding: LoopModelBinding,
   { temperature, reasoning_level: thinkingLevel }: ModelGenerationSettings = {},
 ) {
   const env = getEnv();
