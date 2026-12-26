@@ -16,6 +16,7 @@ import { parseUrlTemplate } from "@appstrate/afps-shared/connection-variables";
 import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
 import {
   AUTH_TYPE_HTTP_DEFAULTS,
+  httpDeliveryTarget,
   type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 import { fieldSchemas } from "../integration-connect/credential-schema";
@@ -178,23 +179,14 @@ export interface AuthState {
   stored: Rec;
   storedApiCall: Rec;
   /** What each type left in the editor had, for a switch back to it. */
-  left: Partial<Record<AuthType, TypeBound>>;
+  left: Partial<Record<AuthType, ReturnType<typeof typeBound>>>;
 }
-
-/** The part of an auth that belongs to its type. */
-type TypeBound = Pick<
-  AuthState,
-  | "deliveryPlacement"
-  | "deliveryName"
-  | "deliveryPrefix"
-  | "deliveryValue"
-  | "deliveryEncoding"
-  | "credentialFields"
-  | "stored"
->;
 
 /** Every AFPS §7.2 auth type. A type missing here is read back as `api_key` and rewritten as one. */
 export const AUTH_TYPES = ["api_key", "oauth2", "basic", "custom", "mtls"] as const;
+
+/** The prefix sent for a stored `delivery.http`: its own, or its type's for a header without one. */
+const sentPrefix = (type: AuthType, http: Rec) => httpDeliveryTarget(type, http)?.prefix ?? "";
 
 function readAuth(key: string, raw: Rec, apiCalls: Rec): AuthState {
   const type = AUTH_TYPES.includes(raw.type as AuthType) ? (raw.type as AuthType) : "api_key";
@@ -211,7 +203,7 @@ function readAuth(key: string, raw: Rec, apiCalls: Rec): AuthState {
     allowAllUris: raw.allow_all_uris === true,
     deliveryPlacement: typeof http.in === "string" ? http.in : "header",
     deliveryName: typeof http.name === "string" ? http.name : "",
-    deliveryPrefix: typeof http.prefix === "string" ? http.prefix : "",
+    deliveryPrefix: sentPrefix(type, http),
     deliveryValue: typeof http.value === "string" ? http.value : "",
     deliveryEncoding: typeof http.encoding === "string" ? http.encoding : "",
     authorizationEndpoint:
@@ -261,9 +253,10 @@ function mergeScopeCatalog(baseRaw: unknown, entries: ScopeCatalogEntry[]): Rec[
 
 /**
  * Rebuilds credentials.schema from the field names. A surviving field keeps its definition and its
- * place in `required`, or out of it; a new one is required, as `known` defines it or a string.
+ * place in `required`, or out of it; a new one is required, a string unless `type` defines it.
  */
-function mergeCredentials(baseRaw: unknown, fields: string[], known: Rec = {}): Rec {
+function mergeCredentials(baseRaw: unknown, fields: string[], type: AuthType): Rec {
+  const known = fieldSchemas({ type, delivery: {} });
   const base = asRec(baseRaw);
   const baseSchema = asRec(base.schema);
   const baseProps = asRec(baseSchema.properties);
@@ -278,7 +271,7 @@ function mergeCredentials(baseRaw: unknown, fields: string[], known: Rec = {}): 
 
 /** `a` with these credential fields. A removed one is forgotten: added again, it is a new one. */
 export function changeCredentialFields(a: AuthState, credentialFields: string[]): AuthState {
-  const credentials = mergeCredentials(a.stored.credentials, credentialFields);
+  const credentials = mergeCredentials(a.stored.credentials, credentialFields, a.type);
   return { ...a, credentialFields, stored: { ...a.stored, credentials } };
 }
 
@@ -297,9 +290,12 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 
   // Preserve sibling delivery.env / delivery.files.
   const delivery = asRec(base.delivery);
-  if (a.deliveryName.trim()) {
+  // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
+  if (a.deliveryName.trim() && a.type !== "mtls") {
     const http: Rec = { ...asRec(delivery.http), in: a.deliveryPlacement, name: a.deliveryName };
-    if (a.deliveryPrefix) http.prefix = a.deliveryPrefix;
+    // Absent is not empty: the type's own prefix would be sent.
+    if (a.deliveryPrefix || sentPrefix(a.type, { ...http, prefix: undefined }))
+      http.prefix = a.deliveryPrefix;
     else delete http.prefix;
     if (a.deliveryValue) http.value = a.deliveryValue;
     else delete http.value;
@@ -327,7 +323,7 @@ function patchAuth(base: Rec, a: AuthState): Rec {
     if (!acquiresByConnectLogin(out)) delete out.credentials;
   } else {
     if (a.credentialFields.length > 0)
-      out.credentials = mergeCredentials(base.credentials, a.credentialFields);
+      out.credentials = mergeCredentials(base.credentials, a.credentialFields, a.type);
     else delete out.credentials;
     delete out.authorization_endpoint;
     delete out.token_endpoint;
@@ -384,15 +380,26 @@ const DELIVERY_START: Record<
   query: { deliveryName: "api_key", deliveryPrefix: "" },
 };
 
+/** Whether `a` names a header some type starts from, not one of its author's. */
+const namesDefaultHeader = (a: AuthState) =>
+  a.deliveryPlacement === "header" &&
+  Object.values(AUTH_TYPE_HTTP_DEFAULTS).some(
+    ({ name }) => name.toLowerCase() === a.deliveryName.toLowerCase(),
+  );
+
 /** `a` delivered in `placement`; a name and prefix left as they started follow it. */
 export function placeDelivery(a: AuthState, placement: HttpDeliveryPlacement): AuthState {
-  const start = Object.entries(DELIVERY_START).find(([from]) => from === a.deliveryPlacement)?.[1];
+  const { deliveryName, deliveryPrefix } = DELIVERY_START.query;
   const untouched =
-    start?.deliveryName === a.deliveryName && start.deliveryPrefix === a.deliveryPrefix;
+    namesDefaultHeader(a) ||
+    (a.deliveryPlacement === "query" &&
+      a.deliveryName === deliveryName &&
+      a.deliveryPrefix === deliveryPrefix);
   return { ...a, deliveryPlacement: placement, ...(untouched ? DELIVERY_START[placement] : {}) };
 }
 
-const typeBound = (a: AuthState): TypeBound => ({
+/** The part of an auth that belongs to its type. */
+const typeBound = (a: AuthState) => ({
   deliveryPlacement: a.deliveryPlacement,
   deliveryName: a.deliveryName,
   deliveryPrefix: a.deliveryPrefix,
@@ -402,78 +409,58 @@ const typeBound = (a: AuthState): TypeBound => ({
   stored: a.stored,
 });
 
-/** What a stored oauth2 connection holds: its token response (RFC 6749 §5.1). */
+/** What a stored oauth2 connection holds: the token response as the API keeps it (`oauthCredentials`). */
 const OAUTH2_FIELDS = ["access_token", "refresh_token", "token_type", "id_token", "scope"];
 
-/** The credential fields a connection of `a` holds; null when the manifest does not say. */
+/** The credential fields a connection of `a` holds; null for those a `connect` flow acquires. */
 function heldFields(a: AuthState): string[] | null {
   if (a.type === "oauth2") return OAUTH2_FIELDS;
-  if (a.type !== "custom" || a.stored.connect === undefined) return a.credentialFields;
-  const { login } = asRec(a.stored.connect);
-  return login === undefined ? null : Object.keys(asRec(asRec(login).outputs));
+  return a.type === "custom" && a.stored.connect !== undefined ? null : a.credentialFields;
 }
-
-/** The template `a` delivers: its own, or its type's default for none. */
-const deliveredValue = (a: AuthState) =>
-  a.deliveryValue || (AUTH_TYPE_HTTP_DEFAULTS[a.type]?.valueFrom.template ?? "");
 
 /** The fields the delivered value names and the connection does not hold: they render empty. */
 export function unstoredDeliveryFields(a: AuthState): string[] {
   const held = heldFields(a);
-  return held ? credentialTemplateRefs(deliveredValue(a)).filter((f) => !held.includes(f)) : [];
-}
-
-/** `a`'s credentials once `type`'s value replaces its own: the fields only that one named go. */
-function followingCredentials(
-  a: AuthState,
-  type: AuthType,
-): Pick<AuthState, "credentialFields" | "stored"> {
-  const known = fieldSchemas({ type, delivery: {} });
-  const replaced = credentialTemplateRefs(deliveredValue(a));
-  const { http: _replaced, ...delivery } = asRec(a.stored.delivery);
-  const elsewhere = credentialTemplateRefs(
-    JSON.stringify({ ...a.stored, authorized_uris: a.authorizedUris, delivery }),
-  );
-  const kept = a.credentialFields.filter((f) => !replaced.includes(f) || elsewhere.includes(f));
-  const credentialFields = [...new Set([...kept, ...Object.keys(known)])];
-  const credentials = mergeCredentials(a.stored.credentials, credentialFields, known);
-  return { credentialFields, stored: { ...a.stored, credentials } };
+  return held ? credentialTemplateRefs(a.deliveryValue).filter((f) => !held.includes(f)) : [];
 }
 
 /**
- * `a` as a `type` auth. A type it already had comes back as it was left. Otherwise what is still a
- * platform default follows the type, and what the author wrote stays, whether or not it still
- * works there (`unstoredDeliveryFields`).
+ * `a` as a `type` auth. A type it already had comes back as it was left, and a delivery that works
+ * there is kept whole. Otherwise a default header or value follows the type, and the author's own
+ * stays, whether or not it still works (`unstoredDeliveryFields`).
  */
 export function changeAuthType(a: AuthState, type: AuthType): AuthState {
   const left = { ...a.left, [a.type]: typeBound(a) };
   const next: AuthState = { ...a, ...left[type], type, left };
-  if (left[type]) return next;
-  // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
-  if (type === "mtls") return { ...next, deliveryName: "" };
   const start = AUTH_TYPE_HTTP_DEFAULTS[type];
-  if (!start) return next;
+  if (left[type] || !start) return next;
 
-  const defaults = Object.values(AUTH_TYPE_HTTP_DEFAULTS);
-  const written =
-    a.deliveryValue !== "" && defaults.every((d) => d.valueFrom.template !== a.deliveryValue);
-  const placed =
-    a.type !== "mtls" && AUTH_TYPE_HTTP_PLACEMENTS[type].some((p) => p === a.deliveryPlacement);
-  if (written && placed && unstoredDeliveryFields(next).length === 0) return next;
+  const placed = AUTH_TYPE_HTTP_PLACEMENTS[type].some((p) => p === a.deliveryPlacement);
+  const replaced =
+    a.deliveryValue === "" ||
+    Object.entries(AUTH_TYPE_HTTP_DEFAULTS).some(
+      ([other, d]) => other !== type && d.valueFrom.template === a.deliveryValue,
+    );
+  if (placed && !replaced && unstoredDeliveryFields(next).length === 0) return next;
 
-  const named =
-    a.deliveryPlacement !== "header" ||
-    defaults.every((d) => d.name !== a.deliveryName || d.prefix !== a.deliveryPrefix);
-  return {
-    ...next,
-    ...(placed && named
-      ? {}
-      : { deliveryPlacement: "header", deliveryName: start.name, deliveryPrefix: start.prefix }),
-    deliveryEncoding: start.valueFrom.encoding ?? "",
-    ...(written
-      ? {}
-      : { deliveryValue: start.valueFrom.template, ...followingCredentials(a, type) }),
-  };
+  const deliveryValue = replaced ? start.valueFrom.template : a.deliveryValue;
+  const named = credentialTemplateRefs([deliveryValue, ...a.authorizedUris].join(" "));
+  const dropped = credentialTemplateRefs(a.deliveryValue).filter((f) => !named.includes(f));
+  const fields = new Set([
+    ...a.credentialFields.filter((f) => !dropped.includes(f)),
+    ...Object.keys(fieldSchemas({ type, delivery: {} })),
+  ]);
+  return changeCredentialFields(
+    {
+      ...next,
+      ...(placed && !namesDefaultHeader(a)
+        ? {}
+        : { deliveryPlacement: "header", deliveryName: start.name, deliveryPrefix: start.prefix }),
+      deliveryValue,
+      deliveryEncoding: start.valueFrom.encoding ?? "",
+    },
+    [...fields],
+  );
 }
 
 export function emptyAuth(key: string): AuthState {

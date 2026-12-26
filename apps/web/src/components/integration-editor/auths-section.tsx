@@ -203,7 +203,8 @@ function DeliveryFields({
     header: t("integrationEditor.auths.placement.header"),
     query: t("integrationEditor.auths.placement.query"),
   };
-  const example = AUTH_TYPE_HTTP_DEFAULTS[auth.type]?.valueFrom.template ?? "{$credential.api_key}";
+  const start = AUTH_TYPE_HTTP_DEFAULTS[auth.type];
+  const example = start?.valueFrom.template ?? "{$credential.api_key}";
   const unstored = auth.deliveryName.trim() ? unstoredDeliveryFields(auth) : [];
 
   return (
@@ -238,7 +239,7 @@ function DeliveryFields({
         label={t("integrationEditor.auths.deliveryPrefix")}
         value={auth.deliveryPrefix}
         onChange={(v) => onChange({ deliveryPrefix: v })}
-        placeholder={inQuery ? undefined : "Bearer "}
+        placeholder={inQuery ? undefined : start?.prefix || "Bearer "}
       />
       <FormField
         id={`auth-delivery-value-${idx}`}

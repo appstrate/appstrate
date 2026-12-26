@@ -221,7 +221,7 @@ describe("integration-editor auths", () => {
       value: "{$credential.api_key}",
     });
     expect(auth.credentials.schema.required).toEqual(["api_key"]);
-    expect(auth.credentials.schema.properties.api_key).toEqual({ type: "string" });
+    expect(auth.credentials.schema.properties.api_key).toEqual({ type: "string", writeOnly: true });
   });
 
   it("emits allow_all_uris instead of authorized_uris when set", () => {
@@ -625,6 +625,16 @@ describe("integration-editor delivery placement", () => {
       value: "{$credential.api_key}",
     });
     expect(placeDelivery(inQuery, "header")).toEqual(start);
+    const key = changeAuthType(changeAuthType({ ...start, type: "custom" }, "oauth2"), "api_key");
+    expect(key.deliveryName).toBe("X-Api-Key");
+    expect(placeDelivery(key, "query")).toMatchObject({ deliveryName: "api_key" });
+  });
+
+  it("shows the prefix the platform sends for a header that declares none, and writes none", () => {
+    const http = { in: "header", name: "X-Token", value: "{$credential.access_token}" };
+    const row = getAuths(keyed(http, "oauth2"))[0]!;
+    expect(row.deliveryPrefix).toBe("Bearer ");
+    expect(httpOf(setAuths({}, [{ ...row, deliveryPrefix: "" }]))).toEqual({ ...http, prefix: "" });
   });
 
   it("keeps a name and a prefix the author wrote when the placement changes", () => {
@@ -685,12 +695,11 @@ describe("integration-editor delivery on a type switch", () => {
     },
   };
 
-  for (const from of ["api_key", "oauth2", "basic", "mtls"] as const) {
+  for (const from of ["api_key", "oauth2", "basic"] as const) {
     for (const to of ["api_key", "oauth2", "basic"] as const) {
       if (from === to) continue;
       it(`restarts a delivery left as it started, from ${from} to ${to}`, () => {
-        const http = from === "mtls" ? undefined : started[from];
-        const manifest = authOf(http, { type: from, fields: from === "api_key" ? [from] : [] });
+        const manifest = authOf(started[from], { type: from, fields: [] });
         expect(switched(manifest, to).delivery.http).toEqual(started[to]);
       });
     }
@@ -731,28 +740,50 @@ describe("integration-editor delivery on a type switch", () => {
       "username",
       "password",
     ]);
-    const env = { API_KEY: { value: API_KEY } };
-    const inEnv = authOf(undefined, { fields, delivery: { http: started.api_key, env } });
-    expect(Object.keys(switched(inEnv, "basic").credentials.schema.properties)).toEqual([
+    const inUri = authOf(started.api_key, {
+      fields,
+      authorized_uris: ["https://x.test/{$credential.api_key}/**"],
+    });
+    expect(Object.keys(switched(inUri, "basic").credentials.schema.properties)).toEqual([
       ...fields,
       "username",
       "password",
     ]);
   });
 
-  it("keeps the header the author named, its value following the type", () => {
-    const manifest = authOf({ in: "header", name: "X-Token", prefix: "v1 ", value: API_KEY });
-    expect(switched(manifest, "oauth2").delivery.http).toEqual({
-      in: "header",
-      name: "X-Token",
-      prefix: "v1 ",
-      value: "{$credential.access_token}",
+  // A header with no prefix is sent with its type's: having none has to be written.
+  for (const prefix of ["v1 ", ""]) {
+    it(`keeps the header the author named and its prefix "${prefix}", the value following`, () => {
+      const http = { in: "header", name: "X-Token", ...(prefix ? { prefix } : {}), value: API_KEY };
+      for (const type of ["oauth2", "basic"] as const) {
+        const { value, encoding } = { encoding: undefined, ...started[type] };
+        expect(switched(authOf(http), type).delivery.http).toEqual({
+          in: "header",
+          name: "X-Token",
+          prefix,
+          value,
+          encoding,
+        });
+      }
     });
+  }
+
+  it("restarts the prefix with a default header, whatever its case and its scheme", () => {
+    for (const http of [
+      { ...started.api_key, name: "X-API-Key" },
+      { ...started.api_key, name: "Authorization", prefix: "Token " },
+    ]) {
+      expect(switched(authOf(http), "oauth2").delivery.http).toEqual(started.oauth2);
+      expect(switched(authOf(http), "basic").delivery.http).toEqual(started.basic);
+    }
   });
 
   it("keeps a delivery that skips injection skipped", () => {
-    const manifest = authOf(undefined, { delivery: { env: { KEY: { value: API_KEY } } } });
-    expect(switched(manifest, "oauth2").delivery).toEqual({ env: { KEY: { value: API_KEY } } });
+    const env = { KEY: { value: API_KEY } };
+    expect(switched(authOf(undefined, { delivery: { env } }), "oauth2").delivery).toEqual({ env });
+    const files = { "/cert": { value: "{$credential.client_cert}" } };
+    const mtls = authOf(undefined, { type: "mtls", fields: ["client_cert"], delivery: { files } });
+    expect(switched(mtls, "api_key").delivery).toEqual({ files });
   });
 
   it("keeps whole a delivery the author wrote, while the new type holds its fields", () => {
@@ -770,7 +801,11 @@ describe("integration-editor delivery on a type switch", () => {
       expect(unstoredDeliveryFields(row)).toEqual([]);
       const written = (setAuths(manifest, [row]).auths as any).primary;
       expect(written).toEqual({ ...manifest.auths.primary, type });
+      expect(switched(manifest, "mtls", type)).toEqual(written);
     }
+    const bearer = { ...started.oauth2, value: API_KEY };
+    const custom = authOf(bearer, { type: "custom" });
+    expect(switched(custom, "api_key").delivery.http).toEqual(bearer);
   });
 
   it("keeps a value the author wrote and names what the new type does not hold", () => {
@@ -786,8 +821,12 @@ describe("integration-editor delivery on a type switch", () => {
       ...started.oauth2,
       value,
     });
-    const emptied = { ...row, deliveryValue: "" };
-    expect(unstoredDeliveryFields(emptied)).toEqual([]);
+    const git = authOf(
+      { ...started.basic, value: "x-access-token:{$credential.access_token}" },
+      { type: "oauth2" },
+    );
+    expect(unstoredDeliveryFields(changeAuthType(rowOf(git), "api_key"))).toEqual(["access_token"]);
+    expect(switched(git, "api_key").credentials.schema.required).toEqual(["api_key"]);
   });
 
   it("comes back whole from any type, with what each type was given", () => {
@@ -822,7 +861,7 @@ describe("integration-editor delivery on a type switch", () => {
     });
   });
 
-  it("knows the fields a connection holds, the outputs of a connect.login included", () => {
+  it("knows the fields a connection holds, and judges none that a connect flow acquires", () => {
     const token = "{$credential.token}";
     const http = { in: "header", name: "X-Token", value: token };
     const unstored = (rest: Record<string, unknown>) =>
@@ -831,15 +870,8 @@ describe("integration-editor delivery on a type switch", () => {
     expect(unstored({ fields: ["api_key"] })).toEqual(["token"]);
     expect(unstored({ type: "oauth2" })).toEqual(["token"]);
     const custom = { type: "custom", fields: ["username"] };
-    const outputs = { token: "$response.body#/token" };
-    expect(unstored({ ...custom, connect: { login: { outputs } } })).toEqual([]);
-    expect(unstored({ ...custom, connect: { login: { outputs: {} } } })).toEqual(["token"]);
-    // What a connect.tool produces is not in the manifest.
-    expect(unstored({ ...custom, connect: { tool: {} } })).toEqual([]);
-    // No value: the platform sends its type's default.
-    expect(unstoredDeliveryFields(rowOf(authOf({ name: "X" }, { fields: ["token"] })))).toEqual([
-      "api_key",
-    ]);
+    expect(unstored(custom)).toEqual(["token"]);
+    expect(unstored({ ...custom, connect: { login: {} } })).toEqual([]);
   });
 });
 
