@@ -103,6 +103,30 @@ describe("a conversation and its author's assistant", () => {
       return ((await response.json()) as { can_reply?: boolean }).can_reply;
     };
 
+    it("is a run whose message is what was asked, and which is not one of a conversation", async () => {
+      const { id } = await assistantRun(ctx);
+      const read = async (path: string) => {
+        const response = await app.request(path, {
+          headers: { ...authHeaders(ctx), "X-Space-Id": "" },
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as Record<string, unknown>;
+      };
+      const runsOf = `/api/orgs/${ctx.orgId}/runs`;
+      expect(await read(`${runsOf}?fields=id,input,message_field,of_assistant`)).toMatchObject({
+        data: [
+          {
+            id,
+            input: { message: "Résume ma semaine." },
+            message_field: "message",
+            of_assistant: true,
+          },
+        ],
+      });
+      expect(await read(`${runsOf}?in_conversation=false`)).toMatchObject({ data: [{ id }] });
+      expect(await read(`${runsOf}?in_conversation=true`)).toMatchObject({ data: [] });
+    });
+
     it("goes on from it, its spaces the run's, and leaves the run where it was", async () => {
       const beta = (await seedSpace({ orgId: ctx.orgId, name: "Beta" })).id;
       const call: TranscriptEntryBody = {

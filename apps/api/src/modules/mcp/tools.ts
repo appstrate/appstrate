@@ -1075,7 +1075,8 @@ function buildDescribeTool(
       "can still be refused on the record it acts on; that refusal names its reason." +
       (kinds.includes("agent")
         ? " An `agent`: its launch contract at the definition a launch by you runs (input " +
-          "schema, stored values, locked fields, output, declared integrations)" +
+          "schema and, in `message_field`, the name of the input field that holds what the user says to " +
+          "it, stored values, locked fields, output, declared integrations)" +
           (surface.runs ? " and the `run_with` call that launches it." : ".")
         : "") +
       (kinds.includes("skill")

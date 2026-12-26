@@ -34,11 +34,7 @@ import {
   type RunListPageOptions,
   type RunListFilters,
 } from "../../lib/run-list-filters.ts";
-import {
-  conversationKey,
-  latestOfConversation,
-  savedInteractionMode,
-} from "../../lib/run-conversation.ts";
+import { conversationKey, latestOfConversation } from "../../lib/run-conversation.ts";
 import { projectFields } from "../../lib/list-query.ts";
 import { db, toRows, type Db } from "@appstrate/db/client";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
@@ -148,6 +144,8 @@ import { readAnsweringRuns, readRelatedRuns } from "./related-runs.ts";
 import { readConversations } from "./run-conversations.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 import { ofAssistantSql } from "../assistant/lock.ts";
+import { REQUEST_FIELD } from "../assistant/request-field.ts";
+import type { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
 export type RunHistoryField = (typeof RUN_HISTORY_FIELDS)[number];
@@ -263,7 +261,8 @@ const enrichedRunColumns = {
   previousRunId: runs.previousRunId,
   conversationId: runs.conversationId,
   messageSessionId: runs.messageSessionId,
-  interactionMode: runs.interactionMode,
+  messageField: runs.messageField,
+  ofAssistant: runs.ofAssistant,
   toolCallCount: runs.toolCallCount,
 } as const;
 
@@ -410,10 +409,15 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     previous_response_id: row.previousRunId,
     conversation_id: row.conversationId,
     message_session_id: row.messageSessionId,
-    interaction_mode: row.interactionMode,
+    message_field: runMessageField(row),
+    of_assistant: row.ofAssistant,
     tool_call_count: row.toolCallCount,
   };
 }
+
+/** `message_field` of a run. An assistant takes a person's words too, and its manifest names no field. */
+const runMessageField = (row: Pick<RunProjection, "messageField" | "ofAssistant">): string | null =>
+  row.messageField ?? (row.ofAssistant ? REQUEST_FIELD : null);
 
 /**
  * Project the internal `runs.resolved_connections` snapshot into the
@@ -781,6 +785,8 @@ interface CreateRunParams {
   agentScope?: string | null;
   /** Snapshot of the agent's display name (manifest.display_name ?? name). */
   agentName?: string | null;
+  /** The input field its manifest names as holding what the person says (`readAgentMessageField`). */
+  messageField?: string | null;
   /**
    * Per-run dependency version overrides — the `{ "@scope/name":
    * "draft" | "<spec>" }` map the caller passed on the run trigger (or a
@@ -1029,19 +1035,6 @@ async function recordRunLaunched(
   );
 }
 
-/**
- * What a run's creation reads of its agent, `undefined` once it is deleted. The row is locked
- * `FOR KEY SHARE`, as the run's foreign key does at the INSERT anyway.
- */
-async function lockRunAgent(tx: DbTx, scope: OrgScope, packageId: string) {
-  const [agent] = await tx
-    .select({ source: packages.source, interactionMode: savedInteractionMode })
-    .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
-    .for("key share");
-  return agent;
-}
-
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
   const { id, packageId, actor, input } = params;
 
@@ -1065,7 +1058,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     // Take the run FK's lock before file locks. If deletion won during preflight, refuse
     // this launch. A version deletion takes FOR UPDATE on this same package, so a pinned
     // version checked after the lock cannot disappear before the pending run commits.
-    const agent = await lockRunAgent(tx, scope, packageId);
+    const [agent] = await tx
+      .select({ source: packages.source })
+      .from(packages)
+      .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
+      .for("key share");
     if (!agent) throw notFound(`Agent '${packageId}' no longer exists`);
     if (
       params.versionRef &&
@@ -1153,6 +1150,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runNumber,
       agentScope: params.agentScope ?? null,
       agentName: params.agentName ?? null,
+      messageField: params.messageField ?? null,
       ...(params.dependencyOverrides !== undefined
         ? { dependencyOverrides: params.dependencyOverrides }
         : {}),
@@ -1178,7 +1176,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       rootRunId,
       previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
       conversationId: params.continuation?.conversationId ?? null,
-      interactionMode: agent.interactionMode,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
@@ -1235,12 +1232,11 @@ export async function createFailedRun(
   actor: Actor | null,
   error: string,
   scheduleId?: string,
-  agentDenorm?: { scope?: string | null; name?: string | null },
+  agentDenorm?: ReturnType<typeof extractRunAgentDenorm>,
 ): Promise<void> {
   const now = new Date();
 
   await db.transaction(async (tx) => {
-    const agent = await lockRunAgent(tx, scope, packageId);
     await acquireRunNumberLock(tx, scope, packageId);
     const runNumber = await nextRunNumber(tx, scope, packageId);
 
@@ -1263,7 +1259,7 @@ export async function createFailedRun(
       runNumber,
       agentScope: agentDenorm?.scope ?? null,
       agentName: agentDenorm?.name ?? null,
-      interactionMode: agent?.interactionMode ?? null,
+      messageField: agentDenorm?.messageField ?? null,
     });
     // Born terminal, so it never reaches `finalizeRun`: record it here.
     await recordRunFinished(scope, id, tx);
@@ -1902,6 +1898,8 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
     .select({
       id: runs.id,
       status: runs.status,
+      messageField: runs.messageField,
+      ofAssistant: runs.ofAssistant,
       startedAt: runs.startedAt,
       duration: runs.duration,
     })
@@ -1913,7 +1911,7 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
   // The last one listed may be answered all the same: by a chat message, or a run not read here.
   const asked = row.status === "input_required" ? [row.id] : [];
   const answering = await readAnsweringRuns(scope.orgId, visibility, asked);
-  return { ...row, answered: answering.has(row.id) };
+  return { ...row, messageField: runMessageField(row), answered: answering.has(row.id) };
 }
 
 /**

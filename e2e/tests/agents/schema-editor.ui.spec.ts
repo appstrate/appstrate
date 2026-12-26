@@ -158,3 +158,66 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   await expect.poll(keys).toEqual(["raw", "saved", "second", "third"]);
   await page.screenshot({ path: testInfo.outputPath("schema-editor-verified.png") });
 });
+
+test("the message field follows its input field, renamed then removed", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}, testInfo) => {
+  const id = `@${browserCtx.org.orgSlug}/message-field`;
+  const created = await apiClient.post("/packages/agents", {
+    manifest: {
+      schema_version: "0.1",
+      name: id,
+      display_name: "Message field",
+      version: "0.1.0",
+      type: "agent",
+      description: "Message field",
+      input: {
+        schema: {
+          type: "object",
+          properties: { request: { type: "string", title: "Demande" }, count: { type: "number" } },
+        },
+      },
+    },
+    content: "Answer.",
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const saved = async () =>
+    (await (await apiClient.get(`/packages/agents/${id}`)).json()).message_field as unknown;
+  const save = async () => {
+    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
+  };
+  const section = (name: string) => page.getByRole("link", { name, exact: true }).click();
+  const field = page.getByRole("combobox", { name: "Champ du message", exact: true });
+  const onRequest = async (key: string, action: string) => {
+    await page.getByRole("button", { name: `Actions pour ${key}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+
+  await page.goto(addressesOf(browserCtx.org).packageSheet(id, "definition", "general"));
+  await expect(field).toHaveText("Aucun");
+  await field.click();
+  await expect(page.getByRole("option")).toHaveText(["Aucun", "count", "Demande (request)"]);
+  await page.screenshot({ path: testInfo.outputPath("message-field.png") });
+  await page.getByRole("option", { name: "Demande (request)", exact: true }).click();
+  await save();
+  expect(await saved()).toBe("request");
+
+  await section("Schémas");
+  await onRequest("request", "Modifier");
+  await page.getByRole("dialog").getByRole("textbox").first().fill("question");
+  await page.getByRole("button", { name: "Appliquer", exact: true }).click();
+  await section("Général");
+  await expect(field).toHaveText("Demande (question)");
+  await save();
+  expect(await saved()).toBe("question");
+
+  await section("Schémas");
+  await onRequest("question", "Supprimer");
+  await section("Général");
+  await expect(field).toHaveText("Aucun");
+  await save();
+  expect(await saved()).toBeNull();
+});

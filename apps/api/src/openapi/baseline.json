@@ -900,7 +900,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -926,7 +926,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -1034,7 +1034,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -1060,7 +1060,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -2760,7 +2760,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -3326,7 +3327,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -4716,7 +4718,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4898,7 +4901,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -5655,7 +5659,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -6943,7 +6948,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the field the agent names as its message field, else to its `message` field, as it is. An agent with neither gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -29521,6 +29526,7 @@
                               "display_name",
                               "description",
                               "takes_input",
+                              "message_field",
                               "inactive_required_integrations",
                               "published",
                               "home_writable",
@@ -29539,7 +29545,11 @@
                               },
                               "takes_input": {
                                 "type": "boolean",
-                                "description": "Whether the agent declares an input schema with properties."
+                                "description": "Whether the agent, at the version a launch without `version` runs, declares an input schema with properties."
+                              },
+                              "message_field": {
+                                "type": ["string", "null"],
+                                "description": "The input field of that version that holds what a person says to the agent; null when it names none."
                               },
                               "inactive_required_integrations": {
                                 "type": "array",
@@ -29721,6 +29731,7 @@
                         "display_name": "Inbox Triage",
                         "description": "Sorts and labels incoming email.",
                         "takes_input": false,
+                        "message_field": null,
                         "inactive_required_integrations": [],
                         "published": true,
                         "home_writable": false,
@@ -36729,7 +36740,7 @@
         },
         "tags": ["Packages"],
         "summary": "Create a user agent",
-        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
+        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36901,7 +36912,7 @@
         "operationId": "updateAgent",
         "tags": ["Packages"],
         "summary": "Update a user agent",
-        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
+        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -51586,7 +51597,7 @@
         "name": "in_conversation",
         "in": "query",
         "required": false,
-        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
         "schema": {
           "type": "boolean"
         }
@@ -53299,7 +53310,7 @@
           "id",
           "icon",
           "color",
-          "interaction_mode",
+          "message_field",
           "source",
           "type",
           "running_runs",
@@ -53339,10 +53350,9 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`, so it applies on save; null when the manifest names none."
           },
           "display_name": {
             "type": "string"
@@ -53478,7 +53488,7 @@
           "id",
           "icon",
           "color",
-          "interaction_mode",
+          "message_field",
           "source",
           "scope",
           "version",
@@ -53509,10 +53519,9 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`, so it applies on save; null when the manifest names none."
           },
           "display_name": {
             "type": "string",
@@ -53569,6 +53578,10 @@
                   "schema": {
                     "type": "object",
                     "description": "Pure JSON Schema 2020-12 object"
+                  },
+                  "message_field": {
+                    "type": "string",
+                    "description": "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's."
                   },
                   "in_force": {
                     "type": "object",
@@ -53716,7 +53729,15 @@
           "last_run": {
             "type": ["object", "null"],
             "description": "Summary of the most recent run (null if never run)",
-            "required": ["id", "status", "answered", "started_at", "duration"],
+            "required": [
+              "id",
+              "status",
+              "answered",
+              "message_field",
+              "of_assistant",
+              "started_at",
+              "duration"
+            ],
             "properties": {
               "id": {
                 "type": "string"
@@ -53727,6 +53748,14 @@
               "answered": {
                 "type": "boolean",
                 "description": "`answered` of that run."
+              },
+              "message_field": {
+                "type": ["string", "null"],
+                "description": "`message_field` of that run, not of the saved agent."
+              },
+              "of_assistant": {
+                "type": "boolean",
+                "description": "`of_assistant` of that run."
               },
               "started_at": {
                 "type": "string",
@@ -54064,7 +54093,8 @@
           "previous_response_id",
           "conversation_id",
           "message_session_id",
-          "interaction_mode",
+          "message_field",
+          "of_assistant",
           "tool_call_count",
           "user_name",
           "end_user_name",
@@ -54519,10 +54549,13 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+          },
+          "of_assistant": {
+            "type": "boolean",
+            "description": "Whether the agent was its owner's personal assistant when the run was launched."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -54652,7 +54685,7 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
             "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
               "total": {
@@ -63201,10 +63234,13 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+          },
+          "of_assistant": {
+            "type": "boolean",
+            "description": "Whether the agent was its owner's personal assistant when the run was launched."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -63334,7 +63370,7 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
             "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
               "total": {

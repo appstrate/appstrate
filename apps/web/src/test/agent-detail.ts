@@ -8,7 +8,7 @@ export function reporter(over: Partial<AgentDetail> = {}): AgentDetail {
     id: "@acme/reporter",
     icon: null,
     color: null,
-    interaction_mode: null,
+    message_field: null,
     source: "local",
     display_name: "Rapporteur",
     dependencies: { skills: [], integrations: [] },

@@ -85,7 +85,7 @@ export interface AgentLaunchView {
   /** The human name of the agent. */
   title: string;
   description: string;
-  input: Partial<SchemaWrapper> & AgentInputSettings;
+  input: Partial<SchemaWrapper> & AgentInputSettings & { message_field?: string };
 }
 
 const EMPTY_SCHEMA: JSONSchemaObject = { type: "object", properties: {} };
@@ -120,12 +120,14 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
   if (!parsed) throw new Error(`Not an @scope/name package id: ${view.packageId}`);
   const schema = view.input.schema ?? EMPTY_SCHEMA;
   const fields = partitionInputFields({ ...view.input, schema }, view.input);
-  const files = [...fields.prefilled, ...fields.prompted].some((key) =>
-    isFileField(schema.properties[key]!),
-  );
+  const open = [...fields.prefilled, ...fields.prompted];
+  const isFile = (key: string) => isFileField(schema.properties[key]!);
+  // A locked field is never sent, and a file field takes no words.
+  const messageField = open.find((key) => key === view.input.message_field && !isFile(key));
   const contract = {
     schema,
     fields,
+    ...(messageField ? { message_field: messageField } : {}),
     ...(view.input.file_constraints ? { file_constraints: view.input.file_constraints } : {}),
   };
   const call = JSON.stringify({
@@ -152,8 +154,14 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "`schema.required`, omit the others, never invent one.",
       "- `fields.prefilled`: omit unless the user explicitly overrides one.",
       "- `fields.locked`: never send.",
+      ...(messageField
+        ? [
+            "- `message_field`: the field that holds what the user says to the agent. Put the " +
+              "request there in their own words, even when it is prefilled.",
+          ]
+        : []),
     ],
-    ...(files ? [[fileStep(space)]] : []),
+    ...(open.some(isFile) ? [[fileStep(space)]] : []),
     ["Call this server's `start_run` tool with:", "", "```json", call, "```"],
     [
       "On its answer:",

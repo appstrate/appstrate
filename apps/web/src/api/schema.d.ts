@@ -5881,11 +5881,11 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { "dev.appstrate/interaction": { "mode": "conversation" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.
+         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
          *
          *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
          *
-         *     To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          */
@@ -5936,11 +5936,11 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { "dev.appstrate/interaction": { "mode": "conversation" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.
+         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
          *
          *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
          *
-         *     To read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          *
@@ -8686,8 +8686,8 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value. */
-            interaction_mode: "conversation" | null;
+            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`, so it applies on save; null when the manifest names none. */
+            message_field: string | null;
             /** @description The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             display_name?: string;
             description?: string;
@@ -8721,6 +8721,8 @@ export interface components {
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
+                /** @description The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's. */
+                message_field?: string;
                 /** @description The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above. */
                 in_force: {
                     values: {
@@ -8777,6 +8779,10 @@ export interface components {
                 status: string;
                 /** @description `answered` of that run. */
                 answered: boolean;
+                /** @description `message_field` of that run, not of the saved agent. */
+                message_field: string | null;
+                /** @description `of_assistant` of that run. */
+                of_assistant: boolean;
                 /** Format: date-time */
                 started_at: string;
                 duration: number | null;
@@ -8830,8 +8836,8 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value. */
-            interaction_mode: "conversation" | null;
+            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`, so it applies on save; null when the manifest names none. */
+            message_field: string | null;
             display_name?: string;
             description?: string;
             schema_version?: string;
@@ -11793,8 +11799,10 @@ export interface components {
             conversation_id: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id: string | null;
-            /** @description How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded. */
-            interaction_mode: "conversation" | null;
+            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
+            message_field: string | null;
+            /** @description Whether the agent was its owner's personal assistant when the run was launched. */
+            of_assistant: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
@@ -11843,7 +11851,7 @@ export interface components {
                 /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
                 tool_call_count: number | null;
             } | null;
-            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
+            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
             conversation: {
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;
@@ -12072,8 +12080,10 @@ export interface components {
             conversation_id?: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id?: string | null;
-            /** @description How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded. */
-            interaction_mode?: "conversation" | null;
+            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
+            message_field?: string | null;
+            /** @description Whether the agent was its owner's personal assistant when the run was launched. */
+            of_assistant?: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count?: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
@@ -12122,7 +12132,7 @@ export interface components {
                 /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
                 tool_call_count: number | null;
             } | null;
-            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
+            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
             conversation?: {
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;
@@ -13393,7 +13403,7 @@ export interface components {
         RunStatusFilter: ("pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled")[];
         /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
         RunSearch: string;
-        /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+        /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
         RunInConversation: boolean;
         /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
         RunConversationId: string;
@@ -14132,7 +14142,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "interaction_mode": null,
+                     *           "message_field": null,
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -14163,7 +14173,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "interaction_mode": null,
+                     *           "message_field": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -14917,7 +14927,8 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
                      *       "message_session_id": null,
-                     *       "interaction_mode": null,
+                     *       "message_field": null,
+                     *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -15240,7 +15251,7 @@ export interface operations {
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -26424,6 +26435,7 @@ export interface operations {
                      *             "display_name": "Inbox Triage",
                      *             "description": "Sorts and labels incoming email.",
                      *             "takes_input": false,
+                     *             "message_field": null,
                      *             "inactive_required_integrations": [],
                      *             "published": true,
                      *             "home_writable": false,
@@ -26585,8 +26597,10 @@ export interface operations {
                                 packageId: string;
                                 display_name: string;
                                 description: string;
-                                /** @description Whether the agent declares an input schema with properties. */
+                                /** @description Whether the agent, at the version a launch without `version` runs, declares an input schema with properties. */
                                 takes_input: boolean;
+                                /** @description The input field of that version that holds what a person says to the agent; null when it names none. */
+                                message_field: string | null;
                                 /** @description Ids of the integrations the agent declares `required` that are not active in this space; `[]` when none. Non-empty: a launch here is refused (`409`, `errors[].code: integration_not_active`) until each is activated in this space (`POST /api/spaces/{id}/packages`). Empty does not mean the launch will succeed: connections are judged at launch and by `GET /api/agents/{scope}/{name}/connection-readiness`. Judged on the definition a launch with `version` omitted runs: the latest published version (the rest of the entry describes the draft), or, for an agent with no published version, the draft (`version=draft` is then its only launch), or a system agent's own definition. A launch naming another version may differ. */
                                 inactive_required_integrations: string[];
                                 /** @description True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`. */
@@ -32576,7 +32590,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "interaction_mode": null,
+                     *           "message_field": null,
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -32607,7 +32621,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "interaction_mode": null,
+                     *           "message_field": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -35982,7 +35996,7 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -36079,7 +36093,7 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -36244,7 +36258,8 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
                      *       "message_session_id": null,
-                     *       "interaction_mode": null,
+                     *       "message_field": null,
+                     *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -39566,9 +39581,9 @@ export interface operations {
                     /**
                      * @description What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.
                      *
-                     *     It goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
+                     *     It goes to the field the agent names as its message field, else to its `message` field, as it is. An agent with neither gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
                      *
-                     *     The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.
+                     *     The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.
                      *
                      *     With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).
                      */
@@ -40478,7 +40493,7 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -40706,7 +40721,8 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
                      *       "message_session_id": null,
-                     *       "interaction_mode": null,
+                     *       "message_field": null,
+                     *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -41219,7 +41235,8 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
                      *       "message_session_id": null,
-                     *       "interaction_mode": null,
+                     *       "message_field": null,
+                     *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -41536,7 +41553,8 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
                      *       "message_session_id": null,
-                     *       "interaction_mode": null,
+                     *       "message_field": null,
+                     *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -42553,7 +42571,7 @@ export interface operations {
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field, the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];

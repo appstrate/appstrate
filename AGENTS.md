@@ -629,7 +629,7 @@ Most-touched optional variables: `MODULES`, `DATABASE_URL`, `REDIS_URL`, `S3_BUC
 
 ### Integration manifest write rules
 
-Each check of `checkManifest` (`services/package-items/config.ts`), applied when a manifest is created, saved, imported (a bundle's root package included), forked or published:
+Each check of `checkManifest` (`services/package-items/config.ts`), applied when a manifest is created, saved, imported (a bundle's root package included), forked or published. An agent has one check, `findUndeclaredMessageField`: a `message_field` that names no input field.
 
 | Check                               | Refuses                                                                                                                                                         |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |

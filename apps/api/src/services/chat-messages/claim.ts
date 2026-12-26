@@ -24,7 +24,6 @@ import {
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { lockOrganizationRow, sendTogether, type Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
-import { savedInteractionMode } from "../../lib/run-conversation.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { settleAskingRun } from "../run-answer.ts";
 import { reopenQuestionNotices } from "../state/notifications.ts";
@@ -179,8 +178,7 @@ const ended = (status: LockedConversation["headStatus"]): boolean =>
  * first. The organization's before the package's, unlike a writer of either: only the organization's
  * deletion excludes a key share, and it goes on to the packages.
  *
- * Returns what the message records of the assistant the launch found, `null` once the person no longer
- * has it: only its deletion ends that.
+ * Returns whether the person still has the assistant the launch found: only its deletion ends that.
  */
 async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
   // `= NULL` finds nothing: a message with no package holds the organization alone.
@@ -191,13 +189,13 @@ async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
       .where(eq(organizations.id, scope.orgId))
       .for("key share"),
     tx
-      .select({ interactionMode: savedInteractionMode })
+      .select({ id: packages.id })
       .from(packages)
       .where(sql`${packages.id} = ${packageId}`)
       .for("key share"),
   );
   if (!organization) throw notFound("Organization not found");
-  return assistant ?? (packageId === null ? { interactionMode: null } : null);
+  return packageId === null || assistant !== undefined;
 }
 
 /** Take the conversation's turn for the message `claim`; a refusal writes nothing. */
@@ -212,11 +210,11 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
   return db.transaction(async (tx): Promise<ClaimOutcome | "again"> => {
     const { read, previousRunId, entries } = claim;
     // One send in all, in this order: each function sends its statements before it awaits any.
-    const [assistant, conversation] = await Promise.all([
+    const [assistantHeld, conversation] = await Promise.all([
       lockParents(tx, claim),
       lockConversation(tx, claim, previousRunId),
     ]);
-    if (!assistant) return { claimed: false, reason: "moved" };
+    if (!assistantHeld) return { claimed: false, reason: "moved" };
     if (conversation === "again") return "again";
     if (!conversation) return { claimed: false, reason: "moved" };
     const { headRunId } = conversation;
@@ -241,7 +239,6 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           userId: claim.userId,
           packageId: claim.packageId,
           ofAssistant: true,
-          interactionMode: assistant.interactionMode,
           agentScope: claim.agentScope,
           agentName: claim.agentName,
           // Nothing prepares a message: its loop starts with it, so no boot deadline holds it.

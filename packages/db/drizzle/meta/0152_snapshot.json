@@ -4750,8 +4750,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "interaction_mode": {
-          "name": "interaction_mode",
+        "message_field": {
+          "name": "message_field",
           "type": "text",
           "primaryKey": false,
           "notNull": false

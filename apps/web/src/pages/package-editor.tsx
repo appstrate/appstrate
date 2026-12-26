@@ -18,7 +18,7 @@ import { PackageEditorFrame } from "../components/package-editor/package-editor-
 // Agent editor components
 import { MetadataSection } from "../components/agent-editor/metadata-section";
 import { AgentAppearanceFields } from "../components/agent-editor/agent-appearance-fields";
-import { AgentInteractionField } from "../components/agent-editor/agent-interaction-field";
+import { AgentMessageField } from "../components/agent-editor/agent-message-field";
 import { SchemaFieldList } from "../components/agent-editor/schema-field-list";
 import { ResourceSection } from "../components/agent-editor/resource-section";
 import { usePackageFileIndex } from "../components/package-files/use-package-file-index";
@@ -35,10 +35,9 @@ import {
 
 import {
   manifestToSchemaFields,
-  manifestSchemaWrapper,
   getResourceEntries,
   setResourceEntries,
-  fieldsToSchema,
+  withSchemaFields,
 } from "../components/agent-editor/utils";
 import type { ResourceEntry, SchemaField } from "../components/agent-editor/types";
 import { invalidApiAccessIntegration } from "../lib/api-access";
@@ -109,17 +108,8 @@ function AgentEditorInner({
   const schemaFields = manifestToSchemaFields(state.manifest);
   const getSchemaFields = (key: "input" | "output") => schemaFields[key] ?? [];
 
-  const onSchemaChange = (key: "input" | "output") => (fields: SchemaField[]) => {
-    const wrapper = fieldsToSchema(fields, key, manifestSchemaWrapper(state.manifest, key)?.schema);
-    if (wrapper) {
-      setState((s) => ({ ...s, manifest: { ...s.manifest, [key]: wrapper } }));
-    } else {
-      setState((s) => {
-        const { [key]: _, ...rest } = s.manifest;
-        return { ...s, manifest: rest };
-      });
-    }
-  };
+  const onSchemaChange = (key: "input" | "output") => (fields: SchemaField[]) =>
+    setState((s) => ({ ...s, manifest: withSchemaFields(s.manifest, key, fields) }));
 
   const resourceTabs = {
     skills: {
@@ -172,7 +162,7 @@ function AgentEditorInner({
                 onChange={updateManifest}
               />
               {!assistant && (
-                <AgentInteractionField manifest={state.manifest} onChange={updateManifest} />
+                <AgentMessageField manifest={state.manifest} onChange={updateManifest} />
               )}
             </>
           }

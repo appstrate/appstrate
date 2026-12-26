@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AgentInteractionMode } from "@appstrate/core/validation";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { actingSpaces, type ListedSpace } from "./space-lists";
 
 /** What decides whether the chat can be opened on an agent. */
 export interface AgentTalk {
-  interactionMode?: AgentInteractionMode | null;
+  /** The field that holds what a person says to it, `null` for an agent not made to be talked to. */
+  messageField?: string | null;
   published?: boolean;
   homeSpaceId?: string | null;
   /** The spaces the agent is active in. */
@@ -20,7 +20,7 @@ export interface AgentTalk {
  * empty prompt) is not asked: the chat opens all the same.
  */
 export function discussSpaces(
-  { interactionMode, published, homeSpaceId, spaceIds }: AgentTalk,
+  { messageField, published, homeSpaceId, spaceIds }: AgentTalk,
   {
     chatReachable,
     hereSpaceId,
@@ -33,7 +33,7 @@ export function discussSpaces(
     spaces: readonly ListedSpace[] | undefined;
   },
 ): string[] {
-  if (!chatReachable || interactionMode !== "conversation") return [];
+  if (!chatReachable || !messageField) return [];
   return actingSpaces(spaces)
     .filter(
       (space) =>
@@ -47,7 +47,7 @@ export function discussSpaces(
 
 export function agentTalk(detail: AgentDetail): AgentTalk {
   return {
-    interactionMode: detail.interaction_mode,
+    messageField: detail.message_field,
     published: detail.published,
     homeSpaceId: detail.home_space_id,
     spaceIds: detail.space_ids,

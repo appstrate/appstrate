@@ -3665,6 +3665,29 @@ describe("the run tools of a turn", () => {
     expect(launches).toHaveLength(1);
   }, 30_000);
 
+  it.each([
+    ["a text", text, "Et en juillet ?", "Et en juillet ?"],
+    ["a number", { type: "number" }, "42", 42],
+  ])(
+    "gives the message to the field the agent names, %s",
+    async (_, field, said, taken) => {
+      const { launches } = await turnOf([toBrand], {
+        runs: [run("run_1")],
+        text: said,
+        agentInput: {
+          ...input(
+            { message: text, request: field },
+            { required: ["request"], values: {}, locked: [] },
+          ),
+          message_field: "request",
+        },
+      });
+      expect(launches[0]!.body).toMatchObject({ input: { request: taken } });
+      expect((launches[0]!.body as { input: object }).input).not.toHaveProperty("message");
+    },
+    30_000,
+  );
+
   const withStartRun = {
     start_run: {
       kind: "agent",
@@ -3696,6 +3719,21 @@ describe("the run tools of a turn", () => {
       "agent_has_no_message_input",
       {},
       { agentInput: input({ topic: text }) },
+      withStartRun,
+    ],
+    [
+      "an agent whose message is a file",
+      "agent_has_no_message_input",
+      {},
+      {
+        agentInput: {
+          ...input({
+            message: text,
+            doc: { type: "string", format: "uri", contentMediaType: "application/pdf" },
+          }),
+          message_field: "doc",
+        },
+      },
       withStartRun,
     ],
     [

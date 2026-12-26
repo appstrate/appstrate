@@ -16,6 +16,7 @@ import type { UserEntryBody } from "./user-entry.ts";
 
 /** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
 export type AgentInput = SchemaWrapper & {
+  message_field?: string;
   locked_fields: string[];
   in_force: { values: Record<string, unknown> };
 };
@@ -28,18 +29,25 @@ export interface FileNotSent {
   reason: string;
 }
 
+/** The field a text sent to the agent goes to: the one it names, else `message`; none where that holds files. */
+export function textField(input: AgentInput): string | undefined {
+  const field = input.message_field ?? "message";
+  const property = input.schema.properties?.[field];
+  return property && !isFileField(property) ? field : undefined;
+}
+
 /**
- * The fields besides `message` a launch would refuse to miss: required, and given a value by neither
+ * The fields besides `messageField` a launch would refuse to miss: required, and given a value by neither
  * the agent nor the space. A file field is not: the launch does not require one.
  */
-export function otherRequiredFields(input: AgentInput): string[] {
+export function otherRequiredFields(input: AgentInput, messageField: string): string[] {
   const { prompted } = partitionInputFields(input, {
     values: input.in_force.values,
     locked_fields: input.locked_fields,
   });
   return prompted.filter(
     (field) =>
-      field !== "message" &&
+      field !== messageField &&
       input.schema.required?.includes(field) &&
       !isFileField(input.schema.properties[field]!),
   );

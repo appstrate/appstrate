@@ -288,7 +288,7 @@ describe("the agent index across spaces", () => {
     expect(html).toContain("1 élément");
   });
 
-  it("keeps the agents of the mark the address names, and offers the dimension", () => {
+  it("keeps the agents of the type the address names, and offers the dimension", () => {
     const { html } = renderIn(
       true,
       <PackageIndexPage type="agent" />,
@@ -296,7 +296,7 @@ describe("the agent index across spaces", () => {
       (qc) =>
         qc.setQueryData(
           ["agents", "org_1", "across-spaces"],
-          [...AGENTS, { ...AGENTS[0]!, id: "@acme/talks", interaction_mode: "conversation" }],
+          [...AGENTS, { ...AGENTS[0]!, id: "@acme/talks", message_field: "request" }],
         ),
     );
     expect(rowsOf(html)).toHaveLength(1);

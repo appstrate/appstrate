@@ -35,7 +35,6 @@ import {
 } from "@appstrate/core/model-generation";
 import { MAX_TOKEN_USAGE_TIERS, TOKEN_USAGE_COUNTERS } from "@appstrate/afps-shared/token-usage";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
-import { AGENT_INTERACTION_MODES } from "@appstrate/core/validation";
 import {
   APPEARANCE_COLORS,
   ICON_IMAGE_MAX_BYTES,
@@ -297,12 +296,12 @@ export const APPEARANCE_PROPERTIES = {
   },
 } as const;
 
-/** How an agent is meant to be used, on the surfaces that describe the agent itself. */
-const AGENT_INTERACTION_MODE = extensibleEnum(AGENT_INTERACTION_MODES, {
-  nullable: true,
+/** The field a person's message goes to, on the surfaces that describe the agent itself. */
+const AGENT_MESSAGE_FIELD = {
+  type: ["string", "null"],
   description:
-    'How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value.',
-});
+    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`, so it applies on save; null when the manifest names none.',
+};
 
 const AGENT_PUBLISHED = {
   type: "boolean",
@@ -1462,7 +1461,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "interaction_mode",
+      "message_field",
       "source",
       "type",
       "running_runs",
@@ -1482,7 +1481,7 @@ export const schemas = {
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
-      interaction_mode: AGENT_INTERACTION_MODE,
+      message_field: AGENT_MESSAGE_FIELD,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1590,7 +1589,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "interaction_mode",
+      "message_field",
       "source",
       "scope",
       "version",
@@ -1612,7 +1611,7 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
-      interaction_mode: AGENT_INTERACTION_MODE,
+      message_field: AGENT_MESSAGE_FIELD,
       display_name: {
         type: "string",
         description:
@@ -1665,6 +1664,11 @@ export const schemas = {
             required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              message_field: {
+                type: "string",
+                description:
+                  "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's.",
+              },
               in_force: {
                 type: "object",
                 required: ["values", "sources"],
@@ -1777,11 +1781,24 @@ export const schemas = {
         type: ["object", "null"],
         description: "Summary of the most recent run (null if never run)",
         // When present, the serializer always sets all of them (duration is nullable).
-        required: ["id", "status", "answered", "started_at", "duration"],
+        required: [
+          "id",
+          "status",
+          "answered",
+          "message_field",
+          "of_assistant",
+          "started_at",
+          "duration",
+        ],
         properties: {
           id: { type: "string" },
           status: { type: "string" },
           answered: { type: "boolean", description: "`answered` of that run." },
+          message_field: {
+            type: ["string", "null"],
+            description: "`message_field` of that run, not of the saved agent.",
+          },
+          of_assistant: { type: "boolean", description: "`of_assistant` of that run." },
           started_at: { type: "string", format: "date-time" },
           duration: { type: ["integer", "null"] },
         },
@@ -2036,7 +2053,8 @@ export const schemas = {
       "previous_response_id",
       "conversation_id",
       "message_session_id",
-      "interaction_mode",
+      "message_field",
+      "of_assistant",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -2427,11 +2445,16 @@ export const schemas = {
         description:
           "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
       },
-      interaction_mode: extensibleEnum(AGENT_INTERACTION_MODES, {
-        nullable: true,
+      message_field: {
+        type: ["string", "null"],
         description:
-          "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded.",
-      }),
+          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`). Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
+      },
+      of_assistant: {
+        type: "boolean",
+        description:
+          "Whether the agent was its owner's personal assistant when the run was launched.",
+      },
       tool_call_count: {
         type: ["integer", "null"],
         minimum: 0,
@@ -2473,7 +2496,7 @@ export const schemas = {
       conversation: {
         type: ["object", "null"],
         description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
         required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
         properties: {
           total: {

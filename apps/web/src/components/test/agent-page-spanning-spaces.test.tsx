@@ -241,15 +241,15 @@ describe("« Lancer » in the agent menu", () => {
   };
 
   it("stands above « Lancer avec options » where the main button is « Discuter »", () => {
-    expect(execution({ interaction_mode: "conversation" })).toContain("<p>run,run-options");
+    expect(execution({ message_field: "request" })).toContain("<p>run,run-options");
   });
 
   it("keeps the reason that holds the run back, which does not hold the chat back", () => {
-    expect(execution({ interaction_mode: "conversation", prompt: "" })).toContain("<p>run!,");
+    expect(execution({ message_field: "request", prompt: "" })).toContain("<p>run!,");
   });
 
   it("is absent where the main button is « Lancer »", () => {
-    expect(execution({ interaction_mode: null })).toContain("<p>run-options");
+    expect(execution({ message_field: null })).toContain("<p>run-options");
   });
 });
 

@@ -51,7 +51,14 @@ it("reads the lists again once a conversation changed, and what waits for the an
       can_answer: true,
       can_abandon: true,
     } as const;
-    const last_run = { id: "run_1", status, started_at: "2026-11-01T00:00:00Z", duration: 1 };
+    const last_run = {
+      id: "run_1",
+      status,
+      message_field: null,
+      of_assistant: false,
+      started_at: "2026-11-01T00:00:00Z",
+      duration: 1,
+    };
     const held: [readonly unknown[], unknown, boolean][] = [
       [list("org_1"), { data: [] }, true],
       [list("org_2"), { data: [] }, false],

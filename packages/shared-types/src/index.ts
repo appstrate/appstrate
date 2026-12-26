@@ -68,7 +68,7 @@ export type {
 } from "./integrations.ts";
 
 export type { UserProfile } from "@appstrate/db/schema";
-import type { AgentInteractionMode, PackageType } from "@appstrate/core/validation";
+import type { PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
@@ -222,8 +222,13 @@ export interface RunWireDto {
   conversation_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
-  /** The mark its agent carried at launch; null when it carried none, or for a run launched before it was recorded. */
-  interaction_mode: AgentInteractionMode | null;
+  /**
+   * The key of `input` that holds what the person said, as the manifest the run executes names it;
+   * null when it names none, or for a run launched before it was recorded. An assistant's run has one too.
+   */
+  message_field: string | null;
+  /** The agent was its owner's personal assistant at launch. */
+  of_assistant: boolean;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -347,7 +352,7 @@ export type EnrichedRun = RunWireDto & {
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
   /**
-   * Null for a run in none: no chat message, an unmarked agent, continuing no run and continued by
+   * Null for a run in none: no chat message, an agent that names no message field, continuing no run and continued by
    * none the caller may read.
    */
   conversation: ConversationSummary | null;
@@ -774,8 +779,8 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
-  interaction_mode: AgentInteractionMode | null;
+  /** The input field that holds what a person says, named by its saved manifest: it is made to be talked to. */
+  message_field: string | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -825,7 +830,7 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  interaction_mode: AgentInteractionMode | null;
+  message_field: string | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -869,6 +874,8 @@ export interface AgentDetail {
    * the organization's, which a field the space leaves unset takes at launch.
    */
   input: SchemaWrapper & {
+    /** The field that holds what a person says, in the definition the fields come from; absent when it names none. */
+    message_field?: string;
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };
@@ -883,8 +890,10 @@ export interface AgentDetail {
   last_run: {
     id: string;
     status: string;
-    /** `EnrichedRun.answered` of that run. */
+    /** That run's own, as `EnrichedRun` returns them. */
     answered: boolean;
+    message_field: string | null;
+    of_assistant: boolean;
     /** `runs.started_at` is NOT NULL (defaultNow); Date server-side, ISO string on the wire. */
     started_at: Date | string;
     duration: number | null;
@@ -899,7 +908,7 @@ export interface AgentDetail {
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
    * The identity is apart: `display_name`, `icon`, `color` and
-   * `interaction_mode` are the draft's for every reader, as the index shows them.
+   * `message_field` are the draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's

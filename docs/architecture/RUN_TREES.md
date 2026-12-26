@@ -123,8 +123,8 @@ The key of a run's conversation is `coalesce(conversation_id, id)`. The opener i
 its conversation, so a later one always carries `conversation_id`. The conditions are in
 `lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
 
-- **A message** is a run whose agent carried the conversation mark (`runs.interaction_mode`), that
-  continues another, or that a run the caller may read continues (`inConversation`).
+- **A message** is a run whose version named a message field (`runs.message_field`), that continues
+  another, or that a run the caller may read continues (`inConversation`).
   `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
   conversation. Both also filter the summary.
 - **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter

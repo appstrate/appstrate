@@ -2,19 +2,18 @@
 
 import { useTranslation } from "react-i18next";
 import { MessageSquare } from "lucide-react";
-import type { AgentInteractionMode } from "@appstrate/core/validation";
 import { MetaBadge } from "./status-badge";
 
-/** The mark of an agent made to be talked to. `compact`: its icon alone where the table is narrow. */
+/** Says that an agent is made to be talked to: it names a message field. `compact`: its icon alone where the table is narrow. */
 export function ConversationBadge({
-  mode,
+  messageField,
   compact = false,
 }: {
-  mode: AgentInteractionMode | null | undefined;
+  messageField: string | null | undefined;
   compact?: boolean;
 }) {
   const { t } = useTranslation("agents");
-  if (mode !== "conversation") return null;
+  if (!messageField) return null;
   const label = t("list.badgeConversation");
   return (
     <>

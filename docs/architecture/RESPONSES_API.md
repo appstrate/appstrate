@@ -30,7 +30,7 @@ credential bound to a space, an API key or an end user's token, needs no header;
 - `model` is `@scope/name`, or `@scope/name@<version>` with the selectors of the launch: a version, a
   dist-tag, a range or `draft`.
 - `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
-  list, joined by a blank line, go to its `message` field, and what precedes them to its `history`
+  list, joined by a blank line, go to its message field, and what precedes them to its `history`
   field, a list of `{ role, text }`. Tool calls and reasoning are dropped (but for the results of client
   tools, below), images and files refused.
   An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
@@ -39,7 +39,8 @@ credential bound to a space, an API key or an end user's token, needs no header;
   The agent's own schema then judges the whole, as at any launch. Earlier messages are refused when it
   declares no `history`.
 
-  An agent that declares no `message` is called all the same (`toAgentInput`). `history` aside, the text
+  The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`),
+  else `message`. An agent with neither is called all the same (`toAgentInput`). `history` aside, the text
   goes to its only required field, or to its only field when none is required; without any field, not even
   `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
   fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills

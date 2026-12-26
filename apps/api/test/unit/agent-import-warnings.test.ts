@@ -56,7 +56,7 @@ describe("collectAgentImportWarnings", () => {
         type: "agent",
         _meta: {
           [AGENT_UI_META_KEY]: { color: "emerald" },
-          [AGENT_INTERACTION_META_KEY]: { mode: "conversation" },
+          [AGENT_INTERACTION_META_KEY]: { message_field: "request" },
           "com.example/anything": {},
         },
       }),

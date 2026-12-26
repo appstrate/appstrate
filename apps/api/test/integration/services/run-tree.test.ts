@@ -293,21 +293,20 @@ describe("run trees", () => {
       });
     });
 
-    it("records the Conversation mark of the agent a child runs, not its parent's", async () => {
+    it("records the message field of the version a child runs, not its parent's", async () => {
       const parent = await hostedParent();
       const [agent] = await db.select().from(packages).where(eq(packages.id, agentId));
-      await db
-        .update(packages)
-        .set({
-          draftManifest: {
-            ...asRecord(agent!.draftManifest),
-            _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
-          },
-        })
-        .where(eq(packages.id, agentId));
+      await seedPublishedVersion(agentId, "2.0.0", {
+        manifest: {
+          ...asRecord(agent!.draftManifest),
+          version: "2.0.0",
+          input: { schema: { type: "object", properties: { request: { type: "string" } } } },
+          _meta: { "dev.appstrate/interaction": { message_field: "request" } },
+        },
+      });
       const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
-      expect((await rowOf(runId)).interactionMode).toBe("conversation");
-      expect((await rowOf(parent.id)).interactionMode).toBeNull();
+      expect((await rowOf(runId)).messageField).toBe("request");
+      expect((await rowOf(parent.id)).messageField).toBeNull();
     });
 
     it("launches an inline child holding nothing its parent lacks", async () => {

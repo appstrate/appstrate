@@ -290,11 +290,18 @@ describe("a question a run asked", () => {
       });
     });
 
-    it("its definition, for an inline run, by whoever may compose one", async () => {
+    it("its definition but its input, for an inline run, by whoever may compose one", async () => {
       const shadow = await seedInlineAgent({
         orgId: ctx.orgId,
         createdBy: ctx.user.id,
-        manifest: inlineAgentManifest() as unknown as AgentManifest,
+        manifest: {
+          ...inlineAgentManifest(),
+          input: { schema: { type: "object", properties: { request: { type: "string" } } } },
+          _meta: {
+            "dev.appstrate/interaction": { message_field: "request" },
+            "dev.appstrate/ui": { color: "blue" },
+          },
+        } as unknown as AgentManifest,
         prompt: "List the invoices.",
       });
       const asked = await seedAskingTurn(ctx, shadow);
@@ -306,6 +313,11 @@ describe("a question a run asked", () => {
         ephemeral: true,
         draftContent: "List the invoices.",
         draftManifest: { display_name: "Inline Connection Agent" },
+      });
+      const { input, _meta } = composed!.draftManifest as Record<string, unknown>;
+      expect({ input, _meta }).toEqual({
+        input: undefined,
+        _meta: { "dev.appstrate/ui": { color: "blue" } },
       });
 
       const runner = await memberHolding(ctx, ["agents:run", "runs:read"]);
@@ -540,7 +552,13 @@ describe("a question a run asked", () => {
     }
     // The message is in no list of the reader's: their last run is the one that asked.
     expect(await get(`/api/packages/agents/${agentId}`)).toMatchObject({
-      last_run: { id: inChat.id, status: "input_required", answered: true },
+      last_run: {
+        id: inChat.id,
+        status: "input_required",
+        answered: true,
+        message_field: null,
+        of_assistant: false,
+      },
     });
   });
 

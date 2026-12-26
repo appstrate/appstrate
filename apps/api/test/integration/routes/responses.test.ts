@@ -127,21 +127,39 @@ describe("the Responses API", () => {
       expect([named.model, latest.model]).toEqual([`${api.agent}@1.0.0`, `${api.agent}@2.0.0`]);
     });
 
-    it("records the agent's Conversation mark on the run, `null` without one", async () => {
-      const marked = await seedServedAgent(api.ctx, "marked", {
-        _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+    /** An agent whose `message_field` is `q`, `field` in its input, beside other fields. */
+    const listening = (field: object) =>
+      seedServedAgent(api.ctx, "listener", {
+        fields: { message: { type: "string" }, q: field, topic: { type: "string" } },
+        _meta: { "dev.appstrate/interaction": { message_field: "q" } },
       });
-      for (const model of [marked, api.agent]) {
-        await api.client.responses.create({ model, input: "Hi" });
-      }
-      const recorded = await db
-        .select({ agent: runs.packageId, mode: runs.interactionMode })
-        .from(runs)
-        .orderBy(runs.startedAt);
-      expect(recorded).toEqual([
-        { agent: marked, mode: "conversation" },
-        { agent: api.agent, mode: null },
-      ]);
+
+    it.each([
+      ["a text, never read as JSON", { type: "string" }, '{"topic":"rain"}', '{"topic":"rain"}'],
+      ["a number", { type: "number" }, "42", 42],
+      ["a boolean", { type: "boolean" }, "true", true],
+    ])("gives the text to the message field, %s", async (_, field, input, taken) => {
+      const agent = await listening(field);
+      await api.client.responses.create({ model: agent, input });
+      expect(await onlyRun()).toMatchObject({ input: { q: taken }, messageField: "q" });
+    });
+
+    it("gives a file field the address the text holds, refused as any launch refuses one", async () => {
+      const agent = await listening({
+        type: "string",
+        format: "uri",
+        contentMediaType: "application/pdf",
+      });
+      const refused = await api.client.responses
+        .create({ model: agent, input: "not an address" })
+        .catch((err: unknown) => err as { status?: number; message?: string });
+      expect(refused).toMatchObject({ status: 400, message: expect.stringContaining("q") });
+      expect(await db.select().from(runs)).toEqual([]);
+    });
+
+    it("records no message field for an agent that names none", async () => {
+      await api.client.responses.create({ model: api.agent, input: "Hi" });
+      expect(await onlyRun()).toMatchObject({ input: { message: "Hi" }, messageField: null });
     });
 
     it("puts the last user messages in `message` and the ones before in `history`, without the tool calls", async () => {

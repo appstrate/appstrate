@@ -30,7 +30,7 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
   }'
 ```
 
-This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
+This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in its [message field](/features/agents#an-agent-people-talk-to).
 
 You can continue the same run several times, unless it [asked a question](#answer-a-run-that-asked). Each new run starts from that one and knows nothing of the others.
 
@@ -152,7 +152,7 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch, or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent names a [message field](/features/agents#an-agent-people-talk-to), or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 
@@ -167,13 +167,13 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the conversation's page (Preview). Each message is a run, and shows:
 
-- **what was asked**, with the files sent. It is the text of the `message` field or, without one, the values of the input; for an inline run, its prompt; for a run that [answers a question](#answer-a-run-that-asked), the question, the answer and who gave it;
+- **what was asked**, with the files sent. It is the value of the agent's message field or, without one, the values of the input; for an inline run, its prompt; for a run that [answers a question](#answer-a-run-that-asked), the question, the answer and who gave it;
 - **the run**: its status, duration, tool calls and cost, its child runs' included, and a link to [its page](/features/runs#the-run-page);
 - **what the agent did**, folded, then its answer, its structured output and the files it published. A message that failed says why there.
 
 The page opens on the message of the line you came from, else on the latest one. Messages, and an answer being written, appear as they come. Opening the page reads the messages it shows, as opening a run does (see [Unread runs](/features/notifications#unread-runs)).
 
-**Go on with it.** Under the last message of an exchange you hold with a saved agent, a box sends the next one, at the version that run executed. It is there when the agent takes a `message` and needs no other input, and waits while a run is in progress. A run launched from the chat links to its conversation instead.
+**Go on with it.** Under the last message of an exchange you hold with a saved agent, a box sends the next one, at the version that run executed. It is there when the agent has a text message field and needs no other input, and waits while a run is in progress. A run launched from the chat links to its conversation instead.
 
 **Several runs continue the same one.** The page shows one branch at a time. A **1 / 2** under a message says that others compete for its place, and its arrows switch to them.
 

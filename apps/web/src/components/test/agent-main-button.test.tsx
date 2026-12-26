@@ -2,7 +2,7 @@
 
 /**
  * An agent's main button: « Discuter » opens the chat on the agent, in the reader's scope, once
- * the space is known; « Lancer » everywhere else. The mark's badge follows the agent.
+ * the space is known; « Lancer » everywhere else. The badge follows the agent.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -33,7 +33,7 @@ orgSlugStore.setState({ ids: { acme: "org_1" } });
 
 const GRANTS = ["agents:read", "agents:run", "chat:read", "chat:write", "mcp:read"];
 const AGENT = { packageId: "@acme/reporter", displayName: "Rapporteur" };
-const TALKS = { interactionMode: "conversation", published: true } as const;
+const TALKS = { messageField: "request", published: true };
 
 let page: Awaited<ReturnType<typeof mountNode>> | undefined;
 afterEach(async () => {
@@ -135,9 +135,9 @@ describe("the main button", () => {
     expect(html).toContain("discuss-agent-button");
   });
 
-  it("is « Lancer » without the mark, a definition to talk to or a chat that may act", () => {
+  it("is « Lancer » without a message field, a definition to talk to or a chat that may act", () => {
     for (const html of [
-      drawn({ interactionMode: null }),
+      drawn({ messageField: null }),
       drawn({ published: false, homeSpaceId: "spc_a" }),
       drawn({}, ["agents:read", "agents:run", "chat:read"]),
     ]) {
@@ -153,8 +153,8 @@ describe("the « Conversation » badge", () => {
     displayName: "Un nom d'agent vraiment très long pour un petit écran",
     type: "agent",
   } as const;
-  function Name({ mode }: { mode: "conversation" | null }) {
-    return usePackageNameColumn("agent").cell({ ...item, interactionMode: mode });
+  function Name({ messageField }: { messageField: string | null }) {
+    return usePackageNameColumn("agent").cell({ ...item, messageField });
   }
   const inSpace = (node: React.ReactElement) =>
     renderInSpace(node, {
@@ -163,17 +163,17 @@ describe("the « Conversation » badge", () => {
     });
 
   it("follows the name on the card, which is cut before it", () => {
-    const html = inSpace(<PackageCard {...item} interactionMode="conversation" />);
+    const html = inSpace(<PackageCard {...item} messageField="request" />);
     expect(html).toMatch(
       /<h2 class="[^"]*truncate[^"]*">.*<\/h2><span class="[^"]*shrink-0[^"]*">Conversation</,
     );
-    expect(inSpace(<PackageCard {...item} interactionMode={null} />)).not.toContain("Conversation");
+    expect(inSpace(<PackageCard {...item} messageField={null} />)).not.toContain("Conversation");
   });
 
   it("is its icon alone in a narrow table, the word from 32rem", () => {
-    const html = inSpace(<Name mode="conversation" />);
+    const html = inSpace(<Name messageField="request" />);
     expect(html).toMatch(/<svg[^>]*@lg\/table:hidden[^>]*aria-label="Conversation"/);
     expect(html).toMatch(/class="[^"]*hidden @lg\/table:inline[^"]*">Conversation</);
-    expect(inSpace(<Name mode={null} />)).not.toContain("Conversation");
+    expect(inSpace(<Name messageField={null} />)).not.toContain("Conversation");
   });
 });

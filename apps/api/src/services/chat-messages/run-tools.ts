@@ -34,6 +34,7 @@ import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
 import { continuedManifest } from "../asked-run.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
+import { fieldValue } from "../responses/request.ts";
 import type { AskedOfConversation } from "./agent-answer.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
@@ -42,6 +43,7 @@ import type { UserEntryBody } from "./user-entry.ts";
 import {
   otherRequiredFields,
   placeFiles,
+  textField,
   type AgentInput,
   type FileNotSent,
 } from "./agent-input.ts";
@@ -244,22 +246,31 @@ function inlineLaunch(
   };
 }
 
-/** The refusal of an agent that takes more or other than a text. */
-function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undefined {
-  if (!Object.hasOwn(input.schema.properties ?? {}, "message")) {
+/** Where `text` goes in the agent's input, or the refusal of an agent that takes more or other than a text. */
+function textInput(
+  input: AgentInput,
+  text: string,
+  withStartRun: Payload,
+): { values: Payload } | { refusal: Payload } {
+  const field = textField(input);
+  if (field === undefined) {
     return {
-      code: "agent_has_no_message_input",
-      error:
-        "This agent takes no `message`: use `start_run` with the arguments in `start_run` and the `input` the agent declares.",
-      ...withStartRun,
+      refusal: {
+        code: "agent_has_no_message_input",
+        error:
+          "This agent takes no text message: use `start_run` with the arguments in `start_run` and the `input` the agent declares.",
+        ...withStartRun,
+      },
     };
   }
-  const required = otherRequiredFields(input);
-  if (required.length === 0) return undefined;
+  const required = otherRequiredFields(input, field);
+  if (required.length === 0) return { values: { [field]: fieldValue(input.schema, field, text) } };
   return {
-    code: "agent_requires_other_input",
-    error: `This agent requires more than a \`message\` (${required.map((field) => `\`${field}\``).join(", ")}): use \`start_run\` with the arguments in \`start_run\` and an \`input\` holding them all.`,
-    ...withStartRun,
+    refusal: {
+      code: "agent_requires_other_input",
+      error: `This agent requires more than a message (${required.map((name) => `\`${name}\``).join(", ")}): use \`start_run\` with the arguments in \`start_run\` and an \`input\` holding them all.`,
+      ...withStartRun,
+    },
   };
 }
 
@@ -434,8 +445,8 @@ async function planContinue(
   }
   const read = await readAgentInput(ctx, run, signal);
   if ("refusal" in read) return read;
-  const refusal = inputRefusal(read.input, withStartRun);
-  if (refusal) return { refusal: asked ? answerRequired(asked) : refusal };
+  const said = textInput(read.input, message, withStartRun);
+  if ("refusal" in said) return asked ? { refusal: answerRequired(asked) } : said;
   const { values, notSent } = placeFiles(
     read.input,
     ctx.userParts.filter((part) => part.type === "file"),
@@ -452,7 +463,7 @@ async function planContinue(
     };
   }
   return {
-    args: { ...continuation, input: { ...values, message } },
+    args: { ...continuation, input: { ...values, ...said.values } },
     at,
     answerTo: call.answer_to,
     filesNotSent: notSent,

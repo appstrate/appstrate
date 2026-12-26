@@ -55,7 +55,7 @@ export async function createAskingAgent(
       name: id,
       version: "1.0.0",
       display_name: "Rangement",
-      _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+      _meta: { "dev.appstrate/interaction": { message_field: "message" } },
       input: { schema: { type: "object", properties: { message: { type: "string" } } } },
       dependencies: {
         integrations: { "@appstrate/platform": "^1.0.0", ...(requires && { [requires]: "1.0.0" }) },

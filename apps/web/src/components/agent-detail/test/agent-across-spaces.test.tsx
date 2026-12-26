@@ -66,6 +66,15 @@ const SPACES = [
 ];
 
 const DETAIL = reporter({ active: true });
+const LAST_RUN = {
+  id: "run_1",
+  status: "success",
+  answered: false,
+  message_field: null,
+  of_assistant: false,
+  started_at: "2026-11-01T00:00:00Z",
+  duration: 1,
+};
 
 function schedule(id: string, spaceId: string, nextRunAt: string): EnrichedSchedule {
   return {
@@ -233,14 +242,24 @@ describe("the overview's figures", () => {
 
   it("say of a last run that asked whether it still waits", () => {
     const badge = (answered: boolean) => {
-      const at = { started_at: "2026-11-01T00:00:00Z", duration: 1 };
-      const last_run = { id: "run_1", status: "input_required", answered, ...at };
+      const last_run = { ...LAST_RUN, status: "input_required", answered };
       const detail = { ...DETAIL, last_run };
       return renderIn(false, <AgentOverviewTab packageId={PACKAGE_ID} detail={detail} />);
     };
     expect(badge(false)).toContain("en attente de réponse");
     expect(badge(true)).toContain("question posée");
     expect(badge(true)).not.toContain("en attente de réponse");
+  });
+
+  it("say of a last run that went well what its own version makes of it, not the saved agent", () => {
+    const badge = (ran: string | null, saved: string | null) => {
+      const last_run = { ...LAST_RUN, message_field: ran };
+      const detail = { ...DETAIL, message_field: saved, last_run };
+      return renderIn(false, <AgentOverviewTab packageId={PACKAGE_ID} detail={detail} />);
+    };
+    const success = i18n.t("status.success", { ns: "common" });
+    expect(badge(null, "request")).toContain(success);
+    expect(badge("request", null)).not.toContain(success);
   });
 
   it("CONTROL: count the working space's in one space", () => {

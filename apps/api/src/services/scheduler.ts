@@ -414,9 +414,8 @@ export async function triggerScheduledRun(
   const versionOverride = row.versionOverride ?? undefined;
   const dependencyOverrides = row.dependencyOverrides ?? null;
 
-  // Populated once the agent loads so every failSchedule() call can
-  // denormalize `agent_scope` / `agent_name` onto the failed run row.
-  let agentDenorm: { scope: string | null; name: string | null } | null = null;
+  // What a failed run row records of its agent, once it is loaded.
+  let agentDenorm: ReturnType<typeof extractRunAgentDenorm> | undefined;
 
   /** Create a failed run record + emit onRunStatusChange so modules (webhooks, …) can notify. */
   async function failSchedule(error: string): Promise<void> {
@@ -429,7 +428,7 @@ export async function triggerScheduledRun(
         actor,
         error,
         scheduleId,
-        agentDenorm ?? undefined,
+        agentDenorm,
       );
       void emitEvent("onRunStatusChange", {
         orgId,
@@ -475,7 +474,8 @@ export async function triggerScheduledRun(
       await failSchedule(`Package '${packageId}' not found`);
       return row;
     }
-    agentDenorm = extractRunAgentDenorm(draftAgent);
+    // No version is resolved yet: only the name is the draft's to give.
+    agentDenorm = { ...extractRunAgentDenorm(draftAgent), messageField: null };
 
     // EXECUTION gate, at FIRE time — not at create time. Whether a space runs a
     // package is a property of the SPACE and it can change after the schedule
@@ -530,6 +530,7 @@ export async function triggerScheduledRun(
       const resolved = await resolveAgentRunVersion(draftAgent, versionOverride);
       agent = resolved.agent;
       overrideVersionLabel = resolved.overrideVersionLabel;
+      agentDenorm = extractRunAgentDenorm(agent);
     } catch (err) {
       if (err instanceof ApiError) {
         logger.warn("Schedule version resolution failed, skipping run", {

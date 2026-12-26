@@ -14,6 +14,8 @@ import {
 } from "@appstrate/core/dependencies";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
+import { asRecord } from "@appstrate/core/safe-json";
+import { AGENT_INTERACTION_META_KEY } from "@appstrate/core/validation";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
@@ -54,11 +56,18 @@ export async function readAskedRun(scope: SpaceScope, runId: string) {
   return run ?? null;
 }
 
-/** The manifest of an inline run that goes on from another: what that one took, the exchange holds. */
-export const continuedManifest = ({
+/**
+ * The manifest of an inline run that goes on from another: what that one took, the exchange holds.
+ * No input, so no message field either.
+ */
+export function continuedManifest({
   input: _taken,
+  _meta,
   ...manifest
-}: Record<string, unknown>): Record<string, unknown> => manifest;
+}: Record<string, unknown>): Record<string, unknown> {
+  const { [AGENT_INTERACTION_META_KEY]: _field, ...meta } = asRecord(_meta);
+  return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
+}
 
 /**
  * What `run` was launched with and the run that goes on from it keeps, as a launch body states it. A

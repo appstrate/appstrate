@@ -118,7 +118,8 @@ acts for the owner or is refused.
 - **It declares `message` and `history`**, the two input fields the Responses API fills
   (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
   instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
-  launch give their request in `message` too. Such a run can ask with `ask_user` too, and
+  launch give their request in `message` too, which its runs return as their `message_field`; its
+  manifest names none, since it is not an agent one starts a conversation on. Such a run can ask with `ask_user` too, and
   ends on its question.
 
 ## Memory

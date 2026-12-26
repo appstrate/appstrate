@@ -69,9 +69,11 @@ it("shownRunStatus: an answered question waits no more, a turn that went well sa
   // By a chat message, or by a run the reader may not read: nothing names it.
   expect(shown({ status: "input_required", answered: true })).toBe("answered");
   expect(shown({ status: "success" })).toBe("success");
-  const turn = { interaction_mode: "conversation" } as const;
+  const turn = { message_field: "request" };
   expect(shown({ ...turn, status: "success" })).toBeNull();
   for (const status of ["running", "failed", "cancelled", "input_required"] as const) {
     expect(shown({ ...turn, status })).toBe(status);
   }
+  // A personal assistant works too: its runs keep their badge.
+  expect(shown({ ...turn, of_assistant: true, status: "success" })).toBe("success");
 });
