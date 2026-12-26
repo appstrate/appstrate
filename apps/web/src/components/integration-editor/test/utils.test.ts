@@ -15,7 +15,10 @@ import {
   setAuths,
   setSource,
   setToolsPolicy,
+  unstoredDeliveryFields,
+  AUTH_TYPES,
   type AuthState,
+  type AuthType,
 } from "../utils";
 
 describe("integration-editor source", () => {
@@ -595,13 +598,14 @@ describe("integration-editor delivery placement", () => {
 
   for (const type of ["oauth2", "basic"] as const) {
     it(`returns to the header on a switch to ${type}, which allows no query parameter`, () => {
-      const manifest = keyed(query);
+      const manifest = keyed({ ...query, value: "{$credential.token}" });
       const next = setAuths(manifest, [changeAuthType(getAuths(manifest)[0]!, type)]);
-      expect(httpOf(next)).toEqual({
-        ...query,
+      expect(httpOf(next)).toMatchObject({
         in: "header",
         name: "Authorization",
-        prefix: "Bearer ",
+        prefix: type === "oauth2" ? "Bearer " : "Basic ",
+        value: "{$credential.token}",
+        allow_server_override: true,
       });
     });
   }
@@ -628,6 +632,214 @@ describe("integration-editor delivery placement", () => {
     expect(placeDelivery(auth, "query")).toEqual({ ...auth, deliveryPlacement: "query" });
     const named = { ...auth, deliveryName: "api_key", deliveryPrefix: "" };
     expect(placeDelivery(named, "header")).toEqual(named);
+  });
+});
+
+describe("integration-editor delivery on a type switch", () => {
+  const API_KEY = "{$credential.api_key}";
+  const authOf = (
+    http: Record<string, unknown> | undefined,
+    { type = "api_key", fields = ["api_key"], ...rest }: Record<string, unknown> = {},
+  ) => ({
+    auths: {
+      primary: {
+        type,
+        authorized_uris: ["https://x.test/**"],
+        ...(type === "oauth2"
+          ? {}
+          : {
+              credentials: {
+                schema: {
+                  type: "object",
+                  required: fields,
+                  properties: Object.fromEntries(
+                    (fields as string[]).map((f) => [f, { type: "string", title: `The ${f}` }]),
+                  ),
+                },
+              },
+            }),
+        delivery: http ? { http } : {},
+        ...rest,
+      },
+    },
+  });
+  const rowOf = (manifest: Record<string, unknown>) => getAuths(manifest)[0]!;
+  /** The auth written after each type in turn. */
+  const switched = (manifest: Record<string, unknown>, ...types: AuthType[]) =>
+    (setAuths(manifest, [types.reduce(changeAuthType, rowOf(manifest))]).auths as any).primary;
+
+  const started = {
+    oauth2: {
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
+      value: "{$credential.access_token}",
+    },
+    api_key: { in: "header", name: "X-Api-Key", value: API_KEY },
+    basic: {
+      in: "header",
+      name: "Authorization",
+      prefix: "Basic ",
+      value: "{$credential.username}:{$credential.password}",
+      encoding: "base64",
+    },
+  };
+
+  for (const from of ["api_key", "oauth2", "basic", "mtls"] as const) {
+    for (const to of ["api_key", "oauth2", "basic"] as const) {
+      if (from === to) continue;
+      it(`restarts a delivery left as it started, from ${from} to ${to}`, () => {
+        const http = from === "mtls" ? undefined : started[from];
+        const manifest = authOf(http, { type: from, fields: from === "api_key" ? [from] : [] });
+        expect(switched(manifest, to).delivery.http).toEqual(started[to]);
+      });
+    }
+  }
+
+  it("restarts the delivery of an integration the editor has just created", () => {
+    expect(switched(defaultIntegrationManifest(), "oauth2").delivery.http).toEqual(started.oauth2);
+    expect(switched(defaultIntegrationManifest(), "custom", "basic").delivery.http).toEqual(
+      started.basic,
+    );
+  });
+
+  it("gives basic the fields its value names, the password a secret", () => {
+    const { schema } = switched(defaultIntegrationManifest(), "basic").credentials;
+    expect(schema).toEqual({
+      type: "object",
+      required: ["username", "password"],
+      properties: { username: { type: "string" }, password: { type: "string", writeOnly: true } },
+    });
+    expect(switched(defaultIntegrationManifest(), "oauth2", "basic").credentials.schema).toEqual(
+      schema,
+    );
+    expect(switched(authOf(started.oauth2, { type: "oauth2" }), "api_key").credentials).toEqual({
+      schema: {
+        type: "object",
+        required: ["api_key"],
+        properties: { api_key: { type: "string", writeOnly: true } },
+      },
+    });
+  });
+
+  it("drops only the field that nothing names any more", () => {
+    const fields = ["host", "api_key", "note"];
+    const plain = authOf(started.api_key, { fields });
+    expect(Object.keys(switched(plain, "basic").credentials.schema.properties)).toEqual([
+      "host",
+      "note",
+      "username",
+      "password",
+    ]);
+    const env = { API_KEY: { value: API_KEY } };
+    const inEnv = authOf(undefined, { fields, delivery: { http: started.api_key, env } });
+    expect(Object.keys(switched(inEnv, "basic").credentials.schema.properties)).toEqual([
+      ...fields,
+      "username",
+      "password",
+    ]);
+  });
+
+  it("keeps the header the author named, its value following the type", () => {
+    const manifest = authOf({ in: "header", name: "X-Token", prefix: "v1 ", value: API_KEY });
+    expect(switched(manifest, "oauth2").delivery.http).toEqual({
+      in: "header",
+      name: "X-Token",
+      prefix: "v1 ",
+      value: "{$credential.access_token}",
+    });
+  });
+
+  it("keeps a delivery that skips injection skipped", () => {
+    const manifest = authOf(undefined, { delivery: { env: { KEY: { value: API_KEY } } } });
+    expect(switched(manifest, "oauth2").delivery).toEqual({ env: { KEY: { value: API_KEY } } });
+  });
+
+  it("keeps whole a delivery the author wrote, while the new type holds its fields", () => {
+    const http = {
+      in: "header",
+      name: "Authorization",
+      prefix: "Basic ",
+      value: "{$credential.email}/token:{$credential.api_key}",
+      encoding: "base64",
+    };
+    const fields = ["email", "api_key"];
+    const manifest = authOf(http, { fields });
+    for (const type of ["basic", "custom"] as const) {
+      const row = changeAuthType(rowOf(manifest), type);
+      expect(unstoredDeliveryFields(row)).toEqual([]);
+      const written = (setAuths(manifest, [row]).auths as any).primary;
+      expect(written).toEqual({ ...manifest.auths.primary, type });
+    }
+  });
+
+  it("keeps a value the author wrote and names what the new type does not hold", () => {
+    const value = "{$credential.email}/token:{$credential.api_key}";
+    const manifest = authOf(
+      { in: "header", name: "Authorization", prefix: "Basic ", value, encoding: "base64" },
+      { fields: ["email", "api_key"] },
+    );
+    const row = changeAuthType(rowOf(manifest), "oauth2");
+    expect(unstoredDeliveryFields(row)).toEqual(["email", "api_key"]);
+    // Without the encoding, which the form does not show: the value typed next would be encoded.
+    expect((setAuths(manifest, [row]).auths as any).primary.delivery.http).toEqual({
+      ...started.oauth2,
+      value,
+    });
+    const emptied = { ...row, deliveryValue: "" };
+    expect(unstoredDeliveryFields(emptied)).toEqual([]);
+  });
+
+  it("comes back whole from any type, with what each type was given", () => {
+    const manifest = authOf(
+      { in: "query", name: "key", value: API_KEY, encoding: "base64" },
+      { fields: ["host", "api_key"] },
+    );
+    for (const type of AUTH_TYPES) {
+      expect(JSON.stringify(switched(manifest, type, "api_key"))).toBe(
+        JSON.stringify(manifest.auths.primary),
+      );
+    }
+
+    const basic = changeAuthType(rowOf(manifest), "basic");
+    const edited = changeCredentialFields({ ...basic, deliveryPrefix: "Token " }, [
+      ...basic.credentialFields,
+      "tenant",
+    ]);
+    const back = changeAuthType(changeAuthType(edited, "oauth2"), "api_key");
+    expect(JSON.stringify((setAuths(manifest, [back]).auths as any).primary)).toBe(
+      JSON.stringify(manifest.auths.primary),
+    );
+    const again = changeAuthType(
+      { ...back, key: "main", authorizedUris: ["https://y.test/**"] },
+      "basic",
+    );
+    expect(again).toMatchObject({
+      key: "main",
+      authorizedUris: ["https://y.test/**"],
+      deliveryPrefix: "Token ",
+      credentialFields: ["host", "username", "password", "tenant"],
+    });
+  });
+
+  it("knows the fields a connection holds, the outputs of a connect.login included", () => {
+    const token = "{$credential.token}";
+    const http = { in: "header", name: "X-Token", value: token };
+    const unstored = (rest: Record<string, unknown>) =>
+      unstoredDeliveryFields(rowOf(authOf(http, rest)));
+    expect(unstored({ fields: ["token"] })).toEqual([]);
+    expect(unstored({ fields: ["api_key"] })).toEqual(["token"]);
+    expect(unstored({ type: "oauth2" })).toEqual(["token"]);
+    const custom = { type: "custom", fields: ["username"] };
+    const outputs = { token: "$response.body#/token" };
+    expect(unstored({ ...custom, connect: { login: { outputs } } })).toEqual([]);
+    expect(unstored({ ...custom, connect: { login: { outputs: {} } } })).toEqual(["token"]);
+    // What a connect.tool produces is not in the manifest.
+    expect(unstored({ ...custom, connect: { tool: {} } })).toEqual([]);
+    // No value: the platform sends its type's default.
+    expect(unstoredDeliveryFields(rowOf(authOf({ name: "X" }, { fields: ["token"] })))).toEqual([
+      "api_key",
+    ]);
   });
 });
 

@@ -83,6 +83,18 @@ describe("AuthsSection, delivery", () => {
     expect(html.lastIndexOf("Vide pour ne pas injecter")).toBe(skip);
   });
 
+  it("hints at the type's own value, and warns of one the connection does not hold", () => {
+    const warning = "La valeur utilise api_key, que la connexion n'enregistre pas";
+    const apiKey = draw("api_key", header);
+    expect(apiKey).toContain("Gabarit, ex. {$credential.api_key}.");
+    expect(apiKey).not.toContain("auth-delivery-unstored-0");
+    const oauth2 = draw("oauth2", header);
+    expect(oauth2).toContain("Gabarit, ex. {$credential.access_token}.");
+    expect(oauth2).toContain(warning);
+    // With no name, nothing is injected: no value to warn of.
+    expect(draw("oauth2", { ...header, name: "" })).not.toContain("auth-delivery-unstored-0");
+  });
+
   it("shows a placement the type refuses, so that it can be changed", () => {
     expect(draw("oauth2", query)).toContain("auth-delivery-placement-0");
   });
@@ -114,7 +126,15 @@ describe("AuthsSection, edits", () => {
     });
     await pick("oauth2", "basic");
     expect(written).toMatchObject({
-      auths: { primary: { type: "basic", delivery: { http: { in: "header" } } } },
+      auths: {
+        primary: {
+          type: "basic",
+          credentials: { schema: { required: ["username", "password"] } },
+          delivery: {
+            http: { in: "header", value: "{$credential.username}:{$credential.password}" },
+          },
+        },
+      },
     });
     expect(
       drawn.propsOf(OptionSelect).some(({ options }) => options.some((o) => o.value === "query")),
