@@ -224,12 +224,12 @@ function callState(
 const LOG_CALL = platformToolName("log");
 
 /** The runner's own tools whose success writes a step, by the step's type. */
-const RUNNER_CALL_STEPS: Readonly<Record<string, string>> = {
-  publish_file: "file_published",
-  output: "output",
-};
+const RUNNER_CALL_STEPS: ReadonlyMap<string, string> = new Map([
+  ["publish_file", "file_published"],
+  ["output", "output"],
+]);
 
-const AGENT_STEPS: ReadonlySet<string> = new Set(["log", ...Object.values(RUNNER_CALL_STEPS)]);
+const AGENT_STEPS: ReadonlySet<string> = new Set(["log", ...RUNNER_CALL_STEPS.values()]);
 
 /**
  * A call the step it wrote stands for. A `log` call from its start on: it was never announced, so
@@ -238,7 +238,7 @@ const AGENT_STEPS: ReadonlySet<string> = new Set(["log", ...Object.values(RUNNER
 function saidByItsStep(item: TranscriptItem): boolean {
   if (item.kind !== "tool" || item.client) return false;
   if (item.name === LOG_CALL) return item.state === "running" || item.state === "success";
-  return Object.hasOwn(RUNNER_CALL_STEPS, item.name) && item.state === "success";
+  return RUNNER_CALL_STEPS.has(item.name) && item.state === "success";
 }
 
 /** The run's launch timings: a record to look up, which tells the reader of a run nothing. */
