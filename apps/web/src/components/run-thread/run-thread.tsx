@@ -144,7 +144,7 @@ export function RunThread({
         aria-live="off"
         aria-label={t("log.listLabel")}
         className={cn(
-          "absolute inset-0 overflow-y-auto [overflow-anchor:none]",
+          "absolute inset-0 [scrollbar-gutter:stable_both-edges] overflow-y-auto [overflow-anchor:none]",
           hidden && "invisible",
         )}
       >

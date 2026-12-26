@@ -21,6 +21,7 @@ import { usePermissions } from "../hooks/use-permissions";
 import { RunModal } from "../components/run-modal";
 import { RunLaunchRecovery } from "../components/run-launch-recovery";
 import { DetailBar } from "../components/detail-bar";
+import { HeaderActionButton } from "../components/header-action-button";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
@@ -44,7 +45,6 @@ import { NO_THREAD_DRAFTS, ThreadDraftsContext } from "../components/run-thread/
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
-import { Button } from "@appstrate/ui/components/button";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import {
   createTranscriptHolder,
@@ -448,10 +448,10 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             initialFilter={journalFilter}
             headerActions={
               run.status === "success" && hasDurableResults ? (
-                <Button variant="outline" size="sm" onClick={() => setTab("results")}>
+                <HeaderActionButton onClick={() => setTab("results")}>
                   {t("run.viewResults")}
                   <ArrowRight className="size-3.5" />
-                </Button>
+                </HeaderActionButton>
               ) : undefined
             }
           />

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Where the reader lands once what they sent in an exchange, an answer or a message, has launched a run. */
+/** Where the reader lands once what they sent, a launch, an answer or a message, has launched a run. */
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
@@ -18,7 +18,7 @@ const { runKeys } = await import("../../lib/query-keys.ts");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { continuing, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
-const { useAnswerRun, useSendMessage } = await import("../use-mutations.ts");
+const { useAnswerRun, useRunLauncher, useSendMessage } = await import("../use-mutations.ts");
 await i18nReady;
 
 const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
@@ -84,4 +84,30 @@ describe("a run launched from a run's page", () => {
       }
     },
   );
+
+  it("is opened from its agent, on the Journal when the agent is made to be talked to", async () => {
+    for (const [message_field, hash] of [
+      ["request", "#journal"],
+      [null, ""],
+    ] as const) {
+      spies.push(
+        spyOn(client, "GET").mockResolvedValue({ data: { data: [] }, response: new Response() }),
+        spyOn(client, "POST").mockResolvedValue({
+          data: { ...launched, message_field },
+          response: new Response(),
+        } as never),
+      );
+      let here = "";
+      function Probe() {
+        const { pathname, hash } = useLocation();
+        here = pathname + hash;
+        const launcher = useRunLauncher("@acme/reporter");
+        return <button onClick={() => launcher.launch({}, "spc_a")}>Lancer</button>;
+      }
+      const page = await mount(<Probe />, [testSpace("spc_a", ["agents:run"])], ELSEWHERE);
+      await page.press("Lancer");
+      await page.settle();
+      expect(here).toBe(`/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2${hash}`);
+    }
+  });
 });

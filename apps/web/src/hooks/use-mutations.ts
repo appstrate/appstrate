@@ -17,7 +17,8 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
+import { isSpaceId, RUN_THREAD_HASH, runRest, type SpaceId } from "../lib/addresses";
+import { isTalkedTo } from "../lib/exchange-message";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -184,7 +185,7 @@ function useLauncher<L>(
   };
 }
 
-/** Launches a saved agent, and leaves for the run's page. */
+/** Launches a saved agent, and leaves for the run's page: its Journal, for an agent made to be talked to. */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
   const studio = useStudioPath();
@@ -193,7 +194,8 @@ export function useRunLauncher(packageId: string) {
   return useLauncher<RunLaunch>(
     (launch, spaceId) =>
       runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-        navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
+        const page = studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId));
+        navigate(isTalkedTo(run) ? page + RUN_THREAD_HASH : page);
       }),
     retryLaunch,
   );
