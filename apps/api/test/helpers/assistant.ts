@@ -62,16 +62,39 @@ export function chatHeaders(
   };
 }
 
-/** Everything stored of an agent: what a refused write must leave untouched. */
+/**
+ * Everything stored of an agent: what a refused write must leave untouched. Each list is ordered,
+ * so that two reads of the same rows are equal whatever plan Postgres picks for each.
+ */
 export async function storedAgent(packageId: string) {
   const [pkg, versions, placements, org, pins, notes, plans, home] = await Promise.all([
     db.select().from(packages).where(eq(packages.id, packageId)),
-    db.select().from(packageVersions).where(eq(packageVersions.packageId, packageId)),
-    db.select().from(spacePackages).where(eq(spacePackages.packageId, packageId)),
-    db.select().from(orgPackageSettings).where(eq(orgPackageSettings.packageId, packageId)),
-    db.select().from(integrationPins).where(eq(integrationPins.packageId, packageId)),
-    db.select().from(packagePersistence).where(eq(packagePersistence.packageId, packageId)),
-    db.select().from(schedules).where(eq(schedules.packageId, packageId)),
+    db
+      .select()
+      .from(packageVersions)
+      .where(eq(packageVersions.packageId, packageId))
+      .orderBy(packageVersions.id),
+    db
+      .select()
+      .from(spacePackages)
+      .where(eq(spacePackages.packageId, packageId))
+      .orderBy(spacePackages.spaceId),
+    db
+      .select()
+      .from(orgPackageSettings)
+      .where(eq(orgPackageSettings.packageId, packageId))
+      .orderBy(orgPackageSettings.orgId),
+    db
+      .select()
+      .from(integrationPins)
+      .where(eq(integrationPins.packageId, packageId))
+      .orderBy(integrationPins.id),
+    db
+      .select()
+      .from(packagePersistence)
+      .where(eq(packagePersistence.packageId, packageId))
+      .orderBy(packagePersistence.id),
+    db.select().from(schedules).where(eq(schedules.packageId, packageId)).orderBy(schedules.id),
     db.select({ id: spaces.id }).from(spaces).where(eq(spaces.assistantPackageId, packageId)),
   ]);
   return { pkg, versions, placements, org, pins, notes, plans, home };
