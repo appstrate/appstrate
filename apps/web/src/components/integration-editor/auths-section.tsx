@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trash2, Plus } from "lucide-react";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
@@ -12,7 +13,10 @@ import { FormField } from "../form-field";
 import { RowsEditor } from "../rows-editor";
 import { StringListInput } from "../app-ui/string-list-input";
 import { AUTH_TYPE_HTTP_PLACEMENTS } from "@appstrate/core/integration";
-import { HTTP_DELIVERY_PLACEMENTS } from "@appstrate/afps-shared/delivery-http";
+import {
+  AUTH_TYPE_HTTP_DEFAULTS,
+  HTTP_DELIVERY_PLACEMENTS,
+} from "@appstrate/afps-shared/delivery-http";
 import {
   changeAuthType,
   changeCredentialFields,
@@ -20,6 +24,7 @@ import {
   setAuths,
   emptyAuth,
   placeDelivery,
+  unstoredDeliveryFields,
   AUTH_TYPES,
   type AuthState,
   type AuthType,
@@ -198,6 +203,9 @@ function DeliveryFields({
     header: t("integrationEditor.auths.placement.header"),
     query: t("integrationEditor.auths.placement.query"),
   };
+  const start = AUTH_TYPE_HTTP_DEFAULTS[auth.type];
+  const example = start?.valueFrom.template ?? "{$credential.api_key}";
+  const unstored = auth.deliveryName.trim() ? unstoredDeliveryFields(auth) : [];
 
   return (
     <div className="border-border flex flex-col gap-2 rounded border border-dashed p-2">
@@ -231,16 +239,23 @@ function DeliveryFields({
         label={t("integrationEditor.auths.deliveryPrefix")}
         value={auth.deliveryPrefix}
         onChange={(v) => onChange({ deliveryPrefix: v })}
-        placeholder={inQuery ? undefined : "Bearer "}
+        placeholder={inQuery ? undefined : start?.prefix || "Bearer "}
       />
       <FormField
         id={`auth-delivery-value-${idx}`}
         label={t("integrationEditor.auths.deliveryValue")}
         value={auth.deliveryValue}
         onChange={(v) => onChange({ deliveryValue: v })}
-        placeholder="{$credential.api_key}"
-        description={t("integrationEditor.auths.deliveryValueDesc")}
+        placeholder={example}
+        description={t("integrationEditor.auths.deliveryValueDesc", { example })}
       />
+      {unstored.length > 0 && (
+        <Alert variant="warning" size="sm" data-testid={`auth-delivery-unstored-${idx}`}>
+          <AlertDescription>
+            {t("integrationEditor.auths.deliveryUnstored", { fields: unstored.join(", ") })}
+          </AlertDescription>
+        </Alert>
+      )}
     </div>
   );
 }
