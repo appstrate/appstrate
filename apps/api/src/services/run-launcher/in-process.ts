@@ -673,8 +673,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       toolBudget: budget.tokenBudget,
       launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
       ...(outputSchema ? { outputSchema } : {}),
-      modelRetry: getEnv().MODEL_RETRY_ENABLED,
-      modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
       ...(plan.maxModelCalls !== undefined ? { maxModelCalls: plan.maxModelCalls } : {}),
       ...(plan.onDeadline ? { onDeadline: plan.onDeadline } : {}),
       onFilesWithheld: (withheld) =>

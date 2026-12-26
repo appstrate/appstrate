@@ -187,7 +187,8 @@ formats.
   an earlier run or to start a new conversation.
 - **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
   (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
-  alias hides what serves it, so it is given no reasoning back.
+  alias hides what serves it, so it is given no reasoning back. A chat message follows the same rule
+  (`writtenBy`, `run-launcher/run-history.ts`).
 - **A turn that did not finish keeps what it finished.** A cancelled message keeps its text; its
   open reasoning and its calls, which never ran, are left out. A message the output limit cut is kept
   whole but for the reasoning it ends on, which a provider refuses with nothing after it, and with the
@@ -364,8 +365,9 @@ at each request: [RBAC, §7.4](RBAC_PERMISSIONS_SPEC.md#74-the-platforms-own-bea
 
 **The calls** (`run-loop/tool-sources/appstrate-source.ts`) go to `/api/mcp/o/{orgId}` in process,
 through one client opened beside the run's other tool sources, one listing for all the tools. The calls
-of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run is checked
-to be still in flight. The server knows the caller for a run (`issuingRun`): it offers no `start_run`,
+of one turn run in parallel, reads and acts alike, as in the chat. Before each call the run, a chat
+message included, is checked to be still in flight (`callAppstrateTool`,
+`run-loop/tool-sources/appstrate-client.ts`). The server knows the caller for a run (`issuingRun`): it offers no `start_run`,
 since the run has its own whose children join its tree, never closes the list of spaces in a schema
 the run reads once, and records a space on the conversation before the act. With the module absent, or
 its listing failed, the run goes on without the tools, with one `appstrate_tools_unavailable` step.

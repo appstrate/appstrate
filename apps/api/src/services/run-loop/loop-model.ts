@@ -6,6 +6,7 @@
  */
 
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { getEnv } from "@appstrate/env";
 import { PLATFORM_MODEL_TRANSPORT, type PiRunnerOptions } from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
@@ -97,14 +98,16 @@ export function bindLoopModel({
 }
 
 /**
- * The options of a runner that follow from its model alone. `settings` are those sent to the
- * provider (`clampToBackingLevel`).
+ * What a runner is told of its model: the binding, the settings sent to the provider
+ * (`clampToBackingLevel`), and whether the instance lets a loop retry a call and compact its
+ * context.
  */
 export function loopModelOptions(
   model: Pick<ResolvedModel, "aliased" | "aliasId" | "modelId" | "cost">,
   binding: ResolvedPiChatModelBinding,
   { temperature, reasoning_level: thinkingLevel }: ModelGenerationSettings = {},
 ) {
+  const env = getEnv();
   const modelRequests =
     binding.authMode === "oauth2"
       ? binding.requests
@@ -118,6 +121,8 @@ export function loopModelOptions(
     ...(temperature != null ? { temperature } : {}),
     ...(thinkingLevel != null ? { thinkingLevel } : {}),
     transport: PLATFORM_MODEL_TRANSPORT,
+    modelRetry: env.MODEL_RETRY_ENABLED,
+    modelCompaction: env.MODEL_COMPACTION_ENABLED,
     ...(modelRequests ? { modelRequests } : {}),
   } satisfies Partial<PiRunnerOptions>;
 }

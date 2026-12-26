@@ -46,6 +46,7 @@ import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large
 import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
+import { withEnv } from "../../../helpers/env.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
@@ -3294,6 +3295,87 @@ describe("runMessageLoop against a stub provider", () => {
       timers.restore();
     }
   }, 20_000);
+
+  describe("the instance's model settings", () => {
+    const UNAVAILABLE = { status: 503, message: "Service unavailable", type: "server_error" };
+
+    it.each([
+      { MODEL_RETRY_ENABLED: "true", requests: 2 },
+      { MODEL_RETRY_ENABLED: "false", requests: 1 },
+    ])(
+      "sends $requests requests to a provider that stays down with MODEL_RETRY_ENABLED=$MODEL_RETRY_ENABLED",
+      async ({ MODEL_RETRY_ENABLED, requests }) => {
+        capture.bodies.length = 0;
+        providerRefusal = () => UNAVAILABLE;
+        const { entries } = await withEnv({ MODEL_RETRY_ENABLED }, () => runTurn());
+        expect(capture.bodies).toHaveLength(requests);
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
+      },
+      30_000,
+    );
+
+    describe("with MODEL_COMPACTION_ENABLED=false", () => {
+      const uncompacted = <T>(act: () => Promise<T>) =>
+        withEnv({ MODEL_COMPACTION_ENABLED: "false" }, act);
+
+      it("goes on past the threshold without a summary", async () => {
+        const { entries } = await uncompacted(() => summarizedTurn(async () => {}));
+        // The call, then the answer: no request for a summary between them.
+        expect(capture.bodies).toHaveLength(2);
+        expect(stepsOf(entries, "compaction")).toEqual([]);
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      }, 30_000);
+
+      it("opens on the summary a conversation already holds", async () => {
+        const before = conversation(["user", "Summarized away"], ["assistant", "Old reply"]);
+        const history: TranscriptEntry[] = [
+          ...before,
+          userEntry("3", "Kept question"),
+          assistantEntry("4", "Kept reply"),
+          {
+            id: "5",
+            turn_id: "trn_1",
+            kind: "step",
+            type: "compaction",
+            level: "info",
+            data: {
+              summary: "Agreed on invoice 731",
+              kept_from_entry_id: "3",
+              tokens_before: 41_000,
+            },
+          },
+        ];
+        capture.bodies.length = 0;
+        const { entries } = await uncompacted(() => runTurn({ history }));
+        expect(capture.bodies).toHaveLength(1);
+        expect(capture.bodies[0]).toContain("Agreed on invoice 731");
+        expect(capture.bodies[0]).toContain("Kept question");
+        expect(capture.bodies[0]).not.toContain("Summarized away");
+        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      }, 30_000);
+
+      it("ends in its failure, asked once, when the context overflows", async () => {
+        capture.bodies.length = 0;
+        providerRefusal = () => ({
+          status: 400,
+          message: "prompt is too long: 210000 tokens > 200000 maximum",
+          type: "invalid_request_error",
+        });
+        // Long enough for a summary to have something to take out.
+        const history = conversation(["user", "x".repeat(82_000)], ["assistant", "Old reply"]);
+        const text = "y".repeat(82_000);
+        const { entries, endings } = await uncompacted(() => runTurn({ history, text }));
+        expect(capture.bodies).toHaveLength(1);
+        expect(errored(entries)).toBe(true);
+        expect(turnEnd(entries)).toMatchObject({
+          finish_reason: "error",
+          error_category: "invalid_request",
+          error_retryable: false,
+        });
+        expect(endings).toHaveLength(1);
+      }, 30_000);
+    });
+  });
 
   describe("the skills a summary took out of the context", () => {
     const URI = "skill://spc_live/acme/tone/tone/SKILL.md";
