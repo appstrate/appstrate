@@ -89,7 +89,7 @@ export interface FirstTurnTitleInput {
   binding: ResolvedPiChatModelBinding;
   /** Appstrate preset id, for the usage row of an inline-metered call. */
   presetId: string;
-  /** The subscription an inline-metered call spends; llm-proxy meters its own. */
+  /** The connection an inline-metered call spends; llm-proxy meters its own. */
   credentialId: string | null;
 }
 

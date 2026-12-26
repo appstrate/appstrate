@@ -3,10 +3,10 @@
 /**
  * OAuth Model Providers — token resolution and refresh.
  *
- * Read by the hosted run loop through the run's own door
+ * Read by a hosted loop, a run's or a chat message's, through the run's own door
  * ({@link resolveRunOAuthToken} / {@link refreshRunOAuthToken}: the run's pin and
- * payer checked first), by the chat and the model test, and by the refresh
- * sweep. Reads from the unified `model_provider_credentials` table; the row's
+ * payer checked first), by the chat before a message has a run, by the model test,
+ * and by the refresh sweep. Reads from the unified `model_provider_credentials` table; the row's
  * blob has `kind: "oauth"` and carries the access/refresh tokens.
  *
  * Concurrency: a single in-process `Map<credentialId, Promise<...>>` mutex

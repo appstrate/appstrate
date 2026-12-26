@@ -43,7 +43,6 @@ import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import {
-  PLATFORM_MODEL_TRANSPORT,
   PiRunner,
   RUN_LLM_PROXY_MOUNT,
   placeRunFiles,
@@ -52,10 +51,6 @@ import {
   type WorkspacePort,
   piSessionId,
 } from "@appstrate/runner-pi";
-import {
-  createPiOAuthModelBinding,
-  createPiProxyModelBinding,
-} from "@appstrate/runner-pi/model-binding";
 import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
 import { finishPlatformResult } from "@appstrate/runner-pi/platform-result";
 import {
@@ -66,13 +61,10 @@ import {
 import { bounded } from "../../lib/bounded.ts";
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
-import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
-import { subscriptionModelRequests } from "../model-providers/subscription-requests.ts";
-import { refreshRunOAuthToken, resolveRunOAuthToken } from "../model-providers/token-resolver.ts";
-import type { OAuthToken } from "../model-providers/credentials.ts";
 import { registerHostedRun } from "../run-tracker.ts";
 import { startRunHeartbeat } from "../run-heartbeat.ts";
 import { acquireRunSeat, runGateStats, type RunSeat } from "../run-loop/run-gate.ts";
+import { bindLoopModel, loopModelOptions, type ModelTokenDeps } from "../run-loop/loop-model.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
 import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
@@ -88,7 +80,7 @@ import { loadRunAttachments, runFileInput } from "../run-loop/run-attachments.ts
 import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
-import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
+import { inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import {
   bundleManifestOf,
@@ -105,7 +97,6 @@ import { sharedSandbox, type SharedSandbox } from "../run-loop/shared-sandbox.ts
 import { downloadRunFileStream } from "../run-workspace-storage.ts";
 import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-publisher.ts";
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
-import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
@@ -119,30 +110,6 @@ import type { RunSize } from "@appstrate/db/schema";
  */
 function platformTimeoutBootGraceMs(): number {
   return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
-}
-
-/**
- * Thrown before the loop starts when the model's base URL targets a network range the platform's
- * egress guard refuses (loopback, private, link-local, internal names) and
- * `EGRESS_ALLOW_INTERNAL_HOSTS` does not list its host. The message lands in `runs.error`,
- * readable by run readers: an aliased model's host is never named, since the alias exists to
- * hide its backing.
- */
-class LlmBaseUrlBlockedError extends Error {
-  constructor(baseUrl: string, aliased: boolean) {
-    const host = aliased ? null : (URL.parse(baseUrl)?.hostname ?? "(unparseable URL)");
-    super(
-      host
-        ? `The model's base URL targets a blocked network range (host "${host}"). The ` +
-            `platform reaches a private or local model endpoint only when ` +
-            `EGRESS_ALLOW_INTERNAL_HOSTS lists its host. Add "${host}" to ` +
-            `EGRESS_ALLOW_INTERNAL_HOSTS, or point the model at a public endpoint.`
-        : `The model's base URL targets a blocked network range. The platform ` +
-            `reaches a private or local model endpoint only when ` +
-            `EGRESS_ALLOW_INTERNAL_HOSTS lists its host.`,
-    );
-    this.name = "LlmBaseUrlBlockedError";
-  }
 }
 
 /** How a loop ended, for its caller to name the run's terminal. */
@@ -189,13 +156,9 @@ class RequiredIntegrationUnavailableError extends Error {
 }
 
 /** What a test replaces; production leaves every field unset. */
-export interface InProcessRunDeps {
+export interface InProcessRunDeps extends ModelTokenDeps {
   /** Builds the runner from its options (a test swaps the model for a scripted one). */
   createRunner?: (options: PiRunnerOptions) => PiRunner;
-  /** The subscription token of an OAuth model's credential, refreshed when near its expiry. */
-  resolveOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
-  /** A new token for that credential, after the provider refused the last one. */
-  refreshOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
   /** How the run's sandbox is checked alive (`openSandboxSession`'s default otherwise). */
   sandboxHealth?: Partial<SandboxHealthWatch>;
   /** How long a workspace request answered `workspace_busy` is resent (`openSandboxSession`'s default otherwise). */
@@ -297,93 +260,6 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     platformCeiling: readPlatformCeiling(row.platformCeiling),
   };
   return { host, startedAt: row.startedAt, runSize, launchedBy };
-}
-
-/**
- * The model the loop calls, and how: the run llm-proxy for a key, re-entered in process; the
- * subscription directly, under the llm-proxy's stream bounds. `fail` ends the loop with an error
- * the binding met on a model request.
- */
-async function bindModel(
-  input: InProcessRunInput,
-  deps: InProcessRunDeps,
-  fail: (error: unknown) => void,
-) {
-  const { llmConfig } = input.plan;
-  const delivery = resolveCredentialDelivery(llmConfig);
-  assertOauthRunNotAliased({
-    isOauthCredential: delivery.route === "sidecar",
-    aliased: !!llmConfig.aliased,
-    providerId: llmConfig.providerId,
-  });
-  if (isBlockedEgressUrl(llmConfig.baseUrl)) {
-    throw new LlmBaseUrlBlockedError(llmConfig.baseUrl, !!llmConfig.aliased);
-  }
-  const listed = { pi_provider: llmConfig.piProvider, pi_dialect: llmConfig.dialect };
-  const transport = inProcessRunTransport();
-  if (delivery.route === "sidecar") {
-    // The token is held in this loop's memory (Pi's in-memory provider config and this
-    // closure) and is never handed to a tool. Its usage is the runner's own row, written once
-    // at finalize (`inference_route = 'sidecar'`).
-    // The run's own door: its pin, its organization and its payer are checked at each read.
-    const resolveToken =
-      deps.resolveOAuthToken ?? ((id: string) => resolveRunOAuthToken(input.runId, id));
-    const refreshToken =
-      deps.refreshOAuthToken ?? ((id: string) => refreshRunOAuthToken(input.runId, id));
-    const { credentialId } = delivery;
-    // A token this run can never have ends the loop with the door's error.
-    const modelRequests = subscriptionModelRequests(
-      { orgId: input.orgId, credentialId },
-      llmConfig.modelId,
-      {
-        read: () => resolveToken(credentialId, input.orgId),
-        refresh: () => refreshToken(credentialId, input.orgId),
-        onDead: fail,
-      },
-    );
-    // Pi only needs a key to count the provider as configured: every request carries the
-    // credential `modelRequests` gives it, which shapes it too (an Anthropic subscription is
-    // recognised by its token). The first is resolved on the first request.
-    const binding = createPiOAuthModelBinding(
-      { ...llmConfig, accessToken: "subscription" },
-      listed,
-    );
-    return { model: binding.model, apiKey: binding.runtimeApiKey, extensions: [], modelRequests };
-  }
-  // Every call is metered by the llm-proxy (`source = 'proxy'`), which serves the run's
-  // pinned model whatever id the request names; the runner writes no row of its own.
-  const binding = createPiProxyModelBinding({
-    model: {
-      ...listed,
-      id: publicModelName(llmConfig),
-      modelId: llmConfig.modelId,
-      apiShape: llmConfig.apiShape,
-      ...(llmConfig.generation ? { generation: llmConfig.generation } : {}),
-      input: llmConfig.input ?? null,
-      contextWindow: llmConfig.contextWindow ?? null,
-      maxTokens: llmConfig.maxTokens ?? null,
-      reasoning: llmConfig.reasoning ?? null,
-      cost: llmConfig.cost ?? null,
-    },
-    origin: IN_PROCESS_PLATFORM_ORIGIN,
-    mintBearer: () => input.plan.runToken,
-    mount: RUN_LLM_PROXY_MOUNT,
-    dispatch: transport.platform,
-  });
-  if (!binding) {
-    throw new Error(`The run llm-proxy serves no '${llmConfig.apiShape}' model`);
-  }
-  return {
-    model: binding.model,
-    apiKey: binding.runtimeApiKey,
-    extensions: binding.authExtension ? [binding.authExtension] : [],
-    modelRequests: { fetch: binding.dispatch },
-  };
-}
-
-/** The name a run's readers know its model by: an alias never shows its backing. */
-function publicModelName(llmConfig: AppstrateRunPlan["llmConfig"]): string {
-  return llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId;
 }
 
 function rootManifest({ bundle }: AppstrateRunPlan): Record<string, unknown> {
@@ -608,7 +484,18 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       : owned && { as: "owner" as const, published: owned.published };
     publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace, sharing);
     // Bound first: how a tool's result reaches the model depends on what the model reads.
-    const bound = await bindModel(input, deps, fail);
+    const bound = bindLoopModel({
+      run: { id: runId, orgId },
+      model: plan.llmConfig,
+      proxy: {
+        mintBearer: () => plan.runToken,
+        mount: RUN_LLM_PROXY_MOUNT,
+        dispatch: inProcessRunTransport().platform,
+      },
+      // A token this run can never have ends the loop with the door's error.
+      onDead: fail,
+      deps,
+    });
     const fileInput = runFileInput({
       runId,
       model: bound.model,
@@ -764,11 +651,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (!attached) return ended();
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
-      model: bound.model,
-      modelName: publicModelName(plan.llmConfig),
-      apiKey: bound.apiKey,
-      ...(plan.llmConfig.cost ? {} : { unpriced: true }),
-      ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
+      ...loopModelOptions(plan.llmConfig, bound, plan.generationConfig),
       systemPrompt,
       task: taskParts,
       ...attached,
@@ -778,7 +661,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
       ...(plan.clientTools ? { clientTools: plan.clientTools } : {}),
-      transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),
         readResourceToolFactory({
@@ -787,18 +669,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           toolBudget: budget.tokenBudget,
           hasWorkspace: workspace !== null,
         }),
-        ...bound.extensions,
+        ...(bound.authMode === "proxy" && bound.authExtension ? [bound.authExtension] : []),
       ],
       toolBudget: budget.tokenBudget,
-      modelRequests: bound.modelRequests,
       launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
       ...(outputSchema ? { outputSchema } : {}),
-      ...(plan.generationConfig?.temperature != null
-        ? { temperature: plan.generationConfig.temperature }
-        : {}),
-      ...(plan.generationConfig?.reasoning_level != null
-        ? { thinkingLevel: plan.generationConfig.reasoning_level }
-        : {}),
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
       ...(plan.maxModelCalls !== undefined ? { maxModelCalls: plan.maxModelCalls } : {}),

@@ -16,6 +16,7 @@ import { injectedSkills } from "@appstrate/shared-types/chat/skills";
 import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
 import { MEMORY_TOOL_NAMES } from "../agent-memory.ts";
+import { writtenBy } from "../run-launcher/run-history.ts";
 import { startRunHeartbeat, type RunHeartbeatHandle } from "../run-heartbeat.ts";
 import {
   openInProcessEventSink,
@@ -93,6 +94,8 @@ export interface AnswerInput {
   /** The settings the person chose with the model: what its inline runs take too. */
   inlineRunModel?: { modelId: string; generation?: ModelGenerationSettings };
   history: readonly TranscriptEntry[];
+  /** What served the turns of the history. */
+  turns: Parameters<typeof writtenBy>[1];
   prompt: TurnPrompt;
   /** The runs whose end the prompt tells. */
   toldRunIds: readonly string[];
@@ -134,6 +137,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     }
     const access = platformMcpAccess(orgId, bearer.authorization);
     return await input.runLoop({
+      model: model.served,
       modelBinding: model.binding,
       presetId: picked.model.id,
       modelLabel: picked.model.label ?? picked.model.modelId,
@@ -144,18 +148,16 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       userId: author.user.id,
       chatSessionId: sessionId,
       runId,
-      // An alias is named by its own id: the listing carries its backing, which stays private.
-      modelName: picked.model.aliased ? picked.model.id : picked.model.modelId,
-      ...(picked.model.aliased ? { aliased: true } : {}),
       ...(input.requestId ? { requestId: input.requestId } : {}),
       history: input.history,
+      byRunningModel: writtenBy(model.served, input.turns),
       prompt: input.prompt,
       sink,
       readAttachment: input.readAttachment,
       system: input.system,
       shownSkills: new Set(skills.injected.map(({ packageId }) => packageId)),
       readsSkills: reach.capabilities.readsSkills,
-      generation: picked.generation,
+      generation: model.generation,
       ...(input.assistant?.asks ? { question: ASK_USER_TOOL } : {}),
       platformMcp: {
         ...access,

@@ -11,15 +11,21 @@ import {
   chatSessions,
   files,
   llmUsage,
+  modelProviderCredentials,
   runs,
   spaces,
   transcriptEntries,
 } from "@appstrate/db/schema";
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
+import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -37,12 +43,15 @@ import { createOrgModel, waitUntil } from "../../helpers/run-connection-fixtures
 import { PNG, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
   seedModelConfigFor,
+  seedOrgModel,
+  seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
   seedSpace,
   seedSpaceMember,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
+import { wireResponse } from "../../../../../packages/runner-pi/test/wire-answers.ts";
 
 /** The model asking for an operation of the API, in `spaceId`. */
 const calls = (operationId: string, spaceId: string, args: Record<string, unknown> = {}) => ({
@@ -147,6 +156,70 @@ describe("a message of the chat", () => {
     expect(textOf(asked)).toEndWith("question 1");
     expect(textOf(answered)).toBe("Première réponse.");
     expect(textOf(last)).toEndWith("question 2");
+  });
+
+  it("is answered by the person's own subscription, its title too", async () => {
+    await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      providerId: TEST_OAUTH_PROVIDER_ID,
+      accessToken: "own-access",
+      expiresAt: Date.now() + 3_600_000,
+      ownerUserId: ctx.user.id,
+      createdBy: ctx.user.id,
+    });
+    const configId = await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID);
+    const subscribed = await createOrgModel(
+      ctx.orgId,
+      "Subscription",
+      TEST_OAUTH_MODEL_ID,
+      ctx.user.id,
+      configId,
+    );
+    const composed = inProcessRunTransport();
+    const bearers: (string | null)[] = [];
+    setInProcessRunTransport({
+      platform: composed.platform,
+      provider: async (request) => {
+        bearers.push(request.headers.get("authorization"));
+        return wireResponse("openai-responses", { text: "Un titre" });
+      },
+    });
+    const id = chat.newId();
+    try {
+      const run = await chat.say(id, "Bonjour", { modelId: subscribed });
+      expect(run).toMatchObject({ status: "success", payerUserId: ctx.user.id });
+      await waitUntil("the title", async () => (await chat.row(id))?.title === "Un titre");
+    } finally {
+      setInProcessRunTransport(composed);
+    }
+    expect(bearers).toEqual(["Bearer own-access", "Bearer own-access"]);
+  });
+
+  it("gives its reasoning back to the model, until another connection serves it", async () => {
+    const { requests } = script(() =>
+      wireResponse("openai-completions", { reasoning: "Je pèse le pour.", text: "Oui." }),
+    );
+    const id = chat.newId();
+    const first = await chat.say(id, "question 1");
+    await chat.say(id, "question 2");
+    expect(requests[1]!.messages[2]).toMatchObject({ reasoning_content: "Je pèse le pour." });
+
+    const held = eq(modelProviderCredentials.id, first.modelCredentialId!);
+    const [replaced] = await db.delete(modelProviderCredentials).where(held).returning();
+    await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: replaced!.providerId,
+      configId: replaced!.configId!,
+    });
+    clearAllCachesLocally();
+    const third = await chat.say(id, "question 3");
+    expect(third.modelCredentialId).not.toBe(first.modelCredentialId);
+    expect(textOf(requests[2]!.messages[2])).toContain("Oui.");
+    expect(JSON.stringify(requests[2]!.messages)).not.toContain("Je pèse le pour.");
+    // What the new connection wrote is its own again.
+    await chat.say(id, "question 4");
+    const given = requests[3]!.messages.filter((message) => "reasoning_content" in message);
+    expect(given).toHaveLength(1);
   });
 
   it("gives back what each upload became, and shows the model the file, that message and later", async () => {
@@ -331,6 +404,32 @@ describe("a message of the chat", () => {
         });
       }).finally(() => provider.mockRestore());
       expect(asked).toMatchObject([{ context: "chat", credentialSource: "user" }]);
+      await expectNothingWritten();
+    });
+
+    it("a model whose endpoint is in a blocked network range", async () => {
+      const { requests } = script(() => "Never.");
+      const { configId } = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai-compatible",
+        baseUrl: "http://10.0.0.7/v1",
+      });
+      const seeded = { orgId: ctx.orgId, configId: configId!, modelId: "local", enabled: true };
+      const named = await seedOrgModel(seeded);
+      const alias = await seedOrgModel({ ...seeded, aliased: true });
+      const refusalOf = async (model: { id: string }) =>
+        problemOf(await chat.send(chat.newId(), "Bonjour", { modelId: model.id }));
+      expect(await refusalOf(named)).toMatchObject({
+        status: 400,
+        code: "invalid_request",
+        detail: expect.stringContaining('host "10.0.0.7"'),
+      });
+      // An alias hides its backing.
+      const hidden = await refusalOf(alias);
+      expect(hidden).toMatchObject({ status: 400, code: "invalid_request" });
+      expect(hidden.detail).toContain("blocked network range");
+      expect(hidden.detail).not.toContain("10.0.0.7");
+      expect(requests).toEqual([]);
       await expectNothingWritten();
     });
 

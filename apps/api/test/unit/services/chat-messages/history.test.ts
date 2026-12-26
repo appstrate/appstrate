@@ -2,7 +2,7 @@
 
 /**
  * What a conversation adds to the shared rebuild of a transcript (`runner-pi`'s
- * `transcript-history`): the preset that wrote each message, the notices of the runs it launched,
+ * `transcript-history`): the model that wrote each message, the notices of the runs it launched,
  * what the model is told of an attached image it is not sent.
  */
 
@@ -11,6 +11,7 @@ import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import type { HistoryModel } from "@appstrate/runner-pi";
 import { userModelText } from "../../../../src/services/chat-messages/history.ts";
+import { writtenBy } from "../../../../src/services/run-launcher/run-history.ts";
 import { buildConversationHistory } from "./conversation-history.ts";
 
 const MODEL: HistoryModel = {
@@ -90,7 +91,17 @@ describe("buildConversationHistory", () => {
       provider: "openai",
       model: "preset-1",
     };
-    const RUNNING_PROXY = { running: { presetId: "preset-1", model: "gpt-5" } };
+    const RUNNING = {
+      aliased: false,
+      aliasId: "preset-1",
+      modelId: "gpt-5",
+      credentialId: "cred-1",
+    };
+    /** The model now running, after the turn `trn_1` the preset `modelId` served. */
+    const after = (modelId: string, modelCredentialId = "cred-1", running = RUNNING) => ({
+      ...OPTIONS,
+      byRunningModel: writtenBy(running, [{ runId: "trn_1", modelId, modelCredentialId }]),
+    });
     /** One turn: its message recorded under `model`, closed on `presetId` (none: never closed). */
     const written = (model: string, presetId?: string) => [
       user("1", "go"),
@@ -100,62 +111,80 @@ describe("buildConversationHistory", () => {
     const modelOf = (history: unknown[]) => (history[1] as { model: string }).model;
 
     it("hands a message the running preset wrote back as the session's own model", () => {
-      const { history } = buildConversationHistory(written("gpt-5", "preset-1"), PROXY, {
-        ...OPTIONS,
-        ...RUNNING_PROXY,
-      });
+      const { history } = buildConversationHistory(
+        written("gpt-5", "preset-1"),
+        PROXY,
+        after("preset-1"),
+      );
       expect(modelOf(history)).toBe("preset-1");
     });
 
     it("keeps another model's own name, whose reasoning Pi then drops", () => {
-      const { history } = buildConversationHistory(written("gpt-4o", "preset-0"), PROXY, {
-        ...OPTIONS,
-        ...RUNNING_PROXY,
-      });
+      const { history } = buildConversationHistory(
+        written("gpt-4o", "preset-0"),
+        PROXY,
+        after("preset-0"),
+      );
       expect(modelOf(history)).toBe("gpt-4o");
     });
 
     it("reads the same model behind another preset as another model: its key cannot read the reasoning", () => {
-      const { history } = buildConversationHistory(written("gpt-5", "preset-byok"), PROXY, {
-        ...OPTIONS,
-        ...RUNNING_PROXY,
-      });
+      const { history } = buildConversationHistory(
+        written("gpt-5", "preset-byok"),
+        PROXY,
+        after("preset-byok"),
+      );
       expect(modelOf(history)).not.toBe("preset-1");
     });
 
-    it("reads a message of a turn no turn_end closed as another model's", () => {
+    it("reads the same preset on another connection as another model", () => {
+      const { history } = buildConversationHistory(
+        written("gpt-5", "preset-1"),
+        PROXY,
+        after("preset-1", "cred-0"),
+      );
+      expect(modelOf(history)).not.toBe("preset-1");
+    });
+
+    it("reads a message of a turn no run names as another model's", () => {
       const { history } = buildConversationHistory(
         [
-          ...written("gpt-5"),
+          ...written("gpt-5").map((entry) => ({ ...entry, turn_id: "trn_0" })),
           user("3", "encore"),
           assistant("4", "Re", "gpt-5"),
           turnEnd("5", "preset-1"),
         ],
         PROXY,
-        { ...OPTIONS, ...RUNNING_PROXY },
+        after("preset-1"),
       );
       expect(modelOf(history)).not.toBe("preset-1");
-      // The next turn's own turn_end closes it alone.
       expect((history[3] as { model: string }).model).toBe("preset-1");
     });
 
     it("hands back the messages of a preset whose id is its model's id", () => {
       const direct: HistoryModel = { ...PROXY, model: "gpt-5" };
-      const { history } = buildConversationHistory(written("gpt-5", "gpt-5"), direct, {
-        ...OPTIONS,
-        running: { presetId: "gpt-5", model: "gpt-5" },
-      });
+      const running = { ...RUNNING, aliasId: "gpt-5" };
+      const { history } = buildConversationHistory(
+        written("gpt-5", "gpt-5"),
+        direct,
+        after("gpt-5", "cred-1", running),
+      );
       expect(modelOf(history)).toBe("gpt-5");
       // The same name under another preset collides with the session's: it is renamed away.
-      const other = buildConversationHistory(written("gpt-5", "preset-byok"), direct, {
-        ...OPTIONS,
-        running: { presetId: "gpt-5", model: "gpt-5" },
-      });
+      const other = buildConversationHistory(
+        written("gpt-5", "preset-byok"),
+        direct,
+        after("preset-byok", "cred-1", running),
+      );
       expect(modelOf(other.history)).not.toBe("gpt-5");
     });
 
     it("reads an alias's messages as an unknown model: its backing may have been repointed", () => {
-      const { history } = buildConversationHistory(written("preset-1", "preset-1"), PROXY, OPTIONS);
+      const { history } = buildConversationHistory(
+        written("preset-1", "preset-1"),
+        PROXY,
+        after("preset-1", "cred-1", { ...RUNNING, aliased: true, modelId: "preset-1" }),
+      );
       expect(modelOf(history)).not.toBe("preset-1");
     });
 
@@ -174,7 +203,7 @@ describe("buildConversationHistory", () => {
           turnEnd("3", "preset-1"),
         ],
         PROXY,
-        { ...OPTIONS, ...RUNNING_PROXY },
+        after("preset-1"),
       );
       expect(modelOf(history)).not.toBe("preset-1");
     });

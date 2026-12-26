@@ -33,6 +33,7 @@ import {
   type MessageEnding,
   type MessageLoopInput,
 } from "../../../../src/services/chat-messages/loop.ts";
+import { writtenBy } from "../../../../src/services/run-launcher/run-history.ts";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
@@ -579,6 +580,13 @@ async function runTurn(
       dispatch: fetch,
     })!;
 
+  const served = {
+    aliased: turn.aliased ?? false,
+    aliasId: "preset_live",
+    modelId: turn.modelName ?? "live-model",
+    cost: (turn.model ?? orgModel()).cost ?? null,
+  };
+
   /** What the message used, once it ended: one ending at most. */
   const endings: MessageEnding[] = [];
   const history = turn.history ?? [];
@@ -599,7 +607,7 @@ async function runTurn(
   const store = (entry: TranscriptEntryBody): number => {
     entries.push(entry);
     const id = Number(prompt.id) + entries.length;
-    stored.push({ ...entry, id: String(id) } as TranscriptEntry);
+    stored.push({ ...entry, id: String(id), turn_id: "trn_1" } as TranscriptEntry);
     return id;
   };
   const outcome = await runMessageLoop({
@@ -610,8 +618,10 @@ async function runTurn(
     userId: "user_live",
     chatSessionId: "chs_live",
     runId: "run_live",
-    modelName: turn.modelName ?? "live-model",
-    ...(turn.aliased ? { aliased: true } : {}),
+    model: served,
+    byRunningModel: writtenBy(served, [
+      { runId: "trn_1", modelId: "preset_live", modelCredentialId: null },
+    ]),
     ...(turn.requestId ? { requestId: turn.requestId } : {}),
     history,
     prompt,

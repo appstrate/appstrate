@@ -15,7 +15,7 @@
  * 4. It is answered in this process (`answer.ts`).
  */
 
-import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { prefixedId } from "@appstrate/db/ids";
@@ -73,7 +73,10 @@ import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.t
 import { untoldEnds } from "./owed-runs.ts";
 import {
   headMoved,
+  headOf,
   onCurrentPath,
+  onPath,
+  pathTo,
   readReplaced,
   turnInFlight,
   type ReplacedMessage,
@@ -150,8 +153,9 @@ export interface StartedMessage {
   /** Aborted once somebody stopped it. */
   signal: AbortSignal;
   /** What the conversation's title is written with. */
-  titleModel: Pick<MessageModel, "titleBinding" | "subscriptionCredentialId"> & {
+  titleModel: Pick<MessageModel, "titleBinding"> & {
     presetId: string;
+    credentialId: string | null;
   };
   /** Settles once it is answered and its seat released; never rejects. */
   ended: Promise<MessageOutcome | undefined>;
@@ -201,19 +205,22 @@ async function prepareAndStart(
       : Promise.resolve(undefined),
     loadAnswerer(author),
     listOrgModels(orgId, user.id),
-    previewedMessages(conversationRef),
+    readTurns(conversationRef),
   ] as const;
   // A first message creates the conversation and the assistant here: a refusal by one of these is
   // answered once the others have ended, so that no write goes on behind it.
   await Promise.allSettled(reading);
-  const [conversation, read, replaced, answerer, models, previews] = await Promise.all(reading);
+  const [conversation, read, replaced, answerer, models, turnsRead] = await Promise.all(reading);
   if (said) await refuseOffScreen(conversationRef, said, conversation, replaced);
   // Another version came on screen while the conversation's row was waited for: the message goes on
   // from that one, so that is what its model reads.
-  const { entries: before } =
+  const [{ entries: before }, turns] =
     "headRunId" in read && read.headRunId !== conversation.headRunId
-      ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
-      : read;
+      ? await Promise.all([
+          readConversation(conversationRef, { to: sql`${conversation.headRunId}` }),
+          readTurns(conversationRef),
+        ])
+      : [read, turnsRead];
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
   const question = openQuestion(before, previousRunId);
   if (answer) {
@@ -272,7 +279,7 @@ async function prepareAndStart(
           { orgId, userId: user.id },
           chatSessionId,
           previousRunId,
-          lastToldAt(before, previews),
+          lastToldAt(before, turns),
         )
       : null,
   ]);
@@ -407,7 +414,7 @@ async function prepareAndStart(
       chatSessionId,
       runId,
       providerId: picked.model.providerId,
-      credentialMode: model.subscriptionCredentialId ? "oauth2" : "api-key",
+      credentialMode: model.binding.authMode === "oauth2" ? "oauth2" : "api-key",
       phaseAMs: readAt - now.getTime(),
       phaseBMs: preparedAt - readAt,
       claimTurnMs: claimedAt - preparedAt,
@@ -447,6 +454,7 @@ async function prepareAndStart(
         ? { inlineRunModel: { modelId: picked.model.id, generation } }
         : {}),
       history,
+      turns,
       prompt,
       toldRunIds: [...opened.toldRunIds, ...untold.map((run) => run.id)],
       system: systemPrompt({
@@ -472,7 +480,7 @@ async function prepareAndStart(
         signal: hosted.signal,
         titleModel: {
           titleBinding: model.titleBinding,
-          subscriptionCredentialId: model.subscriptionCredentialId,
+          credentialId: model.columns.modelCredentialId ?? null,
           presetId: picked.model.id,
         },
         ended,
@@ -663,29 +671,39 @@ const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );
 
-/** The messages of a conversation sent under a role preview. */
-async function previewedMessages({
-  orgId,
-  sessionId,
-}: ConversationRef): Promise<ReadonlySet<string>> {
-  const rows = await db
-    .select({ id: runs.id })
+/**
+ * What served each message of a conversation, and each run its current path goes on from (one
+ * replied to is no message of it), and whether it was sent under a role preview.
+ */
+function readTurns({ orgId, sessionId }: ConversationRef) {
+  return db
+    .select({
+      runId: runs.id,
+      modelId: runs.modelId,
+      modelCredentialId: runs.modelCredentialId,
+      preview: sql<boolean>`${runs.platformCeiling} ->> 'viewAs' IS NOT NULL`,
+    })
     .from(runs)
     .where(
       and(
-        eq(runs.messageSessionId, sessionId),
         eq(runs.orgId, orgId),
-        isNotNull(sql`${runs.platformCeiling} ->> 'viewAs'`),
+        or(
+          eq(runs.messageSessionId, sessionId),
+          onPath(runs.id, pathTo(orgId, headOf(orgId, sessionId))),
+        ),
       ),
     );
-  return new Set(rows.map(({ id }) => id));
 }
 
 /**
  * When the last message that is told what the person decided was written: a role preview's is not
- * (`previews`). The epoch before the first one.
+ * (`turns`). The epoch before the first one.
  */
-function lastToldAt(entries: readonly TranscriptEntry[], previews: ReadonlySet<string>): Date {
+function lastToldAt(
+  entries: readonly TranscriptEntry[],
+  turns: Awaited<ReturnType<typeof readTurns>>,
+): Date {
+  const previews = new Set(turns.flatMap(({ runId, preview }) => (preview ? [runId] : [])));
   const last = entries.findLast(
     (entry) => platformPartOf(entry) !== undefined && !previews.has(entry.turn_id),
   );
