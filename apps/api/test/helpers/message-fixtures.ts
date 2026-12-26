@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The messages of a chat conversation: runs of its author, seeded as their launches leave them. */
+
+import { and, eq } from "drizzle-orm";
+import { chatSessions, chatSessionSpaces } from "@appstrate/db/schema";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { appendTranscriptEntries } from "../../src/services/state/transcript.ts";
+import type { TestContext } from "./auth.ts";
+import { db } from "./db.ts";
+import { seedRun } from "./seed.ts";
+
+/** A conversation of the context's user, opened in `spaceId` and having acted in `touched`. */
+export async function seedConversation(
+  ctx: TestContext,
+  {
+    spaceId = ctx.defaultSpaceId,
+    touched = [],
+  }: { spaceId?: string; touched?: readonly string[] } = {},
+): Promise<string> {
+  const id = `chs_${crypto.randomUUID().replaceAll("-", "")}`;
+  await db.insert(chatSessions).values({ id, orgId: ctx.orgId, userId: ctx.user.id, spaceId });
+  if (touched.length > 0) {
+    await db
+      .insert(chatSessionSpaces)
+      .values(touched.map((space) => ({ sessionId: id, spaceId: space, orgId: ctx.orgId })));
+  }
+  return id;
+}
+
+type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
+
+/**
+ * A message of `chatSessionId` answered by `packageId`, the conversation's last one. It runs in the
+ * context's space so that a test tells the rule of messages from the reach of a personal space.
+ */
+export async function seedMessage(
+  ctx: TestContext,
+  packageId: string | null,
+  chatSessionId: string,
+  {
+    entries = [
+      { kind: "message", role: "user", parts: [{ type: "text", content: "What did I earn?" }] },
+      { kind: "message", role: "assistant", parts: [{ type: "text", content: "Plenty." }] },
+    ],
+    ...overrides
+  }: RunOverrides & { entries?: TranscriptEntryBody[] } = {},
+) {
+  const run = await seedRun({
+    packageId,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    userId: ctx.user.id,
+    status: "success",
+    versionRef: "1.0.0",
+    messageSessionId: chatSessionId,
+    ofAssistant: true,
+    messageChoices: {},
+    platformCeiling: { permissions: null, spaceIds: null, chatSessionId },
+    ...overrides,
+  });
+  if (entries.length > 0) {
+    await appendTranscriptEntries({ orgId: run.orgId }, { runId: run.id }, entries);
+  }
+  await db
+    .update(chatSessions)
+    .set({ headRunId: run.id })
+    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, ctx.orgId)));
+  return run;
+}

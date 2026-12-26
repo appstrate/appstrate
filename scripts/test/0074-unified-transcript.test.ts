@@ -39,7 +39,7 @@ import { createTestContext, type TestContext } from "../../apps/api/test/helpers
 import { seedPackage, seedRun, seedRunLog } from "../../apps/api/test/helpers/seed.ts";
 
 /**
- * The chat's replay (`pi-chat/transcript-session.ts`), imported by a computed specifier: its
+ * The chat's replay (`services/chat-messages/history.ts`), imported by a computed specifier: its
  * module graph needs the DOM lib, which the scripts' program (`scripts/tsconfig.json`) leaves out.
  */
 interface ChatReplay {
@@ -54,7 +54,7 @@ interface ChatReplay {
     toolResultCount: number;
   };
 }
-const REPLAY_MODULE = "../../packages/module-chat/test/conversation-history.ts";
+const REPLAY_MODULE = "../../apps/api/test/unit/services/chat-messages/conversation-history.ts";
 const { buildConversationHistory } = (await import(`${REPLAY_MODULE}`)) as ChatReplay;
 
 const ENTRY = PENDING_DATA_SCRIPTS.find(

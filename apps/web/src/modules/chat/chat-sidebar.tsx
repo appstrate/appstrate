@@ -6,14 +6,15 @@
  */
 
 import { useCallback } from "react";
-import { useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import {
   ChatConversationList,
   ChatTransportProvider,
   SelectConversationProvider,
 } from "@appstrate/module-chat/ui";
 import { chatConversationOf } from "../../lib/addresses";
-import { useAddress, useChatPath } from "../../hooks/use-scope";
+import { useAssistantAccess } from "../../hooks/use-assistant";
+import { useAddress, useChatPath, useStudioPath } from "../../hooks/use-scope";
 import { renderSpaces } from "./render-spaces";
 import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
 import { useConversationContextViews } from "./use-conversation-tabs";
@@ -27,18 +28,21 @@ export function ChatSidebar() {
   const transport = useChatTransport();
   const t = useChatTranslate();
   const can = useChatCan();
+  const assistantPath = useStudioPath()("assistant");
+  const onAssistant = useLocation().pathname === assistantPath;
+  const access = useAssistantAccess();
   // A conversation opens in this scope; `replace` keeps conversation switches out of the
-  // back-history.
+  // back-history, never the assistant's page.
   const select = useCallback(
-    (id: string | null) => navigate(chatPath(id ?? undefined), { replace: true }),
-    [navigate, chatPath],
+    (id: string | null) => navigate(chatPath(id ?? undefined), { replace: !onAssistant }),
+    [navigate, chatPath, onAssistant],
   );
   // A row's « … » opens its conversation with the context panel on a tab: the panel belongs to the
   // page below this list, so the tab rides the navigation.
   const openContext = useCallback(
     (id: string, tab: ConversationSidebarTab) =>
-      navigate(chatPath(id), { replace: true, state: contextTabState(tab) }),
-    [navigate, chatPath],
+      navigate(chatPath(id), { replace: !onAssistant, state: contextTabState(tab) }),
+    [navigate, chatPath, onAssistant],
   );
   const contextViews = useConversationContextViews(openContext);
 
@@ -51,6 +55,16 @@ export function ChatSidebar() {
           can={can}
           renderSpaces={renderSpaces}
           contextViews={contextViews}
+          assistant={
+            access === "granted"
+              ? {
+                  link: <Link to={assistantPath} aria-current={onAssistant ? "page" : undefined} />,
+                  active: onAssistant,
+                }
+              : access === "preview"
+                ? { withheld: t("assistant.previewed") }
+                : undefined
+          }
         />
       </SelectConversationProvider>
     </ChatTransportProvider>

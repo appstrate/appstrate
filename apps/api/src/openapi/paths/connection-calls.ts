@@ -84,7 +84,7 @@ const connectionCallSchema = {
       description:
         "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, " +
         "`session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), " +
-        "`chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. " +
+        "`run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. " +
         "An open set: a module may add strategies, so a client treats an unknown value as opaque.",
     },
     runId: {

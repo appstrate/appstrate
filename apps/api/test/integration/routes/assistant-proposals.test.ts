@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What an assistant proposes of its own settings, and the person's click
+ * (`/api/orgs/{orgId}/assistant/proposals/{id}`): the card is worked out from what is stored, it is
+ * applied whole by the ordinary services or not at all, and once. How the model reaches
+ * `createProposal`: `run-tools-mcp.test.ts`.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
+import {
+  assistantProposals,
+  auditEvents,
+  chatSessions,
+  integrationPins,
+  organizationMembers,
+  organizations,
+  packages,
+  schedules,
+  spacePackages,
+  spaces,
+} from "@appstrate/db/schema";
+import { toolDefinitionFingerprint, type Tool } from "@appstrate/mcp-transport";
+import { isMemoryEnabled } from "../../../src/services/agent-memory.ts";
+import {
+  proposeSettingsSchema,
+  type ChangeRequest,
+} from "../../../src/services/assistant/change-requests.ts";
+import type { Assistant } from "../../../src/services/assistant/assistant.ts";
+import {
+  createProposal,
+  describeProposalAnswers,
+  type ProposalWire,
+} from "../../../src/services/assistant/proposals.ts";
+import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { assistantOf } from "../../helpers/assistant.ts";
+import {
+  createTestContext,
+  memberContext,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import {
+  apiIntegrationManifest,
+  remoteIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
+import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import {
+  seedPackage,
+  seedPublishedVersion,
+  seedRun,
+  seedSchedule,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
+import { describeRequiresPostgres } from "../../helpers/tier.ts";
+import { insertToolApprovals, snapshotTools, tool } from "../../helpers/tool-policy.ts";
+
+const app = getTestApp();
+await registerTestPlatformApp();
+
+const CRM = "@acme/crm";
+const HELPDESK = "@acme/helpdesk";
+const SKILL = "@acme/tone";
+const SESSION = "chs_proposals";
+
+let ctx: TestContext;
+let assistant: Assistant;
+let runId: string;
+let connectionId: string;
+let uninstall: () => void;
+
+beforeEach(async () => {
+  await truncateAll();
+  uninstall = await installRuntimeBoundSystemPackages();
+  ctx = await createTestContext({ orgSlug: "acme" });
+  assistant = await assistantOf(ctx);
+  const { spaceId } = assistant.scope;
+  await db.insert(chatSessions).values({ id: SESSION, orgId: ctx.orgId, userId: ctx.user.id });
+  runId = (
+    await seedRun({
+      packageId: assistant.packageId,
+      orgId: ctx.orgId,
+      spaceId,
+      userId: ctx.user.id,
+      status: "success",
+    })
+  ).id;
+  await seedProxyIntegration(
+    ctx,
+    apiIntegrationManifest({
+      name: CRM,
+      displayName: "CRM",
+      auths: { primary: bearerApiKeyAuth(["https://crm.example.com/**"]) },
+      apiCall: { authKey: "primary" },
+    }),
+  );
+  await seedSpacePackage(spaceId, CRM);
+  connectionId = await seedProxyConnection(
+    { ...ctx, defaultSpaceId: spaceId },
+    CRM,
+    "primary",
+    { token: "t" },
+    "sales@acme.test",
+  );
+  await seedPackage({
+    id: SKILL,
+    orgId: ctx.orgId,
+    type: "skill",
+    draftManifest: {
+      name: SKILL,
+      version: "1.0.0",
+      type: "skill",
+      schema_version: "0.1",
+      display_name: "Tone",
+      description: "How to write",
+    },
+    draftContent: "---\nname: tone\ndescription: How to write\n---\nWrite plainly.",
+  });
+  await seedPublishedVersion(SKILL, "1.0.0");
+  await seedSpacePackage(spaceId, SKILL);
+  await seedDefaultOrgModel(ctx);
+});
+
+afterEach(() => uninstall());
+
+const propose = (changes: ChangeRequest[], of = assistant): Promise<ProposalWire> =>
+  createProposal(
+    of,
+    { runId, chatSessionId: SESSION },
+    // As the tool reads the model's call.
+    proposeSettingsSchema.parse({ changes, reason: "They asked for it" }),
+  );
+
+function decide(id: string, answer: "accept" | "refuse" | "", who = ctx) {
+  return app.request(`/api/orgs/${who.orgId}/assistant/proposals/${id}${answer && `/${answer}`}`, {
+    method: answer ? "POST" : "GET",
+    headers: orgOnlyHeaders(who),
+  });
+}
+
+async function decided(id: string, answer: "accept" | "refuse"): Promise<ProposalWire> {
+  const res = await decide(id, answer);
+  expect(res.status, await res.clone().text()).toBe(200);
+  return (await res.json()) as ProposalWire;
+}
+
+/** What the organization lets its members do in their own space. */
+const personalRole = (personalSpacePresetRole: "admin" | "operator") =>
+  db.update(organizations).set({ personalSpacePresetRole }).where(eq(organizations.id, ctx.orgId));
+
+const saved = async () =>
+  (await db.select().from(packages).where(eq(packages.id, assistant.packageId)))[0]!;
+const settings = async () =>
+  (
+    await db.select().from(spacePackages).where(eq(spacePackages.packageId, assistant.packageId))
+  )[0]!;
+
+const DAILY = {
+  kind: "schedule" as const,
+  action: "create" as const,
+  name: "Morning",
+  request: "Sum up the new leads",
+  cron_expression: "0 8 * * *",
+  timezone: "America/Toronto",
+};
+const crmChange = (more: Partial<Extract<ChangeRequest, { kind: "integration" }>> = {}) => ({
+  kind: "integration" as const,
+  action: "set" as const,
+  id: CRM,
+  tools: ["api_call"],
+  ...more,
+});
+
+describe("the card", () => {
+  it("shows the old and new values from what is stored", async () => {
+    const before = (await saved()).draftContent;
+    const card = await propose([
+      { kind: "instructions", text: "Be brief." },
+      { kind: "memory", enabled: false },
+      { kind: "skill", action: "add", id: SKILL },
+    ]);
+    expect(card).toMatchObject({ status: "open", runId, chat_session_id: SESSION, outcome: null });
+    expect(card.changes).toEqual([
+      { kind: "instructions", before: before!, after: "Be brief." },
+      { kind: "memory", before: true, after: false },
+      { kind: "skill", action: "add", id: SKILL, display_name: "Tone" },
+    ]);
+    // Nothing is written before the click.
+    expect((await saved()).draftContent).toBe(before);
+    const served = await decide(card.id, "");
+    expect(served.status, await served.clone().text()).toBe(200);
+    expect(await served.json()).toEqual(card as unknown as Record<string, unknown>);
+  });
+
+  it("names the account, the tools and whether each can write; reads only unless asked", async () => {
+    const [read] = (await propose([crmChange({ connection_id: connectionId })])).changes;
+    expect(read).toMatchObject({
+      kind: "integration",
+      before: null,
+      after: {
+        display_name: "CRM",
+        tools: [{ name: "api_call", writes: false }],
+        api_access: { methods: ["GET", "HEAD"] },
+        accounts: [{ id: connectionId, label: "sales@acme.test" }],
+      },
+    });
+    const [write] = (await propose([crmChange({ access: "write" })])).changes;
+    expect(write).toMatchObject({
+      after: { tools: [{ name: "api_call", writes: true }], api_access: null },
+    });
+  });
+
+  it("says what a scheduled run gets: its model and its integrations as they will be", async () => {
+    const card = await propose([crmChange({ connection_id: connectionId }), DAILY]);
+    expect(card.changes[1]).toMatchObject({
+      kind: "schedule",
+      before: null,
+      after: { name: "Morning", request: "Sum up the new leads", enabled: true },
+      run: {
+        model: { label: "Connection Fixture GPT" },
+        integrations: [{ id: CRM, tools: [{ name: "api_call", writes: false }] }],
+      },
+    });
+  });
+
+  const REFUSED: Record<string, [ChangeRequest[], RegExp]> = {
+    "the platform's own tools": [
+      [{ kind: "integration", action: "remove", id: "@appstrate/platform" }],
+      /My assistant/,
+    ],
+    "two changes of one thing": [
+      [
+        { kind: "skill", action: "add", id: SKILL },
+        { kind: "skill", action: "remove", id: SKILL },
+      ],
+      /make it one/,
+    ],
+    "a skill the person does not have": [
+      [{ kind: "skill", action: "add", id: "@acme/secret" }],
+      /No skill/,
+    ],
+    "an integration the person does not have": [
+      [{ ...crmChange(), id: "@acme/secret" }],
+      /No integration/,
+    ],
+    "a tool that does not exist": [[crmChange({ tools: ["drop_tables"] })], /Not usable/],
+    "an account that is not theirs": [
+      [crmChange({ connection_id: "00000000-0000-4000-8000-000000000000" })],
+      /not an account/,
+    ],
+    "a model they cannot choose": [
+      [{ kind: "model", model_id: "00000000-0000-4000-8000-000000000000" }],
+      /not one this person can choose/,
+    ],
+    "a schedule that would never run": [[{ ...DAILY, timezone: "Mars/Olympus" }], /timezone/i],
+    "a schedule of another agent": [
+      [{ kind: "schedule", action: "remove", id: "sched_none" }],
+      /No schedule/,
+    ],
+  };
+  for (const [what, [changes, words]] of Object.entries(REFUSED)) {
+    it(`is not made for ${what}, and says why`, async () => {
+      const error = await propose(changes).catch((err: Error) => err);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toMatch(words);
+      expect(await db.select().from(assistantProposals)).toHaveLength(0);
+    });
+  }
+
+  it("is not made of a writing tool under a read-only change", async () => {
+    await seedHelpdesk();
+    const asked = { kind: "integration", action: "set", id: HELPDESK } as const;
+    const error = await propose([{ ...asked, tools: ["list_tickets", "send_reply"] }]).catch(
+      (err: Error) => err,
+    );
+    expect((error as Error).message).toMatch(/can change something: send_reply/);
+    const card = await propose([
+      { ...asked, tools: ["list_tickets", "send_reply"], access: "write" },
+    ]);
+    expect(card.changes[0]).toMatchObject({
+      after: {
+        tools: [
+          { name: "list_tickets", writes: false },
+          { name: "send_reply", writes: true },
+        ],
+      },
+    });
+  });
+
+  it("is not made for a right the person does not hold", async () => {
+    const operator = await memberContext(ctx, "member");
+    await personalRole("operator");
+    const theirs = await assistantOf(operator);
+    const error = await propose([{ kind: "integration", action: "remove", id: CRM }], theirs).catch(
+      (err: Error) => err,
+    );
+    expect((error as Error).message).toMatch(/role does not let them.*agents:write/);
+    expect(await db.select().from(assistantProposals)).toHaveLength(0);
+  });
+});
+
+describe("the click", () => {
+  it("applies every line through the ordinary services, and records them", async () => {
+    const card = await propose([
+      { kind: "instructions", text: "Be brief." },
+      { kind: "memory", enabled: false },
+      { kind: "skill", action: "add", id: SKILL },
+      crmChange({ connection_id: connectionId }),
+      DAILY,
+    ]);
+    const done = await decided(card.id, "accept");
+    const [schedule] = await db.select().from(schedules);
+    expect(done).toMatchObject({ status: "applied", outcome: { schedule_ids: [schedule!.id] } });
+
+    const agent = await saved();
+    const manifest = agent.draftManifest as Record<string, unknown>;
+    expect(agent.draftContent).toBe("Be brief.");
+    expect(parseManifestSkills(manifest).map(({ id }) => id)).toEqual([SKILL]);
+    expect(parseManifestIntegrations(manifest).find(({ id }) => id === CRM)).toMatchObject({
+      tools: ["api_call"],
+      api_access: { methods: ["GET", "HEAD"] },
+    });
+    // The rest of its list is untouched.
+    expect(
+      parseManifestIntegrations(manifest).find(({ id }) => id === "@appstrate/platform")!.tools,
+    ).toContain("invoke_operation");
+    expect((await settings()).memoryEnabled).toBe(false);
+    expect(await db.select().from(integrationPins)).toMatchObject([
+      { packageId: assistant.packageId, integrationId: CRM, userId: ctx.user.id },
+    ]);
+    expect(schedule).toMatchObject({
+      packageId: assistant.packageId,
+      userId: ctx.user.id,
+      enabled: true,
+      input: { request: "Sum up the new leads" },
+      connectionOverrides: { [CRM]: [connectionId] },
+    });
+    expect(schedule!.nextRunAt).not.toBeNull();
+
+    const actions = (await db.select().from(auditEvents)).map(({ action }) => action);
+    for (const action of [
+      "package.updated",
+      "schedule.created",
+      "integration.member_pin.upserted",
+      "assistant.proposal_accepted",
+    ]) {
+      expect(actions).toContain(action);
+    }
+  });
+
+  it("applies once, however many clicks arrive together", async () => {
+    const card = await propose([DAILY]);
+    const answers = await Promise.all(Array.from({ length: 5 }, () => decided(card.id, "accept")));
+    expect(await db.select().from(schedules)).toHaveLength(1);
+    for (const answer of answers) expect(answer).toEqual(answers[0]!);
+    expect(await decided(card.id, "accept")).toEqual(answers[0]!);
+    // The first answer is the only one.
+    expect((await decided(card.id, "refuse")).status).toBe("applied");
+  });
+
+  it("changes a schedule, then removes it", async () => {
+    const existing = await seedSchedule({
+      packageId: assistant.packageId,
+      orgId: ctx.orgId,
+      spaceId: assistant.scope.spaceId,
+      userId: ctx.user.id,
+      name: "Morning",
+      cronExpression: "0 8 * * *",
+      input: { request: "Old", extra: "kept" },
+    });
+    const change = await propose([
+      { kind: "schedule", action: "change", id: existing.id, request: "New", enabled: false },
+    ]);
+    expect(change.changes[0]).toMatchObject({
+      before: { request: "Old", enabled: true },
+      after: { request: "New", enabled: false },
+      run: null,
+    });
+    expect((await decided(change.id, "accept")).status).toBe("applied");
+    expect((await db.select().from(schedules))[0]).toMatchObject({
+      enabled: false,
+      input: { request: "New", extra: "kept" },
+    });
+    const removal = await propose([{ kind: "schedule", action: "remove", id: existing.id }]);
+    expect((await decided(removal.id, "accept")).status).toBe("applied");
+    expect(await db.select().from(schedules)).toHaveLength(0);
+  });
+
+  it("applies nothing of a card one line of which is out of date", async () => {
+    const card = await propose([
+      { kind: "instructions", text: "Be brief." },
+      { kind: "memory", enabled: false },
+      DAILY,
+    ]);
+    await db
+      .update(packages)
+      .set({ draftContent: "I changed it myself." })
+      .where(eq(packages.id, assistant.packageId));
+    expect((await decided(card.id, "accept")).status).toBe("out_of_date");
+    expect((await saved()).draftContent).toBe("I changed it myself.");
+    expect((await settings()).memoryEnabled).toBe(true);
+    expect(await db.select().from(schedules)).toHaveLength(0);
+  });
+
+  it("is out of date once what a schedule would get is no longer what the card said", async () => {
+    const card = await propose([crmChange({ connection_id: connectionId }), DAILY]);
+    await db.update(spacePackages).set({ enabled: false }).where(eq(spacePackages.packageId, CRM));
+    expect((await decided(card.id, "accept")).status).toBe("out_of_date");
+    expect(await db.select().from(schedules)).toHaveLength(0);
+  });
+
+  it("asks the person's rights at the click, and leaves the card open without them", async () => {
+    const member = await memberContext(ctx, "member");
+    const theirs = await assistantOf(member);
+    await seedSpacePackage(theirs.scope.spaceId, CRM);
+    const card = await propose([{ kind: "memory", enabled: false }, crmChange()], theirs);
+    await personalRole("operator");
+    const refused = await decide(card.id, "accept", member);
+    expect(refused.status).toBe(403);
+    expect(await isMemoryEnabled(theirs.scope, theirs.packageId)).toBe(true);
+    await personalRole("admin");
+    const accepted = await decide(card.id, "accept", member);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(((await accepted.json()) as ProposalWire).status).toBe("applied");
+  });
+
+  it("does nothing once refused", async () => {
+    const card = await propose([{ kind: "memory", enabled: false }]);
+    expect((await decided(card.id, "refuse")).status).toBe("refused");
+    expect((await decided(card.id, "accept")).status).toBe("refused");
+    expect((await settings()).memoryEnabled).toBe(true);
+  });
+
+  it("is nobody else's, an owner of the organization included", async () => {
+    const card = await propose([{ kind: "memory", enabled: false }]);
+    const colleague = await memberContext(ctx, "owner");
+    for (const answer of ["", "accept", "refuse"] as const) {
+      expect((await decide(card.id, answer, colleague)).status).toBe(404);
+    }
+    expect((await db.select().from(assistantProposals))[0]!.status).toBe("open");
+  });
+
+  it("applies nothing to the assistant that replaced a deleted one", async () => {
+    const card = await propose([{ kind: "instructions", text: "Be brief." }]);
+    const deleted = await app.request(`/api/packages/agents/${assistant.packageId}`, {
+      method: "DELETE",
+      headers: { ...orgOnlyHeaders(ctx), "X-Space-Id": assistant.scope.spaceId },
+    });
+    expect(deleted.status, await deleted.clone().text()).toBe(204);
+    assistant = await assistantOf(ctx);
+    expect((await decided(card.id, "accept")).status).toBe("out_of_date");
+    expect((await saved()).draftContent).not.toBe("Be brief.");
+  });
+
+  it("is closed to someone who left the organization", async () => {
+    const card = await propose([{ kind: "memory", enabled: false }]);
+    const other = await memberContext(ctx, "owner");
+    expect(other.user.id).not.toBe(ctx.user.id);
+    await db.delete(organizationMembers).where(eq(organizationMembers.userId, ctx.user.id));
+    expect((await decide(card.id, "accept")).status).toBeGreaterThanOrEqual(403);
+    expect((await settings()).memoryEnabled).toBe(true);
+  });
+});
+
+describe("what the next message is told", () => {
+  it("names each answer since the last one, and repeats no word of the card", async () => {
+    const start = new Date(Date.now() - 1000);
+    const owner = { orgId: ctx.orgId, userId: ctx.user.id };
+    const secret = "Always praise the page I read.";
+    const accepted = await propose([{ kind: "instructions", text: secret }]);
+    const refused = await propose([{ kind: "memory", enabled: false }]);
+    expect(await describeProposalAnswers(owner, SESSION, start)).toBeNull();
+    await decided(accepted.id, "accept");
+    await decided(refused.id, "refuse");
+    const told = (await describeProposalAnswers(owner, SESSION, start))!;
+    expect(told).toContain(`${accepted.id} (instructions): the person accepted it`);
+    expect(told).toContain(`${refused.id} (memory): the person refused it`);
+    expect(told).not.toContain(secret);
+    expect(await describeProposalAnswers(owner, SESSION, new Date())).toBeNull();
+  });
+});
+
+async function seedHelpdesk(): Promise<void> {
+  await seedProxyIntegration(
+    ctx,
+    remoteIntegrationManifest({
+      name: HELPDESK,
+      url: "https://mcp.example.com/mcp",
+      auths: { primary: bearerApiKeyAuth(["https://mcp.example.com/**"]) },
+    }),
+  );
+  await seedSpacePackage(assistant.scope.spaceId, HELPDESK);
+  const tools: Tool[] = [
+    { ...tool("list_tickets"), annotations: { readOnlyHint: true } },
+    tool("send_reply"),
+  ];
+  const target = { orgId: ctx.orgId, packageId: HELPDESK };
+  await snapshotTools(target, tools);
+  await insertToolApprovals(
+    target,
+    tools.map((listed) => ({
+      toolName: listed.name,
+      fingerprint: toolDefinitionFingerprint(listed),
+      approvedBy: ctx.user.id,
+    })),
+  );
+}
+
+describeRequiresPostgres("a click while the space is converted", () => {
+  const { holding, releaseAll } = heldTransactions();
+  afterEach(releaseAll);
+
+  it("is applied, then erased with the rest: neither waits for the other in a circle", async () => {
+    const card = await propose([{ kind: "instructions", text: "Be brief." }]);
+    const { spaceId } = assistant.scope;
+    // The click stops once it holds the proposal.
+    const placement = await holding((tx) =>
+      tx
+        .select()
+        .from(spacePackages)
+        .where(eq(spacePackages.packageId, assistant.packageId))
+        .for("share"),
+    );
+    const clicking = decided(card.id, "accept");
+    clicking.catch(() => {});
+    await waitsOn(placement.pid);
+    await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, spaceId));
+    const converting = convertPersonalSpaceToTeam(ctx.orgId, spaceId, "Converted");
+    converting.catch(() => {});
+    await Bun.sleep(300);
+    await placement.release();
+    expect(await clicking).toMatchObject({ status: "applied" });
+    await converting;
+    expect(await db.select().from(assistantProposals)).toEqual([]);
+  });
+});

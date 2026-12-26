@@ -279,6 +279,16 @@ describe("convertChatMessage", () => {
     expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["2", "3", "4", "5"]);
   });
 
+  it("leaves out a warning that is only information", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      stepEntry("2", "warning", { code: "appstrate_tools_not_given" }, "info"),
+      stepEntry("3", "warning", { code: "appstrate_tools_not_given" }, "warn"),
+      turnEndEntry("4"),
+    ]);
+    expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["3"]);
+  });
+
   it("leaves a failed turn's own error to the message's error, never a step", () => {
     const messages = threadOf([
       userEntry("1", "go"),

@@ -275,7 +275,7 @@ export async function createUpload(params: CreateUploadParams): Promise<CreateUp
   const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
   // Staging budget, computed from the live upload rows (no separate counter) and
-  // enforced under the org row's FOR UPDATE lock so two concurrent creates for
+  // enforced under the org row's lock so two concurrent creates for
   // the same org cannot both pass a stale sum. The lock scope is kept tight —
   // the aggregates + insert only.
   //
@@ -300,7 +300,7 @@ export async function createUpload(params: CreateUploadParams): Promise<CreateUp
       .select({ id: organizations.id })
       .from(organizations)
       .where(eq(organizations.id, params.orgId))
-      .for("update")
+      .for("no key update")
       .limit(1);
 
     const env = getEnv();

@@ -49,6 +49,7 @@ import {
   httpHeaderDelivery,
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -820,6 +821,7 @@ describe("Agents API", () => {
         "@myorg/partial-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/partial-agent",
         {
@@ -860,6 +862,7 @@ describe("Agents API", () => {
         "@myorg/unknown-key-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/unknown-key-agent",
         { inputSettings: { values: { folder: "archive" }, locked: ["folder"] } },
@@ -1194,9 +1197,14 @@ describe("Agents API", () => {
       await seedNoteAgent(agentId);
 
       await expect(
-        updateSpacePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId, {
-          inputSettings: { values: overCapValues, locked: [] },
-        }),
+        updateSpacePackage(
+          PLATFORM_WRITER,
+          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          agentId,
+          {
+            inputSettings: { values: overCapValues, locked: [] },
+          },
+        ),
       ).rejects.toThrow(/max is 16384/);
 
       const stored = await storedSettings(agentId);
@@ -1925,12 +1933,12 @@ describe("Agents API", () => {
     });
 
     it("refuses a size above the ceiling at the service, whatever the door", async () => {
-      await expect(updateSpacePackage(spaceScope(), AGENT, { runSize: "l" })).rejects.toMatchObject(
-        { status: 400, code: "invalid_request", param: "run_size" },
-      );
+      await expect(
+        updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: "l" }),
+      ).rejects.toMatchObject({ status: 400, code: "invalid_request", param: "run_size" });
       expect((await storedSettings(AGENT)).runSize).toBeNull();
       // Clearing is always allowed.
-      await updateSpacePackage(spaceScope(), AGENT, { runSize: null });
+      await updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: null });
     });
 
     it("refuses an invalid value, a missing field and an unknown field", async () => {
@@ -2091,6 +2099,7 @@ describe("Agents API", () => {
     it("reconciles persisted generation defaults when the model changes", async () => {
       await seedModelAgent();
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/model-agent",
         { generationConfig: { temperature: 0.7 } },

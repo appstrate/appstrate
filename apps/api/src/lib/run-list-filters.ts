@@ -26,7 +26,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest`, `inline_prompt` and `final_message` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt`, `final_message` and `can_reply` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -74,6 +74,7 @@ const RUN_LIST_FIELD_FLAGS = {
   root_run_id: true,
   previous_response_id: true,
   conversation_id: true,
+  message_session_id: true,
   tool_call_count: true,
   user_name: true,
   end_user_name: true,
@@ -91,7 +92,7 @@ const RUN_LIST_FIELD_FLAGS = {
   sub_runs: true,
   package_ephemeral: true,
 } satisfies Record<
-  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message">,
+  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message" | "can_reply">,
   true
 >;
 
@@ -210,6 +211,12 @@ export interface GlobalRunListFilters extends GlobalRunFilters {
   startingAfter?: string;
 }
 
+/**
+ * `?include_messages=`, on every run list a message can be in: those of the caller's own chat
+ * conversations, left out otherwise. Who has any to list: `messageReader` (`lib/named-run.ts`).
+ */
+export const includeMessagesFilter = closedSet(["true", "false"]);
+
 const runFilterQuerySchema = z
   .object({
     // Checked by `parseIdFilter`.
@@ -217,6 +224,7 @@ const runFilterQuerySchema = z
     user: closedSet(["me"]),
     kind: closedSet(GLOBAL_RUN_KINDS),
     unread: closedSet(["true", "false"]),
+    include_messages: includeMessagesFilter,
     // Checked by `parseRunListFilters`.
     status: z.string().optional(),
     q: z.string().optional(),
@@ -242,7 +250,10 @@ const runListQuerySchema = runFilterQuerySchema.extend({
   fields: z.string().optional(),
 });
 
-function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRunFilters {
+/** The filters a request asks for: whose messages `includeMessages` brings in is its caller's to say. */
+type RequestedRunFilters = GlobalRunFilters & { includeMessages: boolean };
+
+function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): RequestedRunFilters {
   const { status, search } = parseRunListFilters({ status: query.status, q: query.q });
   return {
     ids: parseIdFilter(query.id, "id"),
@@ -252,6 +263,7 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRu
     ownOnly: query.user === "me",
     kind: query.kind,
     unread: query.unread === "true",
+    includeMessages: query.include_messages === "true",
     status,
     search,
     startDate: query.start_date ? new Date(query.start_date) : undefined,
@@ -269,7 +281,7 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRu
 }
 
 /** The query of `GET /api/orgs/{orgId}/runs/summary`: the filters of the lists, no page. Strict. */
-export function parseGlobalRunFilterQuery(c: Context<AppEnv>): GlobalRunFilters {
+export function parseGlobalRunFilterQuery(c: Context<AppEnv>): RequestedRunFilters {
   return globalRunFilters(parseStrictQuery(c, runFilterQuerySchema));
 }
 
@@ -281,7 +293,7 @@ export function parseGlobalRunFilterQuery(c: Context<AppEnv>): GlobalRunFilters 
  */
 export function parseGlobalRunListQuery(
   c: Context<AppEnv>,
-): GlobalRunListFilters & { limit: number } {
+): GlobalRunListFilters & RequestedRunFilters & { limit: number } {
   const query = parseStrictQuery(c, runListQuerySchema);
   return {
     ...globalRunFilters(query),

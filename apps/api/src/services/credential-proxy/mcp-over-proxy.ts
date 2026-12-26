@@ -447,14 +447,15 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
-    const { runId, toolCallId } = input;
+    // The run whose loop holds the session, or the one the platform request making it comes from.
+    const runId = input.runId ?? input.caller.runId ?? null;
     // A run's exchange with this instance's own MCP endpoint is served in-process and carries what
     // it launches from (`own-mcp-endpoint.ts`).
     const inProcess =
-      runId !== undefined &&
+      runId !== null &&
       inProcessOwnOrgMcpFetch(href, input.scope.orgId, () => ({
         runId,
-        toolCallId: toolCallId?.() ?? null,
+        toolCallId: input.toolCallId?.() ?? input.caller.toolCallId ?? null,
       }));
     let result;
     try {

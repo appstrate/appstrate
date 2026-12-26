@@ -9,7 +9,9 @@
  */
 
 import { and, eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import { packages } from "@appstrate/db/schema";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import { downloadPackageFiles, uploadPackageFiles } from "./package-items/storage.ts";
@@ -642,104 +644,109 @@ export type MutateDraftFilesInput = {
 export async function mutatePackageDraftFiles(
   target: { id: string; type: PackageType; orgId: string },
   input: MutateDraftFilesInput,
+  executor: DbOrTx = db,
 ): Promise<{ snapshot: PackageFileSnapshot; lockVersion: number }> {
   const label = CONFIG_BY_TYPE[target.type].labelSingular;
 
-  const written = await withPackageDraftLock(target.id, async (tx) => {
-    const [row] = await tx
-      .select({
-        draftManifest: packages.draftManifest,
-        draftContent: packages.draftContent,
-        lockVersion: packages.lockVersion,
-      })
-      .from(packages)
-      .where(and(eq(packages.id, target.id), eq(packages.orgId, target.orgId)))
-      .limit(1);
-    if (!row) throw notFound(`${label} '${target.id}' not found`);
+  const written = await withPackageDraftLock(
+    target.id,
+    async (tx) => {
+      const [row] = await tx
+        .select({
+          draftManifest: packages.draftManifest,
+          draftContent: packages.draftContent,
+          lockVersion: packages.lockVersion,
+        })
+        .from(packages)
+        .where(and(eq(packages.id, target.id), eq(packages.orgId, target.orgId)))
+        .limit(1);
+      if (!row) throw notFound(`${label} '${target.id}' not found`);
 
-    const source: PackageFileSource = {
-      id: target.id,
-      type: target.type,
-      orgId: target.orgId,
-      draftManifest: row.draftManifest,
-      draftContent: row.draftContent,
-    };
+      const source: PackageFileSource = {
+        id: target.id,
+        type: target.type,
+        orgId: target.orgId,
+        draftManifest: row.draftManifest,
+        draftContent: row.draftContent,
+      };
 
-    if ("assertVersion" in input.precondition) {
-      input.precondition.assertVersion(row.lockVersion);
-    } else if (
-      input.precondition.lockVersion !== undefined &&
-      input.precondition.lockVersion !== row.lockVersion
-    ) {
-      throw conflict("conflict", `${label} was modified concurrently. Reload and try again.`);
-    }
-    // A full import/restore can repair an unreadable old ZIP without opening it.
-    const mutated = input.replace
-      ? { ...input.replace }
-      : input.mutate(
-          (await readPackageSnapshot(source, { kind: "draft", snapshotId: null })).files,
-        );
-    // The bytes ABOUT TO BE STORED, not the ones the caller sent: a write that
-    // leaves the content entry unparseable is refused before either store moves.
-    if (input.manifest)
-      mutated[PACKAGE_MANIFEST_FILE] = new TextEncoder().encode(
-        JSON.stringify(input.manifest, null, 2),
-      );
-    const entry = PACKAGE_CONTENT_ENTRY[target.type];
-    const content =
-      "imported" in input.precondition
-        ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(mutated[entry.path])
-        : validateAuthoredPackageFiles(
-            mutated,
-            target.type,
-            input.manifest ?? asRecord(row.draftManifest),
-            input.validateBundle === true,
+      if ("assertVersion" in input.precondition) {
+        input.precondition.assertVersion(row.lockVersion);
+      } else if (
+        input.precondition.lockVersion !== undefined &&
+        input.precondition.lockVersion !== row.lockVersion
+      ) {
+        throw conflict("conflict", `${label} was modified concurrently. Reload and try again.`);
+      }
+      // A full import/restore can repair an unreadable old ZIP without opening it.
+      const mutated = input.replace
+        ? { ...input.replace }
+        : input.mutate(
+            (await readPackageSnapshot(source, { kind: "draft", snapshotId: null })).files,
           );
+      // The bytes ABOUT TO BE STORED, not the ones the caller sent: a write that
+      // leaves the content entry unparseable is refused before either store moves.
+      if (input.manifest)
+        mutated[PACKAGE_MANIFEST_FILE] = new TextEncoder().encode(
+          JSON.stringify(input.manifest, null, 2),
+        );
+      const entry = PACKAGE_CONTENT_ENTRY[target.type];
+      const content =
+        "imported" in input.precondition
+          ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(mutated[entry.path])
+          : validateAuthoredPackageFiles(
+              mutated,
+              target.type,
+              input.manifest ?? asRecord(row.draftManifest),
+              input.validateBundle === true,
+            );
 
-    const draftContent = input.draftContent ?? content;
+      const draftContent = input.draftContent ?? content;
 
-    const updated = await updateOrgItem(
-      target.orgId,
-      target.id,
-      { manifest: input.manifest ?? asRecord(row.draftManifest), content: draftContent },
-      row.lockVersion,
-      tx,
-    );
-    if (!updated) {
-      throw conflict("conflict", `${label} was modified concurrently. Reload and try again.`);
-    }
+      const updated = await updateOrgItem(
+        target.orgId,
+        target.id,
+        { manifest: input.manifest ?? asRecord(row.draftManifest), content: draftContent },
+        row.lockVersion,
+        tx,
+      );
+      if (!updated) {
+        throw conflict("conflict", `${label} was modified concurrently. Reload and try again.`);
+      }
 
-    const stored = { ...mutated };
-    if (!CONFIG_BY_TYPE[target.type].manifestIsStoredFile) delete stored[PACKAGE_MANIFEST_FILE];
-    await uploadPackageFiles(
-      CONFIG_BY_TYPE[target.type].storageFolder,
-      target.orgId,
-      target.id,
-      stored,
-    );
+      const stored = { ...mutated };
+      if (!CONFIG_BY_TYPE[target.type].manifestIsStoredFile) delete stored[PACKAGE_MANIFEST_FILE];
+      await uploadPackageFiles(
+        CONFIG_BY_TYPE[target.type].storageFolder,
+        target.orgId,
+        target.id,
+        stored,
+      );
 
-    // What the next read will produce: the stored tree with the overlay of the
-    // row we just wrote. Building it from the UPDATED row is what makes the
-    // returned `snapshotId` — and the ETag derived from it — the one a
-    // subsequent conditional request presents.
-    const files = { ...stored };
-    applyDraftOverlay(files, {
-      ...source,
-      draftManifest: updated.draftManifest,
-      draftContent: updated.draftContent,
-    });
+      // What the next read will produce: the stored tree with the overlay of the
+      // row we just wrote. Building it from the UPDATED row is what makes the
+      // returned `snapshotId` — and the ETag derived from it — the one a
+      // subsequent conditional request presents.
+      const files = { ...stored };
+      applyDraftOverlay(files, {
+        ...source,
+        draftManifest: updated.draftManifest,
+        draftContent: updated.draftContent,
+      });
 
-    logger.info("Package draft tree written", {
-      packageId: target.id,
-      fileCount: Object.keys(stored).length,
-      lockVersion: updated.lockVersion,
-    });
+      logger.info("Package draft tree written", {
+        packageId: target.id,
+        fileCount: Object.keys(stored).length,
+        lockVersion: updated.lockVersion,
+      });
 
-    return {
-      snapshot: { files, snapshotId: draftSnapshotId(files) },
-      lockVersion: updated.lockVersion,
-    };
-  });
+      return {
+        snapshot: { files, snapshotId: draftSnapshotId(files) },
+        lockVersion: updated.lockVersion,
+      };
+    },
+    executor,
+  );
   // Until a version is published, the draft says which tools are declared.
   if (target.type === "integration") await settleToolReviews({ packageId: target.id });
   return written;

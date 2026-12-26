@@ -82,6 +82,7 @@ import {
   toolPolicyHandlers,
   toolPolicyWriteGuards,
 } from "./integrations.ts";
+import { agentWriter } from "../services/assistant/lock.ts";
 
 const scopeSetNameSchema = z.string().overwrite(toPgSafe).trim().min(1).max(80);
 const scopeSetDescriptionSchema = z.string().overwrite(toPgSafe).trim().max(300);
@@ -419,8 +420,13 @@ export function createOrgIntegrationsRouter() {
     resourceId: (c: Context<AppEnv>, target: T) => string;
     read: (orgId: string, target: T) => Promise<object>;
     write: (c: Context<AppEnv>, orgId: string, target: T) => Promise<[S, GovernanceChange<S>]>;
-    remove: (orgId: string, target: T) => Promise<GovernanceChange<S>>;
-    removeOwn: (tx: Tx, scope: SpaceScope, target: T) => Promise<GovernanceChange<Own>>;
+    remove: (c: Context<AppEnv>, orgId: string, target: T) => Promise<GovernanceChange<S>>;
+    removeOwn: (
+      tx: Tx,
+      c: Context<AppEnv>,
+      scope: SpaceScope,
+      target: T,
+    ) => Promise<GovernanceChange<Own>>;
     ownAudit: (previous: Own) => AuditPayload | null;
   }) => {
     const answer = async (
@@ -467,7 +473,7 @@ export function createOrgIntegrationsRouter() {
       },
       remove: async (c: Context<AppEnv>) => {
         const target = await level.target(c);
-        const removed = await level.remove(getOrgScope(c).orgId, target);
+        const removed = await level.remove(c, getOrgScope(c).orgId, target);
         const { previous, disabledScheduleIds } = removed;
         const after = governanceEffectAudit(null, removed);
         return answer(c, target, disabledScheduleIds, [
@@ -481,7 +487,7 @@ export function createOrgIntegrationsRouter() {
         const body = await readJsonBody(c, orgIntegrationResetSchema);
         assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
         const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
-          level.removeOwn(tx, { orgId, spaceId }, target),
+          level.removeOwn(tx, c, { orgId, spaceId }, target),
         );
         return answer(
           c,
@@ -522,12 +528,15 @@ export function createOrgIntegrationsRouter() {
         connectionIds: body.connection_ids,
         allowAdditionalConnections: body.allow_additional_connections,
       };
-      return [state, await upsertOrgIntegrationPin(orgId, agentPackageId, integration.id, state)];
+      return [
+        state,
+        await upsertOrgIntegrationPin(agentWriter(c), orgId, agentPackageId, integration.id, state),
+      ];
     },
-    remove: (orgId, { integration, agentPackageId }) =>
-      deleteOrgIntegrationPin(orgId, agentPackageId, integration.id),
-    removeOwn: (tx, scope, { integration, agentPackageId }) =>
-      removeOwnAdminPin(tx, scope, agentPackageId, integration.id),
+    remove: (c, orgId, { integration, agentPackageId }) =>
+      deleteOrgIntegrationPin(agentWriter(c), orgId, agentPackageId, integration.id),
+    removeOwn: (tx, c, scope, { integration, agentPackageId }) =>
+      removeOwnAdminPin(tx, agentWriter(c), scope, agentPackageId, integration.id),
     ownAudit: (previous) => previous,
   });
   const orgDefault = orgLevel({
@@ -542,8 +551,8 @@ export function createOrgIntegrationsRouter() {
       const state = { connectionIds: body.connection_ids, enforce: body.enforce };
       return [state, await upsertOrgIntegrationDefault(orgId, integration.id, state)];
     },
-    remove: (orgId, { integration }) => deleteOrgIntegrationDefault(orgId, integration.id),
-    removeOwn: (tx, scope, { integration }) => removeOwnDefault(tx, scope, integration.id),
+    remove: (_c, orgId, { integration }) => deleteOrgIntegrationDefault(orgId, integration.id),
+    removeOwn: (tx, _c, scope, { integration }) => removeOwnDefault(tx, scope, integration.id),
     ownAudit: integrationDefaultAudit,
   });
   for (const { levelPath, handlers } of [

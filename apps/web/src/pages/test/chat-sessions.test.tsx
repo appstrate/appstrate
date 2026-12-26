@@ -74,6 +74,8 @@ function conversation(id: string, title: string, unread: boolean): SessionSummar
     spaceId: "spc_a",
     restricted: false,
     space_ids: ["spc_a"],
+    model_id: null,
+    generation: null,
   };
 }
 
@@ -139,6 +141,9 @@ function hostWith(granted: string[]): ChatHost {
     formatBytes: String,
     lang: "en",
     onPackagesChanged: () => {},
+    deleteMemory: async () => {},
+    ProposalCard: () => null,
+    modelSends: { image: true, pdf: true },
     renderSpaces: () => null,
     // The host owns the address: a run opens in the space its call named.
     runHref: (packageId, runId, spaceId) =>

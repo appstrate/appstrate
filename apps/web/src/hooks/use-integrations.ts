@@ -219,26 +219,29 @@ function integrationRowsOptions(header: ReturnType<typeof useOrgScope>["header"]
 }
 
 /**
- * The list rows of `ids` for the current space, chunked by {@link IDS_PER_REQUEST}. An id not placed
- * here has no row; `undefined` until every request answered. When `ids` changes, the previous set's
- * rows stand in (`isPlaceholderData`) until the new set's answer.
+ * The list rows of `ids` for the current space (or `spaceId`), chunked by {@link IDS_PER_REQUEST}.
+ * An id not placed here has no row; `undefined` until every request answered. When `ids` changes,
+ * the previous set's rows stand in (`isPlaceholderData`) until the new set's answer.
  */
-export function useIntegrationsById(ids: readonly string[]): {
+export function useIntegrationsById(
+  ids: readonly string[],
+  spaceId?: string,
+): {
   data: IntegrationSummaryWire[] | undefined;
   isLoading: boolean;
   isPlaceholderData: boolean;
   error: unknown;
 } {
-  const scope = useSpaceReadScope("integrations:read");
+  const scope = useSpaceReadScope("integrations:read", spaceId);
   const unique = [...new Set(ids)].sort();
   const orgId = scope.header["X-Org-Id"];
-  const spaceId = scope.header["X-Space-Id"];
+  const readIn = scope.header["X-Space-Id"];
   const query = useQuery({
     ...integrationRowsOptions(scope.header, unique),
     enabled: scope.enabled,
     // One observer retains the combined result; useQueries cannot retain changed keys.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[3] === orgId && previousQuery?.queryKey[4] === spaceId
+      previousQuery?.queryKey[3] === orgId && previousQuery?.queryKey[4] === readIn
         ? previous
         : undefined,
   });

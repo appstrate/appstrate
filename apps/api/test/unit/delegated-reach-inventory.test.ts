@@ -167,6 +167,46 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "user-only",
     reason: "Better Auth session only, scoped to session.user.id",
   },
+  getAssistant: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  openAssistant: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  updateAssistant: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  listAssistantMemories: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  updateAssistantMemory: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  deleteAssistantMemory: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  clearAssistantMemories: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  getAssistantProposal: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  acceptAssistantProposal: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
+  refuseAssistantProposal: {
+    category: "user-only",
+    reason: "requireDashboardSession; the assistant is found from the session, never named",
+  },
   createOrganization: { category: "user-only", reason: "isUserPrincipal" },
   deviceActivateApprove: {
     category: "user-only",

@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 // Catch stale fire-and-forget rejections from previous test cycles
 // (e.g., ensureDefaultProfile racing with truncateAll)
@@ -675,7 +676,11 @@ describeRequiresRedis("scheduler service", () => {
         },
       );
 
-      const deleted = await deleteSchedule({ orgId: orgId, spaceId: defaultSpaceId }, created.id);
+      const deleted = await deleteSchedule(
+        PLATFORM_WRITER,
+        { orgId: orgId, spaceId: defaultSpaceId },
+        created.id,
+      );
       expect(deleted).toBe(true);
 
       const found = await loadSchedule(created.id, { orgId: orgId, spaceId: defaultSpaceId });
@@ -684,6 +689,7 @@ describeRequiresRedis("scheduler service", () => {
 
     it("returns false for a non-existent ID", async () => {
       const deleted = await deleteSchedule(
+        PLATFORM_WRITER,
         { orgId: orgId, spaceId: defaultSpaceId },
         "sched_nonexistent",
       );
@@ -710,7 +716,11 @@ describeRequiresRedis("scheduler service", () => {
         },
       );
 
-      await deleteSchedule({ orgId: orgId, spaceId: defaultSpaceId }, schedule2.id);
+      await deleteSchedule(
+        PLATFORM_WRITER,
+        { orgId: orgId, spaceId: defaultSpaceId },
+        schedule2.id,
+      );
 
       const remaining = await listSchedulesIn({ orgId: orgId, spaceId: defaultSpaceId }, actor);
       expect(remaining).toHaveLength(1);
@@ -1180,15 +1190,21 @@ describeRequiresRedis("scheduler service", () => {
     });
 
     it("reports no delete from another space, and the row survives", async () => {
-      expect(await deleteSchedule({ orgId: orgId, spaceId: spaceBId }, scheduleIdInA)).toBe(false);
+      expect(
+        await deleteSchedule(PLATFORM_WRITER, { orgId: orgId, spaceId: spaceBId }, scheduleIdInA),
+      ).toBe(false);
       expect(
         await loadSchedule(scheduleIdInA, { orgId: orgId, spaceId: defaultSpaceId }),
       ).not.toBeNull();
       // Control: the identical call from the OWNING space does delete, so
       // "false + survives" above is the predicate at work, not a broken id.
-      expect(await deleteSchedule({ orgId: orgId, spaceId: defaultSpaceId }, scheduleIdInA)).toBe(
-        true,
-      );
+      expect(
+        await deleteSchedule(
+          PLATFORM_WRITER,
+          { orgId: orgId, spaceId: defaultSpaceId },
+          scheduleIdInA,
+        ),
+      ).toBe(true);
     });
   });
 
@@ -1428,7 +1444,7 @@ describe("updateSchedule — a compare-and-set on the caller's read", () => {
 
   it("refuses a snapshot of a row deleted since, with the same 409", async () => {
     const created = await read();
-    await deleteSchedule(scope, created.id);
+    await deleteSchedule(PLATFORM_WRITER, scope, created.id);
     await expect(
       updateJudgedSchedule(scope, created, { cronExpression: "*/5 * * * *" }, null, undefined),
     ).rejects.toMatchObject(refusedAsStale);

@@ -182,6 +182,7 @@ async function seedRunFor(
     versionRef: null,
     userId: withActor ? ctx.user.id : null,
     endUserId: null,
+    ofAssistant: false,
     runOrigin: origin,
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,

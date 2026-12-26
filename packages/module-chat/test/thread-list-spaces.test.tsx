@@ -20,6 +20,8 @@ const base = {
   unread: false,
   generating: false,
   active_runs: 0,
+  model_id: null,
+  generation: null,
   updatedAt: "",
   spaceId: null,
   restricted: false,
@@ -80,8 +82,13 @@ describe("a conversation row's status", () => {
   it("counts the agents that go once no turn does, beside an unread reply", () => {
     expect(status({})).toEqual([]);
     expect(status({ active_runs: 3 })).toEqual(["3"]);
-    expect(status({ active_runs: 3, unread: true })).toEqual(["unread", "3"]);
-    expect(status({ active_runs: 3, generating: true })).toEqual(["generating"]);
+    expect(status({ active_runs: 3, model_id: null, generation: null, unread: true })).toEqual([
+      "unread",
+      "3",
+    ]);
+    expect(status({ active_runs: 3, model_id: null, generation: null, generating: true })).toEqual([
+      "generating",
+    ]);
   });
 });
 

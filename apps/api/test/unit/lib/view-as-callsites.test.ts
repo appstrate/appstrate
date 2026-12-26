@@ -64,12 +64,8 @@ describe("persona-sensitive call sites", () => {
           "the real role a connection list's share targets are judged under; `orgHalfFor` applies the persona",
         ],
         [
-          "packages/module-chat/src/platform-mcp.ts",
-          "the fallback under the persona's role (`actingOrgRole`), which is what a turn and the composer's commands are answered as",
-        ],
-        [
-          "packages/module-chat/src/prompt.ts",
-          "the fallback behind the persona's role in the caller-context block",
+          "apps/api/src/services/chat-messages/author.ts",
+          "the fallback behind the persona's role, which a message is written and answered as",
         ],
       ],
     },
@@ -96,6 +92,10 @@ describe("persona-sensitive call sites", () => {
           "a run keeps no role preview: its child is judged on the live role of the run's actor, or of the creator of its API key under the key's scopes",
         ],
         [
+          "apps/api/src/services/assistant/proposals.ts",
+          "what the person may do, for a card their assistant proposes: a preview talks to no assistant, and the click asks the caller's own permissions again",
+        ],
+        [
           "apps/api/src/services/space-members.ts",
           "reads the TARGET member's row inside the write transaction, not the caller's — " +
             "including the one a removal reports `access_after` from (#1439)",
@@ -118,8 +118,8 @@ describe("persona-sensitive call sites", () => {
         ],
         ["apps/api/src/lib/view-as.ts", "`orgHalfFor`, the one site that applies a persona to it"],
         [
-          "apps/api/src/lib/run-bearer.ts",
-          "the reach of a run's Appstrate tools: they act for its launcher's live role under the ceiling of the launch, and a preview launches none that holds them",
+          "apps/api/src/lib/person-standing.ts",
+          "what a person may do for a run's tools or a message, which no request of theirs carries: their live role, under the preview the message was sent with",
         ],
         [
           "apps/api/src/modules/oidc/auth/claims.ts",

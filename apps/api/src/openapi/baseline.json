@@ -2751,6 +2751,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "message_session_id": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -2910,7 +2911,7 @@
         "operationId": "listAgentRuns",
         "tags": ["Runs"],
         "summary": "List runs for an agent",
-        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`, add the messages of your own conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2931,6 +2932,15 @@
               "type": "string"
             },
             "description": "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned."
+          },
+          {
+            "name": "include_messages",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`."
           },
           {
             "name": "limit",
@@ -3020,7 +3030,7 @@
         "operationId": "deleteAgentRuns",
         "tags": ["Runs"],
         "summary": "Delete all runs for an agent",
-        "description": "Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.\n\nRequires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. Answers `{ deleted_count }`.",
+        "description": "Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.\n\nRequires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. The messages of chat conversations are kept: they are deleted with their conversation. Answers `{ deleted_count, messages_kept }`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -3050,11 +3060,15 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["deleted_count"],
+                  "required": ["deleted_count", "messages_kept"],
                   "properties": {
                     "deleted_count": {
                       "type": "integer",
                       "description": "Number of runs deleted"
+                    },
+                    "messages_kept": {
+                      "type": "integer",
+                      "description": "Number of messages of chat conversations this agent answered in the space, all kept"
                     }
                   }
                 }
@@ -3287,6 +3301,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "message_session_id": null,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -3739,6 +3754,15 @@
             "description": "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned."
           },
           {
+            "name": "include_messages",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`."
+          },
+          {
             "name": "space_kind",
             "in": "query",
             "required": false,
@@ -3988,6 +4012,15 @@
             "description": "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned."
           },
           {
+            "name": "include_messages",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`."
+          },
+          {
             "name": "space_kind",
             "in": "query",
             "required": false,
@@ -4232,6 +4265,15 @@
               "type": "string"
             },
             "description": "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned."
+          },
+          {
+            "name": "include_messages",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`."
           },
           {
             "name": "space_kind",
@@ -4612,6 +4654,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "message_session_id": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4789,6 +4832,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "message_session_id": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -5252,6 +5296,7 @@
                   "root_run_id": null,
                   "previous_response_id": null,
                   "conversation_id": null,
+                  "message_session_id": null,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -6178,7 +6223,7 @@
         },
         "tags": ["Runs"],
         "summary": "Run MCP server of a remote run (HMAC)",
-        "description": "Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`.\n\n`recall_memory`, `run_history` and `run_context` only read. `run_context` returns the facts of the run: what launched it, the person it acts for, the organization, the space and the conversation. The other tools write when they are called:\n\n- `log` appends a run log;\n- `note` adds an archive memory;\n- `pin` sets a pinned slot; the `checkpoint` key also sets the run's checkpoint, which `run_history` returns;\n- `notify` sends an `agent_message` notification to whoever launched the run, else to the organization's owners and admins, once per run. An ephemeral run has no recipient and the tool refuses.\n\nLimited to 200 requests a minute per run. One JSON-RPC message per request: a batch (a JSON array) is refused with 400 (`-32600`).\n\nMounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (the platform's own run loop calls these tools in-process).",
+        "description": "Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `edit_note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`.\n\n`recall_memory`, `run_history` and `run_context` only read. `run_context` returns the facts of the run: what launched it, the person it acts for, the organization, the space and the conversation. The other tools write when they are called:\n\n- `log` appends a run log;\n- `note` adds an archive memory;\n- `edit_note` replaces or deletes one of the actor's own, or deletes a pinned slot;\n- `pin` sets a pinned slot; the `checkpoint` key also sets the run's checkpoint, which `run_history` returns;\n- `notify` sends an `agent_message` notification to whoever launched the run, else to the organization's owners and admins, once per run. An ephemeral run has no recipient and the tool refuses.\n\nLimited to 200 requests a minute per run. One JSON-RPC message per request: a batch (a JSON array) is refused with 400 (`-32600`).\n\nMounted here for the host executing a remote run. Same Standard Webhooks HMAC auth as the event routes, keyed on the run's sink secret: the signature covers the exact request body bytes, and each `webhook-id` is single-use (a replay answers 409 `message_replayed`). It holds as long as the sink is open, whatever the caller's session. A platform-origin run answers 404 (the platform's own run loop calls these tools in-process).",
         "parameters": [
           {
             "name": "id",
@@ -20927,6 +20972,674 @@
         }
       }
     },
+    "/api/orgs/{orgId}/assistant": {
+      "get": {
+        "operationId": "getAssistant",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Read the caller's personal assistant",
+        "description": "The agent that answers the caller in the chat. Reading creates nothing: a 404 while they have none. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The assistant",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "openAssistant",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Create the caller's personal assistant, or read the one they have",
+        "description": "Created in their personal space, as their first message in the chat does. Safe to repeat: a person has one assistant. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The assistant they already had",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The assistant, created",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAssistant",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Change the caller's personal assistant",
+        "description": "Applies the fields sent, together or not at all; the next message uses them. Integrations and schedules are changed on the agent's own resources. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "instructions": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "skills": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version."
+                  },
+                  "model_id": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "description": "A model the caller may choose in the chat; `null` for the organization's default."
+                  },
+                  "generation": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ModelGenerationSettings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "memory_enabled": {
+                    "type": "boolean",
+                    "description": "Off: the assistant neither reads nor writes its memory, which is kept."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The assistant as changed",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`conflict`: the assistant changed while the write was judged. Nothing was written: read it again and retry.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/assistant/memories": {
+      "get": {
+        "operationId": "listAssistantMemories",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "List what the caller's assistant remembers",
+        "description": "Every memory, not paginated, oldest first. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The memories",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore", "full"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AssistantMemory"
+                      }
+                    },
+                    "full": {
+                      "type": "boolean",
+                      "description": "The assistant can add no memory without `key`: one must be deleted or the memory cleared first."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearAssistantMemories",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Erase everything the caller's assistant remembers",
+        "description": "Permanent. Conversations are kept. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Nothing left of it",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/assistant/memories/{id}": {
+      "patch": {
+        "operationId": "updateAssistantMemory",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Correct a memory of the caller's assistant",
+        "description": "Replaces its text; the memory then names no run as its author. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Memory id.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["content"],
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000,
+                    "description": "The new text. A memory without `key` holds at most 2,000 characters."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The memory as corrected",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantMemory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAssistantMemory",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Delete a memory of the caller's assistant",
+        "description": "Permanent. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Memory id.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Nothing left of it",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/assistant/proposals/{id}": {
+      "get": {
+        "operationId": "getAssistantProposal",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Read a change the caller's assistant proposed",
+        "description": "What its card shows: the old and new values the platform worked out from the stored settings. Only the person it was proposed to reads it. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal id (`prp_…`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantProposal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/assistant/proposals/{id}/accept": {
+      "post": {
+        "operationId": "acceptAssistantProposal",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Apply a change the caller's assistant proposed",
+        "description": "Applies every change of the card or none, with the rights the caller holds now: an integration takes `agents:write` in their personal space (`integrations:connect` too when it names an account), a schedule `schedules:write` (`schedules:delete` to remove one). A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal id (`prp_…`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal as answered: read its `status`",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantProposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`conflict`: the assistant changed while the write was judged. Nothing was written: read it again and retry.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/assistant/proposals/{id}/refuse": {
+      "post": {
+        "operationId": "refuseAssistantProposal",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Organizations"],
+        "summary": "Refuse a change the caller's assistant proposed",
+        "description": "Nothing is changed. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal id (`prp_…`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal as answered",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantProposal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/connection-requests": {
       "get": {
         "operationId": "listConnectionRequests",
@@ -21601,7 +22314,7 @@
         },
         "tags": ["Models"],
         "summary": "Apply a configuration's model choice in one transaction",
-        "description": "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none.\n\nEvery entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written.\n\nConnections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
+        "description": "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none.\n\nEvery entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written.\n\nConnections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat message bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -21789,7 +22502,7 @@
         },
         "tags": ["Models"],
         "summary": "Set the organization default model",
-        "description": "Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.",
+        "description": "Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat message bound to spaces): the default governs every space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -37835,7 +38548,7 @@
         },
         "tags": ["Spaces"],
         "summary": "Convert a personal space to a team space",
-        "description": "Turns the personal space of somebody who left the organization into a team space, with everything in it. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.\n\nThe space takes the `name` given in the body, stays `private`, and is no longer deleted at the end of the 30 days.\n\n**Who may do this.** The caller needs `spaces:write` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n**The organization's rules now apply in it.** The connections an administrator pinned for the whole organization, and its default connections, come into force where the space sets none. The former owner's own pins that they replace are deleted. The conversion is refused if one of these rules contradicts the space's own (`409 connection_additions_conflict`).\n\n**A member's live personal space** cannot be converted: `409` for its owner, `404` for anybody else, so that nobody learns whose it is.\n\nThe conversion is audited as `space.converted_to_team`.",
+        "description": "Turns the personal space of somebody who left the organization into a team space, with what it holds. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.\n\nThe space takes the `name` given in the body, stays `private`, and is no longer deleted at the end of the 30 days.\n\n**Who may do this.** The caller needs `spaces:write` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n**The organization's rules now apply in it.** The connections an administrator pinned for the whole organization, and its default connections, come into force where the space sets none. The former owner's own pins that they replace are deleted. The conversion is refused if one of these rules contradicts the space's own (`409 connection_additions_conflict`).\n\n**A member's live personal space** cannot be converted: `409` for its owner, `404` for anybody else, so that nobody learns whose it is.\n\n**What was the person's alone is erased.** Their personal assistant with its memory and schedules, their chat conversations in the whole organization, the runs of both, and every inline run of the space, with their files. Runs of other agents stay.\n\nThe conversion is audited as `space.converted_to_team`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -37901,7 +38614,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The space cannot be converted. The problem's `code` says why, and nothing is written:\n\n- `space_not_personal`: it is already a team space.\n- `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member. Somebody else's answers `404`.\n- `connection_additions_conflict`: for an agent active in the space, a pin that lets members add connections would meet an enforced default. One comes from the organization, the other from the space.",
+            "description": "The space cannot be converted. The problem's `code` says why, and nothing is written:\n\n- `space_has_active_runs`: a run is in progress in it.\n- `space_not_personal`: it is already a team space.\n- `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member. Somebody else's answers `404`.\n- `connection_additions_conflict`: for an agent active in the space, a pin that lets members add connections would meet an enforced default. One comes from the organization, the other from the space.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37921,7 +38634,7 @@
         },
         "tags": ["Spaces"],
         "summary": "Sweep an orphaned personal space now",
-        "description": "Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it. Chat conversations started in it are kept, without their space.\n\nA package whose home is that space moves to the organization's default space when another space has it, switched on or off, and is deleted otherwise.\n\n**Who may do this.** The caller needs `spaces:delete` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\nThe personal space of a current member answers `404` to anybody but its owner, so that nobody learns whose it is.\n\nThe deletion is audited as `space.swept`.",
+        "description": "Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it, and so are the person's assistant and all their chat conversations in the organization.\n\nA package whose home is that space moves to the organization's default space when another space has it, switched on or off, and is deleted otherwise.\n\n**Who may do this.** The caller needs `spaces:delete` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\nThe personal space of a current member answers `404` to anybody but its owner, so that nobody learns whose it is.\n\nThe deletion is audited as `space.swept`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -42201,7 +42914,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role. No `Proxy-Status`: nothing is relayed on this route.",
+            "description": "`forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the one a run or a chat message calls the platform with included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role. No `Proxy-Status`: nothing is relayed on this route.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -42318,7 +43031,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "**Refusals.**\n\n- `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included).\n- `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role.\n- `call_permission_required`: an enforced org default applies and you only hold `credential-proxy:call-own`.\n- `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`: the server URL is refused and nothing is sent. `blocked_target` can also refuse a redirect after the first request and, for an integration without `auths`, plain `http` to an untrusted host.\n- `tool_blocked_in_space`: the space or organization blocked the tool.",
+            "description": "**Refusals.**\n\n- `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the one a run or a chat message calls the platform with included).\n- `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role.\n- `call_permission_required`: an enforced org default applies and you only hold `credential-proxy:call-own`.\n- `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`: the server URL is refused and nothing is sent. `blocked_target` can also refuse a redirect after the first request and, for an integration without `auths`, plain `http` to an untrusted host.\n- `tool_blocked_in_space`: the space or organization blocked the tool.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -44610,7 +45323,7 @@
                               },
                               "auth_method": {
                                 "type": "string",
-                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
+                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
                               },
                               "runId": {
                                 "type": ["string", "null"],
@@ -44973,7 +45686,7 @@
                               },
                               "auth_method": {
                                 "type": "string",
-                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
+                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
                               },
                               "runId": {
                                 "type": ["string", "null"],
@@ -45368,7 +46081,7 @@
                               },
                               "auth_method": {
                                 "type": "string",
-                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
+                                "description": "How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque."
                               },
                               "runId": {
                                 "type": ["string", "null"],
@@ -46810,7 +47523,7 @@
             }
           },
           "400": {
-            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded.",
+            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -47125,7 +47838,7 @@
             }
           },
           "400": {
-            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded.",
+            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -47464,7 +48177,7 @@
             }
           },
           "400": {
-            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded.",
+            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -47772,7 +48485,7 @@
             }
           },
           "400": {
-            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded.",
+            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -48103,7 +48816,7 @@
             }
           },
           "400": {
-            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded.",
+            "description": "Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
@@ -52369,6 +53082,7 @@
           "root_run_id",
           "previous_response_id",
           "conversation_id",
+          "message_session_id",
           "tool_call_count",
           "user_name",
           "end_user_name",
@@ -52700,6 +53414,10 @@
             "type": ["string", "null"],
             "description": "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text."
           },
+          "can_reply": {
+            "type": "boolean",
+            "description": "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module."
+          },
           "unread": {
             "type": "boolean",
             "description": "True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it."
@@ -52767,6 +53485,10 @@
           "conversation_id": {
             "type": ["string", "null"],
             "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+          },
+          "message_session_id": {
+            "type": ["string", "null"],
+            "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -57967,6 +58689,492 @@
           }
         }
       },
+      "Assistant": {
+        "type": "object",
+        "description": "The agent that answers a person in the chat, theirs alone.",
+        "required": [
+          "object",
+          "id",
+          "spaceId",
+          "instructions",
+          "skills",
+          "model_id",
+          "generation",
+          "memory_enabled"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": ["assistant"]
+          },
+          "id": {
+            "type": "string",
+            "description": "Its package id (`@scope/name`)."
+          },
+          "spaceId": {
+            "type": "string",
+            "description": "The person's personal space (`spc_…`)."
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "skills": {
+            "type": "array",
+            "description": "Loaded with every message.",
+            "items": {
+              "type": "object",
+              "required": ["id", "version", "display_name", "home_space_id"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "The range it follows."
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "home_space_id": {
+                  "type": ["string", "null"],
+                  "description": "The space whose people write its text; `null` for a skill shipped with the deployment, or when the caller does not reach that space."
+                }
+              }
+            }
+          },
+          "model_id": {
+            "type": ["string", "null"],
+            "description": "`null`: the organization's default."
+          },
+          "generation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelGenerationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantMemory": {
+        "type": "object",
+        "description": "Something a person's assistant remembers.",
+        "required": [
+          "object",
+          "id",
+          "key",
+          "content",
+          "createdAt",
+          "updatedAt",
+          "runId",
+          "scheduleId",
+          "chat_session_id"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": ["assistant_memory"]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "key": {
+            "type": ["string", "null"],
+            "description": "Always in view under this key; `null` for a memory the assistant looks up."
+          },
+          "content": {
+            "description": "Text, or the JSON value the assistant wrote under `key`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runId": {
+            "type": ["string", "null"],
+            "description": "The run that wrote it last; `null` once the person corrected it."
+          },
+          "scheduleId": {
+            "type": ["string", "null"],
+            "description": "That run's schedule."
+          },
+          "chat_session_id": {
+            "type": ["string", "null"],
+            "description": "That run's conversation."
+          }
+        }
+      },
+      "AssistantIntegrationAccess": {
+        "type": "object",
+        "description": "What a scheduled run of the assistant may do with an integration, worked out by the platform.",
+        "required": ["id", "display_name", "tools", "api_access", "accounts"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "writes"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "writes": {
+                  "type": "boolean",
+                  "description": "It can change something there: every tool not declared read-only."
+                }
+              }
+            }
+          },
+          "api_access": {
+            "type": ["object", "null"],
+            "description": "The limit on its direct API calls; `null`: none.",
+            "properties": {
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+                }
+              },
+              "uris": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "`authorized_uris` patterns, matched without query string and fragment."
+              }
+            }
+          },
+          "accounts": {
+            "type": "array",
+            "description": "The connections it uses.",
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "account_id"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "account_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AssistantProposal": {
+        "type": "object",
+        "description": "Changes of its own settings an assistant proposed in a conversation. Only the person answers them.",
+        "required": [
+          "object",
+          "id",
+          "status",
+          "reason",
+          "changes",
+          "chat_session_id",
+          "runId",
+          "outcome",
+          "createdAt",
+          "decided_at"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": ["assistant_proposal"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["open", "applied", "refused", "out_of_date"]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The assistant's own words."
+          },
+          "changes": {
+            "type": "array",
+            "description": "Applied together or not at all. Every value comes from the platform.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["kind", "before", "after"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["instructions"]
+                    },
+                    "before": {
+                      "type": "string"
+                    },
+                    "after": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "action", "id", "display_name"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": ["add", "remove"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "display_name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "before", "after"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["model"]
+                    },
+                    "before": {
+                      "type": "object",
+                      "required": ["id", "label", "generation"],
+                      "properties": {
+                        "id": {
+                          "type": ["string", "null"],
+                          "description": "`null`: the organization's default."
+                        },
+                        "label": {
+                          "type": ["string", "null"]
+                        },
+                        "generation": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/ModelGenerationSettings"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "after": {
+                      "type": "object",
+                      "required": ["id", "label", "generation"],
+                      "properties": {
+                        "id": {
+                          "type": ["string", "null"],
+                          "description": "`null`: the organization's default."
+                        },
+                        "label": {
+                          "type": ["string", "null"]
+                        },
+                        "generation": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/ModelGenerationSettings"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "before", "after"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["integration"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "before": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/AssistantIntegrationAccess"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "after": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/AssistantIntegrationAccess"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "before", "after", "run"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["schedule"]
+                    },
+                    "id": {
+                      "type": ["string", "null"],
+                      "description": "`null` for a schedule to create."
+                    },
+                    "before": {
+                      "type": ["object", "null"],
+                      "required": ["name", "request", "cron_expression", "timezone", "enabled"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "request": {
+                          "type": ["string", "null"],
+                          "description": "What each run is asked."
+                        },
+                        "cron_expression": {
+                          "type": "string"
+                        },
+                        "timezone": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "after": {
+                      "type": ["object", "null"],
+                      "required": ["name", "request", "cron_expression", "timezone", "enabled"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "request": {
+                          "type": ["string", "null"],
+                          "description": "What each run is asked."
+                        },
+                        "cron_expression": {
+                          "type": "string"
+                        },
+                        "timezone": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "run": {
+                      "type": ["object", "null"],
+                      "description": "What each of its runs gets, beside the instructions, skills and memory: nothing else the assistant has in a conversation. `null` when it will not run.",
+                      "required": ["model", "integrations"],
+                      "properties": {
+                        "model": {
+                          "type": "object",
+                          "description": "Served by the organization, never by a personal connection.",
+                          "required": ["id", "label"],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "integrations": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AssistantIntegrationAccess"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "before", "after"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["memory"]
+                    },
+                    "before": {
+                      "type": "boolean"
+                    },
+                    "after": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "chat_session_id": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string",
+            "description": "The run that proposed it."
+          },
+          "outcome": {
+            "type": ["object", "null"],
+            "description": "Of an applied proposal.",
+            "required": ["schedule_ids"],
+            "properties": {
+              "schedule_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The schedules it created, in the order of `changes`."
+              }
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
       "Response": {
         "type": "object",
         "properties": {
@@ -60794,6 +62002,10 @@
           "conversation_id": {
             "type": ["string", "null"],
             "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+          },
+          "message_session_id": {
+            "type": ["string", "null"],
+            "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
           "tool_call_count": {
             "type": ["integer", "null"],

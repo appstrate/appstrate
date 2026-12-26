@@ -105,7 +105,7 @@ async function page(
     if (path.endsWith("/runs/{id}")) read.push(params.path!.id!);
     return {
       data: path.endsWith("/runs/{id}")
-        ? runs.find(({ id }) => id === params.path?.id)
+        ? { ...runs.find(({ id }) => id === params.path?.id) }
         : path === "/api/packages/agents/{scope}/{name}"
           ? { ...AGENT, ...agent }
           : path === "/api/runs/{id}/transcript"
@@ -162,6 +162,82 @@ describe("the head of a run's page", () => {
   it("says nothing of a conversation for a run alone in its own", async () => {
     const mounted = await page(run({ id: "run_9" }));
     expect(mounted.text()).not.toContain("Pours");
+  });
+});
+
+describe("the way from a run's page to the chat", () => {
+  it("is « Répondre » where the server says the reader may: a new conversation opens", async () => {
+    for (const over of [{}, { can_reply: false }]) {
+      const closed = await page({ ...run(), ...over });
+      expect(closed.buttons().map(nameOf)).not.toContain("Répondre");
+    }
+    post.mockResolvedValue({ data: { id: "chs_new" }, response: new Response() });
+    const mounted = await page({ ...run(), can_reply: true });
+    await mounted.press("Répondre");
+    await act(() => Bun.sleep(5));
+    expect(post.mock.calls).toEqual([
+      [
+        "/api/orgs/{orgId}/chat/sessions",
+        { params: { path: { orgId: "org_1" } }, body: { reply_to_run_id: "run_2" } },
+      ],
+    ] as never);
+    expect(mounted.address()).toBe("/o/acme/s/all/chat/chs_new");
+  });
+
+  it("is a message's conversation, in place of « Relancer »", async () => {
+    const mounted = await page(run({ message_session_id: "chs_1" }));
+    const link = mounted.elements().find((node) => node.textContent === "Ouvrir la conversation");
+    expect(link?.attributes.get("href")).toBe("/o/acme/s/all/chat/chs_1");
+    expect(mounted.text()).toContain("Message du chat");
+    expect(rerun(mounted)).toBeUndefined();
+  });
+});
+
+describe("the page of a message still running", () => {
+  /** The run's own stream, the one a message's frames reach, saying it ended. */
+  const ends = (id: string) => {
+    const update = {
+      operation: "UPDATE",
+      id,
+      packageId: AGENT.id,
+      status: "success",
+      userId: "usr_me",
+      endUserId: null,
+      orgId: "org_1",
+      spaceId: "spc_a",
+      scheduleId: null,
+      rootRunId: null,
+      previousResponseId: null,
+      conversationId: null,
+      error: null,
+      modelError: null,
+      startedAt: null,
+      completedAt: "2026-12-26T08:00:42.000Z",
+      duration: 42_000,
+    };
+    return new Response(`event: run_update\ndata: ${JSON.stringify(update)}\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+
+  it("leaves « en cours » by itself, and reads again what the end settled", async () => {
+    let end = () => {};
+    globalThis.fetch = ((url: string) =>
+      new Promise((resolve) => {
+        if (String(url).startsWith("/api/realtime/runs/run_2?")) end = () => resolve(ends("run_2"));
+      })) as unknown as typeof fetch;
+    const shown = run({ message_session_id: "chs_1", status: "running" });
+    const mounted = await page(shown, undefined, undefined, undefined, "#results");
+    expect(mounted.text()).toContain("en cours");
+    expect(mounted.text()).not.toContain("Réponse");
+    expect(read).toEqual(["run_2"]);
+
+    Object.assign(shown, { status: "success", final_message: "Trois courriels vous attendent." });
+    end();
+    await act(() => Bun.sleep(20));
+    expect(mounted.text()).not.toContain("en cours");
+    expect(mounted.text()).toContain("Réponse");
+    expect(read).toEqual(["run_2", "run_2"]);
   });
 });
 

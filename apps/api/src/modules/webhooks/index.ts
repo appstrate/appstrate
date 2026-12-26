@@ -129,7 +129,10 @@ const webhooksModule: AppstrateModule = {
   ],
 
   events: {
-    onRunStatusChange: (params: RunStatusChangeParams) => dispatchRunWebhook(params),
+    // A message of a conversation is its author's alone: no subscriber hears of it.
+    onRunStatusChange: (params: RunStatusChangeParams) => {
+      if (params.messageSessionId === undefined) dispatchRunWebhook(params);
+    },
     onCredentialNeedsReconnection: dispatchCredentialNeedsReconnectionWebhook,
     onRunConnectionMissing: (params: RunConnectionMissingParams) => {
       dispatchRunConnectionMissingWebhook(

@@ -37,7 +37,6 @@ through a subpath is therefore not in `.`.
 | `./large-result`       | A tool result too large for the context, kept aside and read in parts             |
 | `./read-resource-tool` | `read_resource`, the read tool of a loop with no file system                      |
 | `./llm-proxy-routes`   | The route table of the LLM proxy                                                  |
-| `./loopback-token`     | The bearer a loop uses to call its own server                                     |
 | `./model-binding`      | How a loop is bound to its model and credential                                   |
 | `./model-compat`       | The `model.compat` flags every priced model record carries                        |
 | `./model-input`        | What a model of unknown modalities is sent. Safe to import in a browser           |

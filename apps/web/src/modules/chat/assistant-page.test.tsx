@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** My assistant in every state, over a fake API: what each asks, shows and sends. */
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { act } from "react";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+import type { Assistant, AssistantMemory } from "../../hooks/use-assistant.ts";
+
+const container = installPlainDocument();
+installSpaStorage({
+  __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+
+const { client } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { viewAsStore } = await import("../../stores/view-as-store.ts");
+const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { testSpace } = await import("../../test/space-context.ts");
+const { AssistantPage } = await import("./assistant-page.tsx");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+await i18n.loadNamespaces(["chat", "common", "agents", "settings"]);
+
+const assistantOf = (over: Partial<Assistant> = {}) =>
+  ({
+    object: "assistant",
+    id: "@acme/assistant-1",
+    spaceId: "spc_me",
+    instructions: "Sois bref.",
+    skills: [
+      { id: "@acme/veille", version: null, display_name: "Veille", home_space_id: "spc_team" },
+      { id: "@acme/ton", version: null, display_name: "Ton", home_space_id: null },
+    ],
+    model_id: null,
+    generation: null,
+    memory_enabled: true,
+    ...over,
+  }) as unknown as Assistant;
+
+const memoryOf = (id: number, over: Partial<AssistantMemory> = {}) =>
+  ({
+    id,
+    key: null,
+    content: `Souvenir ${id}`,
+    createdAt: "2026-12-20T08:00:00Z",
+    updatedAt: "2026-12-20T08:00:00Z",
+    runId: null,
+    scheduleId: null,
+    chat_session_id: null,
+    ...over,
+  }) as AssistantMemory;
+
+const ASSISTANT = "/api/orgs/{orgId}/assistant";
+const CHAT = ["chat:write", "chat:read", "mcp:read"];
+const OWNER = [...CHAT, "agents:read", "agents:write", "agents:delete", "schedules:read"];
+/** `null`: the reader has none. */
+let assistant: Assistant | Error | Promise<never> | null;
+let memories: AssistantMemory[];
+let full: boolean;
+let writes: [method: string, path: string, body?: unknown][];
+let refusal: Error | null;
+let reads: string[];
+let unmount = () => {};
+const spies: { mockRestore: () => void }[] = [];
+const ok = (data: unknown) => ({
+  data,
+  response: new Response(null, { headers: { ETag: '"1"' } }),
+});
+
+const slugs = orgSlugStore.getState();
+beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
+afterAll(() => orgSlugStore.setState(slugs, true));
+beforeEach(() => {
+  assistant = assistantOf();
+  memories = [memoryOf(1)];
+  full = false;
+  writes = [];
+  reads = [];
+  refusal = null;
+  spies.push(
+    spyOn(client, "GET").mockImplementation((async (path: string) => {
+      reads.push(path);
+      if (path === ASSISTANT) {
+        const now = (await assistant) ?? new ApiError("not_found", "none", 404);
+        if (now instanceof Error) throw now;
+        return ok(now);
+      }
+      if (path === `${ASSISTANT}/memories`) return ok({ data: memories, full });
+      if (path.startsWith("/api/packages/agents/")) {
+        return ok({
+          id: "@acme/assistant-1",
+          home_writable: true,
+          dependencies: { integrations: [] },
+        });
+      }
+      return ok({ data: [] });
+    }) as never),
+    ...(["POST", "PATCH", "DELETE"] as const).map((method) =>
+      spyOn(client, method).mockImplementation((async (path: string, init: { body?: object }) => {
+        writes.push([method, path, init.body]);
+        if (refusal) throw refusal;
+        if (method === "DELETE") assistant = null;
+        else if (path === ASSISTANT) assistant = { ...(assistant ?? assistantOf()), ...init.body };
+        return ok(assistant);
+      }) as never),
+    ),
+  );
+});
+afterEach(() => {
+  unmount();
+  unmount = () => {};
+  viewAsStore.setState({ persona: null });
+  for (const spy of spies.splice(0)) spy.mockRestore();
+});
+
+async function open(permissions = OWNER) {
+  const mine = { ...testSpace("spc_me", permissions, "Mon espace"), personal: true };
+  const team = {
+    ...testSpace("spc_team", permissions, "Équipe Nord"),
+    role: { preset_role: "viewer" },
+  };
+  const drawn = await mountNode(
+    container(),
+    <AssistantPage />,
+    [mine, team],
+    "/o/acme/s/spc_team/assistant",
+  );
+  unmount = drawn.unmount;
+  const settle = async () => {
+    for (let turn = 0, idle = 0; idle < 5 && turn < 60; turn += 1) {
+      await act(() => Bun.sleep(1));
+      idle = drawn.queryClient.isFetching() ? 0 : idle + 1;
+    }
+  };
+  await settle();
+  const press = async (label: string) => {
+    await drawn.press(label);
+    await settle();
+  };
+  return { ...drawn, press, settle, names: () => drawn.buttons().map(nameOf) };
+}
+
+describe("My assistant, opened", () => {
+  it("shows what it is told, loads with each skill's space, and remembers", async () => {
+    const { text, elements } = await open();
+    const area = elements().find(({ tagName }) => tagName === "TEXTAREA");
+    expect(area?.textContent || (area as { defaultValue?: unknown })?.defaultValue).toBe(
+      "Sois bref.",
+    );
+    for (const said of ["Veille", "Équipe Nord", "Ton", "Autre espace", "Souvenir 1", "Vous"]) {
+      expect(text()).toContain(said);
+    }
+  });
+
+  it("asks each thing once", async () => {
+    await open();
+    expect(new Set(reads).size).toBe(reads.length);
+    expect(reads.filter((path) => path.startsWith(ASSISTANT))).toEqual([
+      ASSISTANT,
+      `${ASSISTANT}/memories`,
+    ]);
+  });
+
+  it("is created for who has none, once", async () => {
+    assistant = null;
+    const { text } = await open();
+    expect(writes).toEqual([["POST", ASSISTANT, undefined]]);
+    expect(text()).toContain("Discuter");
+    expect(text()).toContain("Veille");
+  });
+
+  it("creates nothing for who has one", async () => {
+    await open();
+    expect(writes).toEqual([]);
+  });
+
+  it("says why it could not be created, and tries again on demand", async () => {
+    assistant = null;
+    refusal = new ApiError("internal_error", "boom", 500);
+    const { text, press } = await open();
+    expect(text()).toContain("Réessayer");
+    refusal = null;
+    await press("Réessayer");
+    expect(writes).toHaveLength(2);
+    expect(text()).toContain("Discuter");
+  });
+
+  it("holds its place while the server creates or reads it", async () => {
+    assistant = new Promise<never>(() => {});
+    const { elements, text } = await open();
+    expect(text()).toContain("Mon assistant");
+    expect(elements().some((node) => node.attributes.get("aria-busy") === "true")).toBe(true);
+    expect(text()).not.toContain("Discuter");
+  });
+
+  it("says why it could not be read", async () => {
+    assistant = new ApiError("internal_error", "boom", 500);
+    const { text } = await open();
+    expect(text()).toContain("Réessayer");
+  });
+
+  it("is hidden, with the reason, during a role preview, and asks nothing", async () => {
+    viewAsStore.setState({ persona: { orgId: "org_1", orgRole: "member", space: null } });
+    const { text } = await open();
+    expect(text()).toContain("masqué pendant l’aperçu d’un rôle");
+    expect(reads).not.toContain(ASSISTANT);
+  });
+
+  it("tells who may not write in the chat, and asks nothing", async () => {
+    const { text } = await open(["chat:read"]);
+    expect(text()).toContain("ne permet pas d’écrire dans le chat");
+    expect(reads).not.toContain(ASSISTANT);
+  });
+
+  it("offers no way to what the role does not open", async () => {
+    const { text, names, elements } = await open(CHAT);
+    expect(text()).toContain("Discuter");
+    expect(text()).not.toContain("Sans vous");
+    const links = elements().map((node) => node.attributes.get("href") ?? "");
+    expect(links.some((href) => href.includes("agents/@acme/assistant-1"))).toBe(false);
+    expect(names().some((name) => name.startsWith("Supprimer"))).toBe(false);
+  });
+});
+
+describe("its instructions", () => {
+  it("leave once, on demand, however much was typed", async () => {
+    const { elements, type, press } = await open();
+    const area = () => elements().find(({ tagName }) => tagName === "TEXTAREA")!;
+    for (const typed of ["Sois bref. E", "Sois bref. En", "Sois bref. En anglais."]) {
+      await type(typed, area());
+    }
+    expect(writes).toEqual([]);
+    await press("Enregistrer");
+    expect(writes).toEqual([
+      [
+        "PATCH",
+        ASSISTANT,
+        { instructions: "Sois bref. En anglais.", model_id: null, generation: null },
+      ],
+    ]);
+  });
+
+  it("are not emptied", async () => {
+    const { elements, type, buttons, text } = await open();
+    await type(
+      "  ",
+      elements().find(({ tagName }) => tagName === "TEXTAREA"),
+    );
+    expect(text()).toContain("Écrivez au moins une phrase.");
+    const save = buttons().find((button) => nameOf(button).startsWith("Enregistrer"))!;
+    expect(save.attributes.has("disabled")).toBe(true);
+  });
+});
+
+describe("its memory switched off", () => {
+  it("is kept, and said to be neither read nor written", async () => {
+    assistant = assistantOf({ memory_enabled: false });
+    const { text } = await open();
+    expect(text()).toContain("Rien n’est lu ni retenu");
+    expect(text()).toContain("Souvenir 1");
+  });
+});
+
+describe("its memory", () => {
+  it("says who wrote each entry, with the way there", async () => {
+    memories = [
+      memoryOf(1, { chat_session_id: "chs_9", runId: "run_1" }),
+      memoryOf(2, { runId: "run_2", scheduleId: "sch_1" }),
+      memoryOf(3),
+    ];
+    const { text, elements } = await open([...OWNER, "runs:read"]);
+    for (const said of ["Une conversation", "Une planification", "Vous"]) {
+      expect(text()).toContain(said);
+    }
+    const links = elements().map((node) => node.attributes.get("href") ?? "");
+    expect(links).toContain("/o/acme/s/all/chat/chs_9");
+    expect(links.some((href) => href.endsWith("/runs/run_2"))).toBe(true);
+  });
+
+  it("titles the preferences by their name, any other key as it is", async () => {
+    memories = [memoryOf(1, { key: "preferences" }), memoryOf(2, { key: "projets" })];
+    const { text } = await open();
+    expect(text()).toContain("Préférences");
+    expect(text()).not.toContain("preferences");
+    expect(text()).toContain("projets");
+  });
+
+  it("is empty, or full as the server says", async () => {
+    memories = [];
+    const empty = await open();
+    expect(empty.text()).toContain("Aucun souvenir");
+    expect(empty.names()).not.toContain("Tout supprimer");
+    expect(empty.text()).not.toContain("La mémoire est pleine");
+    unmount();
+    memories = [memoryOf(1)];
+    full = true;
+    expect((await open()).text()).toContain("La mémoire est pleine");
+  });
+});

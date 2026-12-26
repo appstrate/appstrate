@@ -1,58 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat module — first-party conversational UI over the platform.
+ * Chat module: conversations with one's personal assistant.
  *
- * Scope of this module:
- *   - `chat_sessions` persistence (in the core schema per the "modules own no
- *     tables" rule) and the conversations' transcript entries, written through
- *     the platform's transcript store (`ChatPlatformDeps.transcript`).
- *   - REST surface under `/api/orgs/:orgId/chat/*`: session CRUD, the paged
- *     transcript read, and stop — none of which writes an entry. Exactly ONE route
- *     writes a turn, `POST /api/orgs/:orgId/chat` (the conversational loop below):
- *     it stores the user entry, answers `202`, and the turn records its entries as
- *     they settle, streamed live on `GET /api/realtime/transcript`. The other
- *     writer, `persistNotices`, has no route: it tells a conversation the ended runs
- *     no turn of that route could tell it (`run-wake.ts`).
- *     Auto-exposed over MCP through the `mcp` module's `invoke_operation`
- *     once documented in the OpenAPI spec — no dedicated MCP tool needed.
- *   - Full-page React UI exported from `@appstrate/module-chat/ui`
- *     (`ChatPage`) — the app shell lazy-loads it behind `features.chat`.
+ * It owns the REST surface under `/api/orgs/:orgId/chat/*`, the conversations' own rows
+ * (`chat_sessions`, in the core schema: modules own no table) and the full-page React UI exported
+ * from `@appstrate/module-chat/ui`, which the app shell lazy-loads behind `features.chat`. The routes
+ * answer the dashboard's own session alone, and are left out of the MCP catalog.
  *
- * The conversational loop (`POST /api/orgs/:orgId/chat`) is one in-process
- * Pi engine over the org's configured models (llm-proxy for API-key models, native
- * provider call for OAuth subscriptions — no long-lived key held here either way) + the `/api/mcp` meta-tools
- * so the assistant pilots the platform with the caller's own permissions.
+ * It runs no conversation itself: a message is a run of its author's assistant, launched and recorded
+ * by the platform (`ctx.services.chatMessages`).
  */
 
 import type { AppstrateModule, ModuleInitContext } from "@appstrate/core/module";
 import {
+  chatSendSchema,
   conversationReadable,
   createChatRouter,
   createSessionSchema,
   updateSessionSchema,
   updateSessionSkillsSchema,
+  type ChatDeps,
 } from "./routes.ts";
 import { chatPaths, chatComponentSchemas } from "./openapi.ts";
-import { chatStreamSchema } from "./chat-stream.ts";
-import { chatLoopbackStrategy } from "./loopback-auth.ts";
-import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
-import { drainTurns } from "./inflight.ts";
-import { sweepStaleActiveStreams } from "./turn-claim.ts";
-import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { launchingSession } from "./run-reconcile.ts";
-import { startWakes, stopWakes, wakeConversation } from "./run-wake.ts";
-import { chatWakeStrategy } from "./wake-auth.ts";
-import { logger } from "./logger.ts";
-import { warnIfDefaultChatConcurrency } from "./pi-chat/concurrency.ts";
-import { getChatEnv } from "./env.ts";
-import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import { z } from "zod";
 
-// Platform deps captured at init from `ctx.services` (immutable; no module-level
-// mutable service setters). `createRouter()` runs after `init()` in the module
-// lifecycle, so this is always populated by the time the router is built.
-let deps: ChatPlatformDeps | null = null;
+/** What the module takes of the platform; `createRouter()` runs after `init()`. */
+let deps: ChatDeps | null = null;
 
 declare module "@appstrate/core/permissions" {
   interface ModuleResources {
@@ -69,42 +43,16 @@ const chatModule: AppstrateModule = {
   manifest: { id: "chat", name: "Chat", version: "0.1.0", dependencies: ["mcp"] },
 
   async init(ctx: ModuleInitContext) {
-    // Fail boot on a bad CHAT_* value rather than on the first chat turn.
-    getChatEnv();
-    // Tables are centralized in the core schema — nothing to migrate.
-    // Capture the platform deps once: the rate limiter, the in-process dispatcher
-    // (re-enters the platform app for /api/models, the llm-proxy and the MCP hops), and the
-    // chat-model resolution + usage metering.
-    deps = buildChatPlatformDeps(ctx);
-    // No Redis → one replica: every `active_stream_id` still set belongs to a turn of the
-    // process before this one. With Redis another replica may own a live turn: a stale
-    // marker ages out instead (`turn-claim.ts`). Best-effort: logged, not fatal.
-    if (!ctx.redisUrl) {
-      try {
-        const swept = await sweepStaleActiveStreams();
-        if (swept > 0) {
-          logger.info("chat: cleared stale active stream markers at boot", { count: swept });
-        }
-      } catch (err) {
-        logger.warn("chat: stale active stream sweep failed at boot", { err: String(err) });
-      }
-    }
-    startWakes(deps);
-    // Chat runs entirely in-process, so its concurrency cap is a capacity
-    // decision an operator must make deliberately. Say so at boot.
-    warnIfDefaultChatConcurrency();
-    // Warm the Pi SDK's value graph. `loadPiCodingAgentSdk()` is a dynamic
-    // import of the single most expensive module in the runtime graph (~200 ms
-    // to evaluate, see `packages/runner-pi/src/pi-sdk.ts`), memoized by the ESM
-    // registry after the first call: warmed here, the first chat turn after a boot
-    // does not pay it on its time-to-first-token path. Fire-and-forget: a failure here is not fatal
-    // (the turn re-awaits the same import and surfaces the real error there),
-    // so it is logged and swallowed rather than allowed to fail boot.
-    void loadPiCodingAgentSdk().catch((err: unknown) => {
-      logger.warn("pi sdk warm-up failed — the first chat turn will pay the import", {
-        err: String(err),
-      });
-    });
+    const { http, reachableSpaces, chatMessages } = ctx.services;
+    deps = {
+      publicOrigin: ctx.appUrl,
+      rateLimit: http.rateLimit,
+      requireDashboardSession: http.requireDashboardSession,
+      reachableSpaces,
+      messages: chatMessages,
+    };
+    // Fails the boot on a bad CHAT_* value rather than the first message.
+    await chatMessages.start();
   },
 
   createRouter() {
@@ -117,14 +65,6 @@ const chatModule: AppstrateModule = {
       throw new Error("chat module: createRouter() called before init() — no platform context");
     }
     return createChatRouter(deps);
-  },
-
-  // Loopback bearer for the module's own inference calls — the proxy
-  // surfaces are bearer-only (cookies refused), and this strategy is the
-  // only consumer of its token shape (see @appstrate/runner-pi/loopback-token) — and the
-  // one a woken turn enters the chat route with (`wake-auth.ts`).
-  authStrategies() {
-    return [chatLoopbackStrategy, chatWakeStrategy];
   },
 
   openApiPaths() {
@@ -145,7 +85,7 @@ const chatModule: AppstrateModule = {
       {
         method: "POST",
         path: base,
-        jsonSchema: z.toJSONSchema(chatStreamSchema) as Record<string, unknown>,
+        jsonSchema: z.toJSONSchema(chatSendSchema) as Record<string, unknown>,
         description: "Send a message to a conversation",
       },
       {
@@ -176,15 +116,7 @@ const chatModule: AppstrateModule = {
 
   events: {
     onRunStatusChange: async (params) => {
-      if (!deps) return;
-      const { orgId } = params;
-      const session = await launchingSession(orgId, params.runId);
-      if (!session) return;
-      // The list counts the runs that go (`active_runs`): one just started or ended.
-      notifySessionUpdate(session.id, orgId, session.userId);
-      if (params.status !== "started") {
-        void wakeConversation(deps, { orgId, sessionId: session.id });
-      }
+      await deps?.messages.runStatusChanged(params);
     },
   },
 
@@ -194,7 +126,7 @@ const chatModule: AppstrateModule = {
   // the space can read/write their own. Read reaches `viewer` too: a
   // read-only preset that cannot open a chat transcript is a preset with a
   // hole. Write reaches `runner`, for which chat is the friendly way to launch
-  // an agent — and every write a turn can trigger is gated by the principal's
+  // an agent — and every write a message can trigger is gated by the principal's
   // own permissions, so it grants nothing the preset withholds. Neither
   // API-key- nor end-user-grantable: every chat surface there is — the
   // dashboard and the embedded panels — authenticates with the user session,
@@ -213,14 +145,6 @@ const chatModule: AppstrateModule = {
       presets: ["admin", "builder", "operator", "runner"],
     },
   ],
-
-  // Graceful shutdown: await in-flight turns so a deploy/restart does not drop a
-  // reply that was mid-generation (bounded — a wedged turn cannot block exit).
-  async shutdown() {
-    stopWakes();
-    const drained = await drainTurns();
-    if (drained > 0) logger.info("chat: drained in-flight turns on shutdown", { count: drained });
-  },
 };
 
 export default chatModule;

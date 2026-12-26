@@ -3,6 +3,7 @@
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
+import { isChatMessage } from "../chat-messages/is-chat-message.ts";
 import { updateRun } from "../state/runs.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -95,7 +96,8 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   // (a cancel or the watchdog finalised the run first): nothing is announced, and the caller
   // starts no workload.
   const start = async (): Promise<boolean> => {
-    if (!(await updateRun(scope, runId, { status: "running" }))) {
+    const started = await updateRun(scope, runId, { status: "running" });
+    if (!started) {
       logger.info("run finalised before its flip to running — not started", { runId });
       return false;
     }
@@ -108,6 +110,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       spaceId,
       status: "started",
       packageEphemeral,
+      ...(isChatMessage(started) ? { messageSessionId: started.messageSessionId } : {}),
       ...(input.integrationsUnbound ? { integrationsUnbound: input.integrationsUnbound } : {}),
     });
     return true;

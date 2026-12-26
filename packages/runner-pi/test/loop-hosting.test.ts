@@ -218,17 +218,10 @@ describe("what is given with a loop's task", () => {
     ).toEqual([]);
   });
 
-  it("keeps the sections Pi adds to the prompt for a host that asks for them", async () => {
-    const instructions = async (runner: Partial<PiRunnerOptions>) => {
-      const { requests } = await (await hosted(runner)).run;
-      return (JSON.parse(requests[0]!.body) as { messages: Array<{ content: unknown }> })
-        .messages[0]!.content;
-    };
-    const alone = await instructions({});
-    const withSections = await instructions({ piPromptSections: true });
-    expect(alone).toBe("Answer briefly.");
-    expect(String(withSections)).toStartWith("Answer briefly.");
-    expect(String(withSections).length).toBeGreaterThan(String(alone).length);
+  it("sends the prompt as given, without the sections Pi adds to one", async () => {
+    const { requests } = await (await hosted({})).run;
+    const { messages } = JSON.parse(requests[0]!.body) as { messages: Array<{ content: unknown }> };
+    expect(messages[0]!.content).toBe("Answer briefly.");
   });
 });
 

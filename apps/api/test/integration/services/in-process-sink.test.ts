@@ -219,7 +219,7 @@ describe("in-process event sink", () => {
   });
 
   it("will not open a run that does not exist", async () => {
-    await expect(openInProcessEventSink("run_missing")).rejects.toThrow("has no event sink");
+    await expect(openInProcessEventSink("run_missing")).rejects.toMatchObject({ status: 404 });
   });
 
   it("retries a transiently failed ingest on the same sequence, so later events stay contiguous", async () => {

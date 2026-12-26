@@ -7,6 +7,7 @@ import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { closedSet } from "../lib/list-query.ts";
 import { listAgentIndex } from "../services/package-index.ts";
+import { unofferedAssistant } from "../services/assistant/launch.ts";
 import {
   listPinnedSlots,
   listMemories,
@@ -81,6 +82,7 @@ import {
 import { sandboxBackendResources } from "../services/orchestrator/sandbox-backends.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
+import { agentWriter } from "../services/assistant/lock.ts";
 export const agentRunSizeSchema = z.object({ run_size: runSizeSchema.nullable() }).strict();
 export const modelIdSchema = z
   .object({
@@ -299,7 +301,14 @@ export async function respondAgentIndex(
 ) {
   return c.json(
     listResponse(
-      await listAgentIndex(orgId, grants, getActor(c), packageAccessSpaces(c), singleSpaceId),
+      await listAgentIndex(
+        orgId,
+        grants,
+        getActor(c),
+        packageAccessSpaces(c),
+        singleSpaceId,
+        await unofferedAssistant(c),
+      ),
     ),
   );
 }
@@ -387,6 +396,7 @@ export function createAgentsRouter() {
       // re-resolves from the editor value, which is what a fresh launch does.
       await db.transaction(async (tx) => {
         await updateSpacePackage(
+          agentWriter(c),
           scope,
           agent.id,
           { inputSettings: { values, locked: body.locked_fields } },
@@ -490,7 +500,7 @@ export function createAgentsRouter() {
       const data = await readJsonBody(c, agentRunSizeSchema);
 
       const { space: before } = await readSettingLevels(scope, agent.id);
-      await updateSpacePackage(scope, agent.id, { runSize: data.run_size });
+      await updateSpacePackage(agentWriter(c), scope, agent.id, { runSize: data.run_size });
       const levels = await readSettingLevels(scope, agent.id);
 
       await recordSettingsChanges(c, [
@@ -531,7 +541,7 @@ export function createAgentsRouter() {
         "generation",
       );
 
-      await updateSpacePackage(scope, agent.id, {
+      await updateSpacePackage(agentWriter(c), scope, agent.id, {
         modelId: data.modelId,
         ...(generation !== undefined ? { generationConfig: generation } : {}),
       });
@@ -579,7 +589,7 @@ export function createAgentsRouter() {
       if (!result.success) {
         throw invalidRequest("Invalid memory id", "id");
       }
-      const deleted = await deleteMemory(result.data, agent.id, spaceId);
+      const deleted = await deleteMemory(agentWriter(c), result.data, agent.id, spaceId);
       if (!deleted) {
         throw notFound("Memory not found");
       }
@@ -605,7 +615,7 @@ export function createAgentsRouter() {
       if (!result.success) {
         throw invalidRequest("Invalid pinned slot id", "id");
       }
-      const deleted = await deletePinnedSlotById(result.data, agent.id, spaceId);
+      const deleted = await deletePinnedSlotById(agentWriter(c), result.data, agent.id, spaceId);
       if (!deleted) {
         throw notFound("Pinned slot not found");
       }
@@ -641,13 +651,13 @@ export function createAgentsRouter() {
       let checkpointDeleted = false;
 
       if (!kindParam || kindParam === "memory") {
-        memoriesDeleted = await deleteAllMemories(agent.id, spaceId, scope);
+        memoriesDeleted = await deleteAllMemories(agentWriter(c), agent.id, spaceId, scope);
       }
       if ((!kindParam || kindParam === "pinned") && scope) {
         // Checkpoint slot is upserted per-scope; require an explicit scope here.
         // (Bulk-delete of every pinned slot key is intentionally not exposed —
         // each named slot must be deleted individually via DELETE /pinned/:id.)
-        checkpointDeleted = await deleteCheckpoint(agent.id, spaceId, scope);
+        checkpointDeleted = await deleteCheckpoint(agentWriter(c), agent.id, spaceId, scope);
       }
 
       await recordAuditFromContext(c, {

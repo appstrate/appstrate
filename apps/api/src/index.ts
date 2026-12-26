@@ -52,6 +52,7 @@ import { createOrgIntegrationsRouter } from "./routes/org-integrations.ts";
 import { createOrgPackagesRouter } from "./routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "./routes/connection-requests.ts";
 import { createCrossSpaceReadsRouter } from "./routes/cross-space-reads.ts";
+import { createAssistantRouter } from "./routes/assistant.ts";
 import { createCredentialProxyRouter } from "./routes/credential-proxy.ts";
 import { createLlmProxyRouter, createRunLlmProxyRouter } from "./routes/llm-proxy.ts";
 import { LLM_PROXY_MOUNT, RUN_LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
@@ -353,6 +354,7 @@ app.use("/api/orgs/:orgId/*", ...ORG_PATH_MIDDLEWARE);
 // Organization routes (no org context needed — self-managed auth)
 app.route("/api/orgs", orgsRouter);
 app.route("/api/orgs", createCrossSpaceReadsRouter());
+app.route("/api/orgs", createAssistantRouter());
 // The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
 app.route("/api/orgs", createOrgRealtimeRouter());
 

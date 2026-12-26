@@ -3,7 +3,8 @@
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { FILE_CONTENT_GRANT, type FileAccess } from "../services/files.ts";
-import { issuingChatSessionId } from "./actor.ts";
+import { messageReader } from "./named-run.ts";
+import { issuingRun } from "./run-bearer.ts";
 import { callerPermissions, ceilingAllows, type SpaceGrant } from "./permissions.ts";
 import { callerReachableSpaces } from "./reachable-spaces.ts";
 import { personaFor } from "./view-as.ts";
@@ -38,6 +39,12 @@ export function fileAccessWithGrants(
   grants: readonly SpaceGrant[],
 ): FileAccess {
   const conversationId =
-    personaFor(c, orgId) || !ceilingAllows(c, FILE_CONTENT_GRANT) ? null : issuingChatSessionId(c);
-  return { grants, ...(conversationId ? { conversationId } : {}) };
+    personaFor(c, orgId) || !ceilingAllows(c, FILE_CONTENT_GRANT)
+      ? null
+      : issuingRun(c)?.message?.chatSessionId;
+  return {
+    grants,
+    ...(conversationId ? { conversationId } : {}),
+    messageReader: () => messageReader(c, orgId),
+  };
 }

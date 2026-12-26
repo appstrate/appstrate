@@ -40,7 +40,6 @@
     "./large-result": "./src/large-result/index.ts",
     "./llm-proxy-routes": "./src/llm-proxy-routes.ts",
     "./loop-env": "./src/loop-env.ts",
-    "./loopback-token": "./src/loopback-token.ts",
     "./model-binding": "./src/model-binding.ts",
     "./model-compat": "./src/model-compat.ts",
     "./model-input": "./src/model-input.ts",

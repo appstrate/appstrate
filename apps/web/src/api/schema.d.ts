@@ -513,7 +513,7 @@ export interface paths {
         };
         /**
          * List runs for an agent
-         * @description The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.
+         * @description The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`, add the messages of your own conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.
          */
         get: operations["listAgentRuns"];
         put?: never;
@@ -522,7 +522,7 @@ export interface paths {
          * Delete all runs for an agent
          * @description Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.
          *
-         *     Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. Answers `{ deleted_count }`.
+         *     Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. The messages of chat conversations are kept: they are deleted with their conversation. Answers `{ deleted_count, messages_kept }`.
          */
         delete: operations["deleteAgentRuns"];
         options?: never;
@@ -3591,7 +3591,7 @@ export interface paths {
          *
          *     Every entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written.
          *
-         *     Connections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.
+         *     Connections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat message bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.
          */
         post: operations["applyModelChoice"];
         delete?: never;
@@ -3610,7 +3610,7 @@ export interface paths {
         get?: never;
         /**
          * Set the organization default model
-         * @description Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.
+         * @description Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat message bound to spaces): the default governs every space.
          */
         put: operations["setDefaultModel"];
         post?: never;
@@ -4815,6 +4815,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{orgId}/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the caller's personal assistant
+         * @description The agent that answers the caller in the chat. Reading creates nothing: a 404 while they have none. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        get: operations["getAssistant"];
+        put?: never;
+        /**
+         * Create the caller's personal assistant, or read the one they have
+         * @description Created in their personal space, as their first message in the chat does. Safe to repeat: a person has one assistant. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        post: operations["openAssistant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the caller's personal assistant
+         * @description Applies the fields sent, together or not at all; the next message uses them. Integrations and schedules are changed on the agent's own resources. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        patch: operations["updateAssistant"];
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/assistant/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what the caller's assistant remembers
+         * @description Every memory, not paginated, oldest first. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        get: operations["listAssistantMemories"];
+        put?: never;
+        post?: never;
+        /**
+         * Erase everything the caller's assistant remembers
+         * @description Permanent. Conversations are kept. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        delete: operations["clearAssistantMemories"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/assistant/memories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a memory of the caller's assistant
+         * @description Permanent. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        delete: operations["deleteAssistantMemory"];
+        options?: never;
+        head?: never;
+        /**
+         * Correct a memory of the caller's assistant
+         * @description Replaces its text; the memory then names no run as its author. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        patch: operations["updateAssistantMemory"];
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/assistant/proposals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a change the caller's assistant proposed
+         * @description What its card shows: the old and new values the platform worked out from the stored settings. Only the person it was proposed to reads it. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        get: operations["getAssistantProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/assistant/proposals/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a change the caller's assistant proposed
+         * @description Applies every change of the card or none, with the rights the caller holds now: an integration takes `agents:write` in their personal space (`integrations:connect` too when it names an account), a schedule `schedules:write` (`schedules:delete` to remove one). A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        post: operations["acceptAssistantProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/assistant/proposals/{id}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse a change the caller's assistant proposed
+         * @description Nothing is changed. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         */
+        post: operations["refuseAssistantProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{orgId}/chat": {
         parameters: {
             query?: never;
@@ -4826,23 +4962,23 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a conversation
-         * @description Stores the person's new message and starts the turn that answers it. Answers `202` at once, with the turn's id and the stored entry's id. The turn runs on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.
+         * @description Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.
          *
-         *     Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` cancels the turn. A turn lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.
+         *     Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.
          *
-         *     **Model.** The turn runs on one of the organization's configured models. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.
+         *     **Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.
          *
-         *     **Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the turn uses: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.
+         *     **Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.
          *
          *     With no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.
          *
          *     **Visibility.** Every space a call acts in, or a result discloses, is recorded on the conversation, which stays openable only while the caller reaches all of them with `chat:read`.
          *
-         *     **Agent launch.** A message may carry one `data-agent-prompt` part, `{ name, title }`, from the composer's menu (`listChatCommands`). The launch instructions of `name` are read with `prompts/get` before anything is stored (an unknown name is a 400). The model reads them in place of the message's text, on this turn and later ones.
+         *     **Agent launch.** A message may carry one `data-agent-prompt` part, `{ name, title }`, from the composer's menu (`listChatCommands`). The launch instructions of `name` are read with `prompts/get` before anything is stored (an unknown name is a 400). The model reads them in place of the message's text, in this message and later ones.
          *
          *     **Files.** Each `upload://` file part is stored with the conversation; `uploads` in the answer maps it to its `appfile://` file.
          *
-         *     Ignores `X-Space-Id`. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). Rate limited (20/min per caller).
+         *     Ignores `X-Space-Id`. Only the dashboard's own session is served (403 `dashboard_session_required`). Rate limited (20/min per caller).
          */
         post: operations["streamChat"];
         delete?: never;
@@ -4862,9 +4998,9 @@ export interface paths {
          * List the composer's commands
          * @description The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it).
          *
-         *     With `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).
+         *     With `skills:write`, a skill is listed at the caller's draft when there is one (the definition a message injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).
          *
-         *     A failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces is refused (403).
+         *     A failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
         get: operations["listChatCommands"];
         put?: never;
@@ -4886,13 +5022,19 @@ export interface paths {
          * List chat sessions
          * @description List every conversation the caller can open in the organization, most recent activity (`updatedAt`) first: their own whose touched spaces they all reach with `chat:read`; with `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).
          *
-         *     Ignores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). Keyset-paginated: when `hasMore` is `true`, pass the last session's `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.
+         *     Ignores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard's own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session's `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.
          */
         get: operations["listChatSessions"];
         put?: never;
         /**
          * Create a chat session
-         * @description Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else. `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403).
+         * @description Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else.
+         *
+         *     `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).
+         *
+         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
+         *
+         *     Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
         post: operations["createChatSession"];
         delete?: never;
@@ -4910,21 +5052,27 @@ export interface paths {
         };
         /**
          * Get a chat session
-         * @description One conversation, with the tokens and cost of its own turns. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.
+         * @description One conversation, with the tokens and cost of its own messages. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.
          */
         get: operations["getChatSession"];
         put?: never;
         post?: never;
         /**
          * Delete a chat session
-         * @description Deletes the conversation, its transcript and the files attached to it. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.
+         * @description Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.
          */
         delete: operations["deleteChatSession"];
         options?: never;
         head?: never;
         /**
-         * Rename a chat session or change its limit
-         * @description `title` renames the conversation. `restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded. Changing the limit is refused while a turn is running (409 `chat_turn_in_flight`): a running turn keeps the reach it started with.
+         * Rename a chat session, choose its model or change its limit
+         * @description `title` renames the conversation.
+         *
+         *     `model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.
+         *
+         *     `restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded.
+         *
+         *     Changing the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.
          */
         patch: operations["updateChatSession"];
         trace?: never;
@@ -4984,7 +5132,7 @@ export interface paths {
         head?: never;
         /**
          * Set a chat session's pinned skills or skill discovery
-         * @description `pins` replaces the whole set of pinned skills (deduplicated and sorted; any number, held to the content budget each turn); a pin it drops loses its status, a new one has none until a turn evaluates it. `skill_discovery` sets the discovery switch. The single-pin form sets or clears one pin atomically on the latest selection. Supply at least one field, and choose either the full set or a single pin. Allowed while a turn is running: that turn keeps the skills it started with, and the next turn reads these. Never reorders the conversation list.
+         * @description `pins` replaces the whole set of pinned skills (deduplicated and sorted; any number, held to the content budget in each message); a new pin has no status until a message evaluates it. `skill_discovery` sets the discovery switch. The single-pin form sets or clears one pin atomically on the latest selection. Supply at least one field, and choose either the full set or a single pin. Allowed while a message is being answered: that message keeps the skills it started with, and the next one reads these. Never reorders the conversation list.
          */
         patch: operations["updateChatSessionSkills"];
         trace?: never;
@@ -5000,7 +5148,7 @@ export interface paths {
         put?: never;
         /**
          * Stop an in-progress chat generation
-         * @description Explicitly aborts the session's turn in flight (distinct from a client disconnect, which never cancels a turn). The turn is resolved server-side from the session; it records what it settled and ends with `finish_reason: cancelled`. No-op if no turn is generating.
+         * @description Stops the message being answered (distinct from a client disconnect, which never stops one). What it wrote stays, and it ends with `finish_reason: cancelled`; the runs it launched go on. No-op if no message is being answered.
          */
         post: operations["stopChatStream"];
         delete?: never;
@@ -5018,7 +5166,7 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. No part carries its provider's signature.
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the person, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. A conversation that replies to a run (`reply_to_run_id`) opens on that run's own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider's signature.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -7253,12 +7401,13 @@ export interface paths {
         put?: never;
         /**
          * Run MCP server of a remote run (HMAC)
-         * @description Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) with the `@appstrate/platform` tools of one run: `log`, `note`, `edit_note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`.
          *
          *     `recall_memory`, `run_history` and `run_context` only read. `run_context` returns the facts of the run: what launched it, the person it acts for, the organization, the space and the conversation. The other tools write when they are called:
          *
          *     - `log` appends a run log;
          *     - `note` adds an archive memory;
+         *     - `edit_note` replaces or deletes one of the actor's own, or deletes a pinned slot;
          *     - `pin` sets a pinned slot; the `checkpoint` key also sets the run's checkpoint, which `run_history` returns;
          *     - `notify` sends an `agent_message` notification to whoever launched the run, else to the organization's owners and admins, once per run. An ephemeral run has no recipient and the tool refuses.
          *
@@ -7520,7 +7669,7 @@ export interface paths {
         put?: never;
         /**
          * Convert a personal space to a team space
-         * @description Turns the personal space of somebody who left the organization into a team space, with everything in it. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.
+         * @description Turns the personal space of somebody who left the organization into a team space, with what it holds. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.
          *
          *     The space takes the `name` given in the body, stays `private`, and is no longer deleted at the end of the 30 days.
          *
@@ -7529,6 +7678,8 @@ export interface paths {
          *     **The organization's rules now apply in it.** The connections an administrator pinned for the whole organization, and its default connections, come into force where the space sets none. The former owner's own pins that they replace are deleted. The conversion is refused if one of these rules contradicts the space's own (`409 connection_additions_conflict`).
          *
          *     **A member's live personal space** cannot be converted: `409` for its owner, `404` for anybody else, so that nobody learns whose it is.
+         *
+         *     **What was the person's alone is erased.** Their personal assistant with its memory and schedules, their chat conversations in the whole organization, the runs of both, and every inline run of the space, with their files. Runs of other agents stay.
          *
          *     The conversion is audited as `space.converted_to_team`.
          */
@@ -7835,7 +7986,7 @@ export interface paths {
         put?: never;
         /**
          * Sweep an orphaned personal space now
-         * @description Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it. Chat conversations started in it are kept, without their space.
+         * @description Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it, and so are the person's assistant and all their chat conversations in the organization.
          *
          *     A package whose home is that space moves to the organization's default space when another space has it, switched on or off, and is deleted otherwise.
          *
@@ -8841,6 +8992,163 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description The agent that answers a person in the chat, theirs alone. */
+        Assistant: {
+            /** @enum {string} */
+            object: "assistant";
+            /** @description Its package id (`@scope/name`). */
+            id: string;
+            /** @description The person's personal space (`spc_…`). */
+            spaceId: string;
+            instructions: string;
+            /** @description Loaded with every message. */
+            skills: {
+                id: string;
+                /** @description The range it follows. */
+                version: string;
+                display_name: string;
+                /** @description The space whose people write its text; `null` for a skill shipped with the deployment, or when the caller does not reach that space. */
+                home_space_id: string | null;
+            }[];
+            /** @description `null`: the organization's default. */
+            model_id: string | null;
+            generation: components["schemas"]["ModelGenerationSettings"] | null;
+            memory_enabled: boolean;
+        };
+        /** @description What a scheduled run of the assistant may do with an integration, worked out by the platform. */
+        AssistantIntegrationAccess: {
+            id: string;
+            display_name: string;
+            tools: {
+                name: string;
+                /** @description It can change something there: every tool not declared read-only. */
+                writes: boolean;
+            }[];
+            /** @description The limit on its direct API calls; `null`: none. */
+            api_access: {
+                methods?: ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE")[];
+                /** @description `authorized_uris` patterns, matched without query string and fragment. */
+                uris?: string[];
+            } | null;
+            /** @description The connections it uses. */
+            accounts: {
+                id: string;
+                label: string;
+                account_id: string;
+            }[];
+        };
+        /** @description Something a person's assistant remembers. */
+        AssistantMemory: {
+            /** @enum {string} */
+            object: "assistant_memory";
+            id: number;
+            /** @description Always in view under this key; `null` for a memory the assistant looks up. */
+            key: string | null;
+            /** @description Text, or the JSON value the assistant wrote under `key`. */
+            content: unknown;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description The run that wrote it last; `null` once the person corrected it. */
+            runId: string | null;
+            /** @description That run's schedule. */
+            scheduleId: string | null;
+            /** @description That run's conversation. */
+            chat_session_id: string | null;
+        };
+        /** @description Changes of its own settings an assistant proposed in a conversation. Only the person answers them. */
+        AssistantProposal: {
+            /** @enum {string} */
+            object: "assistant_proposal";
+            id: string;
+            /** @enum {string} */
+            status: "open" | "applied" | "refused" | "out_of_date";
+            /** @description The assistant's own words. */
+            reason: string;
+            /** @description Applied together or not at all. Every value comes from the platform. */
+            changes: ({
+                /** @enum {string} */
+                kind: "instructions";
+                before: string;
+                after: string;
+            } | {
+                /** @enum {string} */
+                kind: "skill";
+                /** @enum {string} */
+                action: "add" | "remove";
+                id: string;
+                display_name: string;
+            } | {
+                /** @enum {string} */
+                kind: "model";
+                before: {
+                    /** @description `null`: the organization's default. */
+                    id: string | null;
+                    label: string | null;
+                    generation: components["schemas"]["ModelGenerationSettings"] | null;
+                };
+                after: {
+                    /** @description `null`: the organization's default. */
+                    id: string | null;
+                    label: string | null;
+                    generation: components["schemas"]["ModelGenerationSettings"] | null;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "integration";
+                id: string;
+                before: components["schemas"]["AssistantIntegrationAccess"] | null;
+                after: components["schemas"]["AssistantIntegrationAccess"] | null;
+            } | {
+                /** @enum {string} */
+                kind: "schedule";
+                /** @description `null` for a schedule to create. */
+                id: string | null;
+                before: {
+                    name: string | null;
+                    /** @description What each run is asked. */
+                    request: string | null;
+                    cron_expression: string;
+                    timezone: string;
+                    enabled: boolean;
+                } | null;
+                after: {
+                    name: string | null;
+                    /** @description What each run is asked. */
+                    request: string | null;
+                    cron_expression: string;
+                    timezone: string;
+                    enabled: boolean;
+                } | null;
+                /** @description What each of its runs gets, beside the instructions, skills and memory: nothing else the assistant has in a conversation. `null` when it will not run. */
+                run: {
+                    /** @description Served by the organization, never by a personal connection. */
+                    model: {
+                        id: string;
+                        label: string;
+                    };
+                    integrations: components["schemas"]["AssistantIntegrationAccess"][];
+                } | null;
+            } | {
+                /** @enum {string} */
+                kind: "memory";
+                before: boolean;
+                after: boolean;
+            })[];
+            chat_session_id: string;
+            /** @description The run that proposed it. */
+            runId: string;
+            /** @description Of an applied proposal. */
+            outcome: {
+                /** @description The schedules it created, in the order of `changes`. */
+                schedule_ids: string[];
+            } | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decided_at: string | null;
+        };
         BillingAccount: {
             plan: {
                 id: string;
@@ -8957,24 +9265,28 @@ export interface components {
             /** @description Session ID (chs_ prefix) */
             id: string;
             title?: string | null;
-            /** @description Whether a turn is currently generating in this conversation. */
+            /** @description Whether a message of this conversation is being answered. */
             generating: boolean;
-            /** @description How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the turn that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`. */
+            /** @description How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the message that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`. */
             active_runs: number;
             /** @description Whether an assistant reply landed after the caller last read the conversation. Computed server-side; cleared via PUT /api/orgs/{orgId}/chat/sessions/{id}/read. */
             unread: boolean;
-            /** @description Whether the assistant may find skills beyond the pinned ones. On: the skills of the spaces the conversation can act in (its origin space alone when it is limited), minus the pinned ones, are listed in the context and the assistant loads what fits. Off: the turn holds no `skills:*` permission, so it lists, loads, declares and writes no other skill. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the turn that creates the conversation. */
+            /** @description The model chosen for this conversation (`GET /api/models`), which answers its next message. Null when none was: its assistant's model answers, else the organization's default. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}, or by a message carrying `modelId`. A model that no longer serves the caller is skipped, and the answer says so. */
+            model_id: string | null;
+            /** @description The settings chosen with `model_id`; null for the model's own. Replaced with it: another model starts from its own settings. */
+            generation: components["schemas"]["ModelGenerationSettings"] | null;
+            /** @description Whether the assistant may find skills beyond the pinned ones. On: the skills of the spaces the conversation can act in (its origin space alone when it is limited), minus the pinned ones, are listed in the context and the assistant loads what fits. Off: the message holds no `skills:*` permission, so it lists, loads, declares and writes no other skill. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the message that creates the conversation. */
             skill_discovery: boolean;
-            /** @description The skills the user pinned to this conversation, sorted by id: injected in full on every turn, in that order, within the 64000-character budget, whatever `skill_discovery`; a pin that does not fit is reported `over_budget`. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the turn that creates the conversation. The assistant reading a skill's SKILL.md pins nothing. */
+            /** @description The skills the user pinned to this conversation, sorted by id: injected in full in every message, in that order, within the 64000-character budget, whatever `skill_discovery`; a pin that does not fit is reported `over_budget`. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the message that creates the conversation. The assistant reading a skill's SKILL.md pins nothing. */
             pins: {
                 /** @description `@scope/name` package id. */
                 id: string;
                 /**
-                 * @description What the last turn that claimed the conversation (the turn's start, past every refusal) did with it — recorded even if that turn failed afterwards: `injected` (in the assistant's context), or left out — `over_budget` (the pinned skills share a 64000-character budget, spent in pin order), `unavailable` (in no skill listing the turn read: removed, deactivated or out of reach), `unreadable` (its read failed, or its SKILL.md was not the text listed). Null until a turn evaluates it.
+                 * @description What the last message did with it, recorded even if its answer failed afterwards: `injected` (in the assistant's context), or left out — `over_budget` (the pinned skills share a 64000-character budget, spent in pin order), `unavailable` (in no skill listing the message read: removed, deactivated or out of reach), `unreadable` (its read failed, or its SKILL.md was not the text listed). Null until a message evaluates it.
                  * @enum {string|null}
                  */
                 status: "injected" | "over_budget" | "unavailable" | "unreadable" | null;
-                /** @description The characters its SKILL.md takes of the 64000-character budget, as that turn read it (with `injected` and `over_budget`); null otherwise. */
+                /** @description The characters its SKILL.md takes of the 64000-character budget, as that message read it (with `injected` and `over_budget`); null otherwise. */
                 chars: number | null;
             }[];
             /** @description The origin space: the space selected when the conversation was created, null when it was created from the overview or that space was deleted (the conversation is then detached and no longer limited). Not an owner: lists, filters and opening do not depend on it. It is the space of an act that names none (other than an inline run, a new package or a direct integration tool call, which go to the caller's personal space first), and the space a limited conversation is confined to. */
@@ -11306,6 +11618,8 @@ export interface components {
             inline_prompt?: string | null;
             /** @description Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text. */
             final_message?: string | null;
+            /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module. */
+            can_reply?: boolean;
             /** @description True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it. */
             unread: boolean;
             /** @description Number of the run among those of its agent in its space, assigned when it is created. */
@@ -11341,6 +11655,8 @@ export interface components {
             previous_response_id: string | null;
             /** @description The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens. */
             conversation_id: string | null;
+            /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
+            message_session_id: string | null;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
@@ -11594,6 +11910,8 @@ export interface components {
             previous_response_id?: string | null;
             /** @description The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens. */
             conversation_id?: string | null;
+            /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
+            message_session_id?: string | null;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count?: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
@@ -14366,6 +14684,7 @@ export interface operations {
                      *       "root_run_id": null,
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
+                     *       "message_session_id": null,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -14675,6 +14994,8 @@ export interface operations {
             query?: {
                 /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
                 previous_response_id?: string;
+                /** @description Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`. */
+                include_messages?: boolean;
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
@@ -14756,6 +15077,8 @@ export interface operations {
                     "application/json": {
                         /** @description Number of runs deleted */
                         deleted_count: number;
+                        /** @description Number of messages of chat conversations this agent answered in the space, all kept */
+                        messages_kept: number;
                     };
                 };
             };
@@ -18394,7 +18717,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role. No `Proxy-Status`: nothing is relayed on this route. */
+            /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the one a run or a chat message calls the platform with included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role. No `Proxy-Status`: nothing is relayed on this route. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18478,7 +18801,7 @@ export interface operations {
             /**
              * @description **Refusals.**
              *
-             *     - `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included).
+             *     - `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the one a run or a chat message calls the platform with included).
              *     - `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role.
              *     - `call_permission_required`: an enforced org default applies and you only hold `credential-proxy:call-own`.
              *     - `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`: the server URL is refused and nothing is sent. `blocked_target` can also refuse a redirect after the first request and, for an integration without `auths`, plain `http` to an untrusted host.
@@ -19640,7 +19963,7 @@ export interface operations {
                             actor_id: string;
                             /** @description The API key the actor acted through, if any. */
                             apiKeyId: string | null;
-                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
+                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
                             auth_method: string;
                             /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
                             runId: string | null;
@@ -23742,7 +24065,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -23912,7 +24235,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24077,7 +24400,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24242,7 +24565,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -24407,7 +24730,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
+            /** @description Validation error — malformed body, missing/empty `model` where the body names the preset, a field the proxy cannot meter, a model the organization does not have enabled, a model whose protocol is another endpoint's, a model backed by an OAuth subscription (use an API-key model), or a body over the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` while a metering module is loaded. */
             400: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
@@ -25508,7 +25831,7 @@ export interface operations {
                             actor_id: string;
                             /** @description The API key the actor acted through, if any. */
                             apiKeyId: string | null;
-                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
+                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
                             auth_method: string;
                             /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
                             runId: string | null;
@@ -32056,12 +32379,380 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getAssistant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The assistant */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assistant"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    openAssistant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The assistant they already had */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assistant"];
+                };
+            };
+            /** @description The assistant, created */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assistant"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    updateAssistant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the draft the write is based on (read it from the package GET, or from the previous write's response). Mandatory: absent is `428 precondition_required`; stale is `412 precondition_failed` and nothing is written. `*` writes over whatever is current. */
+                "If-Match": components["parameters"]["IfMatchRequired"];
+            };
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    instructions?: string;
+                    /** @description The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version. */
+                    skills?: string[];
+                    /** @description A model the caller may choose in the chat; `null` for the organization's default. */
+                    model_id?: string | null;
+                    generation?: components["schemas"]["ModelGenerationSettings"] | null;
+                    /** @description Off: the assistant neither reads nor writes its memory, which is kept. */
+                    memory_enabled?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The assistant as changed */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assistant"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `conflict`: the assistant changed while the write was judged. Nothing was written: read it again and retry. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listAssistantMemories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The memories */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["AssistantMemory"][];
+                        /** @description The assistant can add no memory without `key`: one must be deleted or the memory cleared first. */
+                        full: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    clearAssistantMemories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing left of it */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deleteAssistantMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Memory id. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing left of it */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    updateAssistantMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Memory id. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The new text. A memory without `key` holds at most 2,000 characters. */
+                    content: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The memory as corrected */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantMemory"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getAssistantProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Proposal id (`prp_…`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantProposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    acceptAssistantProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Proposal id (`prp_…`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal as answered: read its `status` */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantProposal"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `conflict`: the assistant changed while the write was judged. Nothing was written: read it again and retry. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    refuseAssistantProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Proposal id (`prp_…`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal as answered */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantProposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     streamChat: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The interface's language, such as `fr` or `en-US`: the assistant is told its two-letter subtag. Absent or malformed means `fr`. */
                 "X-Chat-Locale"?: string;
+                /** @description The person's time zone, as an IANA name such as `Europe/Paris`: the assistant is told it beside the date, and proposes schedules in it. Absent or malformed, the assistant asks when it needs one. */
+                "X-Chat-Time-Zone"?: string;
             };
             path: {
                 /** @description Organization ID. */
@@ -32110,25 +32801,26 @@ export interface operations {
                     } & {
                         [key: string]: unknown;
                     };
+                    /** @description Chooses the conversation's model (see ChatSession `model_id`), from this message on. Absent: its choice stands. */
                     modelId?: string;
-                    /** @description The origin space of a conversation this turn creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview. */
+                    /** @description The origin space of a conversation this message creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview. */
                     spaceId?: string;
-                    /** @description Limits a conversation this turn creates to its origin space; needs `spaceId` (else a 400 naming the field). Ignored for an existing conversation. */
+                    /** @description Limits a conversation this message creates to its origin space; needs `spaceId` (else a 400 naming the field). Ignored for an existing conversation. */
                     restricted?: boolean;
                     generation?: components["schemas"]["ModelGenerationSettings"];
-                    /** @description Launches the inline runs of this turn on the turn's model and generation settings (`modelId` and `generation` of `POST /api/runs/inline`, judged like any explicit model); absent = off, they run on the default model. A saved agent's run keeps its own model. */
+                    /** @description Launches the inline runs of this message on the model that answers it, with its settings (`modelId` and `generation` of `POST /api/runs/inline`, judged like any explicit model); absent = off, they run on the default model. A saved agent's run keeps its own model. */
                     inline_runs_use_chat_model?: boolean;
-                    /** @description Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does. */
+                    /** @description Details in the assistant's context the integrations and agents of every space the message can act in, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does. */
                     context_all_spaces?: boolean;
-                    /** @description The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
+                    /** @description The pins of a conversation this message creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills. */
                     pins?: string[];
-                    /** @description The discovery switch of a conversation this turn creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation. */
+                    /** @description The discovery switch of a conversation this message creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation. */
                     skill_discovery?: boolean;
                 };
             };
         };
         responses: {
-            /** @description The message is stored and its turn started. */
+            /** @description The message is stored and its answer started. */
             202: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -32137,7 +32829,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description The turn's id (`trn_` prefix), carried by the user entry and every entry answering it. */
+                        /** @description The id of the run answering the message, carried by the user entry and every entry answering it. */
                         turn_id: string;
                         /** @description The id of the stored `user` entry. */
                         user_entry_id: string;
@@ -32164,16 +32856,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /**
              * @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.
              *
-             *     Or `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the turn is refused before inference starts rather than failing upstream. RFC 9457 problem+json.
+             *     Or `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.
              *
              *     Or `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.
              *
-             *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the turn was starting; nothing was written, and sending the message again starts it with the new scope. Or `chat_turn_in_flight`: another turn of the conversation is running (a conversation runs one turn at a time); nothing was written, and the message can be sent again once that turn ends.
+             *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the message was starting; nothing was written, and sending it again starts it with the new scope. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              */
             409: {
                 headers: {
@@ -32183,7 +32876,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Rate limited (20/min per caller), or `chat_capacity` — the instance is at its concurrent chat-turn cap. Both carry `Retry-After`. */
+            /** @description Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`. */
             429: components["responses"]["RateLimited"];
             /** @description `bad_gateway` — the message launches an agent (`data-agent-prompt`) and the platform's MCP server could not be reached or failed to answer `prompts/get`. Nothing was written. RFC 9457 problem+json. */
             502: {
@@ -32233,6 +32926,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             /** @description Rate limited (60/min per caller) */
             429: components["responses"]["RateLimited"];
@@ -32288,6 +32982,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
         };
     };
@@ -32309,6 +33004,8 @@ export interface operations {
                     spaceId?: string;
                     /** @description Limit the conversation to its origin space; needs `spaceId`. */
                     restricted?: boolean;
+                    /** @description The run of the caller's assistant the conversation replies to, once it has ended. */
+                    reply_to_run_id?: string;
                 };
             };
         };
@@ -32326,7 +33023,19 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
+            /** @description `reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted in a space they no longer read, or asked for during a role preview. */
+            404: components["responses"]["NotFound"];
+            /** @description `run_in_progress`: the run to reply to has not ended. `run_not_continuable`: it no longer has its transcript. RFC 9457 problem+json. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             /** @description Rate limited (30/min per caller) */
             429: components["responses"]["RateLimited"];
         };
@@ -32353,7 +33062,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"] & {
-                        /** @description Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run. */
+                        /** @description Tokens of every model call metered for the conversation's messages. Runs launched from it are metered to the run. */
                         usage: components["schemas"]["TokenUsage"];
                         /** @description What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered. */
                         cost: number | null;
@@ -32366,6 +33075,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
@@ -32383,7 +33093,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session deleted (its transcript cascades) */
+            /** @description Session deleted, with its messages and transcript */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -32391,6 +33101,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
@@ -32413,6 +33124,10 @@ export interface operations {
                     restricted?: boolean;
                     /** @description The origin space of a conversation without one (with `restricted: true` only). */
                     spaceId?: string;
+                    /** @description One of the models the caller can choose, else a 400 naming `model_id`. */
+                    model_id?: string | null;
+                    /** @description Settings of the conversation's model, which must support them. */
+                    generation?: components["schemas"]["ModelGenerationSettings"] | null;
                 };
             };
         };
@@ -32426,9 +33141,10 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `chat_turn_in_flight` — `restricted` would change while a turn is running. RFC 9457 problem+json. */
+            /** @description `chat_turn_in_flight` — `restricted` would change while a message is being answered. RFC 9457 problem+json. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32470,6 +33186,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Rate limited (120/min per caller) */
@@ -32497,6 +33214,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Rate limited (120/min per caller) */
@@ -32542,6 +33260,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Rate limited (60/min per caller) */
@@ -32569,6 +33288,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Rate limited (60/min per caller) */
@@ -32614,6 +33334,7 @@ export interface operations {
             /** @description `after` or `limit` malformed or out of range, or an unknown parameter (`param` names it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Rate limited (120/min per caller) */
@@ -32895,7 +33616,7 @@ export interface operations {
                             actor_id: string;
                             /** @description The API key the actor acted through, if any. */
                             apiKeyId: string | null;
-                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
+                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `run-tools` for a call the assistant or an agent made with Appstrate's tools, `run_token` for one a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
                             auth_method: string;
                             /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
                             runId: string | null;
@@ -34668,6 +35389,8 @@ export interface operations {
                 root_run_id?: string;
                 /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
                 previous_response_id?: string;
+                /** @description Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`. */
+                include_messages?: boolean;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -34751,6 +35474,8 @@ export interface operations {
                 root_run_id?: string;
                 /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
                 previous_response_id?: string;
+                /** @description Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`. */
+                include_messages?: boolean;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -34917,6 +35642,7 @@ export interface operations {
                      *       "root_run_id": null,
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
+                     *       "message_session_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -39127,6 +39853,8 @@ export interface operations {
                 root_run_id?: string;
                 /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
                 previous_response_id?: string;
+                /** @description Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`. */
+                include_messages?: boolean;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -39348,6 +40076,7 @@ export interface operations {
                      *       "root_run_id": null,
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
+                     *       "message_session_id": null,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -39856,6 +40585,7 @@ export interface operations {
                      *       "root_run_id": null,
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
+                     *       "message_session_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -39978,6 +40708,7 @@ export interface operations {
                      *       "root_run_id": null,
                      *       "previous_response_id": null,
                      *       "conversation_id": null,
+                     *       "message_session_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -41433,6 +42164,7 @@ export interface operations {
             /**
              * @description The space cannot be converted. The problem's `code` says why, and nothing is written:
              *
+             *     - `space_has_active_runs`: a run is in progress in it.
              *     - `space_not_personal`: it is already a team space.
              *     - `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member. Somebody else's answers `404`.
              *     - `connection_additions_conflict`: for an agent active in the space, a pin that lets members add connections would meet an enforced default. One comes from the organization, the other from the space.

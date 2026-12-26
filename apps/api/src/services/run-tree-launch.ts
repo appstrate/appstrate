@@ -26,7 +26,7 @@ import {
   notFound,
   parseBody,
 } from "../lib/errors.ts";
-import { actorFromIds, type Actor } from "../lib/actor.ts";
+import { actorFromIds } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import {
@@ -35,6 +35,7 @@ import {
   toScopeCeiling,
   type SpaceGrant,
 } from "../lib/permissions.ts";
+import { issuingMessageReader } from "../lib/named-run.ts";
 import { ceilingReach } from "../lib/run-bearer.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
@@ -229,10 +230,13 @@ async function otherSpace(
  */
 function childInputCaller(
   caller: RunTreeCaller,
-  actor: Actor,
+  { actor, platformCeiling: ceiling }: Awaited<ReturnType<typeof loadParent>>,
   { spaceId, held, reach = [{ spaceId, permissions: held }] }: ChildPlace,
 ): RunInputCaller {
   const { orgId } = caller;
+  const messageReader = ceiling
+    ? () => issuingMessageReader(orgId, actor.id, { id: caller.runId, ceiling })
+    : undefined;
   return {
     orgId,
     spaceId,
@@ -266,7 +270,7 @@ function childInputCaller(
           orgId,
           actor,
           ids.filter((id) => !ownIds.has(id)),
-          { grants: reach },
+          { grants: reach, ...(messageReader ? { messageReader } : {}) },
         ),
         resolveFilesAcrossSpaces(orgId, actor, [...ownIds], {
           grants: own.map((file) => ({
@@ -276,6 +280,7 @@ function childInputCaller(
               ...(reach.find((grant) => grant.spaceId === file.spaceId)?.permissions ?? []),
             ]),
           })),
+          ...(messageReader ? { messageReader } : {}),
         }),
       ]);
       return [...inSpace, ...ofParent];
@@ -340,7 +345,7 @@ function childDoor(
     actorId: parent.actor.id,
   };
   return {
-    caller: childInputCaller(caller, parent.actor, place),
+    caller: childInputCaller(caller, parent, place),
     payerUserId: parent.hosted.payerUserId,
     apiKeyId: parent.apiKeyId ?? undefined,
     runTree,

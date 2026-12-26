@@ -42,15 +42,15 @@ Appstrate. The platform issues **zero** subscription API calls of its own for
 credential-testing or model discovery (see §1.4); every request a subscription
 token authenticates is emitted by Pi at run time.
 
-| Provider      | Chat                        | Agents (run)             |
-| ------------- | --------------------------- | ------------------------ |
-| `claude-code` | Pi chat engine (in-process) | Pi run loop (in-process) |
-| `codex`       | Pi chat engine (in-process) | Pi run loop (in-process) |
+| Provider      | Chat                 | Agents (run)         |
+| ------------- | -------------------- | -------------------- |
+| `claude-code` | Pi loop (in-process) | Pi loop (in-process) |
+| `codex`       | Pi loop (in-process) | Pi loop (in-process) |
 
-Both subscription providers share the SAME two paths, both in the platform
-process: the generic Pi chat engine (`@appstrate/module-chat`, `src/pi-chat/`)
-and the Pi run loop (`apps/api/src/services/run-launcher/in-process.ts`). In
-both, the real token is held in memory by the loop and never handed to a tool
+Both subscription providers share the SAME loop (`PiRunner`,
+`packages/runner-pi`), in the platform process, whether it answers a chat
+message (`apps/api/src/services/chat-messages/loop.ts`) or hosts another run
+(`apps/api/src/services/run-launcher/in-process.ts`). In both, the real token is held in memory by the loop and never handed to a tool
 or to a run's sandbox (§1.3). There is no per-provider engine or handler
 anywhere.
 

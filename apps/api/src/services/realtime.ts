@@ -73,6 +73,11 @@ type Subscriber = {
      * visibility its route already checked.
      */
     readAll: boolean;
+    /**
+     * The stream follows one run its opener was let read as a message (`runReadVerdict`): without
+     * it no frame of a message is delivered, whatever `readAll` opens.
+     */
+    message?: true;
   };
   send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
 };
@@ -179,11 +184,14 @@ function anyAccepts(channel: RealtimeChannel): boolean {
  * Closed by default: a subscriber that declares neither `readAll` nor an
  * identity to match the frame against is one this gate cannot place, so it
  * receives nothing. Every subscriber therefore says which of the two it is.
+ *
+ * A message's frames reach the one stream opened on it, never a stream of many runs.
  */
 function readsRun(
-  reader: Pick<Subscriber["filter"], "readAll" | "userId">,
+  reader: Pick<Subscriber["filter"], "readAll" | "userId" | "message">,
   raw: Record<string, unknown>,
 ): boolean {
+  if (raw.message_session_id !== null && !reader.message) return false;
   if (reader.readAll) return true;
   if (reader.userId !== undefined) return raw.user_id === reader.userId;
   return false;
@@ -317,8 +325,8 @@ function handleConnectionUpdate(payload: string): void {
   }
 }
 
-// `chat_session_update` is a space-emitted change SIGNAL from the
-// chat module (packages/db/src/conversation-signal.ts): the payload carries
+// `chat_session_update` is an application-emitted change SIGNAL
+// (packages/db/src/conversation-signal.ts): the payload carries
 // only the owner identity, and the client refetches the session list.
 // Chat sessions are strictly user-owned (org+user scoped, no space
 // dimension), so fan-out gates on org + exact user match. End-user

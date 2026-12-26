@@ -13,7 +13,7 @@ export function isDashboardSession(c: Context<AppEnv>): boolean {
 /**
  * Refuses every credential but the dashboard's own cookie session, used by the dashboard itself.
  * What a space lets its agents run, or which organization an account joins, is decided by a
- * person looking at the screen: an API key, an OIDC/MCP/CLI token or the chat loopback acts for
+ * person looking at the screen: an API key, an OIDC/MCP/CLI token or a run's bearer acts for
  * the user without that person reading what is decided. The MCP endpoint also takes a cookie session and re-enters
  * the platform with it in-process: that request carries the internal-dispatch marker and is
  * refused too (the routes are also kept out of the MCP catalog).

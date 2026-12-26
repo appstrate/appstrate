@@ -245,12 +245,13 @@ A declared integration binds any number of connections:
 - A sandbox is started per run that carries a local integration; the Docker backend's `initialize()` pre-pulls `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` off the first run's path
 - Credential isolation: the model never holds a credential; the platform injects them for `api_call` and remote MCP, the sidecar for a local runner
 
-### Memory model — `note` / `pin` / `recall_memory`
+### Memory model — `note` / `edit_note` / `pin` / `recall_memory`
 
 - Single `package_persistence` table with `(actor_type, actor_id)` scope (`user` / `end_user` / `shared`) and orthogonal `(key, pinned)` attributes
 - Three quadrants: archive (key=null, pinned=false), pinned memo (key=null, pinned=true), pinned named slot (key=string, pinned=true)
-- Write tools: `note(content, scope?)` and `pin(key, content, scope?)` are tools of the `@appstrate/platform` system integration, served by the run MCP server (`apps/api/src/services/run-tools-mcp.ts`), which writes at call time
+- Write tools: `note(content, scope?)`, `edit_note(id | key, content | delete)` (the actor's own rows only) and `pin(key, content, scope?)` are tools of the `@appstrate/platform` system integration, served by the run MCP server (`apps/api/src/services/run-tools-mcp.ts`), which writes at call time
 - The finalize body (`RunResult`) carries no memories or pinned slots; `pin("checkpoint", …)` with an object content also writes `runs.checkpoint` at call time
+- `space_packages.memory_enabled = false` leaves a run neither those tools nor any slot in view; the rows stay. The memory of a personal assistant is its owner's alone: `docs/architecture/ASSISTANT.md`
 
 ### AFPS bundle runtime — `@appstrate/afps-runtime`
 

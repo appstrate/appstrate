@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's defaults govern every space, so a credential confined to a space (the chat's
- * loopback bearer, bound to the conversation's spaces whether or not the person limited it, as a
- * pinned MCP endpoint's) is refused on every write of them: the model and proxy defaults, the
- * default OAuth client and the scope sets. The same person's session reaches the handler. The default OAuth client of an integration homed in
- * another member's personal space is a 404, as its client list is.
+ * The organization's defaults govern every space, so a credential confined to a set of spaces (a
+ * message's bearer, whether or not its conversation is limited, as a pinned MCP endpoint's) is
+ * refused on every write of them: the model and proxy defaults, the default OAuth client and the
+ * scope sets. The same person's session reaches the handler. The default OAuth client of an
+ * integration homed in another member's personal space is a 404, as its client list is.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -13,7 +13,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedUnreachableSpace } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 
@@ -53,8 +53,7 @@ let ctx: TestContext;
 
 /** The org owner's chat bearer for a conversation in the default space, `restricted` to it or not. */
 const chat = (restricted: boolean) =>
-  loopbackHeaders(ctx, ctx.orgId, {
-    orgRole: "owner",
+  messageHeaders(ctx, ctx.orgId, {
     permissions: [...orgPermissions("owner"), ...presetPermissions("admin")],
     spaceIds: [ctx.defaultSpaceId],
     restricted,

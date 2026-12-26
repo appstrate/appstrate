@@ -7,7 +7,7 @@
  * the teams the caller runs agents in have active, does not have it; the caller holds an
  * organization-scope connection to it and names it in `connection_overrides`.
  *
- * A credential bound to a SET of spaces (the chat's loopback bearer) enters ONE space per request,
+ * A credential bound to a SET of spaces (a message's bearer) enters ONE space per request,
  * so the dependency check, judged over the entered space alone, used to answer an opaque
  * `404 Package not found` where a session got the 409.
  */
@@ -19,7 +19,7 @@ import { integrationConnections, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import {
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
@@ -80,8 +80,7 @@ function launch(headers: Record<string, string>) {
 
 function chatBearer(spaceIds: string[]) {
   return {
-    ...loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    ...messageHeaders(ctx, ctx.orgId, {
       permissions: [...orgPermissions("owner"), ...presetPermissions("admin"), "mcp:read"],
       spaceIds,
       restricted: false,
@@ -107,7 +106,7 @@ describe("POST /api/runs/inline — a required integration inactive in the enter
     await expectInactive(await launch({ ...authHeaders(ctx), "X-Space-Id": personalId }));
   });
 
-  it("answers the chat's loopback bearer with the same 409, not a 404", async () => {
+  it("answers a message's bearer with the same 409, not a 404", async () => {
     await expectInactive(await launch(chatBearer([personalId, ctx.defaultSpaceId])));
   });
 

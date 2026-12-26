@@ -15,7 +15,8 @@ const CHECKPOINT_HEADING = "## Checkpoint";
 const MEMORY_HEADING = "## Memory";
 const slotHeading = (key: string): string => `### ${key}`;
 const SLOT_HEADING = /^### [a-z0-9_]+$/;
-const SLOTS_LEAD = "## Pinned Slots\n\nNamed pinned slots (always visible across runs):";
+const SLOTS_LEAD =
+  "## Pinned Slots\n\nNotes earlier runs kept, each under its key (always visible across runs):";
 
 const DELETED = "Deleted since: no longer rely on what it held.";
 

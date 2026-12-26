@@ -24,6 +24,8 @@ const row: SessionSummary = {
   title: "T",
   generating: false,
   active_runs: 0,
+  model_id: null,
+  generation: null,
   unread: true,
   updatedAt: "2026-11-16T10:00:00.000Z",
   spaceId: "spc_b",
@@ -68,6 +70,8 @@ describe("the open conversation's server row", () => {
     expect(activeRow(qc)).toMatchObject({
       generating: false,
       active_runs: 0,
+      model_id: null,
+      generation: null,
       unread: true,
       updatedAt: row.updatedAt,
     });

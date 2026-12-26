@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Pi's real converters and the encoders are driven in module-chat's
-// `pi-chat-engine-live.test.ts`; these
-// payloads pin the walk itself: where a file can sit, and what is never rewritten.
+// Pi's real converters and the encoders are driven by the chat's loop
+// (`apps/api/test/unit/services/chat-messages/loop.test.ts`); these payloads pin the walk itself: where a file can sit, and what is never rewritten.
 
 import { describe, expect, it } from "bun:test";
 import { payloadTooLarge } from "@appstrate/core/api-errors";

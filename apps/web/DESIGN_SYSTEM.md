@@ -258,7 +258,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
 - **The Studio sidebar's three groups are split by what you do, not by object type**
   (`components/nav-org.tsx`).
   - Activité is what happened: Tableau de bord, Fichiers, Runs.
-  - Construire is what you configure and assemble: Agents, Skills, Intégrations, Planifications (a
+  - Construire is what you configure and assemble: « Mon assistant » in the reader's own personal space
+    alone (the same page as the chat's entry, §13), then Agents, Skills, Intégrations, Planifications (a
     schedule is a trigger you set up, like an agent), then Catalogue, where a package is looked for;
     it opens the organization's catalogue, under its own access rule and never marked active, as it
     leaves the Work shell.
@@ -1411,6 +1412,13 @@ under a fine pointer. A folded group holding the open conversation still shows t
 its heading, the others hidden (as Slack does); folded groups are remembered per browser
 (`appstrate:chat:collapsedGroups`). Search results are never grouped, so never folded.
 
+« Mon assistant » sits under « Nouvelle conversation », above the list, and is the one row that is not
+a conversation. While a role is previewed the row gives way to a sentence saying why. Its page
+(`modules/chat/assistant-page.tsx`, `/o/<org>/s/<space>/assistant`) belongs to the chat product and
+is drawn there: it scrolls in its own wrapper and lays itself in `PAGE_COLUMN`, as the chat draws no
+column. Text and model wait for one save bar; skills and the memory switch apply at once; what only
+the agent editor can change is a read-only card whose heading links there.
+
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
 
@@ -1455,7 +1463,13 @@ warning on its own line, the others folded into « N étapes système »; the tu
 message's error, never a step. The panel locates a call or a run back in the thread (« Voir dans le
 fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays
 in view under the line whatever the fold: a connect card, a launched run's offers, a created
-package's link, a read skill's chip.
+package's link, a read skill's chip, a memory written, changed or deleted (`memory-line.tsx`: one
+line, « Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
+
+The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
+model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
+answer replaces the two buttons by a badge in place; a card read already answered is folded to its
+reason and « Voir le détail ».
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

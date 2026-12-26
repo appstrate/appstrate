@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
-import { AGENT_DIRECTIVE, serializeDirective } from "../directives.ts";
+import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { startedByRuns } from "./chat-thread.ts";
 
 interface AgentChip {

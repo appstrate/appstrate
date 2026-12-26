@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A credential bound to a SET of spaces (`AuthResolution.spaceIds`, here the chat's MCP loopback
+ * A credential bound to a SET of spaces (`AuthResolution.spaceIds`, here a message's
  * bearer) refuses a space it may not name the same way everywhere:
  *
  *   - it gets the 404 a missing space gets (`enterSpaceById`), on the path guard
@@ -18,7 +18,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
@@ -58,8 +58,7 @@ beforeEach(async () => {
 
 /** The org owner's bearer allowlisting `spaceIds`: its org permissions span every space. */
 const allowlisted = (spaceIds: string[]) => ({
-  ...loopbackHeaders(ctx, ctx.orgId, {
-    orgRole: "owner",
+  ...messageHeaders(ctx, ctx.orgId, {
     permissions: [...orgPermissions("owner"), ...presetPermissions("admin"), "mcp:read"],
     spaceIds,
   }),
@@ -126,7 +125,7 @@ describe("a space outside an allowlist", () => {
       });
       const envelope = (await res.json()) as JsonRpcEnvelope;
       const content = (envelope.result?.content as Array<{ text: string }>) ?? [];
-      return JSON.parse(content[0]!.text) as { status: number; body: unknown };
+      return JSON.parse(content[0]!.text) as { status?: number; body?: unknown; code?: string };
     };
 
     for (const operationId of [
@@ -138,7 +137,8 @@ describe("a space outside an allowlist", () => {
       "listSpacePackages",
     ]) {
       const refused = await invoke(operationId, { id: otherId });
-      expect({ operationId, status: refused.status }).toEqual({ operationId, status: 404 });
+      // Refused by the route, or by the tool before it: neither says the space exists.
+      expect([404, "unknown_space"], operationId).toContain(refused.status ?? refused.code!);
     }
     expect((await invoke("getSpace", { id: homeId })).status).toBe(200);
     const listed = await invoke("listSpaces");

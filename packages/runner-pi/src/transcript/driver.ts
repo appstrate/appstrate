@@ -300,16 +300,17 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
 
 /**
  * What the transcript keeps of Pi's `result`: what its model reads, never the `details` beside it,
- * a pointer standing for the bytes the loop alone holds, and how the platform says it is shown.
+ * a pointer standing for the bytes the loop alone holds, the note a memory call changed, and how
+ * the platform says it is shown.
  */
 function recordedResult(result: unknown): ToolResponseRecord {
   if (!isRecord(result) || !Array.isArray(result.content)) return { response: result };
-  const { content, persistedContent, presentation } = result as Pick<
+  const { content, persistedContent, presentation, memory } = result as Pick<
     PlatformToolResult,
-    "content" | "persistedContent" | "presentation"
+    "content" | "persistedContent" | "presentation" | "memory"
   >;
   return {
-    response: { content: persistedContent ?? content },
+    response: { content: persistedContent ?? content, ...(memory ? { memory } : {}) },
     ...(presentation ? { presentation } : {}),
   };
 }

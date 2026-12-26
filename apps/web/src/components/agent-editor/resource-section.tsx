@@ -45,6 +45,7 @@ import {
 import { DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "../table-row-actions";
 import { FormModal } from "../form-modal";
+import { Waiting } from "../loading-skeletons";
 import { Modal } from "../modal";
 import { PageActionsMenu } from "../page-actions-menu";
 import { DataTable, type DataColumn } from "../data-table";
@@ -65,7 +66,7 @@ import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 /** The version select's box, which the loading rows hold. */
 const VERSION_SELECT = "h-8 w-[100px] text-xs";
 
-type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
+export type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
 
 /**
  * An agent's skills or integrations: ONLY what the agent uses, in a table, and
@@ -507,14 +508,17 @@ function ToolsModal({
 }
 
 /** The catalogue of what can be added, searched and ticked, in a modal. */
-function ResourcePicker({
+export function ResourcePicker({
   title,
   items,
+  isLoading = false,
   onClose,
   onAdd,
 }: {
   title: string;
   items: CatalogItem[];
+  /** For a caller that reads the catalogue once the picker is open. */
+  isLoading?: boolean;
   onClose: () => void;
   onAdd: (ids: string[]) => void;
 }) {
@@ -544,7 +548,13 @@ function ResourcePicker({
         }}
       />
       <div className="border-border max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
-        {shown.length === 0 ? (
+        {isLoading ? (
+          <Waiting className="flex flex-col gap-4 p-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-5 w-2/3" />
+            ))}
+          </Waiting>
+        ) : shown.length === 0 ? (
           <NoMatchState message={t("editor.resourceNoMatch")} onReset={list.reset} />
         ) : (
           shown.map((item) => (

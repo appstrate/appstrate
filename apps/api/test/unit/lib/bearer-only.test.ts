@@ -4,9 +4,8 @@
  * Bearer-only auth gate.
  *
  * Both surfaces accept the three allowlisted bearer strategies and reject cookie
- * sessions / unknown ids. Outside the list, each admits only its own DECLARED
- * capability, never a module's auth-method id: the credential proxy a
- * `serverMinted` bearer, the LLM proxy a `firstPartyLoopback` one.
+ * sessions / unknown ids. Outside the list, the credential proxy alone admits a bearer DECLARED
+ * `serverMinted`, never a strategy's id.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -17,14 +16,8 @@ import {
 } from "../../../src/lib/bearer-only.ts";
 
 const SURFACES: BearerOnlySurface[] = ["credential-proxy", "llm-proxy"];
-/** The chat's platform-MCP bearer: server-minted, not an inference loopback. */
-const MCP_BEARER = { authMethod: "chat-loopback", serverMinted: true };
-/** The chat's inference bearer: both capabilities. */
-const INFERENCE_BEARER = {
-  authMethod: "chat-loopback",
-  serverMinted: true,
-  firstPartyLoopback: true,
-};
+/** The bearer a run's or a message's tools call the platform with. */
+const RUN_BEARER = { authMethod: "run-tools", serverMinted: true };
 
 describe("assertBearerOnly", () => {
   for (const surface of SURFACES) {
@@ -39,27 +32,20 @@ describe("assertBearerOnly", () => {
         expect(() => assertBearerOnly({ authMethod }, surface)).toThrow();
       });
     }
-
-    it(`${surface} accepts the inference bearer`, () => {
-      expect(isBearerOnlyCaller(INFERENCE_BEARER, surface)).toBe(true);
-    });
   }
 
   it("the credential proxy accepts a server-minted bearer, whatever its auth method", () => {
-    expect(isBearerOnlyCaller(MCP_BEARER, "credential-proxy")).toBe(true);
+    expect(isBearerOnlyCaller(RUN_BEARER, "credential-proxy")).toBe(true);
     expect(isBearerOnlyCaller({ serverMinted: true }, "credential-proxy")).toBe(true);
   });
 
-  it("the LLM proxy refuses a server-minted bearer that is no inference loopback", () => {
-    expect(() => assertBearerOnly(MCP_BEARER, "llm-proxy")).toThrow();
+  it("the LLM proxy refuses a server-minted bearer", () => {
+    expect(() => assertBearerOnly(RUN_BEARER, "llm-proxy")).toThrow();
   });
 
   it("a capability declared false admits nothing", () => {
     expect(
       isBearerOnlyCaller({ authMethod: "session", serverMinted: false }, "credential-proxy"),
-    ).toBe(false);
-    expect(
-      isBearerOnlyCaller({ authMethod: "session", firstPartyLoopback: false }, "llm-proxy"),
     ).toBe(false);
   });
 });

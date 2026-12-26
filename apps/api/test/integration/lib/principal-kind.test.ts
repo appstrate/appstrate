@@ -4,7 +4,7 @@
  * A gate reads the kind a credential DECLARES, never its transport.
  *
  * Issue #1456: the kind was inferred from `authMethod`/`deferOrgResolution`, so
- * the chat module's server-minted loopback — the same person, another carrier —
+ * a chat message's bearer — the same person, another carrier —
  * was neither, and a chat turn in a personal space 404'd.
  */
 
@@ -27,7 +27,7 @@ import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpe
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 // The minting secret is process-local to that file: importing it by path gets
 // the instance whose strategy the running app verifies against.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 
 /** Org-level, and absent from a `member`'s role set — see `lib/permissions.ts`. */
 const GRANT = "model-provider-credentials:read";
@@ -51,30 +51,14 @@ const app = getTestApp({ modules: [...getDiscoveredModules(), grantModule] });
 // The registration above is global; hand it back so no other file inherits it.
 afterAll(() => setPrincipalPermissionsProviders(null));
 
-/** What `chat-stream.ts` forwards: the caller's own already-resolved set. */
-const CHAT_SCOPE = ["spaces:read", "agents:read", "skills:read"] as const;
+/** The ceiling of a chat message, as narrow as the reads below need. */
+const CHAT_SCOPE = ["spaces:read", "agents:read", "skills:read"];
 
-function loopbackHeaders(
-  ctx: TestContext,
-  opts: { orgRole: string; spaceId?: string; permissions?: readonly string[] },
-): Record<string, string> {
-  const token = mintMcpLoopbackToken({
-    userId: ctx.user.id,
-    email: ctx.user.email,
-    name: ctx.user.name,
-    orgId: ctx.orgId,
-    orgRole: opts.orgRole,
-    permissions: [...(opts.permissions ?? CHAT_SCOPE)],
-  });
-  return {
-    Authorization: `Bearer ${token}`,
-    "X-Org-Id": ctx.orgId,
-    ...(opts.spaceId ? { "X-Space-Id": opts.spaceId } : {}),
-  };
-}
+const chatHeaders = (ctx: TestContext, permissions: string[] = CHAT_SCOPE) =>
+  messageHeaders(ctx, ctx.orgId, { permissions });
 
-const agentsViaLoopback = (ctx: TestContext, orgRole: string, spaceId: string) =>
-  app.request("/api/agents", { headers: loopbackHeaders(ctx, { orgRole, spaceId }) });
+const agentsViaChat = (ctx: TestContext, spaceId: string) =>
+  app.request("/api/agents", { headers: { ...chatHeaders(ctx), "X-Space-Id": spaceId } });
 
 async function listSpaceIds(headers: Record<string, string>): Promise<string[]> {
   const res = await app.request("/api/spaces", { headers });
@@ -82,10 +66,9 @@ async function listSpaceIds(headers: Record<string, string>): Promise<string[]> 
   return ((await res.json()) as { data: Array<{ id: string }> }).data.map((s) => s.id);
 }
 
-const spacesVia = (ctx: TestContext, orgRole: string) =>
-  listSpaceIds(loopbackHeaders(ctx, { orgRole }));
+const spacesVia = (ctx: TestContext) => listSpaceIds(chatHeaders(ctx));
 
-describe("a chat loopback bearer is the person, wherever a gate asks", () => {
+describe("a chat message is the person, wherever a gate asks", () => {
   let owner: TestContext;
   let admin: TestContext;
   let member: TestContext;
@@ -110,27 +93,27 @@ describe("a chat loopback bearer is the person, wherever a gate asks", () => {
 
   it("serves the member's own chat turn inside it, and refuses an admin's", async () => {
     // Before #1456 this 404'd: `callerPersonalOwnerId` answered `null` for it.
-    const mine = await agentsViaLoopback(member, "member", personalId);
+    const mine = await agentsViaChat(member, personalId);
     expect(mine.status, await mine.clone().text()).toBe(200);
 
     // §3.6: an org `admin` holds `admin` in every TEAM space, and still none here.
-    await expectProblem(await agentsViaLoopback(admin, "admin", personalId), 404);
+    await expectProblem(await agentsViaChat(admin, personalId), 404);
   });
 
-  it("carries the same bearer into a closed team space the member joined", async () => {
-    const joined = await agentsViaLoopback(member, "member", teamId);
+  it("reaches a closed team space the member joined", async () => {
+    const joined = await agentsViaChat(member, teamId);
     expect(joined.status, await joined.clone().text()).toBe(200);
 
-    // No row, no reach: the 200 above is the membership the hop carried.
-    expect((await agentsViaLoopback(stranger, "member", teamId)).status).toBe(403);
+    // No row, no reach.
+    expect((await agentsViaChat(stranger, teamId)).status).toBe(404);
   });
 
-  it("lists the member's own personal space under their loopback bearer", async () => {
+  it("lists the member's own personal space from their chat", async () => {
     // The API-key half: `personal-spaces.test.ts`, "unreachable by an API key".
-    expect(await spacesVia(member, "member")).toContain(personalId);
+    expect(await spacesVia(member)).toContain(personalId);
     // The session control, then the negative: nobody else's shows up.
     expect(await listSpaceIds(orgOnlyHeaders(member))).toContain(personalId);
-    expect(await spacesVia(admin, "admin")).not.toContain(personalId);
+    expect(await spacesVia(admin)).not.toContain(personalId);
   });
 
   describe("per-principal grants travel with the person", () => {
@@ -141,19 +124,16 @@ describe("a chat loopback bearer is the person, wherever a gate asks", () => {
       return body.data[0]!.permissions;
     }
 
-    it("reaches the loopback when its ceiling claims the string, and stops there", async () => {
+    it("reaches the message when its ceiling claims the string, and stops there", async () => {
       answers.set(`${owner.orgId}:${member.user.id}`, [GRANT]);
 
       expect(await advertisedPermissions(orgOnlyHeaders(member))).toContain(GRANT);
-      // #1456's sibling: `principalGrants` answered EMPTY for the loopback.
-      const claimed = loopbackHeaders(member, {
-        orgRole: "member",
-        permissions: [...CHAT_SCOPE, GRANT],
-      });
+      // #1456's sibling: `principalGrants` answered EMPTY for it.
+      const claimed = chatHeaders(member, [...CHAT_SCOPE, GRANT]);
       expect(await advertisedPermissions(claimed)).toContain(GRANT);
 
       // The ceiling still binds; `spaces:read` proves the list is not empty.
-      const unclaimedHeaders = loopbackHeaders(member, { orgRole: "member" });
+      const unclaimedHeaders = chatHeaders(member);
       const unclaimed = await advertisedPermissions(unclaimedHeaders);
       expect(unclaimed).not.toContain(GRANT);
       expect(unclaimed).toContain("spaces:read");
@@ -197,17 +177,12 @@ describe("a cross-organization fork reads the kind", () => {
       body: JSON.stringify({}),
     });
 
-  it("lets a loopback invoke the person's foreign standing, and refuses a key", async () => {
-    // On `main` this first call 404'd exactly like the key below. Past the gate
-    // the fork fails on the missing published version — a different refusal.
-    const loopback = loopbackHeaders(home, {
-      orgRole: "owner",
-      spaceId: home.defaultSpaceId,
-      permissions: FORK_SCOPE,
-    });
-    await expectProblem(await fork(loopback), 400, { code: "invalid_request" });
-    // The reference the rule was written for.
+  it("lets a session invoke the person's foreign standing, and refuses a chat message and a key", async () => {
+    // Past the gate the fork fails on the missing published version: a different refusal.
     await expectProblem(await fork(authHeaders(home)), 400, { code: "invalid_request" });
+    // A message reaches the spaces of its conversation's organization, no other.
+    const chat = { ...chatHeaders(home, [...FORK_SCOPE]), "X-Space-Id": home.defaultSpaceId };
+    await expectProblem(await fork(chat), 404, { code: "not_found" });
 
     const key = await seedApiKey({
       orgId: home.orgId,

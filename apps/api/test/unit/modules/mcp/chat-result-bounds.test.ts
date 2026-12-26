@@ -54,9 +54,9 @@ function heldDispatch() {
   return { sent, dispatch };
 }
 
-/** The two chat callers of these tests: two conversations. */
-const A = loopCallerKey({ chatSessionId: "chat_a" }, { type: "user", id: "user_a" });
-const B = loopCallerKey({ chatSessionId: "chat_b" }, { type: "user", id: "user_b" });
+/** The two callers of these tests: the messages of two conversations. */
+const A = loopCallerKey("run_a");
+const B = loopCallerKey("run_b");
 
 const chat = (dispatch: DispatchContext["dispatch"], caller = A): DispatchContext => ({
   origin: "https://test.local",
@@ -154,20 +154,6 @@ describe("the chat's large integration calls in flight", () => {
     await waiting;
     await a.release();
     expect(loopCallersWithLargeCalls()).toBe(0);
-  });
-
-  it("counts a conversation's large calls apart from its user's other conversations", () => {
-    const user = { type: "user" as const, id: "user_a" };
-    expect(loopCallerKey({ chatSessionId: "chat_a" }, user)).not.toBe(
-      loopCallerKey({ chatSessionId: "chat_c" }, user),
-    );
-    // A bearer carrying no conversation counts for its user.
-    expect(loopCallerKey({ chatSessionId: null }, user)).toBe(
-      loopCallerKey({ chatSessionId: null }, user),
-    );
-    expect(loopCallerKey({ chatSessionId: null }, user)).not.toBe(
-      loopCallerKey({ chatSessionId: "chat_a" }, user),
-    );
   });
 
   it("holds a slot for a batch whose bodies together may pass the inline cap", async () => {

@@ -7,7 +7,7 @@ import {
   providedByMembers,
   turnErrorState as turnErrorStateOf,
 } from "../src/ui/turn-error-state.ts";
-import { classifyClientTurnError } from "../src/turn-error.ts";
+import { classifyClientTurnError } from "@appstrate/shared-types/chat/turn-error";
 import { convertChatMessage, type ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 

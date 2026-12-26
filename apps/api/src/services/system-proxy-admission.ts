@@ -19,9 +19,8 @@
  *
  * Exactly one billable unit per hook dispatch:
  *   - run context  → one dispatch per proxy call (the call IS the unit).
- *   - chat context → zero dispatches; first-party chat already gated the turn
- *     at admission, and the signed loopback identity validated here proves
- *     this call is that same turn.
+ *   - chat context → zero dispatches; the message was gated at admission, and
+ *     only its own loop, in this process, calls with this context.
  *   - run inference → zero dispatches, likewise: the preflight gate admitted
  *     the launch, and the run token proves this is that run's own inference.
  *   - no context   → a platform-supplied call is REFUSED (400
@@ -72,16 +71,14 @@ export async function enforceSystemProxyAdmission(args: {
 
   if (!args.usageContext) {
     // A platform-paid raw proxy call must belong to a validated product surface:
-    // X-Run-Id for an agent, or the signed first-party loopback identity for
-    // chat. Refusing an unattributed system call prevents a headless API key
+    // X-Run-Id for an agent, or the platform's own loop for the chat. Refusing an unattributed system call prevents a headless API key
     // from bypassing the run/chat quota gates.
     if (credentialSource === "system") {
       throw new ApiError({
         status: 400,
         code: "usage_context_required",
         title: "Usage Context Required",
-        detail:
-          "Platform-provided model calls must include a valid X-Run-Id or originate from the first-party chat loopback.",
+        detail: "Platform-provided model calls must include a valid X-Run-Id.",
       });
     }
     // KNOWN, DELIBERATE GAP — a contextless BYOK call dispatches nothing.
@@ -95,12 +92,10 @@ export async function enforceSystemProxyAdmission(args: {
     return;
   }
 
-  // `checkUsageAllowed` already called `beforeUsage` once for this exact turn
-  // before minting the inference loopback token (the preflight gate did, for a
-  // run's own inference). Calling it again here would duplicate hook side
-  // effects and quota reads. The signed loopback identity is still
-  // load-bearing: it is what distinguishes chat from an unattributed raw proxy
-  // call. An allowlist, so a new context is dispatched by default.
+  // `checkUsageAllowed` already called `beforeUsage` once for this exact message
+  // (the preflight gate did, for a run's own inference). Calling it again here
+  // would duplicate hook side effects and quota reads. An allowlist, so a new
+  // context is dispatched by default.
   if (args.usageContext.context === "chat" || args.usageContext.context === "run_inference") {
     return;
   }
@@ -122,9 +117,8 @@ export async function enforceSystemProxyAdmission(args: {
   // against unbounded proxy calls stamping that run id, from any key in the space.
   //
   // The one-gate-per-unit invariant is preserved on the legitimate paths:
-  // chat returns above (its turn was gated by `checkUsageAllowed` before the
-  // loopback token was minted, and that turn IS this one call), and a run
-  // launch is gated exactly once by the preflight gate.
+  // chat returns above (its message was gated by `checkUsageAllowed`), and a
+  // run launch is gated exactly once by the preflight gate.
   const params = {
     orgId: args.orgId,
     context: "run" as const,

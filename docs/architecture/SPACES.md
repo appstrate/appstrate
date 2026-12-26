@@ -545,22 +545,23 @@ space, naming it on every request, while the address does not move.
 A conversation belongs to the organization and its author. `chat_sessions.space_id` is its **origin
 space**, the space selected when it was created (NULL from « Tous les espaces »). It is **not an
 owner**: spaces filter conversations, as on every page. Routes are `/api/orgs/{orgId}/chat/*`: org in
-the path, `X-Space-Id` ignored, a space-pinned credential refused with 403.
+the path, `X-Space-Id` ignored, the dashboard's own session alone served
+(`403 dashboard_session_required`, [CHAT.md](CHAT.md)).
 
 #### Origin space and limit
 
 - `POST …/sessions` takes `{ title?, spaceId?, restricted? }`. `spaceId` is the origin and must be in
   the acting set (400 naming the field). `restricted: true` limits the conversation to it and needs
   `spaceId`. A turn that creates the row lazily takes the same two fields, and only then.
-- `PATCH …/sessions/{id}` takes `{ title?, restricted?, spaceId? }` (strict; `title` or `restricted`
-  required). `restricted: true` needs an origin in the acting set; `false` is always allowed and keeps
+- `PATCH …/sessions/{id}` takes `restricted` and `spaceId` beside the title and the model.
+  `restricted: true` needs an origin in the acting set; `false` is always allowed and keeps
   the origin.
 - A conversation without an origin gets one only by being limited to it: `spaceId` with
   `restricted: true`, while the stored `space_id` is NULL. Origin and limit are written in one
   statement, under the "no turn in flight" guard (409 `chat_turn_in_flight`). Once set, the origin
   never changes. A space deleted in between is the same 400 naming `spaceId`.
-- A turn claims the conversation with a compare-and-set on the origin and limit it read
-  (`setActiveStream`), so a turn that read "no origin" before such a PATCH is refused
+- A message claims the conversation only if its origin and limit are still those it read
+  (`claimMessage`), so a message that read "no origin" before such a PATCH is refused
   (409 `chat_turn_scope_changed`) rather than run unlimited.
 - `chat_sessions` has a CHECK: `restricted = false OR space_id IS NOT NULL`.
 - **Deleting the origin space detaches the conversation**: `deleteSpace` nulls `space_id` and clears
@@ -606,18 +607,17 @@ the bearer carries. When limited:
 
 - tools list that one space and calls resolve there;
 - the bearer's ceiling is the origin's effective set, keeping of the org-level half only the reads the
-  turn needs (`limitedConversationPermissions`, `turn-permissions.ts`), then narrowed by
+  turn needs (`limitedConversationPermissions`, `packages/shared-types/src/chat/turn-permissions.ts`), then narrowed by
   `turnPermissions`;
-- the prompt lists that space only, tells the model to pass its id, and says the user lifts the limit
-  in the composer;
+- the message lists that space only, and says the user lifts the limit in the composer;
 - a turn is a 403 once the caller can no longer act in the origin space;
 - the skills catalogue and picker read the origin space alone (else the acting set).
 
 **The acting set** is the reach narrowed to spaces where the caller holds `chat:write`, `chat:read`
 and `mcp:read` together (`CHAT_ACTING_PERMISSIONS`, `@appstrate/core/chat-contract`, the one
 definition, read through `chatActsIn`). The module and the web shell each compute it with that
-predicate; the MCP server does not, it enforces the allowlist the chat signs. It bounds the spaces the
-prompt and tools list, where a call may act, the bearer's ceiling, where gallery attachments resolve
+predicate; the MCP server does not, it enforces the allowlist the bearer carries. It bounds the spaces
+the message lists, where a call may act, the bearer's ceiling, where gallery attachments resolve
 and the skills catalogue. A turn is admitted only when the set is non-empty.
 
 #### Attachments
@@ -653,7 +653,7 @@ leaves the rows and stays in T once.
   not recorded; an entry cut by `limit` does not count; counts and `unsearched` record nothing. A
   result naming a space outside the turn's, or one that cannot be recorded, is withheld and refused.
 - A skill read through `resources/read` records its space first; a skill injected into the prompt
-  records none (skills are procedures, not data), and neither does a space the prompt's context block
+  records none (skills are procedures, not data), and neither does a space the message's platform part
   details (`CHAT.md`).
 - **Visibility.** A conversation is listed and opened only while the caller reaches every space of T
   with `chat:read`.
@@ -663,8 +663,8 @@ leaves the rows and stays in T once.
 
 #### The chat's bearer is a credential bound to a set of spaces
 
-The chat signs the turn's spaces into its MCP loopback bearer, which the auth pipeline exposes as
-`credentialSpaceIds` (`AuthResolution.spaceIds`). The platform rule is generic, with no chat branch:
+A message's bearer is opened over the conversation's spaces, which the auth pipeline exposes as
+`credentialSpaceIds` (`AuthResolution.spaceIds`), those the person still acts in at each request. The platform rule is generic, with no chat branch:
 
 - Such a credential reaches those spaces only (`callerReachableSpaces` cuts to them,
   `enterSpaceById` answers 404 for any other), and each request acts in **one** space, the one it

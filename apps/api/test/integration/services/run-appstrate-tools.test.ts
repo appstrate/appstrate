@@ -16,6 +16,7 @@ import {
 import {
   connectionCalls,
   organizationMembers,
+  packages,
   runs,
   spaceMembers,
   spaces,
@@ -32,6 +33,7 @@ import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { seedActingAgent, serveScripts, type Turn } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
+import { runHeaders } from "../../helpers/assistant.ts";
 import {
   authHeaders,
   createTestContext,
@@ -189,6 +191,31 @@ describe("Appstrate's tools in a run", () => {
       await expectNotGiven(await launch(own, { space: team }));
     });
 
+    it("through the Responses API: a run's own tools, none to an application of the person's", async () => {
+      serve({ alice: [() => "Bonjour."] });
+      const agent = await seedAssistant("alice");
+      const [row] = await db.select().from(packages).where(eq(packages.id, agent));
+      const draftManifest = {
+        ...(row!.draftManifest as Record<string, unknown>),
+        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
+      };
+      await db.update(packages).set({ draftManifest }).where(eq(packages.id, agent));
+      const caller = await launch(agent);
+      await runEnded(caller);
+      const respond = async (headers: Record<string, string>) => {
+        const res = await app.request("/api/responses", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: `${agent}@draft`, input: "Bonjour", background: true }),
+        });
+        const launched = (await res.json()) as { id: string };
+        expect({ status: res.status, launched }).toMatchObject({ status: 200 });
+        return launched.id;
+      };
+      await expectNotGiven(await respond(authHeaders({ ...person, defaultSpaceId: personal })));
+      await expectGiven(await respond(await runHeaders(person, caller, personal)));
+    });
+
     it("not an inline run, in the personal space all the same", async () => {
       serve({ "Do it now": [() => "Fait."] });
       const id = await launchInlineRun({ ...person, defaultSpaceId: personal }, "Do it now", {
@@ -198,19 +225,32 @@ describe("Appstrate's tools in a run", () => {
       await expectNotGiven(id, { name: "Do it now" });
     });
 
-    it("not a schedule, whose run says it once", async () => {
-      serve({ alice: [() => "Bonjour."] });
-      const schedule = await seedSchedule({
-        packageId: await seedAssistant("alice"),
-        orgId: owner.orgId,
-        spaceId: personal,
-        userId: person.user.id,
-        input: {},
+    for (const [whose, level] of [
+      ["an agent", "warn"],
+      ["the person's assistant", "info"],
+    ] as const) {
+      it(`not a schedule of ${whose}, whose run says it once (${level})`, async () => {
+        serve({ alice: [() => "Bonjour."] });
+        const packageId = await seedAssistant("alice");
+        if (level === "info") {
+          await db
+            .update(spaces)
+            .set({ assistantPackageId: packageId })
+            .where(eq(spaces.id, personal));
+        }
+        const schedule = await seedSchedule({
+          packageId,
+          orgId: owner.orgId,
+          spaceId: personal,
+          userId: person.user.id,
+          input: {},
+        });
+        await triggerScheduledRun(schedule.id);
+        const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+        await expectNotGiven(run!.id);
+        expect(await warningSteps(run!.id, "appstrate_tools_not_given")).toMatchObject([{ level }]);
       });
-      await triggerScheduledRun(schedule.id);
-      const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
-      await expectNotGiven(run!.id);
-    });
+    }
 
     it("not an MCP client the person connected, nor their role preview", async () => {
       serve({ alice: [() => "Bonjour."] });
@@ -648,6 +688,30 @@ describe("Appstrate's tools in a run", () => {
         body: JSON.stringify({ name: "Compta" }),
       });
       expect(created.status).toBe(403);
+    });
+
+    it("acts under the role preview its launch was made in, while the person may use it", async () => {
+      const create = () =>
+        request("/api/spaces", { method: "POST", body: JSON.stringify({ name: "Compta" }) });
+      await open();
+      expect((await create()).status).toBe(201);
+      bearer.close();
+
+      await open({ viewAs: `org_role=member; space=${team}; role=preset:viewer` });
+      expect((await create()).status).toBe(403);
+      expect((await request("/api/agents", { space: team })).status).toBe(200);
+      const deleted = await request("/api/agents/@acting/any/runs", {
+        method: "DELETE",
+        space: team,
+      });
+      expect(deleted.status).toBe(403);
+
+      // A preview an ordinary member may not ask for: nothing is reached, their own rights included.
+      await db
+        .update(organizationMembers)
+        .set({ role: "member" })
+        .where(eq(organizationMembers.userId, person.user.id));
+      expect((await request("/api/agents", { space: personal })).status).toBe(403);
     });
 
     it("loses a space with the role held there", async () => {

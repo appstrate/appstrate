@@ -10,7 +10,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
 import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
@@ -29,6 +28,7 @@ import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connecti
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { seedSpace } from "../../helpers/seed.ts";
 import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const rpc = mcpRpc(getTestApp());
 await registerTestPlatformApp();
@@ -74,35 +74,27 @@ describe("Appstrate's tools in a run its conversation launched", () => {
 
   /** `start_run` on `@acting/alice`, as a turn of the conversation calls it. */
   async function launchFromChat(turn: { spaceIds: string[]; restricted: boolean }) {
-    const token = mintMcpLoopbackToken({
-      userId: person.user.id,
-      email: person.user.email,
-      name: person.user.name,
-      orgId: owner.orgId,
-      orgRole: "admin",
+    const turnHeaders = messageHeaders(person, owner.orgId, {
       permissions: [...new Set([...orgPermissions("admin"), ...presetPermissions("admin")])],
       originSpaceId: personal,
       chatSessionId: "chs_1",
       ...turn,
     });
-    const { envelope } = await rpc(
-      { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "start_run",
-          arguments: {
-            kind: "agent",
-            scope: "@acting",
-            name: "alice",
-            wait: 0,
-            space_id: personal,
-          },
+    const { envelope } = await rpc(turnHeaders, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "start_run",
+        arguments: {
+          kind: "agent",
+          scope: "@acting",
+          name: "alice",
+          wait: 0,
+          space_id: personal,
         },
       },
-    );
+    });
     const { id } = envelope.result!.structuredContent as { id: string };
     expect((await runEnded(id)).status).toBe("success");
     return (await db.select().from(runs).where(eq(runs.id, id)))[0]!;

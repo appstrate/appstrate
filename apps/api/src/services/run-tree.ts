@@ -29,7 +29,7 @@ import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -187,7 +187,7 @@ export interface RunTreeScope {
 
 export interface RunTreeLaunch {
   /** The parent, and the `start_run` call. */
-  origin: Extract<LaunchOrigin, { runId: string }>;
+  origin: LaunchOrigin;
   parentDeadlineAt: number;
   /** What an inline child is judged against; null for a named agent, which has its own scope. */
   parentScope: RunTreeScope | null;

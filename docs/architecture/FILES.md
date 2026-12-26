@@ -64,9 +64,9 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
 - **`appfile://` run input** (`input-parser`): resolved in the file's own space by `resolveFilesAcrossSpaces` (one batch for every ref), under `requestFileAccess`: the request's own set when the file lives in the run's space, else the set its credential reaches there. `files:read` is required in both cases.
 
-  A credential bound to one space — an API key, an end-user, a token whose audience is a space, a request on the space-pinned MCP endpoint (which pins its credential, dispatches included) — reaches no other, with no branch of its own; a session, an MCP instance token and a dashboard OAuth delegate with an organization audience reach every space they hold a role in, and a credential bound to a set of spaces (the chat's bearer) reaches the one space the request entered, so its `start_run` launched in B refuses a team file of A as missing, and `POST /api/runs/inline` and `invoke_operation runInline` answer alike.
+  A credential bound to one space — an API key, an end-user, a token whose audience is a space, a request on the space-pinned MCP endpoint (which pins its credential, dispatches included) — reaches no other, with no branch of its own; a session, an MCP instance token and a dashboard OAuth delegate with an organization audience reach every space they hold a role in, and a credential bound to a set of spaces (a message's bearer) reaches the one space the request entered, so its `start_run` launched in B refuses a team file of A as missing, and `POST /api/runs/inline` and `invoke_operation runInline` answer alike.
 
-  The issuing chat conversation (`issuingChatSessionId`: the chat loopback bearer's signed claim, no other strategy's) adds its own uploads in the caller's own personal space, never under a role preview, capped by the credential's ceiling (`ceilingAllows(c, "files:read")`): a limited conversation's bearer does not reach that space. It widens reads only: `DELETE` and `keep` of such an upload take the grants of its space alone (`door: "lifecycle"`), which a bearer entered elsewhere does not hold, so it answers 404.
+  The issuing chat conversation (`issuingChatSessionId`: the one a message's bearer was opened for, no other strategy's) adds its own uploads in the caller's own personal space, never under a role preview, capped by the credential's ceiling (`ceilingAllows(c, "files:read")`): a limited conversation's bearer does not reach that space. It widens reads only: `DELETE` and `keep` of such an upload take the grants of its space alone (`door: "lifecycle"`), which a bearer entered elsewhere does not hold, so it answers 404.
 
   Then a `user_upload` whose creator is not the resolving run actor is **rejected as not-found** (404) — a member cannot deliver another member's upload into their own run. An `agent_output` stays freely referenceable by anyone who can read the run (the intended chaining case, D6).
 
@@ -76,7 +76,7 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
   All three are gated on `capabilities.download`, so a member never receives a working preview link (nor a non-null `preview_kind`) for another member's `user_upload`. The preview token additionally binds the minting actor, and the preview route re-checks it against a `user_upload`'s creator — a hand-crafted token that verifies is still refused (401).
 
-`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`).
+`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`). The files of a chat message are listed, read, kept and deleted by its reader alone (`ofHiddenMessage`, `CHAT.md`).
 
 Keyset pagination on `(createdAt, id)` DESC, each page with the `total` of its filters. It takes one grant per space (`SpaceGrant`: the space and the caller's effective set there) and decides each row by its own space's: `GET /api/files` passes the request's space, `GET /api/orgs/{orgId}/files` one per space where the caller holds `files:read` (`docs/architecture/SPACES.md`, "Reading across spaces").
 
@@ -116,6 +116,8 @@ Run creation locks and revalidates every referenced file in the org (an input ma
 
 - **Protected → detach.** A file a live consumer outside the deleted set still needs (run variant: a `file_links` row whose `consumer_run_id` is not in the deleted run set; chat variant: _any_ link at all — a chat session is never itself a consumer; in both, a consumer of the file's own space) is **detached**: its container is NULLed, but id, bytes, counter, and storage object are untouched. A rerun of the surviving consumer still resolves the same `appfile://` URI.
 - **Unprotected → delete.** Nothing else references it: the row is deleted, the org byte counter decremented, and a durable storage-deletion job enqueued in one transaction.
+
+Erasing what a former member left (`eraseAssistant`) also deletes a file already detached when the runs it erases were its last protecting consumers.
 
 Explicit `DELETE /api/files/:id` uses the same row lock and refuses a file linked by a consumer of its own space with `409 file_in_use`. Retention GC likewise skips expired files so linked; once their consumer links disappear, a later sweep can reclaim them.
 
@@ -309,7 +311,7 @@ The platform MCP server (`apps/api/src/modules/mcp/`) surfaces files to external
 
 ## What a loop sends its model
 
-A chat turn and a run the platform hosts give the model their files the same way, with the same code (`packages/runner-pi/src/`: `file-input.ts`, `attachment-inputs.ts`, `pdf-input.ts`, `file-refusal.ts`). One rule decides, once per loop, which files reach the model; the server and the chat's composer share it (`fileDelivery`): block only what is declared impossible, otherwise send.
+A chat message and a run the platform hosts give the model their files the same way, with the same code (`packages/runner-pi/src/`: `file-input.ts`, `attachment-inputs.ts`, `pdf-input.ts`, `file-refusal.ts`). One rule decides, once per loop, which files reach the model; the server and the chat's composer share it (`fileDelivery`): block only what is declared impossible, otherwise send.
 
 - **Images** are sent unless the model's modalities are known and lack `image`. Unknown modalities (an alias, a custom model) mean sent.
 - **PDFs** are sent when the API shape has a PDF wire format and the model is not declared text-only, since providers read PDF pages as images. `WIRE_PARTS` in `file-input.ts` says for each API how a text, image or PDF part is recognised and written (by its `type`, or for Gemini by its key and the file's media type), for the encoders in `pdf-input.ts` and for the refusal replay. Appstrate's Mistral Conversations adapter has no PDF encoder, so PDFs are not sent to it, and the composer warns for it.
@@ -323,7 +325,7 @@ Whether a provider accepts a file is not declared per provider: the catalog know
 - Names and receipts go in the message, ahead of the task, and never in the transcript, which holds the task alone.
 - In a continued conversation, the images of an earlier turn go beside that turn's task, within the same three-message window (`FileReference.inputOf`): they are the files the launch gave back, so a deleted or refused one is not shown. A file a run published is given back as a file, never shown.
 - An image left out by a limit is named, with where to read it when the run has a workspace. A model that takes no image, or an API with no PDF format, gets the list of the task and nothing more.
-- A run executed by `appstrate run` reads its files from its workspace, as before: nothing is sent natively.
+- A run executed by `appstrate run` reads its files from its workspace: nothing is sent natively.
 
 **The replay** (`file-refusal.ts`). A request that carried a file and fails, after Pi's own retries, as an invalid request (not 408/409, not a context overflow), or with no recognised cause that Pi does not judge transient, is replayed in the same step with its file parts replaced by a text pointer naming their kind and saying only that it was withheld (inside a Gemini `functionResponse`, whose `parts` take files only, the pointer joins the response's text). Pi's own `(see attached image)`, the text of a tool result that held only images, goes with the images it announces.
 

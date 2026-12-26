@@ -90,6 +90,9 @@ function releasedOnAbort(response: Response, signal: AbortSignal): Response {
   });
 }
 
+/** `dispatch` as a `fetch` of this process, which lets its caller go ({@link abortable}). */
+export const inProcessFetch = (dispatch: Dispatch): typeof fetch => asFetch(abortable(dispatch));
+
 /**
  * The mark this process's dispatch puts on a request: drawn at random per process and never sent
  * over a socket, so a request that carries it was made here. The run llm-proxy serves only such
@@ -131,7 +134,7 @@ export function setInProcessRunTransport(
   const previous = current;
   current = next
     ? {
-        platform: asFetch(abortable((request) => next.platform(markedInProcess(request)))),
+        platform: inProcessFetch((request) => next.platform(markedInProcess(request))),
         provider: asFetch(next.provider),
       }
     : uncomposed;

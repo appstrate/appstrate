@@ -59,6 +59,12 @@ export interface OrgWideSpaces {
   originSpaceId?: string;
   /** The caller reads the tools once and may create a space since: they list none as exhaustive. */
   listedOnce?: boolean;
+  /**
+   * The caller is told its spaces, and its acts in each, along the conversation (the chat): the
+   * tools and the instructions name none, so that a space more leaves them byte-identical and the
+   * provider's prompt cache keeps serving the conversation.
+   */
+  toldApart?: boolean;
   beforeAct?: (spaceId: string) => Promise<void>;
 }
 

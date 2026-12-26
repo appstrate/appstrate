@@ -9,7 +9,7 @@
  *   - who is offered the two tools: a space admin, an operator, the owner of a personal space
  *     and a credential holding `credential-proxy:call` or `credential-proxy:call-own`, never a
  *     runner, a credential whose scopes omit both, or a cookie session, which the bearer-only
- *     proxy refuses — the chat's server-minted loopback bearer is offered them like any other;
+ *     proxy refuses — the chat's server-minted bearer is offered them like any other;
  *   - `call_integration_tool` with `{ns}__api_call` makes one proxy call per request and relays what each came back with: the
  *     upstream's answer, cut and filtered, or the proxy's own refusal. A connection another
  *     member shared is reached once named by a holder of `credential-proxy:call`, never with
@@ -18,7 +18,7 @@
  *     own, and for a holder of `credential-proxy:call` those shared into the space;
  *   - a remote MCP integration's typed tool (a fake server on loopback) searched, described and
  *     called on both endpoints, an integration nobody connected in `not_ready` with its connect
- *     link, the same through the chat's loopback bearer, and a closed space's pinned endpoint
+ *     link, the same through the chat's bearer, and a closed space's pinned endpoint
  *     offering nothing to call.
  *
  * The upstream is a stub of the global `fetch` the proxy calls, as in
@@ -77,9 +77,6 @@ import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
 import mcpModule from "../../index.ts";
 import { MAX_DESCRIBE_IDS } from "../../tools.ts";
-// By path, as `test/integration/modules/mcp-read-skill.test.ts` does: the minting secret is
-// process-local to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { largeBodyStats, withBufferedBody } from "@appstrate/runner-pi/large-result";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
@@ -89,7 +86,7 @@ import {
   toolFingerprint,
 } from "../../../../../test/helpers/tool-policy.ts";
 import { logger } from "../../../../lib/logger.ts";
-import { orgPermissions, presetPermissions } from "../../../../lib/permissions.ts";
+import { everyPermission, messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -185,19 +182,11 @@ async function instanceCaller(ctx: TestContext): Promise<Caller> {
   };
 }
 
-/** The chat's loopback bearer for `ctx.user`, an organization owner, as a turn mints it. */
+/** What a chat message of `ctx.user`, an organization owner, calls with. */
 function chatCaller(ctx: TestContext): Caller {
-  const token = mintMcpLoopbackToken({
-    userId: ctx.user.id,
-    email: ctx.user.email,
-    name: ctx.user.name,
-    orgId: ctx.orgId,
-    orgRole: "owner",
-    permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
-  });
   return {
     path: spacePath(ctx),
-    headers: { Authorization: `Bearer ${token}`, "X-Org-Id": ctx.orgId },
+    headers: messageHeaders(ctx, ctx.orgId, { permissions: everyPermission() }),
   };
 }
 
@@ -422,20 +411,14 @@ describe("mcp integration tools", () => {
       expect(names).toContain("invoke_operation");
     });
 
-    it("declares both over the chat's loopback bearer, which is server-minted", async () => {
+    it("declares both over the chat's bearer, which is server-minted", async () => {
       // The bearer carries the user's resolved permissions: the chat is offered exactly the
       // tools an instance token holding them is.
-      const token = mintMcpLoopbackToken({
-        userId: owner.user.id,
-        email: owner.user.email,
-        name: owner.user.name,
-        orgId: owner.orgId,
-        orgRole: "owner",
-        permissions: [...CALL_OWN_ROLE, "credential-proxy:call", "agents:run", "runs:read"],
-      });
       const names = await toolNames({
         path: spacePath(owner),
-        headers: { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
+        headers: messageHeaders(owner, owner.orgId, {
+          permissions: [...CALL_OWN_ROLE, "credential-proxy:call", "agents:run", "runs:read"],
+        }),
       });
       expect(names).toContain(INTEGRATION_KIND);
       expect(names).toContain("call_integration_tool");
@@ -1048,7 +1031,7 @@ describe("mcp integration tools", () => {
     });
   });
 
-  describe("the chat's limit, for its loopback bearer alone", () => {
+  describe("the chat's limit, for its bearer alone", () => {
     const KIB = 1024;
     const MIB = 1024 * KIB;
     /**
@@ -1456,20 +1439,8 @@ describe("mcp integration tools", () => {
       );
     });
 
-    it("does the same through the chat's loopback bearer, re-entering the proxy routes with it", async () => {
-      // What the chat mints for a turn: the caller's resolved permissions, server-minted.
-      const token = mintMcpLoopbackToken({
-        userId: owner.user.id,
-        email: owner.user.email,
-        name: owner.user.name,
-        orgId: owner.orgId,
-        orgRole: "owner",
-        permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
-      });
-      await searchAndCall({
-        path: spacePath(owner),
-        headers: { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-      });
+    it("does the same for a chat message, re-entering the proxy routes with its bearer", async () => {
+      await searchAndCall(chatCaller(owner));
     });
 
     it("relays a 1 MiB tool result whole to the chat and bounded to an instance token", async () => {

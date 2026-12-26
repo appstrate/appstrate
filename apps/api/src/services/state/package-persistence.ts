@@ -21,13 +21,14 @@
 
 import { likeContains } from "../../lib/like-pattern.ts";
 import { and, asc, count, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { db, toRows } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { packagePersistence } from "@appstrate/db/schema";
+import { packagePersistence, runs } from "@appstrate/db/schema";
 import type { PackagePersistenceRow } from "@appstrate/db/schema";
 import type { Actor } from "../../lib/actor.ts";
 import { packagePersistenceContentSchema } from "../../lib/jsonb-schemas.ts";
 import { invalidRequest } from "../../lib/errors.ts";
+import { assertAssistantWrite, type AgentWriter } from "../assistant/lock.ts";
 
 /**
  * Validate a pinned slot's value against the shared Zod schema (JSON-safe +
@@ -45,7 +46,7 @@ function assertValidContent(value: unknown, label: string): void {
 
 // Per-entry char cap and per-scope row cap of archive memories.
 export const MAX_MEMORY_CONTENT = 2000;
-const MAX_MEMORIES_PER_SCOPE = 100;
+export const MAX_MEMORIES_PER_SCOPE = 100;
 
 /**
  * Per-scope cap on named pinned slots: each is a block of every run's prompt (own scope plus
@@ -202,13 +203,13 @@ export async function upsertPinned(
   key: string,
   content: unknown,
   runId: string | null,
-): Promise<void> {
+): Promise<{ id: number; created: boolean }> {
   assertValidContent(content, key === CHECKPOINT_KEY ? "checkpoint" : "pinned slot");
 
   const { actorType, actorId } = storageActor(scope);
   const contentJson = sql`${JSON.stringify(toPgSafe(content ?? null))}::jsonb`;
 
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     // Only creating a key counts against the cap; rewriting one always passes.
     // The per-scope advisory lock serialises the check and the insert, so two
     // concurrent new keys cannot both take the last free slot.
@@ -236,7 +237,7 @@ export async function upsertPinned(
       }
     }
 
-    await tx.execute(sql`
+    const written = await tx.execute(sql`
       INSERT INTO ${packagePersistence}
         (package_id, space_id, org_id, key, pinned, actor_type, actor_id, content, run_id, created_at, updated_at)
       VALUES
@@ -246,16 +247,21 @@ export async function upsertPinned(
         content    = EXCLUDED.content,
         run_id     = EXCLUDED.run_id,
         updated_at = NOW()
+      RETURNING id, (xmax = 0) AS created
     `);
+    const [row] = toRows<{ id: number; created: boolean }>(written);
+    return { id: Number(row!.id), created: row!.created };
   });
 }
 
 /** Delete a single pinned slot row by id, scoped to (package, space). Covers any non-null key. */
 export async function deletePinnedSlotById(
+  writer: AgentWriter,
   id: number,
   packageId: string,
   spaceId: string,
 ): Promise<boolean> {
+  await assertAssistantWrite(writer, packageId);
   const deleted = await db
     .delete(packagePersistence)
     .where(
@@ -272,10 +278,12 @@ export async function deletePinnedSlotById(
 
 /** Delete the checkpoint row for a specific scope. */
 export async function deleteCheckpoint(
+  writer: AgentWriter,
   packageId: string,
   spaceId: string,
   scope: PersistenceScope,
 ): Promise<boolean> {
+  await assertAssistantWrite(writer, packageId);
   const deleted = await db
     .delete(packagePersistence)
     .where(
@@ -438,7 +446,7 @@ export async function addMemory(
   scope: PersistenceScope,
   content: string,
   runId: string,
-): Promise<boolean> {
+): Promise<number | null> {
   const { actorType, actorId } = storageActor(scope);
   return db.transaction(async (tx) => {
     const lockKey = `package-memories:${packageId}:${spaceId}:${actorType}:${actorId ?? ""}`;
@@ -454,28 +462,111 @@ export async function addMemory(
           buildScopeFilter(scope),
         ),
       );
-    if ((row?.count ?? 0) >= MAX_MEMORIES_PER_SCOPE) return false;
-    await tx.insert(packagePersistence).values({
-      packageId,
-      spaceId,
-      orgId,
-      key: null,
-      pinned: false,
-      actorType,
-      actorId,
-      content: toPgSafe(content),
-      runId,
-    });
-    return true;
+    if ((row?.count ?? 0) >= MAX_MEMORIES_PER_SCOPE) return null;
+    const [saved] = await tx
+      .insert(packagePersistence)
+      .values({
+        packageId,
+        spaceId,
+        orgId,
+        key: null,
+        pinned: false,
+        actorType,
+        actorId,
+        content: toPgSafe(content),
+        runId,
+      })
+      .returning({ id: packagePersistence.id });
+    return saved!.id;
   });
+}
+
+/** The memory one actor keeps with an agent in a space: what a run writes, and its person corrects. */
+export interface MemoryOf {
+  packageId: string;
+  spaceId: string;
+  scope: PersistenceScope;
+}
+
+/** A note of `of`: an archive memory or a pinned slot, never the checkpoint of its runs. */
+const ownNote = ({ packageId, spaceId, scope }: MemoryOf) =>
+  and(
+    eq(packagePersistence.packageId, packageId),
+    eq(packagePersistence.spaceId, spaceId),
+    buildScopeFilter(scope),
+    or(isNull(packagePersistence.key), ne(packagePersistence.key, CHECKPOINT_KEY)),
+  );
+
+/**
+ * Replace the text of a note of `of`, written by `runId`, or by the person for `null`. `false`: it
+ * has no such note.
+ */
+export async function replaceNote(
+  of: MemoryOf,
+  id: number,
+  content: string,
+  runId: string | null,
+): Promise<boolean> {
+  const replaced = await db
+    .update(packagePersistence)
+    .set({ content: toPgSafe(content), runId, updatedAt: new Date() })
+    .where(and(ownNote(of), eq(packagePersistence.id, id)))
+    .returning({ id: packagePersistence.id });
+  return replaced.length > 0;
+}
+
+/** Delete a note of `of`, a pinned slot by its key; which one it was. `null`: it has no such note. */
+export async function deleteNote(
+  of: MemoryOf,
+  note: { id: number } | { key: string },
+): Promise<{ id: number; key: string | null } | null> {
+  const named =
+    "id" in note ? eq(packagePersistence.id, note.id) : eq(packagePersistence.key, note.key);
+  const deleted = await db
+    .delete(packagePersistence)
+    .where(and(ownNote(of), named))
+    .returning({ id: packagePersistence.id, key: packagePersistence.key });
+  return deleted[0] ?? null;
+}
+
+/** Every note of `of`, oldest first, and what wrote each one last: `null` for the person. */
+export async function listNotes(of: MemoryOf) {
+  return db
+    .select({
+      id: packagePersistence.id,
+      key: packagePersistence.key,
+      content: packagePersistence.content,
+      createdAt: packagePersistence.createdAt,
+      updatedAt: packagePersistence.updatedAt,
+      runId: packagePersistence.runId,
+      scheduleId: runs.scheduleId,
+      chatSessionId: sql<
+        string | null
+      >`COALESCE(${runs.messageSessionId}, ${runs.originChatSessionId})`,
+    })
+    .from(packagePersistence)
+    .leftJoin(runs, eq(runs.id, packagePersistence.runId))
+    .where(ownNote(of))
+    .orderBy(asc(packagePersistence.createdAt), asc(packagePersistence.id));
+}
+
+/** Delete every note of `of`; how many there were. */
+export async function clearNotes(of: MemoryOf): Promise<number> {
+  const deleted = await db
+    .delete(packagePersistence)
+    .where(ownNote(of))
+    .returning({ id: packagePersistence.id });
+  return deleted.length;
 }
 
 /** Delete a single memory by id, scoped to (package, space). */
 export async function deleteMemory(
+  writer: AgentWriter,
   id: number,
   packageId: string,
   spaceId: string,
 ): Promise<boolean> {
+  await assertAssistantWrite(writer, packageId);
   const deleted = await db
     .delete(packagePersistence)
     .where(
@@ -496,10 +587,12 @@ export async function deleteMemory(
  * every actor — used by the admin "clear all memories" route.
  */
 export async function deleteAllMemories(
+  writer: AgentWriter,
   packageId: string,
   spaceId: string,
   scope?: PersistenceScope,
 ): Promise<number> {
+  await assertAssistantWrite(writer, packageId);
   const baseWhere = and(
     eq(packagePersistence.packageId, packageId),
     eq(packagePersistence.spaceId, spaceId),

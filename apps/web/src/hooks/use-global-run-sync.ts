@@ -173,6 +173,8 @@ function createKeyedThrottle<K>(
   };
 }
 
+const RUN_LIST_WINDOW_MS = 2000;
+
 /** Throttle (~2s) for the BROAD invalidations a `run_update` triggers: run caches are patched in place, a refetch fan-out per SSE message is not. */
 type BroadInvalidator = KeyedThrottle<readonly unknown[]>;
 
@@ -189,7 +191,7 @@ function refreshUnder(qc: QueryClient, keys: readonly (readonly unknown[])[]) {
 /** Exported for its test. At most one refresh per key per `delayMs` per tab. */
 export function createBroadInvalidator(
   getQueryClient: () => QueryClient,
-  delayMs = 2000,
+  delayMs = RUN_LIST_WINDOW_MS,
 ): BroadInvalidator {
   return createKeyedThrottle((key) => refreshUnder(getQueryClient(), [key]), {
     delayMs,
@@ -219,6 +221,47 @@ export function patchRunDetail(
   const patch = runUpdateToRunPatch(evt);
   qc.setQueryData<EnrichedRun>(key, (prev) => (prev ? { ...prev, ...patch } : prev));
   return true;
+}
+
+/**
+ * Re-reads what a run settles when it ends: its details, its files, its memory, what a
+ * conversation reached with it, and what it cost.
+ */
+export function refreshEndedRun(qc: QueryClient, orgId: string, spaceId: string): void {
+  qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
+  refreshUnder(qc, [
+    ["get", "/api/files"],
+    ["get", "/api/orgs/{orgId}/files"],
+  ]);
+  qc.invalidateQueries({ queryKey: persistenceKeys.all });
+  void invalidatePaths(qc, ["/api/billing"]);
+  // The integrations a conversation reached include its runs': no chat frame says a run ended.
+  void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
+}
+
+/**
+ * The run lists that show the messages of the reader's conversations. This stream carries no
+ * `run_update` of a message: their conversation's `chat_session_update` moves these lists instead.
+ * Throttled as the frames of any other run ({@link createBroadInvalidator}). Exported for its test.
+ */
+export function createMessageListInvalidator(
+  getQueryClient: () => QueryClient,
+  orgId: string,
+  delayMs = RUN_LIST_WINDOW_MS,
+): KeyedThrottle<void> {
+  const [family, org] = paginatedRunsKeys.inOrg(orgId);
+  return createKeyedThrottle(
+    () =>
+      void applyCacheEffects(getQueryClient(), [
+        {
+          refresh: ([keyFamily, keyOrg, , filters]) =>
+            keyFamily === family &&
+            keyOrg === org &&
+            (filters as { messages?: boolean } | undefined)?.messages === true,
+        },
+      ]),
+    { delayMs, leading: false },
+  );
 }
 
 /** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
@@ -354,18 +397,7 @@ export function handleSSEMessage(
     qc.invalidateQueries({ queryKey: scheduleKeys.list(orgId, ACROSS_SPACES) });
   }
 
-  if (TERMINAL_RUN_STATUSES.has(status)) {
-    qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
-    // A terminal run has finished writing its output files and memory (pinned slots, notes).
-    refreshUnder(qc, [
-      ["get", "/api/files"],
-      ["get", "/api/orgs/{orgId}/files"],
-    ]);
-    qc.invalidateQueries({ queryKey: persistenceKeys.all });
-    void invalidatePaths(qc, ["/api/billing"]);
-    // The integrations a conversation reached include its runs': no chat frame says a run ended.
-    void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
-  }
+  if (TERMINAL_RUN_STATUSES.has(status)) refreshEndedRun(qc, orgId, spaceId);
 }
 
 /**
@@ -403,6 +435,7 @@ function useOrgStream(channels: string | null) {
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
     const chatSessions = createChatSessionInvalidator(() => qcRef.current);
+    const messageLists = createMessageListInvalidator(() => qcRef.current, orgId);
 
     const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
@@ -417,6 +450,7 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
+          messageLists.schedule();
         }
       },
       // A refused persona also ends the preview the banner still claims.
@@ -428,6 +462,7 @@ function useOrgStream(channels: string | null) {
       controller.abort();
       broad.dispose();
       chatSessions.dispose();
+      messageLists.dispose();
     };
   }, [orgId, viewAs, channels]);
 }

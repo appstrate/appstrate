@@ -61,7 +61,11 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   (`conversationRunIds`, `@appstrate/db/conversation-runs`): the files and integrations a
   conversation shows are read over them, and `context_chat_session_id` keeps them in the run lists.
   `chat_session_id` keeps the runs it launched only. Both answer the session's author alone
-  (`ownConversation`, `lib/own-conversation.ts`): to anyone else, no run matches.
+  (`ownConversation`, `lib/own-conversation.ts`): to anyone else, no run matches. The conversation's
+  own messages are runs too, and none of these (`CHAT.md`, "A message is a run").
+- **A run a message launched names both origins and is a root**: `origin_chat_session_id` and
+  `origin_run_id`, no `root_run_id` (CHECK `runs_two_origins_is_root`). It belongs to the
+  conversation, not to a tree under the message, so the message's end does not cancel it.
 - **The sum of a filter.** `GET /api/orgs/{orgId}/runs/summary` answers the figures of `sub_runs`
   over the runs the organization's list keeps for the same caller and filters
   (`summarizeGlobalRuns`), so a client needs no page of them to show a total. A matching sub-run
@@ -300,7 +304,8 @@ from the dashboard, from the chat, or from a run that holds them. An API key, a 
 a schedule, the Responses API and a role preview give none, and neither does a launch that does not
 say what it comes from. The answer is stored as `runs.platform_ceiling`; `NULL` is no tools, and so is
 a value that does not parse. A replay and a continued run are judged anew. A run whose agent selects
-tools it is not given starts without them, with one `appstrate_tools_not_given` warning step.
+tools it is not given starts without them, with one `appstrate_tools_not_given` warning step (level
+`info` for a run of a personal assistant, which selects them for its conversations).
 
 **The ceiling** (`permissions`, `spaceIds`, `chatSessionId`) only narrows. From the dashboard it is
 empty; from the chat it is the turn's; a child takes its parent's as it is, never a wider one.

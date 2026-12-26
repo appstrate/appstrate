@@ -76,6 +76,7 @@ interface RunListFilters {
   kind?: string;
   status?: string;
   unread?: boolean;
+  messages?: boolean;
   period?: RunPeriod;
   spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;
@@ -100,6 +101,7 @@ export const paginatedRunsKeys = {
       kind,
       status,
       unread,
+      messages,
       period,
       spaceKind,
       spaceIds,
@@ -112,7 +114,20 @@ export const paginatedRunsKeys = {
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, level, search, limit },
+      {
+        endpoint,
+        user,
+        kind,
+        status,
+        unread,
+        messages,
+        period,
+        spaceKind,
+        spaceIds,
+        level,
+        search,
+        limit,
+      },
     ] as const,
 };
 

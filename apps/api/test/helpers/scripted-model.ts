@@ -26,6 +26,9 @@ import { seedOrgModel, seedOrgModelProviderKey } from "./seed.ts";
 // Built before any script: building the app hands the runs its own transport.
 const app = getTestApp();
 
+/** A host the tests' egress rules allow. */
+const PROVIDER_URL = "https://api.anthropic.test/";
+
 /** Seeds a model speaking chat completions, as {@link scriptModel} does; returns its id. */
 export async function seedScriptedModel(
   orgId: string,
@@ -35,8 +38,7 @@ export async function seedScriptedModel(
   const key = await seedOrgModelProviderKey({
     orgId,
     apiShape: "openai-completions",
-    // A host the tests' egress rules allow.
-    baseUrl: `https://api.anthropic.test/${name}`,
+    baseUrl: `${PROVIDER_URL}${name}`,
     providerId: "openai-compatible",
     ownerUserId,
   });
@@ -53,38 +55,60 @@ export async function seedScriptedModel(
 /** The first error the current script threw. */
 let scriptFailure: unknown;
 
+type Script = (body: string, signal: AbortSignal) => Promise<CompletionAnswer | Response>;
+
+/** What `script` answers to `request`, naming a tool by the end of its name. */
+async function scriptedReply(request: Request, script: Script): Promise<Response> {
+  const body = await request.text();
+  const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+  const declared = (suffix: string) =>
+    tools.find((tool) => tool.function.name.endsWith(suffix))?.function.name ?? suffix;
+  try {
+    const reply = await script(body, request.signal);
+    if (reply instanceof Response) return reply;
+    return completionResponse(
+      typeof reply === "string"
+        ? reply
+        : [reply].flat().map((call) => ({ ...call, name: declared(call.name) })),
+    );
+  } catch (err) {
+    if (request.signal.aborted) throw err;
+    scriptFailure ??= err;
+    // Ends the run without a retry.
+    return Response.json({ error: { message: "The script failed" } }, { status: 400 });
+  }
+}
+
 /**
- * Answers every model request of the runs of this process with `answer`, which names a tool by
- * the end of its name. What it throws, {@link runEnded} throws. The caller restores the
- * transport ({@link inProcessRunTransport}).
+ * Answers every model request of the runs of this process with `script`. What it throws,
+ * {@link runEnded} throws. The caller restores the transport ({@link inProcessRunTransport}).
  */
-export function scriptModel(
-  answer: (body: string, signal: AbortSignal) => Promise<CompletionAnswer | Response>,
-): void {
+export function scriptModel(script: Script): void {
   scriptFailure = undefined;
   setInProcessRunTransport({
     provider: inProcessRunTransport().provider,
-    platform: async (request) => {
-      const body = await request.text();
-      const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
-      const declared = (suffix: string) =>
-        tools.find((tool) => tool.function.name.endsWith(suffix))?.function.name ?? suffix;
-      try {
-        const reply = await answer(body, request.signal);
-        if (reply instanceof Response) return reply;
-        return completionResponse(
-          typeof reply === "string"
-            ? reply
-            : [reply].flat().map((call) => ({ ...call, name: declared(call.name) })),
-        );
-      } catch (err) {
-        if (request.signal.aborted) throw err;
-        scriptFailure ??= err;
-        // Ends the run without a retry.
-        return Response.json({ error: { message: "The script failed" } }, { status: 400 });
-      }
-    },
+    platform: (request) => scriptedReply(request, script),
   });
+}
+
+/**
+ * As {@link scriptModel}, one step further: the llm-proxy is the real one, metering included, and
+ * the provider behind it is scripted, for the runs and the messages of conversations alike.
+ * Returns what puts the provider back.
+ */
+export function scriptProvider(script: Script): () => void {
+  scriptFailure = undefined;
+  const real = globalThis.fetch;
+  const scripted = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input as Request, init);
+    return request.url.startsWith(PROVIDER_URL)
+      ? scriptedReply(request, script)
+      : real(input, init);
+  };
+  globalThis.fetch = Object.assign(scripted, { preconnect: real.preconnect });
+  return () => {
+    globalThis.fetch = real;
+  };
 }
 
 /** Never answers: rejects once the caller of the request goes away. */

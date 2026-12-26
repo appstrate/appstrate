@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat PLATFORM CONTRACT — the first-party, framework-neutral types the chat
- * module and the platform (apps/api) agree on through core alone.
- *
- * All agent RUNS execute on the single Pi engine, and so does EVERY chat turn:
- * `@appstrate/module-chat` owns ONE generic in-process Pi-SDK chat engine
- * (`runPiChat`) serving both credential modes. There is no per-provider
- * chat-handler seam and no second inference loop — the chat module resolves the
- * chosen model row through {@link PlatformServices}
- * (`resolveChatModel`) and drives Pi inline. An oauth2 row yields
- * the real token + provider baseUrl (the engine talks to the provider
- * directly); an API-key row yields no secret at all and the engine is pointed
- * at the platform llm-proxy instead.
- *
- * The types are framework-neutral (no `ai`/UI-stream/Pi-SDK types) so they cross
- * apps/api ↔ module-chat through `ctx.services` only.
+ * Chat contract: the framework-neutral types the chat module, the platform (apps/api) and the engine
+ * package (`@appstrate/runner-pi`) agree on through core alone. A conversation's messages are runs of
+ * its author's assistant, on the one engine every run uses.
  */
 
 import { z } from "zod";
@@ -26,6 +14,8 @@ import type { TokenUsageTier } from "@appstrate/afps-shared/token-usage";
 // from the model-provider surface it mirrors.
 import type { ModelCost, ModelInputModality } from "./module.ts";
 import type { ModelApiShape } from "./sidecar-types.ts";
+import type { ModelGenerationSettings } from "./model-generation.ts";
+import type { SubmittedChatMessage } from "./chat-message.ts";
 
 /**
  * A subscription (oauth2) model resolved for one chat turn: the real upstream
@@ -212,7 +202,7 @@ export interface ChatUsageRecord {
   /**
    * Model's catalog per-1M-token rates, or null when the catalog has none. The
    * platform seam computes the equivalent USD cost from this + the token counts
-   * using the SAME shared formula as the proxy/runner paths — the chat engine
+   * using the SAME shared formula as the proxy/runner paths — the caller
    * passes rates, not a pre-computed dollar figure, so all three producers
    * can't drift.
    */
@@ -220,6 +210,36 @@ export interface ChatUsageRecord {
   /** The credential that served the turn (`llm_usage.credential_id`), or null. */
   credentialId: string | null;
   durationMs: number;
+}
+
+/** What `POST /api/orgs/:orgId/chat` takes, parsed: the conversation, and the person's new message. */
+export interface ChatSendBody {
+  /** The conversation, created on its first message. */
+  id: string;
+  message: SubmittedChatMessage;
+  /** Kept by the conversation, with its settings, for the messages after it. */
+  modelId?: string | undefined;
+  generation?: ModelGenerationSettings | undefined;
+  /** The origin space of a conversation this message creates; ignored on an existing one. */
+  spaceId?: string | undefined;
+  /** Limit a conversation this message creates to its origin space. */
+  restricted?: boolean | undefined;
+  /** Launch this message's inline runs on its own model. */
+  inline_runs_use_chat_model?: boolean | undefined;
+  /** Detail every space the message may act in, not only the conversation's own. */
+  context_all_spaces?: boolean | undefined;
+  pins?: string[] | undefined;
+  skill_discovery?: boolean | undefined;
+}
+
+/** What a conversation's messages and runs say of it. */
+export interface ChatConversationState {
+  /** Its last message is being answered. */
+  generating: boolean;
+  /** The runs it launched that are not over. */
+  activeRuns: number;
+  /** What its last message made of each pinned skill, by its id. */
+  pins: Readonly<Record<string, { status: string; chars?: number | null }>>;
 }
 
 /**
@@ -257,9 +277,6 @@ export function chatActsIn(permissions: readonly string[]): boolean {
   return CHAT_ACTING_PERMISSIONS.every((permission) => permissions.includes(permission));
 }
 
-/** The chat loopback strategy's auth method — the only source `skill://` reads trust for an injected-skills claim. */
-export const CHAT_LOOPBACK_AUTH_METHOD = "chat-loopback";
-
 /**
  * The `_meta` key of an MCP tool result under which the platform states, in one sentence for the
  * model, what its text left out (a body cut at a byte limit). A loop keeps that sentence beside
@@ -271,8 +288,7 @@ export const RESULT_NOTE_META_KEY = "dev.appstrate/result-note";
  * The skills a chat turn injected, as served: a published version, or the draft
  * at the `lockVersion` it had. Each is bound to `spaceId`, the space its own
  * `skill://<spaceId>/…` URI names, and `resources/read` honours it in that space
- * only. Parsed when the chat strategy verifies the signed bearer, and again where
- * the platform reads it.
+ * only.
  */
 export const injectedSkillsSchema = z.strictObject({
   skills: z.record(
@@ -296,6 +312,3 @@ export type InjectedSkills = z.infer<typeof injectedSkillsSchema>;
 
 /** One skill of {@link InjectedSkills}. */
 export type InjectedSkill = InjectedSkills["skills"][string];
-
-/** `authExtra` key of the turn's MCP bearer carrying {@link InjectedSkills}. */
-export const INJECTED_SKILLS_AUTH_EXTRA = "injectedSkills";

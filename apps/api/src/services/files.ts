@@ -34,6 +34,7 @@ import {
   isNull,
   isNotNull,
   inArray,
+  not,
   notInArray,
   notExists,
   ilike,
@@ -63,8 +64,15 @@ import type { Actor } from "@appstrate/connect";
 import type { SpaceScope } from "../lib/scope.ts";
 import { actorInsert, actorFromIds, actorScopeFilter } from "../lib/actor.ts";
 import { ownConversation } from "../lib/own-conversation.ts";
-import { canReadEveryRun, readsRun } from "../lib/run-visibility.ts";
-import type { SpaceGrant } from "../lib/permissions.ts";
+import {
+  canReadEveryRun,
+  ofHiddenMessage,
+  readableMessages,
+  readsRun,
+  type JudgedRun,
+  type ResolveMessageReader,
+} from "../lib/run-visibility.ts";
+import { CHAT_READ_PERMISSION, type SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../lib/logger.ts";
@@ -392,7 +400,7 @@ export function wouldExceedOrgQuota(
  * {@link wouldExceedOrgQuota} treats as "no ceiling". A per-org override of `0`
  * is honored (a hard zero limit, not "unset"); NULL/undefined `orgLimit` falls
  * back to the env quota. Pure — the single resolution point every enforcement
- * site (pre-flight fast reject + FOR UPDATE re-check) reads through.
+ * site (pre-flight fast reject + re-check under the org row's lock) reads through.
  */
 export function effectiveOrgStorageLimit(
   orgLimit: number | null | undefined,
@@ -406,13 +414,13 @@ export function effectiveOrgStorageLimit(
  * Throw the 403 `storage_limit_exceeded` when writing `addBytes` on top of
  * `used` would overrun the org's effective storage limit (resolved override or
  * env quota — see {@link effectiveOrgStorageLimit}). The org-limit rejection in
- * one place (pre-flight fast reject + FOR UPDATE re-check). `limit` undefined =
+ * one place (pre-flight fast reject + re-check under the org row's lock). `limit` undefined =
  * unlimited (no-op).
  */
 function assertWithinOrgQuota(used: number, addBytes: number, limit: number | undefined): void {
   if (wouldExceedOrgQuota(used, addBytes, limit)) {
     // One quota rejection per logical over-limit write. This is the single
-    // assert seam — the pre-flight fast reject and the FOR UPDATE re-check both
+    // assert seam — the pre-flight fast reject and the re-check under lock both
     // route through it, and only one of them ever fires for a given write.
     recordFileStorageLimitRejection();
     throw storageLimitExceeded(`Organization storage limit (${limit} bytes) would be exceeded`);
@@ -674,7 +682,7 @@ export function toFileDto(
  *
  * Quotas are synchronous: the per-file cap and org quota are checked on the
  * declared size before streaming (fast reject), then re-checked on the exact
- * byte count inside the transaction with the org row locked `FOR UPDATE`.
+ * byte count inside the transaction with the org row locked.
  */
 export async function createFileFromUpload(
   scope: SpaceScope,
@@ -748,7 +756,7 @@ interface CommittedFileRow {
 
 /**
  * Commit a just-streamed file object into a durable `files` row: the
- * FOR UPDATE org-quota re-check + row insert + byte-counter increment run in
+ * locked org-quota re-check + row insert + byte-counter increment run in
  * one transaction, and on any failure the storage object is dropped so its
  * bytes are never stranded uncounted in the bucket. Shared by
  * {@link createFileFromUpload} (staged-upload materialization) and
@@ -772,7 +780,7 @@ async function commitFileRow(params: {
   expiresAt: Date | null;
   /**
    * Per-run output ceiling ({@link createFileFromStream} only). When set,
-   * the run's `agent_output` total is re-summed under the same org `FOR UPDATE`
+   * the run's `agent_output` total is re-summed under the same org row
    * lock and this file is rejected (413) if it would overrun the cap. This is
    * the sole per-run cap enforcement point (the stream does not pre-check or
    * enforces it mid-stream), and the lock serialises concurrent publishes so
@@ -782,7 +790,7 @@ async function commitFileRow(params: {
   /**
    * Per-run output COUNT ceiling ({@link createFileFromStream} only). When
    * set, the number of `agent_output` files already published by this run is
-   * re-counted under the SAME org `FOR UPDATE` lock and this publish is rejected
+   * re-counted under the SAME org row lock and this publish is rejected
    * (413 `file_count_exceeded`) if it would exceed the cap. Bounds the file
    * COUNT the byte cap does not (thousands of tiny files). Placed here (not
    * mid-stream) so a retried publish of an already-committed file reaches dedup
@@ -795,7 +803,9 @@ async function commitFileRow(params: {
     const committed = await db.transaction(async (tx): Promise<CommittedFileRow> => {
       // Lock the org row so a concurrent write cannot both pass the quota
       // re-check on a stale `used`. Exact byte count re-checked here against the
-      // org's effective limit (per-org override ?? env quota).
+      // org's effective limit (per-org override ?? env quota). "No key update", like every lock of
+      // this row but the organization's deletion: a writer that holds the run or the conversation
+      // this insert references key-shares it at its own insert.
       const [orgLocked] = await tx
         .select({
           used: organizations.filesBytesUsed,
@@ -803,7 +813,7 @@ async function commitFileRow(params: {
         })
         .from(organizations)
         .where(eq(organizations.id, scope.orgId))
-        .for("update")
+        .for("no key update")
         .limit(1);
 
       // Re-check dedup AFTER acquiring the serialization lock and BEFORE every
@@ -823,7 +833,7 @@ async function commitFileRow(params: {
         effectiveOrgStorageLimit(orgLocked?.limit, getEnv().ORG_STORAGE_QUOTA_BYTES),
       );
       // Per-run cap re-check under the same lock (agent-output ingestion). The
-      // org `FOR UPDATE` above serialises every commit for this org — so two
+      // org row lock above serialises every commit for this org — so two
       // concurrent publishes to the same run each observe the other's already-
       // committed row here, and their combined total is bounded exactly.
       if (params.runId && params.purpose === "agent_output") {
@@ -1069,7 +1079,7 @@ export async function createFileFromStream(
       sha256,
       expiresAt: retentionExpiry(env.FILE_RETENTION_DAYS),
       // Authoritative (and only) per-run cap checks — re-summed/re-counted under
-      // the org `FOR UPDATE` lock inside commitFileRow. Enforced here, not
+      // the org row's lock inside commitFileRow. Enforced here, not
       // mid-stream, so a retried publish of an already-committed file reaches
       // dedup first.
       runOutputCap: env.RUN_MAX_OUTPUT_BYTES,
@@ -1104,7 +1114,7 @@ function assertWithinFileCap(size: number, cap: number): void {
  * before it streams) and the input-parser pre-flight (the run's whole upload
  * set, before the run launches), so the quota math lives in one place. The
  * authoritative exact-byte re-check stays inside `createFileFromUpload`'s
- * `FOR UPDATE` transaction — this is the fast, pre-write reject.
+ * locked transaction — this is the fast, pre-write reject.
  */
 export async function assertWithinFileLimits(orgId: string, sizes: number[]): Promise<void> {
   const env = getEnv();
@@ -1195,7 +1205,9 @@ const fileSelect = {
 
 /** Whom each container of a set of rows belongs to, as the container ACL reads it. */
 interface ContainerOwners {
-  runs: ReadonlyMap<string, { spaceId: string; userId: string | null; endUserId: string | null }>;
+  runs: ReadonlyMap<string, JudgedRun & { spaceId: string }>;
+  /** The messages among `runs` the caller reads. */
+  messages: ReadonlySet<string>;
   /** Chat session id → its author. */
   sessions: ReadonlyMap<string, string>;
 }
@@ -1204,6 +1216,8 @@ interface ContainerOwners {
 async function loadContainerOwners(
   orgId: string,
   rows: readonly Pick<FileRow, "runId" | "chatSessionId">[],
+  actor: Actor,
+  messageReader: ResolveMessageReader | undefined,
 ): Promise<ContainerOwners> {
   const runIds = [...new Set(rows.flatMap((row) => (row.runId ? [row.runId] : [])))];
   const sessionIds = [
@@ -1218,6 +1232,7 @@ async function loadContainerOwners(
             spaceId: runs.spaceId,
             userId: runs.userId,
             endUserId: runs.endUserId,
+            messageSessionId: runs.messageSessionId,
           })
           .from(runs)
           .where(and(eq(runs.orgId, orgId), inArray(runs.id, runIds)));
@@ -1230,6 +1245,7 @@ async function loadContainerOwners(
           .where(and(eq(chatSessions.orgId, orgId), inArray(chatSessions.id, sessionIds)));
   return {
     runs: new Map(runRows.map((run) => [run.id, run])),
+    messages: await readableMessages(runRows, actor, messageReader),
     sessions: new Map(sessionRows.map((session) => [session.id, session.userId])),
   };
 }
@@ -1262,7 +1278,11 @@ function canReadFileContainer(
     // Tested on the RUN row rather than the file's own columns; the mirroring
     // invariant in `lib/run-visibility.ts` says why the two agree.
     const run = owners.runs.get(row.runId);
-    return !!run && run.spaceId === row.spaceId && readsRun(permissions, actor, run);
+    return (
+      !!run &&
+      run.spaceId === row.spaceId &&
+      (readsRun(permissions, actor, run) || owners.messages.has(row.runId))
+    );
   } else if (row.chatSessionId) {
     // Chat container: sessions are per-dashboard-user; only the owner reads.
     return actor.type === "user" && owners.sessions.get(row.chatSessionId) === actor.id;
@@ -1306,8 +1326,7 @@ export async function loadFileForPreview(orgId: string, fileId: string): Promise
 
 /**
  * Resolve a chat composer file attachment to a durable `appfile://` URI + its
- * metadata (the seam behind `PlatformServices.resolveChatAttachment`, wired for
- * the chat module which has no DB access):
+ * metadata:
  *
  *  - `upload://upl_x` → staged in the caller's personal space (any other space is a 404),
  *    materialized there into a chat-session-scoped file (purpose `user_upload`,
@@ -1374,12 +1393,14 @@ export async function resolveChatAttachment(
 export const FILE_CONTENT_GRANT = "files:read";
 
 /**
- * How a caller reaches files by id: its set in each space it reaches, and the chat conversation
- * that issued the request when it may read its own uploads.
+ * How a caller reaches files: its set in each space it reaches, the chat conversation that issued
+ * the request when it may read its own uploads, and who reads the files of messages for it.
  */
 export interface FileAccess {
   grants: readonly SpaceGrant[];
   conversationId?: string;
+  /** Absent, the files of messages are not reached. */
+  messageReader?: ResolveMessageReader;
 }
 
 /** The set a conversation reads its own uploads under, where its bearer reaches no grant. */
@@ -1431,6 +1452,8 @@ export async function resolveFilesAcrossSpaces(
   const owners = await loadContainerOwners(
     orgId,
     reached.map(({ row }) => row),
+    actor,
+    access.messageReader,
   );
   return reached.flatMap(({ row, permissions, spacePermissions }) => {
     if (!canReadFileContainer(row, actor, permissions, owners)) return [];
@@ -1470,6 +1493,14 @@ async function resolveStoredChatFile(
   return resolveFileAcrossSpaces(request.orgId, { type: "user", id: request.userId }, fileId, {
     grants: request.spaces.map((space) => ({ spaceId: space.id, permissions: space.permissions })),
     ...(conversationId ? { conversationId } : {}),
+    // A conversation's door, like its author's screen: what its turn reaches bounds it.
+    messageReader: async () => ({
+      orgId: request.orgId,
+      userId: request.userId,
+      spaceIds: request.spaces
+        .filter((space) => space.permissions.has(CHAT_READ_PERMISSION))
+        .map((space) => space.id),
+    }),
   });
 }
 
@@ -1584,6 +1615,7 @@ async function runFilesFilter(
       spaceId: runs.spaceId,
       userId: runs.userId,
       endUserId: runs.endUserId,
+      messageSessionId: runs.messageSessionId,
     })
     .from(runs)
     .where(
@@ -1593,7 +1625,10 @@ async function runFilesFilter(
         inArray(runs.spaceId, [...permissions.keys()]),
       ),
     );
-  const read = listed.filter((run) => readsRun(permissions.get(run.spaceId)!, actor, run));
+  const messages = await readableMessages(listed, actor, access.messageReader);
+  const read = listed.filter(
+    (run) => readsRun(permissions.get(run.spaceId)!, actor, run) || messages.has(run.id),
+  );
   if (read.length === 0) return sql`false`;
   const produced = and(
     visible,
@@ -1697,6 +1732,7 @@ export async function listFilesForActor(
   const visible = and(
     eq(files.orgId, orgId),
     inArray(files.spaceId, spaceIds),
+    not(ofHiddenMessage(orgId, files, await opts.fileAccess.messageReader?.())),
     actor.type === "end_user"
       ? actorScopeFilter(actor, { userId: files.userId, endUserId: files.endUserId })
       : // Members — the supervision arms, then ownership. Losing a container
@@ -1794,7 +1830,10 @@ export async function listFilesForActor(
  * The join keeping a `file_links` row as a claim on its file: the consumer run lives in the
  * file's own space. A run elsewhere borrowed the file and does not keep it from its own space.
  */
-const protectingLink = and(eq(runs.id, fileLinks.consumerRunId), eq(runs.spaceId, files.spaceId));
+export const protectingLink = and(
+  eq(runs.id, fileLinks.consumerRunId),
+  eq(runs.spaceId, files.spaceId),
+);
 
 /**
  * Container-teardown for a deleted run set, chat-session set, or end-user: decide,
@@ -1813,6 +1852,8 @@ const protectingLink = and(eq(runs.id, fileLinks.consumerRunId), eq(runs.spaceId
  *    deletion (`runs.end_user_id` is SET NULL), so every link is by definition
  *    a live consumer → detach (`end_user_id = NULL`, dropping only the
  *    attribution the deleted principal carried).
+ *  - Files already detached, once some of their consumers are gone: any protecting link still
+ *    keeps them as they are.
  *  - UNPROTECTED → delete the row, decrement the org counter, and enqueue the
  *    storage purge — all in the same transaction (same contract as
  *    {@link deleteFile}).
@@ -1838,12 +1879,14 @@ export async function detachOrDeleteContainedFiles(
   container:
     | { runIds: string[]; orgId: string }
     | { chatSessionId: string; orgId: string }
-    | { endUserId: string; orgId: string },
+    | { endUserId: string; orgId: string }
+    | { detachedIds: string[]; orgId: string },
   tx?: DbOrTx,
 ): Promise<void> {
   const runIds = "runIds" in container ? container.runIds : null;
-  // An empty run set contains nothing — skip the transaction entirely.
-  if (runIds && runIds.length === 0) return;
+  const detachedIds = "detachedIds" in container ? container.detachedIds : null;
+  // An empty set contains nothing — skip the transaction entirely.
+  if ((runIds ?? detachedIds)?.length === 0) return;
   const chatSessionId = "chatSessionId" in container ? container.chatSessionId : null;
   const endUserId = "endUserId" in container ? container.endUserId : null;
 
@@ -1851,7 +1894,9 @@ export async function detachOrDeleteContainedFiles(
     ? inArray(files.runId, runIds)
     : chatSessionId
       ? eq(files.chatSessionId, chatSessionId)
-      : eq(files.endUserId, endUserId!);
+      : detachedIds
+        ? inArray(files.id, detachedIds)
+        : eq(files.endUserId, endUserId!);
 
   const teardown = async (exec: DbOrTx): Promise<number> => {
     // Org-first (see the doc comment).
@@ -1859,7 +1904,7 @@ export async function detachOrDeleteContainedFiles(
       .select({ id: organizations.id })
       .from(organizations)
       .where(eq(organizations.id, container.orgId))
-      .for("update")
+      .for("no key update")
       .limit(1);
 
     const contained = await exec
@@ -1891,7 +1936,7 @@ export async function detachOrDeleteContainedFiles(
     const deleteIds = containedIds.filter((id) => !protectedSet.has(id));
 
     // Protected → detach.
-    if (detachIds.length > 0) {
+    if (detachIds.length > 0 && !detachedIds) {
       await exec
         .update(files)
         .set(
@@ -1950,7 +1995,7 @@ export async function deleteFile(scope: SpaceScope, fileId: string): Promise<voi
       .select({ id: organizations.id })
       .from(organizations)
       .where(eq(organizations.id, scope.orgId))
-      .for("update")
+      .for("no key update")
       .limit(1);
 
     const [row] = await tx
@@ -2051,7 +2096,7 @@ export async function cleanupExpiredFiles(stop?: AbortSignal): Promise<number> {
           .select({ id: organizations.id })
           .from(organizations)
           .where(eq(organizations.id, orgId))
-          .for("update")
+          .for("no key update")
           .limit(1);
 
         const expired = await tx
@@ -2153,7 +2198,7 @@ export async function reconcileOrgFileBytes(stop?: AbortSignal): Promise<number>
           .select({ filesBytesUsed: organizations.filesBytesUsed })
           .from(organizations)
           .where(eq(organizations.id, id))
-          .for("update");
+          .for("no key update");
         if (!org) return false;
 
         const [sumRow] = await tx

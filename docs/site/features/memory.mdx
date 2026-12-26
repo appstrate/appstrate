@@ -3,7 +3,7 @@ title: Memory
 description: How agents keep a checkpoint, named slots and an archive of notes across runs, and who can read them.
 ---
 
-A run starts with a fresh sandbox, so anything the agent should remember must be written to the platform. Appstrate gives agents three kinds of persistent state. They live in one store and are written with two [platform tools](/features/tools), `note` and `pin`.
+A run starts with a fresh sandbox, so anything the agent should remember must be written to the platform. Appstrate gives agents three kinds of persistent state. They live in one store and are written with [platform tools](/features/tools): `note`, `pin` and `edit_note`.
 
 | Kind               | Written with                 | Visible to the agent                    | Typical use                                        |
 | ------------------ | ---------------------------- | --------------------------------------- | -------------------------------------------------- |
@@ -17,7 +17,7 @@ To use them, declare the `@appstrate/platform` integration. Excerpt of the agent
 {
   "dependencies": { "integrations": { "@appstrate/platform": "^1.0.0" } },
   "integrations_configuration": {
-    "@appstrate/platform": { "tools": ["note", "pin", "recall_memory"] }
+    "@appstrate/platform": { "tools": ["note", "edit_note", "pin", "recall_memory"] }
   }
 }
 ```
@@ -34,7 +34,9 @@ Pinned slots cost prompt tokens on every run. Keep them small and put long mater
 
 `note` appends a memory of up to 2000 characters. Archive memories are **not** put in the prompt. The agent searches them with `recall_memory`, a case-insensitive substring search that returns the newest matches first (10 by default, at most 50).
 
-At most **100 archive memories** are kept per agent, space and scope. When the cap is reached, further notes are dropped. There is no automatic pruning and no expiry: delete old entries to make room.
+At most **100 archive memories** are kept per agent, space and scope. When the cap is reached, `note` answers with a tool error that says so, saves nothing and removes nothing. There is no automatic pruning and no expiry: the agent makes room by merging or deleting notes.
+
+`edit_note` (Preview) replaces the text of a note or deletes it, by the `id` that `recall_memory` returns, and deletes a pinned slot by its key. It acts on the private notes of the identity the run executes as. It never changes a `shared` note, which people delete from the agent's **Memory** tab.
 
 A third form, a keyless pinned memo (shown in the prompt under **Memory**), exists in the store. No agent tool writes one: `pin` always takes a key.
 
@@ -66,4 +68,4 @@ curl "https://your-instance/api/agents/@acme/support-triage/persistence?kind=mem
 
 Without `persistence:delete` you see your own scope plus shared rows. A caller holding it (the `admin` and `builder` space roles) who inspects an agent without an actor filter sees every actor's pinned slots and memories. Reading is granted to all five preset space roles. Deleting is held by the `admin` and `builder` space roles. See [roles and permissions](/features/roles-and-permissions).
 
-There is no endpoint that writes memory directly. Memory only changes when an agent run calls the tools, or when someone deletes it. It lives in the platform database.
+No endpoint adds a memory. Memory changes when an agent run calls the tools, or when someone deletes it. A person can also correct a note of their own personal assistant (Preview). It lives in the platform database.

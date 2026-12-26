@@ -174,8 +174,10 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     connectOffers: connectOfferPolicyFromRequest(c),
     launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
   });
+  const from = requestLaunchedFrom(c);
   // An application is not the person at their screen, whatever it authenticates with.
-  const launchedFrom: LaunchedFrom = application ? { kind: "other" } : requestLaunchedFrom(c);
+  const launchedFrom: LaunchedFrom =
+    application && from.kind === "dashboard" ? { kind: "other" } : from;
   return launchForRequest(c, launchedFrom, definition, {
     input,
     replayed: replayed?.input,

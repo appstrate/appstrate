@@ -54,6 +54,7 @@ import { ConversationContextToggle, ConversationSidebar } from "./conversation-s
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
+import { ProposalCard } from "./proposal-card";
 import { renderSpaces } from "./render-spaces";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
@@ -69,6 +70,11 @@ import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
 import { refreshPackageLists } from "../../hooks/use-mutations";
+import {
+  useAssistantAccess,
+  useAssistantModel,
+  useDeleteAssistantMemory,
+} from "../../hooks/use-assistant";
 
 export function ChatModulePage() {
   // The composer's preferences are per user: bind them before the composer paints.
@@ -188,6 +194,9 @@ export function ChatModulePage() {
   );
   // The configurations say which models a person's own connection may serve; unknown until read.
   const { data: modelConfigs } = useModelConfigs();
+  const assistantAccess = useAssistantAccess();
+  const assistantModel = useAssistantModel();
+  const { mutateAsync: deleteMemory } = useDeleteAssistantMemory();
   // The credentials that name the model picker's groups, as in the dashboard's pickers.
   const { data: credentials } = useModelProviderCredentials();
   const modelCredentials = useMemo(
@@ -313,10 +322,13 @@ export function ChatModulePage() {
             actingSpaceIds={actingSpaceIds}
             attachTarget={attachTarget}
             modelConfigs={modelConfigs}
+            assistantModel={assistantModel}
             modelCredentials={modelCredentials}
             formatBytes={formatBytes}
             lang={i18n.language}
             onPackagesChanged={onPackagesChanged}
+            deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
+            ProposalCard={ProposalCard}
             firstName={firstName || null}
             renderSpaces={renderSpaces}
             runHref={runHref}

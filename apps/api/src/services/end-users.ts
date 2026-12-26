@@ -280,7 +280,7 @@ export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promi
       .from(organizations)
       .where(eq(organizations.id, scope.orgId))
       .limit(1)
-      .for("update");
+      .for("no key update");
     if (!org) throw notFound("End-user not found");
 
     const [lockedEndUser] = await tx

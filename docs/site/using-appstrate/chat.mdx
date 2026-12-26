@@ -9,7 +9,7 @@ The chat is a module (`@appstrate/module-chat`) that is part of the default `MOD
 
 ## What you need
 
-- **A model.** The chat runs on one of your organization's models. An administrator adds them under **Settings › Organization settings › Models**. With several, pick one in the composer (the message box). Until you pick, the chat follows the organization's default model.
+- **A model.** The chat runs on one of your organization's models. An administrator adds them under **Settings › Organization settings › Models**. With several, pick one in the composer (the message box). Your pick is kept with the conversation and applies to that one only (Preview). Until you pick, a conversation uses your assistant's own model, or else the organization's default.
 - **A role that allows it.** Every built-in space role can read its conversations. The `admin`, `builder`, `operator` and `runner` roles can also write. The `viewer` role is read-only and has no **New conversation** button.
 
 ## Conversations and spaces
@@ -31,11 +31,39 @@ To read a conversation, you need chat read access in its origin space and in eve
 
 Without an origin space, a new connection goes to your personal space. For other actions, the assistant asks you which space, by name, and waits for your answer.
 
-**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later turn then stays in that space. You can lift the limit from the same menu.
+**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later message then stays in that space. You can lift the limit from the same menu.
 
-**What the assistant knows from the start.** It knows the spaces where you can act and what your role allows in each. It also knows the integrations and agents of the origin space, your personal space and the spaces already used. **Context of every space**, on by default, adds those of every other space. The conversation still depends only on the spaces it uses.
+**What the assistant knows from the start.** It knows the date, the time and your time zone, the spaces where you can act and what your role allows in each. It also knows the integrations and agents of the origin space, your personal space and the spaces already used. **Context of every space**, on by default, adds those of every other space. The conversation still depends only on the spaces it uses.
 
 **Deleting.** Deleting a conversation asks for confirmation, then deletes its messages and the files you attached. Files its agents produced stay with their runs. An attached file is kept only while a run of your personal space still uses it.
+
+## My assistant
+
+<Callout type="info" title="Preview">
+  **My assistant** and the assistant's memory are not yet in the latest release.
+</Callout>
+
+The assistant that answers you is yours alone. Open **My assistant** above your conversations, or under **Build** in your personal space. Only you can read or change it, whatever the role of others.
+
+| Setting                  | What it does                                                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instructions**         | What it follows in every conversation                                                                                                    |
+| **Model**                | The model it uses when a conversation has none of its own                                                                                |
+| **Skills always loaded** | The [skills](/features/skills) it reads in full each time, with the space of each                                                        |
+| **Memory**               | What it keeps from one conversation to the next. The list says who wrote each memory. Correct or delete one, or clear them all           |
+| **Without you**          | The integrations it has when a [schedule](/features/scheduling) starts it, and its schedules. In the chat, it can use everything you can |
+
+Turned off, the memory is neither read nor written, and what it holds is kept. It holds 100 notes at most.
+
+**Open in the Studio** shows the assistant in the ordinary agent editor. **Delete** erases its instructions, skills, memory and schedules. Your conversations stay. Your next message, or the next time you open **My assistant**, creates an empty one. It cannot be deleted while it is answering.
+
+**In a conversation.** When the assistant writes, changes or deletes a memory, the conversation says so on one line. **Delete** stands beside a memory it just wrote.
+
+The assistant never changes its own settings: it proposes a change on a card. The card shows its reason and every setting it touches, before and after. Nothing changes until you select **Apply**. If one of these settings changed in the meantime, the card says it is out of date and applies nothing.
+
+**After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, and the assistant goes on from there.
+
+While you preview a role, **My assistant** and the cards are hidden.
 
 ## What the assistant can do
 
@@ -136,7 +164,7 @@ A saved agent keeps its own model. If the conversation's model cannot be used, t
 
 [Skills](/features/skills) give the assistant instructions for a domain. Each conversation has two settings, under **Skills** in **Tools and settings**.
 
-**Pinned skills.** A checked skill is loaded in full on each turn. Pinned skills, and those you name in a message, share a budget of 64,000 characters.
+**Pinned skills.** A checked skill is loaded in full on each message. Your assistant's own skills, the pinned ones and those you name in a message share a budget of 64,000 characters.
 
 - A gauge estimates the share of the budget used, and warns when it may be exceeded.
 - A skill that is not loaded says why: budget exceeded, unavailable or unreadable. It stays pinned.
@@ -150,14 +178,14 @@ A skill the assistant loads by itself serves that message and shows as a **read 
 
 Type `/` in the composer to list the skills the conversation can read and the agents you can launch. The list covers the spaces the conversation acts in, and shows skills even when automatic discovery is off.
 
-- **A skill** is added to your message as a chip. It is loaded in full for that turn, and stays loaded while the message is in the history. It is not pinned.
+- **A skill** is added to your message as a chip. It is loaded in full with that message, and stays loaded while the message is in the history. It is not pinned.
 - **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent.
 
 If the list of launch instructions cannot be fetched, the launch fails with a gateway error (502) and nothing is sent. Later turns replay recent launch instructions within 64,000 characters. Older ones become a short note: launch the agent again.
 
 ## For administrators
 
-- Every chat turn runs inside the API process. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps concurrent turns per process, and a full process answers new turns with `429`. Size it from measured capacity before opening the chat to many users. See [Environment Variables](/self-hosting/environment-variables).
+- Every message is answered inside the API process. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps the messages a process answers at once, and a full process answers new ones with `429`. Size it from measured capacity before opening the chat to many users. See [Environment Variables](/self-hosting/environment-variables).
 - Model calls go through the platform's LLM proxy: the model key is added on the server, and usage is metered like a run. With the billing module, a chat can stop when the organization is out of credits. The quota of a model connection is another matter: see [When a quota is exhausted](/integrations/llm-models#when-a-quota-is-exhausted) (Preview).
 - The assistant drives the platform through the same [MCP tools](/using-appstrate/mcp-tools) as an external client. Every call is checked against your permissions.
-- Developers reach the same surface with `POST /api/orgs/{orgId}/chat` and `/api/orgs/{orgId}/chat/sessions`. See the [API reference](/api).
+- The chat answers a person at their dashboard: its routes (`/api/orgs/{orgId}/chat` and below) take the dashboard's session only, never an API key, a token or an MCP client. From a program, launch an agent or use the [Responses API](/api/responses-api).

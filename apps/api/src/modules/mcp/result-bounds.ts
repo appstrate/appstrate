@@ -12,13 +12,13 @@
  * {@link LOOP_LARGE_CALLS_PER_CALLER} slots before it dispatches anything, and keeps it until its
  * result is assembled; a call waiting for one has sent nothing and holds no body. An `api_call`'s
  * bodies are capped so that together they never pass the loop limit (each one at its share of
- * it). A caller is a run, a conversation (the signed claim of its loopback bearer), else the user
- * the bearer acts for ({@link loopCallerKey}); one only ever waits on its own calls, never on
- * another caller's slow server. The calls of one turn run in parallel, a chat's and a run's alike,
+ * it). A caller is a run, a conversation's message being one ({@link loopCallerKey}); one only ever
+ * waits on its own calls, never on another caller's slow server. The calls of one turn run in
+ * parallel, a chat's and a run's alike,
  * so the large ones of a caller hold at most {@link LOOP_LARGE_CALLS_PER_CALLER} × the loop limit
  * of bodies (8 MiB; with the copies their route, the MCP result and its serialization make of
  * them), and any other call at most `RESOURCE_TEXT_MAX_BYTES`. How many callers there are is not
- * bounded here: the chat module caps its turns in flight per process (`CHAT_PI_MAX_CONCURRENCY`, 6
+ * bounded here: the chat caps its messages in flight per process (`CHAT_PI_MAX_CONCURRENCY`, 6
  * by default, so 48 MiB), the run gate the runs that hold a seat (`RUN_LOOP_MAX_CONCURRENCY`, 100
  * by default, so 800 MiB if every one holds the tools and fills its slots); a run waiting on a run
  * it launched gives its seat back while its other calls go on. A caller's slots are dropped once it
@@ -33,7 +33,6 @@
 
 import { RESOURCE_TEXT_MAX_BYTES } from "@appstrate/mcp-transport";
 import { largeBodyGate } from "@appstrate/runner-pi/large-result";
-import type { Actor } from "../../lib/actor.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
 
 /**
@@ -59,17 +58,9 @@ const LOOP_LARGE_CALLS_PER_CALLER = 4;
 /** Each caller with a large call held or waiting: its slots, and how many calls use them. */
 const loopCallers = new Map<string, { gate: ReturnType<typeof largeBodyGate>; calls: number }>();
 
-/**
- * The caller a loop's request counts its large calls for: the run or the conversation that issued
- * it, else the user it acts for.
- */
-export function loopCallerKey(
-  issuer: { runId: string } | { chatSessionId: string | null },
-  actor: Actor,
-): string {
-  if ("runId" in issuer) return `run:${issuer.runId}`;
-  const { chatSessionId } = issuer;
-  return chatSessionId !== null ? `session:${chatSessionId}` : `${actor.type}:${actor.id}`;
+/** The caller a loop's request counts its large calls for: the run that issued it. */
+export function loopCallerKey(runId: string): string {
+  return `run:${runId}`;
 }
 
 /** How many callers have a large call held or waiting. */

@@ -15,15 +15,16 @@ import {
 } from "@tanstack/react-query";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
-import type { SkillSettingsPatch, PinnedSkill } from "../skills.ts";
+import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
 import type { StoredSkills } from "./chat-skills.ts";
+import type { ModelChoice, ModelChoiceChange } from "./model-choice.ts";
 import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
 import { chatPath } from "./chat-route.ts";
 
 /** Fresh session id, minted client-side (`chs_` shape) — re-exported from the shared module. */
 export { mintSessionId } from "../session-id.ts";
 
-export interface SessionSummary {
+export interface SessionSummary extends ModelChoice {
   id: string;
   title: string | null;
   /** True while a turn is generating — drives the poll cadence + unread badge. */
@@ -131,7 +132,7 @@ export function startTurnRow(
   prev: SessionsCache | undefined,
   turn: {
     id: string;
-    created: { originSpaceId: string | null; restricted: boolean } | null;
+    created: { originSpaceId: string | null; restricted: boolean; model: ModelChoice } | null;
     now: string;
   },
 ): SessionsCache | undefined {
@@ -148,6 +149,7 @@ export function startTurnRow(
       active_runs: 0,
       spaceId: created.originSpaceId,
       restricted: created.restricted,
+      ...created.model,
       space_ids: created.originSpaceId ? [created.originSpaceId] : [],
     });
   if (!base) return prev;
@@ -200,6 +202,15 @@ export async function setSessionLimit(
   limit: { restricted: boolean; spaceId?: string },
 ): Promise<void> {
   await transport.request(chatPath(transport, `/sessions/${id}`), jsonInit("PATCH", limit));
+}
+
+/** The model the next messages of the conversation go to; one already running keeps its own. */
+export async function setSessionModel(
+  transport: ChatTransport,
+  id: string,
+  change: ModelChoiceChange,
+): Promise<void> {
+  await transport.request(chatPath(transport, `/sessions/${id}`), jsonInit("PATCH", change));
 }
 
 export async function deleteSession(transport: ChatTransport, id: string): Promise<void> {

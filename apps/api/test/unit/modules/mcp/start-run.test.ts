@@ -171,9 +171,7 @@ function makeStartRun(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
-    ...(opts.chat
-      ? { loopCaller: loopCallerKey({ chatSessionId: "chat_1" }, { type: "user", id: "user_1" }) }
-      : {}),
+    ...(opts.chat ? { loopCaller: loopCallerKey("run_chat") } : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],

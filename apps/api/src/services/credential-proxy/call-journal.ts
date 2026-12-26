@@ -15,11 +15,12 @@ import { db } from "@appstrate/db/client";
 import { connectionCalls, integrationConnections } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { actorFromIds, issuingChatSessionId, type Actor } from "../../lib/actor.ts";
+import { actorFromIds, type Actor } from "../../lib/actor.ts";
 import { dispatchOrigin } from "../../lib/internal-dispatch.ts";
 import { issuingRun } from "../../lib/run-bearer.ts";
 import { logger } from "../../lib/logger.ts";
 import type { AppEnv } from "../../types/index.ts";
+import { messageSessionOf } from "../chat-messages/is-chat-message.ts";
 
 // Caps on the text a caller writes.
 const MAX_METHOD_LENGTH = 16;
@@ -49,7 +50,7 @@ export interface ConnectionCall {
   authMethod: string;
   /** The run the call belongs to: named with `X-Run-Id`, its issuer, or whose sidecar reported it. */
   runId: string | null;
-  /** The conversation whose loopback bearer issued the call; NULL when `runId` is set. */
+  /** The conversation whose message issued the call; with a `runId`, the run settles it. */
   chatSessionId: string | null;
   method: string;
   /**
@@ -83,8 +84,8 @@ export type ProxyCaller = Pick<
 
 /**
  * The caller of a proxied call or MCP operation, from its request. A call naming a run
- * (`namedRunId`), or issued by one, records the run alone, the narrower context: a row names at
- * most one (`connection_calls_one_context`).
+ * (`namedRunId`), or issued by one, names the run alone: {@link insertConnectionCalls} adds the
+ * conversation the run is a message of.
  */
 export function proxyCaller(c: Context<AppEnv>, namedRunId: string | null): ProxyCaller {
   const issuer = namedRunId === null ? issuingRun(c) : null;
@@ -94,7 +95,7 @@ export function proxyCaller(c: Context<AppEnv>, namedRunId: string | null): Prox
     authMethod: c.get("authMethod"),
     requestId: c.get("requestId"),
     runId,
-    chatSessionId: runId === null ? issuingChatSessionId(c) : null,
+    chatSessionId: null,
     toolCallId: issuer ? (dispatchOrigin(c)?.toolCallId ?? null) : null,
   };
 }
@@ -147,7 +148,7 @@ export async function insertConnectionCalls(rows: readonly ConnectionCall[]): Pr
           apiKeyId: row.apiKeyId,
           authMethod: row.authMethod,
           runId: row.runId,
-          chatSessionId: row.chatSessionId,
+          chatSessionId: row.runId ? messageSessionOf(row.runId, row.orgId) : row.chatSessionId,
           method: row.method.slice(0, MAX_METHOD_LENGTH),
           host: row.host?.slice(0, MAX_HOST_LENGTH) ?? null,
           outcome: row.outcome,

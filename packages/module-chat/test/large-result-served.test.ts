@@ -5,21 +5,28 @@
  * result cut and still a result, the next turn's model is given it whole.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { PublicTranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { toolOutputOf, toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
-import { orgOnlyHeaders } from "../../../apps/api/test/helpers/auth.ts";
+import {
+  createTestContext,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../../apps/api/test/helpers/auth.ts";
+import { chatOf } from "../../../apps/api/test/helpers/chat.ts";
+import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
+import { seedConversation, seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
+import {
+  scriptProvider,
+  seedScriptedModel,
+} from "../../../apps/api/test/helpers/scripted-model.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
 import { readConnectOffers } from "@appstrate/core/connect-offer";
-import { buildConversationHistory } from "./conversation-history.ts";
-import { drainTurns } from "../src/inflight.ts";
-import { assistantText, scriptedEngine, useChatHarness, userText } from "./chat-stream-harness.ts";
 
 const app = getTestApp();
-const SESSION = "chs_00000000000000000000000000000300";
 const SERVED_LIMIT = 64 * 1024;
 
 // JSON, as most results: its quotes take more room once stored in an entry.
@@ -45,6 +52,19 @@ const presentation: ToolPresentation = {
   subject: { kind: "integration", id: "@acme/crm", display_name: "CRM" },
 };
 
+const userText = (content: string): TranscriptEntryBody => ({
+  kind: "message",
+  role: "user",
+  parts: [{ type: "text", content }],
+});
+
+const assistantText = (content: string): TranscriptEntryBody => ({
+  kind: "message",
+  role: "assistant",
+  parts: [{ type: "text", content }],
+  finish_reason: "stop",
+});
+
 const turn: TranscriptEntryBody[] = [
   userText("lis le rapport"),
   {
@@ -64,22 +84,31 @@ const turn: TranscriptEntryBody[] = [
 type ToolEntry = Extract<PublicTranscriptEntry, { role: "tool" }>;
 
 describe("a conversation holding a 300 KiB tool result", () => {
-  const h = useChatHarness();
+  let ctx: TestContext;
+  let session: string;
+  let restore = () => {};
 
   beforeAll(async () => {
     await initRealtime();
   });
 
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext();
+    session = await seedConversation(ctx);
+  });
+
+  afterEach(() => restore());
+
   /** The conversation's entries as each door serves them: its page, its live stream. */
   async function served(count: number): Promise<PublicTranscriptEntry[][]> {
-    const paged = await app.request(
-      `/api/orgs/${h.ctx.orgId}/chat/sessions/${SESSION}/transcript`,
-      { headers: orgOnlyHeaders(h.ctx) },
-    );
+    const paged = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${session}/transcript`, {
+      headers: orgOnlyHeaders(ctx),
+    });
     expect(paged.status).toBe(200);
     const streamed = await app.request(
-      `/api/realtime/transcript?chat_session_id=${SESSION}&orgId=${h.ctx.orgId}&spaceId=${h.ctx.defaultSpaceId}`,
-      { headers: { Cookie: h.ctx.cookie, Accept: "text/event-stream" } },
+      `/api/realtime/transcript?chat_session_id=${session}&orgId=${ctx.orgId}&spaceId=${ctx.defaultSpaceId}`,
+      { headers: { Cookie: ctx.cookie, Accept: "text/event-stream" } },
     );
     expect(streamed.status).toBe(200);
     const frames = await collectSSEEvents(streamed.body!, count, { ignoreEvents: ["ping"] });
@@ -92,7 +121,7 @@ describe("a conversation holding a 300 KiB tool result", () => {
   }
 
   it("is served within 64 KiB by the page and the stream, still a result the thread reads", async () => {
-    await h.seedTurn(SESSION, [h.ctx.defaultSpaceId], turn);
+    await seedMessage(ctx, null, session, { entries: turn });
     for (const entries of await served(turn.length)) {
       const [part] = entries.find((entry) => entry.kind === "message" && entry.role === "tool")!
         .parts as ToolEntry["parts"];
@@ -111,29 +140,27 @@ describe("a conversation holding a 300 KiB tool result", () => {
     const asked = "q".repeat(200 * 1024);
     const answered = "a".repeat(200 * 1024);
     const entries = [userText(asked), assistantText(answered)];
-    await h.seedTurn(SESSION, [h.ctx.defaultSpaceId], entries);
+    await seedMessage(ctx, null, session, { entries: entries });
     for (const [user, assistant] of await served(entries.length)) {
       expect(user).toMatchObject({ parts: [{ type: "text", content: asked }] });
       expect(assistant).toMatchObject({ parts: [{ type: "text", content: answered }] });
     }
   });
 
-  it("is given back whole to the model on the next turn", async () => {
-    await h.seedTurn(SESSION, [h.ctx.defaultSpaceId], turn);
-    const { engine, calls } = scriptedEngine();
-    expect((await h.postChat(SESSION, undefined, engine)).status).toBe(202);
-    await drainTurns(5_000);
-
-    const { history } = buildConversationHistory(
-      calls[0]!.history,
-      { api: "anthropic-messages", provider: "anthropic", model: "claude-test" },
-      {
-        estimateTokens: () => 1,
-        baseTokens: 0,
-        userText: { fileDelivery: { image: false, pdf: false }, sent: new Map() },
-      },
+  it("is given back whole to the model on the next message", async () => {
+    await seedScriptedModel(ctx.orgId);
+    await seedMessage(ctx, null, session, { entries: turn });
+    const requests: string[] = [];
+    restore = scriptProvider(async (body) => {
+      requests.push(body);
+      return "Oui.";
+    });
+    expect((await chatOf(ctx).say(session, "et alors ?")).status).toBe("success");
+    const { messages } = JSON.parse(requests[0]!) as {
+      messages: { role: string; content: unknown }[];
+    };
+    expect(JSON.stringify(messages.find(({ role }) => role === "tool")!.content)).toContain(
+      JSON.stringify(text).slice(1, -1),
     );
-    const result = history.find((message) => message.role === "toolResult")!;
-    expect(result.content).toEqual(response.content as never);
   });
 });

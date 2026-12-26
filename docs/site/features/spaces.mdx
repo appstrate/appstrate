@@ -64,8 +64,9 @@ Every member gets a **personal space** that belongs to them alone.
 - It has no setting of its own: the dashboard names it **My space** for its owner, and `PATCH /api/spaces/{id}` refuses every field, its name included (`409 personal_space_immutable`).
 - It cannot be deleted or converted while its owner is a member.
 - When the owner leaves the organization, the space enters a **30-day offboarding window**. Owners and admins see it listed as orphaned. Re-inviting the owner inside the window gives the space back.
-- During the window, `POST /api/spaces/{id}/convert-to-team` with `{ "name": "…" }` turns it into a private team space that keeps its contents. `POST /api/spaces/{id}/sweep-now` empties it at once.
+- During the window, `POST /api/spaces/{id}/convert-to-team` with `{ "name": "…" }` turns it into a private team space that keeps its contents. `POST /api/spaces/{id}/sweep-now` deletes it at once. Both are refused while a run is in progress there (`409 space_has_active_runs`).
 - After 30 days an hourly sweeper deletes it. A package homed there moves to the default space when another space still holds it, and is deleted otherwise.
+- Conversion and deletion erase what was the owner's alone: their personal assistant with its memory and schedules, all their chat conversations in the organization, the runs of both, and every inline run of the space, with their files. What they spent stays counted.
 
 An agent that lives in your personal space can [act in Appstrate with your rights](/features/tools#tools-that-act-in-appstrate) when you launch it there yourself (Preview).
 

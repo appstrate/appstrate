@@ -15,7 +15,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
-  __APP_CONFIG__: { features: { webhooks: true }, trustedOrigins: [] },
+  __APP_CONFIG__: { features: { webhooks: true, chat: true }, trustedOrigins: [] },
   location: { pathname: "/" },
 });
 
@@ -111,6 +111,17 @@ describe("the main navigation", () => {
       "Construire",
       "Catalogue",
     ]);
+  });
+
+  it("opens Construire on « Mon assistant » in the reader's own space, once they may use it", () => {
+    const chat = ["agents:read", "chat:write", "chat:read", "mcp:read"];
+    const own = (permissions: string[]) =>
+      navFor(permissions, [{ ...testSpace("spc_a", permissions), personal: true }]);
+    expect(groupsOf(own(chat))).toContainEqual(["Construire", "Mon assistant", "Agents"]);
+    expect(own(chat)).toContain('href="/o/acme/s/spc_a/assistant"');
+    for (const without of [navFor(chat), own(["agents:read"])]) {
+      expect(without).not.toContain("Mon assistant");
+    }
   });
 
   it("opens the organization's catalogue, whatever the space", () => {

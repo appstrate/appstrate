@@ -83,6 +83,7 @@ import {
 import type { OrgScope, SpaceScope } from "../../../src/lib/scope.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const INTEGRATION = "@myorg/probe";
 const REMOTE = "@myorg/remote-mcp";
@@ -1869,7 +1870,7 @@ describe("integration OAuth clients by reach", () => {
     it("a new choice replaces the stored one", async () => {
       await chooseFor(spaceA, crypto.randomUUID());
       const next = crypto.randomUUID();
-      await updateSpacePackage(spaceA, INTEGRATION, {
+      await updateSpacePackage(PLATFORM_WRITER, spaceA, INTEGRATION, {
         oauthClientDefault: { authKey: AUTH_KEY, clientId: next },
       });
       expect(await choiceOf(spaceA)).toBe(next);

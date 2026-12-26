@@ -3,15 +3,11 @@
 // `skill://` reads: the file explorer's readers, with their own access rule.
 
 import type { Context } from "hono";
-import {
-  CHAT_LOOPBACK_AUTH_METHOD,
-  INJECTED_SKILLS_AUTH_EXTRA,
-  injectedSkillsSchema,
-  type InjectedSkills,
-} from "@appstrate/core/chat-contract";
+import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { eq } from "drizzle-orm";
 import { packages } from "@appstrate/db/schema";
 import { conflict, notFound } from "../lib/errors.ts";
+import { issuingRun } from "../lib/run-bearer.ts";
 import type { AppEnv } from "../types/index.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import {
@@ -48,28 +44,21 @@ export interface SkillReadSpace extends SpaceScope {
 }
 
 /**
- * The entry of `packageId` in the skills this request's chat turn injected, or `null`. The claim
- * is a chat-turn grant: each skill of it holds in its own space only, the space of its URI (the
- * one the read enters, so a skill entered in another space is an ordinary read), and lapses with
- * the caller's LIVE `chat:write` there — revoking chat access revokes it (see
- * `resolveSkillReadAccess`). A malformed claim is ignored.
- *
- * This IS a hard-coded auth method, the chat module's: core names it (in
- * `@appstrate/core/chat-contract`) because a claim any loaded strategy could
- * carry would not be a boundary. Trusting another minter of this claim is
- * therefore a deliberate core change, not a module capability — the same
- * stance as the bearer allowlist in `lib/bearer-only.ts`.
+ * The entry of `packageId` in the skills the prompt of this request's message shows, or `null`. It
+ * is a grant of the conversation: each skill of it holds in its own space only, the space of its
+ * URI (the one the read enters, so a skill entered in another space is an ordinary read), and
+ * lapses with the caller's LIVE `chat:write` there: revoking chat access revokes it (see
+ * `resolveSkillReadAccess`).
  */
 function claimedHere(
   c: Context<AppEnv>,
   space: SkillReadSpace,
   packageId: string,
 ): InjectedSkills["skills"][string] | null {
-  if (c.get("authMethod") !== CHAT_LOOPBACK_AUTH_METHOD) return null;
-  if (!space.permissions.has(CHAT_TURN)) return null;
-  const claim = injectedSkillsSchema.safeParse(c.get("authExtra")?.[INJECTED_SKILLS_AUTH_EXTRA]);
-  if (!claim.success || !Object.hasOwn(claim.data.skills, packageId)) return null;
-  const served = claim.data.skills[packageId]!;
+  const skills = issuingRun(c)?.message?.injectedSkills.skills;
+  if (!skills || !space.permissions.has(CHAT_TURN) || !Object.hasOwn(skills, packageId))
+    return null;
+  const served = skills[packageId]!;
   return served.spaceId === space.spaceId ? served : null;
 }
 

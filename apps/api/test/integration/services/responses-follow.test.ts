@@ -5,6 +5,7 @@
  * lists its items as a later read does.
  */
 
+import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
@@ -116,7 +117,7 @@ describe("a streamed response", () => {
           { limit: 1 },
           NOTHING_WITHHELD,
         );
-        send({ event: "entry", data: first! });
+        send({ event: "entry", data: toPublicTranscriptEntry(first!) });
         const piece = { turn_id: runId, message: "m2", seq: 1, type: "text" as const, index: 0 };
         send({ event: "delta", data: { ...piece, delta: "Sec" } });
         onFailure!();

@@ -864,7 +864,7 @@ function renderSkills(
 }
 
 /**
- * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only
+ * A `SKILL.md` as authored, tagged like the chat's (`apps/api/src/services/chat-messages/skills-reading.ts`). Only
  * `<skill>` tags are escaped, so that the text can neither end its block nor open one; escaping it
  * all would corrupt the code it shows.
  */

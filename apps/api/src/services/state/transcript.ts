@@ -2,11 +2,26 @@
 
 /**
  * The transcript store (`transcript_entries`): one row per settled entry, appended, owned by a
- * run or a conversation. A run is one turn, whose id is the run id.
+ * run or a conversation. A run is one turn, whose id is the run id; a message is a turn of its
+ * conversation.
  */
 
-import { and, desc, eq, gt, gte, lt, lte, inArray, not, or, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  not,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { alias, unionAll } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -28,11 +43,24 @@ import { runNamed, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
+import { isChatMessage } from "../chat-messages/is-chat-message.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
 
-/** Who an entry belongs to: a run (its one turn), or a conversation's turn. */
-export type TranscriptOwner = { runId: string } | { chatSessionId: string; turnId: string };
+/**
+ * Who an entry belongs to: a run (its one turn), or a conversation's turn. `whileOpen`: refused
+ * once the run has ended ({@link RunClosedError}), whoever ended it.
+ */
+export type TranscriptOwner =
+  { runId: string; whileOpen?: true } | { chatSessionId: string; turnId: string };
+
+/** An entry handed after its run ended, by a loop that did not know it yet. */
+export class RunClosedError extends Error {
+  constructor(runId: string) {
+    super(`Run ${runId} has ended: its transcript takes no more entries`);
+    this.name = "RunClosedError";
+  }
+}
 
 /** Whose entries a read lists: a run's, or every turn of a conversation. */
 export type TranscriptReadOwner = { runId: string } | { chatSessionId: string };
@@ -67,10 +95,25 @@ function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): Transcrip
   return fitted.entry;
 }
 
-function ownerColumns(owner: TranscriptOwner) {
-  return "runId" in owner
-    ? { runId: owner.runId, chatSessionId: null, turnId: owner.runId }
-    : { runId: null, chatSessionId: owner.chatSessionId, turnId: owner.turnId };
+/**
+ * The owners of `entry`. A message's entries are its run's and its conversation's, which is read and
+ * followed as one transcript; its system instructions are its run's alone, a conversation recording
+ * none.
+ */
+function ownerColumns(
+  owner: TranscriptOwner,
+  conversation: string | null,
+  entry: TranscriptEntryBody,
+) {
+  if (!("runId" in owner)) {
+    return { runId: null, chatSessionId: owner.chatSessionId, turnId: owner.turnId };
+  }
+  const system = entry.kind === "message" && entry.role === "system";
+  return {
+    runId: owner.runId,
+    chatSessionId: system ? null : conversation,
+    turnId: owner.runId,
+  };
 }
 
 /**
@@ -80,29 +123,44 @@ function ownerColumns(owner: TranscriptOwner) {
  *
  * The owner's row is locked FOR KEY SHARE first (what the INSERT's foreign key takes anyway): a
  * transaction holding that row FOR UPDATE (the run finalize) appends under its own lock, so
- * taking the advisory lock before waiting on the row would close a cycle with it. Row, then
- * advisory lock, and nothing else is taken while this one is held.
+ * taking the advisory lock before waiting on the row would close a cycle with it. A message's
+ * entries are its conversation's too, so its appends are ordered with the conversation's. Run row,
+ * conversation row, then advisory lock, and nothing else is taken while this one is held.
+ *
+ * Returns the conversation of a run that is a message, `null` for any other.
  */
 async function lockOwnerAppends(
   tx: DbOrTx,
   scope: OrgScope,
   owner: TranscriptOwner,
-): Promise<void> {
-  if ("runId" in owner) {
-    await tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.id, owner.runId), eq(runs.orgId, scope.orgId)))
-      .for("key share");
-  } else {
-    await tx
-      .select({ id: chatSessions.id })
-      .from(chatSessions)
-      .where(and(eq(chatSessions.id, owner.chatSessionId), eq(chatSessions.orgId, scope.orgId)))
-      .for("key share");
+): Promise<string | null> {
+  if (!("runId" in owner)) {
+    await lockConversationAppends(tx, scope, owner.chatSessionId);
+    return null;
   }
-  const key = "runId" in owner ? owner.runId : owner.chatSessionId;
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`transcript:${key}`})::bigint)`);
+  const [run] = await tx
+    .select({ messageSessionId: runs.messageSessionId, sinkClosedAt: runs.sinkClosedAt })
+    .from(runs)
+    .where(and(eq(runs.id, owner.runId), eq(runs.orgId, scope.orgId)))
+    .for("key share");
+  if (owner.whileOpen && run?.sinkClosedAt !== null) throw new RunClosedError(owner.runId);
+  if (run && isChatMessage(run)) {
+    await lockConversationAppends(tx, scope, run.messageSessionId);
+    return run.messageSessionId;
+  }
+  await tx.execute(sql`SELECT ${appendLock(owner.runId)}`);
+  return null;
+}
+
+const appendLock = (owner: string) =>
+  sql`pg_advisory_xact_lock(hashtext(${`transcript:${owner}`})::bigint)`;
+
+/** The conversation's row, then its advisory lock, in one statement: the subquery locks first. */
+async function lockConversationAppends(tx: DbOrTx, scope: OrgScope, chatSessionId: string) {
+  const conversation = and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, scope.orgId));
+  await tx.execute(sql`SELECT ${appendLock(chatSessionId)} FROM (
+    SELECT 1 FROM ${chatSessions} WHERE ${conversation} FOR KEY SHARE
+  ) locked`);
 }
 
 /**
@@ -123,13 +181,15 @@ export async function appendTranscriptEntries(
   ) {
     throw new Error("A conversation's transcript records no system message");
   }
-  const columns = ownerColumns(owner);
-  const values = entries.map((entry) => {
-    const stored = fitEntry(toPgSafe(entry), owner);
-    return { orgId: scope.orgId, ...columns, kind: stored.kind, entry: stored };
-  });
+  const fitted = entries.map((entry) => fitEntry(toPgSafe(entry), owner));
   const write = async (tx: DbOrTx): Promise<number[]> => {
-    await lockOwnerAppends(tx, scope, owner);
+    const conversation = await lockOwnerAppends(tx, scope, owner);
+    const values = fitted.map((entry) => ({
+      orgId: scope.orgId,
+      ...ownerColumns(owner, conversation, entry),
+      kind: entry.kind,
+      entry,
+    }));
     const rows = await tx.insert(transcriptEntries).values(values).returning({
       id: transcriptEntries.id,
     });
@@ -193,6 +253,8 @@ export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
  * input is). A `system` agent's run is stricter than
  * `input`, which an `agents:read` reader still gets: both messages are withheld from every reader,
  * `agents:read` included. A run with no row withholds both.
+ *
+ * A message's `user` entry is what its author wrote, and its author is its only reader: served.
  */
 export async function runTranscriptWithheld(
   scope: SpaceScope,
@@ -200,15 +262,19 @@ export async function runTranscriptWithheld(
   permissions: ReadonlySet<string>,
 ): Promise<TranscriptWithheld> {
   const [row] = await db
-    .select({ source: packages.source, ephemeral: packages.ephemeral })
+    .select({
+      source: packages.source,
+      ephemeral: packages.ephemeral,
+      messageSessionId: runs.messageSessionId,
+    })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
     .where(runNamed(scope, runId))
     .limit(1);
   if (!row) return new Set(["system", "user"]);
   const served = row.ephemeral === true || readsAgentContent(permissions);
-  if (!served || row.source === "system") return new Set(["system", "user"]);
-  return new Set();
+  if (served && row.source !== "system") return NOTHING_WITHHELD;
+  return new Set(isChatMessage(row) ? ["system"] : ["system", "user"]);
 }
 
 /**
@@ -230,15 +296,6 @@ function withheldFilter(withheld: TranscriptWithheld): SQL | undefined {
   return not(or(message, compaction)!);
 }
 
-function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
-  return [
-    eq(transcriptEntries.orgId, scope.orgId),
-    "runId" in owner
-      ? eq(transcriptEntries.runId, owner.runId)
-      : eq(transcriptEntries.chatSessionId, owner.chatSessionId),
-  ];
-}
-
 /**
  * The messages holding the tool call `id`, or its response. The entry of a step has no `parts`.
  * One `ANY`, not two tests: each cast parses the whole entry again.
@@ -251,7 +308,9 @@ function holdsToolCall(id: string): SQL {
 
 /**
  * The entries of `owner` after position `afterId`, in order, at most `limit`; with `toolCallId`,
- * only those holding that tool call ({@link holdsToolCall}).
+ * only those holding that tool call ({@link holdsToolCall}). A conversation that replies to a run
+ * opens on that run's own entries, its instructions left out, and what the person asked in place of
+ * its task message, which the platform wrote around it for the model; nothing when they asked nothing.
  */
 export async function listTranscriptEntries(
   scope: OrgScope,
@@ -259,12 +318,75 @@ export async function listTranscriptEntries(
   page: { afterId?: number | undefined; limit: number; toolCallId?: string | undefined },
   withheld: TranscriptWithheld = NOTHING_WITHHELD,
 ): Promise<TranscriptEntry[]> {
-  const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
-  if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
-  if (page.toolCallId !== undefined) filters.push(holdsToolCall(page.toolCallId));
-  const rows = await selectEntries(filters, transcriptEntries.id, page.limit);
-  return rows.map(toEntry);
+  const asked = [
+    eq(transcriptEntries.orgId, scope.orgId),
+    page.afterId === undefined ? undefined : gt(transcriptEntries.id, page.afterId),
+    page.toolCallId === undefined ? undefined : holdsToolCall(page.toolCallId),
+  ];
+  const select = (question: SQL<string | null>, ...of: (SQL | undefined)[]) =>
+    db
+      .select({
+        id: transcriptEntries.id,
+        turnId: transcriptEntries.turnId,
+        entry: transcriptEntries.entry,
+        question: question.as("question"),
+      })
+      .from(transcriptEntries)
+      .where(and(...asked, ...of))
+      .orderBy(transcriptEntries.id)
+      .limit(page.limit);
+  if ("runId" in owner) {
+    const rows = await select(
+      noQuestion,
+      eq(transcriptEntries.runId, owner.runId),
+      withheldFilter(withheld),
+    );
+    return rows.map(toEntry);
+  }
+  // Two reads of an index each, in one statement: an OR of the two would sort the whole
+  // conversation for every page.
+  const own = select(
+    noQuestion,
+    eq(transcriptEntries.chatSessionId, owner.chatSessionId),
+    withheldFilter(withheld),
+  );
+  const replied = select(
+    askedOfRun,
+    eq(transcriptEntries.runId, repliedRun(scope.orgId, owner.chatSessionId)),
+    withheldFilter(new Set([...withheld, "system"])),
+    or(isNull(roleOf), not(eq(roleOf, "user")), not(isNull(askedOfRun))),
+  );
+  const served = unionAll(replied, own).as("page");
+  const rows = await db.select().from(served).orderBy(served.id).limit(page.limit);
+  return rows.map((row) => {
+    const entry = toEntry(row);
+    if (row.question === null || entry.kind !== "message" || entry.role !== "user") return entry;
+    return { ...entry, parts: [{ type: "text", content: row.question }] };
+  });
 }
+
+const roleOf = sql<string | null>`(${transcriptEntries.entry} ->> 'role')`;
+const noQuestion = sql<string | null>`NULL::text`;
+/** What the person asked of the entry's run (its input's `request`), when the entry is its task message. */
+const askedOfRun = sql<string | null>`CASE WHEN ${roleOf} = 'user' THEN (
+  SELECT nullif(btrim(launched.input ->> 'request'), '') FROM ${runs} launched
+  WHERE launched.id = ${transcriptEntries.runId}
+) END`;
+
+/**
+ * The run a conversation replies to, which its first message goes on from: none for most. `= ANY` of
+ * an array, not `IN` a subquery: the ids are read first, and each run by its key. Joined, the planner
+ * may walk every run of the organization for each message.
+ */
+const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
+  SELECT replied.id FROM ${runs} replied
+  WHERE replied.org_id = ${orgId} AND replied.message_session_id IS NULL AND replied.id = ANY(ARRAY(
+    SELECT ${chatSessions.headRunId} FROM ${chatSessions} WHERE ${chatSessions.id} = ${chatSessionId}
+    UNION ALL
+    SELECT message.previous_run_id FROM ${runs} message
+    WHERE message.message_session_id = ${chatSessionId}
+  )) LIMIT 1
+)`;
 
 /** The run's last assistant message and the tool results after it, in order. */
 export async function listLastCalls(scope: OrgScope, runId: string): Promise<TranscriptEntry[]> {
@@ -291,7 +413,8 @@ export async function listLastCalls(scope: OrgScope, runId: string): Promise<Tra
     .from(transcriptEntries)
     .where(
       and(
-        ...ownedBy(scope, { runId }),
+        eq(transcriptEntries.orgId, scope.orgId),
+        eq(transcriptEntries.runId, runId),
         gte(transcriptEntries.id, sql`(${lastMessage})`),
         eq(transcriptEntries.kind, "message"),
       ),
@@ -300,23 +423,54 @@ export async function listLastCalls(scope: OrgScope, runId: string): Promise<Tra
   return rows.map(toEntry);
 }
 
+/** Whose entries a conversation is made of: runs by id, or a chat conversation up to its head. */
+export type ConversationEntriesOf =
+  | { runIds: readonly string[] }
+  /** The runs its head continues, and what the conversation holds of its own (the runs' notices). */
+  | { chatSessionId: string };
+
+/** The head of a chat conversation and every run it goes on from, by id. */
+const headChain = (orgId: string, chatSessionId: string): SQL => sql`(
+  WITH RECURSIVE chain AS (
+    SELECT head.id, head.previous_run_id FROM ${runs} head
+    WHERE head.org_id = ${orgId} AND head.id = (
+      SELECT ${chatSessions.headRunId} FROM ${chatSessions}
+      WHERE ${chatSessions.id} = ${chatSessionId} AND ${chatSessions.orgId} = ${orgId})
+    UNION
+    SELECT turn.id, turn.previous_run_id FROM ${runs} turn JOIN chain ON turn.id = chain.previous_run_id
+    WHERE turn.org_id = ${orgId}
+  ) SELECT id FROM chain
+)`;
+
 /**
- * What a model still reads of the runs `runIds`, each of which ended before the next one started,
- * in order: their entries from the first one the newest `compaction` step kept, or all of them
- * without one; a step whose first kept entry is gone is passed over. The system instructions, which
- * each run states anew, are left out. One read, whatever the number of runs.
+ * What a model still reads of the runs of `source`, each of which ended before the next one started,
+ * in order: of runs, their entries from the first one the newest `compaction` step kept, or all of
+ * them without one; a step whose first kept entry is gone is passed over. Of a chat conversation,
+ * every entry: what a summary replaced is given back in part (the skills loaded, what the platform
+ * told). The system instructions, which each run states anew, are left out. One read, whatever the
+ * number of runs. `afterId`: only what was stored since.
  *
  * `complete`: false when they weigh more than `byteLimit`, and only the newest are given.
  */
 export async function listConversationEntries(
   scope: OrgScope,
-  runIds: readonly string[],
+  source: ConversationEntriesOf,
   byteLimit: number,
+  afterId = 0,
 ): Promise<{ entries: TranscriptEntry[]; complete: boolean }> {
   const summary = alias(transcriptEntries, "summary");
   const kept = alias(transcriptEntries, "kept");
   const of = (table: typeof transcriptEntries | typeof summary | typeof kept) =>
-    and(eq(table.orgId, scope.orgId), inArray(table.runId, [...runIds]));
+    and(
+      eq(table.orgId, scope.orgId),
+      "runIds" in source
+        ? inArray(table.runId, [...source.runIds])
+        : or(
+            // An array: under this OR, a subquery would be probed with every entry of the instance.
+            sql`${table.runId} = ANY(ARRAY${headChain(scope.orgId, source.chatSessionId)})`,
+            and(eq(table.chatSessionId, source.chatSessionId), isNull(table.runId)),
+          ),
+    );
   // A run's own event states it: anything but an id names no entry.
   const keptFrom = sql`${summary.entry} -> 'data' ->> 'kept_from_entry_id'`;
   const keptId = sql`case when ${keptFrom} ~ '^[0-9]{1,18}$' then (${keptFrom})::bigint end`;
@@ -352,7 +506,10 @@ export async function listConversationEntries(
     .where(
       and(
         of(transcriptEntries),
-        gte(transcriptEntries.id, sql`coalesce((${firstKept}), 0)`),
+        "runIds" in source
+          ? gte(transcriptEntries.id, sql`coalesce((${firstKept}), 0)`)
+          : undefined,
+        gt(transcriptEntries.id, afterId),
         withheldFilter(new Set(["system"])),
       ),
     )
@@ -363,23 +520,6 @@ export async function listConversationEntries(
     entries: rows.map(toEntry),
     complete: !oldest || oldest.newerBytes + oldest.bytes <= byteLimit,
   };
-}
-
-function selectEntries(
-  filters: readonly (SQL | undefined)[],
-  order: SQL | typeof transcriptEntries.id,
-  limit: number,
-) {
-  return db
-    .select({
-      id: transcriptEntries.id,
-      turnId: transcriptEntries.turnId,
-      entry: transcriptEntries.entry,
-    })
-    .from(transcriptEntries)
-    .where(and(...filters))
-    .orderBy(order)
-    .limit(limit);
 }
 
 function toEntry(

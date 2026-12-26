@@ -22,6 +22,8 @@ interface UseRunsOptions {
   kind?: RunKindFilter;
   /** Several travel as one comma-separated value; the route refuses a value outside the enum. */
   status?: RunStatus[];
+  /** Also the messages of the reader's own conversations. Ignored for a schedule's list. */
+  messages?: boolean;
   /** Free text matched against the agent, the error and the run number. */
   search?: string;
   /** The caller's unread runs only. */
@@ -64,6 +66,7 @@ export function useRuns({
   status,
   search,
   unread,
+  messages,
   period,
   spanning,
   spaces,
@@ -95,6 +98,7 @@ export function useRuns({
     kind,
     status: statusKey,
     unread,
+    messages,
     period,
     // The key carries these only where the request does.
     spaceKind: acrossSpaces ? spaces?.spaceKind : undefined,
@@ -116,6 +120,7 @@ export function useRuns({
           status: statusQuery,
           search,
           unread,
+          messages,
           period,
           acrossOrgId: scope.acrossOrgId,
           spaceId: scope.spaceId,
@@ -192,6 +197,7 @@ export async function fetchRunPage(
     status,
     search,
     unread,
+    messages,
     period,
     acrossOrgId,
     spaceId,
@@ -223,6 +229,7 @@ export async function fetchRunPage(
     status,
     q,
     unread: unread || undefined,
+    include_messages: messages || undefined,
     level,
     // Counted back from each page's request: a later page's bound moves by the seconds between
     // them, as « the last 7 days » does.

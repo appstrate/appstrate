@@ -58,6 +58,7 @@ import { errorHandler } from "../../../src/middleware/error-handler.ts";
 import { createRunsEventsRouter } from "../../../src/routes/runs-events.ts";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { verifyRunToken } from "../../../src/lib/verify-run-token.ts";
+import { getRunSinkContext } from "../../../src/services/run-event-ingestion.ts";
 import { serveRunMcp } from "../../../src/services/run-tools-mcp.ts";
 
 const app = getTestApp();
@@ -79,8 +80,8 @@ const TOOLS_PATH = "/run-mcp";
 const toolsApp = new Hono<AppEnv>();
 toolsApp.onError(errorHandler);
 toolsApp.post(TOOLS_PATH, async (c) => {
-  const { runId, run } = await verifyRunToken(c);
-  return serveRunMcp(c, { ...run, id: runId });
+  const { runId } = await verifyRunToken(c);
+  return serveRunMcp(c, (await getRunSinkContext(runId))!);
 });
 
 interface ToolResult {
@@ -162,7 +163,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.3.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };
@@ -176,6 +177,7 @@ describe("run MCP server", () => {
       expect(names).toEqual([
         "log",
         "note",
+        "edit_note",
         "pin",
         "recall_memory",
         "run_history",
@@ -183,15 +185,16 @@ describe("run MCP server", () => {
         "notify",
       ]);
       // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has;
-      // it alone gives the tools that act in Appstrate too.
+      // it alone gives the tools that act in Appstrate too. `propose_settings` is an assistant's.
       expect(Object.keys(manifest.tools_policy).sort()).toEqual(
-        [...names, "start_run", "cancel_run", ...APPSTRATE_TOOL_NAMES].sort(),
+        [...names, "start_run", "cancel_run", "propose_settings", ...APPSTRATE_TOOL_NAMES].sort(),
       );
       // `notify` reaches people and `run_context` returns personal data: an agent receives them by
       // selecting them, never by default.
       expect(manifest.default_tools).toEqual([
         "log",
         "note",
+        "edit_note",
         "pin",
         "recall_memory",
         "run_history",
@@ -519,7 +522,7 @@ describe("run MCP server", () => {
       );
       const result = await callTool(path, bearer(run.id), "note", { content: "one too many" });
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain("archive memory limit");
+      expect(result.content[0]!.text).toContain("the memory is full (100 notes)");
       const rows = await db
         .select()
         .from(packagePersistence)

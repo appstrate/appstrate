@@ -36,6 +36,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { RunUpdate } from "./run-events.ts";
 import type { ModelSizing } from "./model-fit.ts";
+import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 
 /**
  * The organization pages the chat points a reader to: a settings page, or their own models.
@@ -284,9 +285,18 @@ export interface ChatHost {
    * packages, as its own editor and import dialog do after a write.
    */
   onPackagesChanged: () => void;
+  /**
+   * Erases a memory of the assistant (one already gone too); rejects once the host said why it
+   * could not. `null` for a reader who may not (a role preview).
+   */
+  deleteMemory: ((id: number) => Promise<void>) | null;
+  /** A change of its settings the assistant proposed: the host reads it, draws it and answers it. */
+  ProposalCard: ComponentType<{ proposalId: string }>;
   /** The selected model's id, and its display name from the current organization’s catalog. */
   modelId?: string | null;
   modelLabel?: string | null;
+  /** The files the selected model is sent (see `SelectedModel`). */
+  modelSends: FileDelivery;
   /** The selected model's window and threshold, `null` when the browser cannot know them (an alias). */
   modelSizing?: ModelSizing | null;
   /** The signed-in user's first name, greeted on a new conversation; the host derives it as its dashboard does. */

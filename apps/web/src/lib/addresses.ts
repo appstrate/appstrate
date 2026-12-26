@@ -68,6 +68,7 @@ export type StudioRest =
   | "dashboard"
   | "chat"
   | `chat/${string}`
+  | "assistant"
   | "runs"
   | "files"
   | `files/${string}`
@@ -162,13 +163,17 @@ export function isSheetAddress(address: Address): boolean {
   return address.level === "organization" && address.rest.startsWith("packages/");
 }
 
+/** A page of the chat product: the conversations, and My assistant. */
 export function isChatAddress(address: Address): address is Extract<Address, { level: "work" }> {
-  return address.level === "work" && (address.rest === "chat" || address.rest.startsWith("chat/"));
+  return address.level === "work" && /^(chat|assistant)(\/|$)/.test(address.rest);
 }
 
-/** `null` for a new conversation; a segment that does not decode is kept as `useParams` hands it. */
+/**
+ * `null` for a new conversation and outside the conversations; a segment that does not decode is
+ * kept as `useParams` hands it.
+ */
 export function chatConversationOf(address: Address): string | null {
-  if (!isChatAddress(address)) return null;
+  if (address.level !== "work" || !address.rest.startsWith("chat/")) return null;
   const id = address.rest.slice("chat/".length);
   if (!id) return null;
   try {

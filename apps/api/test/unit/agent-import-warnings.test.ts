@@ -101,7 +101,7 @@ describe("the platform integration's default tools", () => {
   it("list `log`", async () => {
     const manifestPath = join(
       import.meta.dir,
-      "../../../../scripts/system-packages/integration-platform-1.3.0/manifest.json",
+      "../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json",
     );
     const manifest = (await Bun.file(manifestPath).json()) as { default_tools: string[] };
     expect(manifest.default_tools).toContain("log");

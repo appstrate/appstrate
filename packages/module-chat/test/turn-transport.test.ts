@@ -13,8 +13,7 @@ import { requestAnswering, transportOver } from "./fake-request.ts";
 const body = turnBody({
   id: "chs_1",
   message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "hi" }] },
-  modelId: "mdl_opus",
-  generation: {},
+  model: { model_id: "mdl_opus" },
   inlineRunsUseChatModel: false,
   contextAllSpaces: false,
   skills: undefined,

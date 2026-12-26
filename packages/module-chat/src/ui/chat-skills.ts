@@ -5,8 +5,8 @@
 
 import { parseScopedName } from "@appstrate/core/naming";
 import { parseSkillUri } from "@appstrate/core/skill-address";
-import type { ChatSkillCommand } from "../commands.ts";
-import { SKILL_DIRECTIVE, directivesOf } from "../directives.ts";
+import type { ChatSkillCommand } from "@appstrate/shared-types/chat/commands";
+import { SKILL_DIRECTIVE, directivesOf } from "@appstrate/shared-types/chat/directives";
 import {
   CHAT_SKILLS_CONTENT_BUDGET_CHARS,
   DEFAULT_SKILL_SELECTION,
@@ -14,7 +14,7 @@ import {
   type ChatSkillSelection,
   type ChatSkillStatus,
   type PinnedSkill,
-} from "../skills.ts";
+} from "@appstrate/shared-types/chat/skills";
 import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 
 /** A conversation's skills as the session routes serve them (`skill_discovery`, `pins`). */

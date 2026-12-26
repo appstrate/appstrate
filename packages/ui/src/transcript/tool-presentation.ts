@@ -8,12 +8,14 @@
 
 import {
   BookOpenIcon,
+  BrainIcon,
   EyeIcon,
   FileTextIcon,
   PencilIcon,
   PlayIcon,
   PlugIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
   UploadIcon,
   WrenchIcon,
@@ -54,12 +56,20 @@ function stringField(input: unknown, key: string): string | undefined {
 }
 
 /** The tools of the platform's integration that the chat has too: a run's call reads as the chat's. */
-const CHAT_TOOLS: ReadonlySet<string> = new Set(["start_run", ...APPSTRATE_TOOL_NAMES]);
+const CHAT_TOOLS: ReadonlySet<string> = new Set([
+  "start_run",
+  "note",
+  "edit_note",
+  "pin",
+  "recall_memory",
+  "propose_settings",
+  ...APPSTRATE_TOOL_NAMES,
+]);
 
 const PLATFORM_TOOL_PREFIX = platformToolName("");
 
 /** The platform's own name of a tool, which a hosted run is given under its integration's namespace. */
-function platformOwnName(toolName: string): string {
+export function platformOwnName(toolName: string): string {
   return toolName.startsWith(PLATFORM_TOOL_PREFIX)
     ? toolName.slice(PLATFORM_TOOL_PREFIX.length)
     : toolName;
@@ -127,6 +137,14 @@ function ownTarget(
         Icon: FileTextIcon,
         target: stringField(input, "uri") ?? stringField(input, "path"),
       };
+    case "note":
+    case "edit_note":
+    case "pin":
+      return { Icon: BrainIcon, target: stringField(input, "key") };
+    case "recall_memory":
+      return { Icon: BrainIcon, target: stringField(input, "q") };
+    case "propose_settings":
+      return { Icon: SlidersHorizontalIcon };
     // Pi's own tools, under these names in a run executed by the CLI.
     case "bash":
     case "write":

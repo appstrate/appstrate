@@ -24,4 +24,5 @@ export * from "./webhooks.ts";
 export * from "./oidc.ts";
 export * from "./chat.ts";
 export * from "./transcript.ts";
+export * from "./assistant.ts";
 export * from "./types.ts";

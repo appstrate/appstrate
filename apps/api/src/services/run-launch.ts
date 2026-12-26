@@ -46,6 +46,7 @@ import {
   type RunPipelineParams,
 } from "./run-pipeline.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
+import { assertAssistantLaunch } from "./assistant/launch.ts";
 
 /** What a launch runs, found and judged ready for its actor. */
 export interface RunDefinition extends Pick<
@@ -196,6 +197,7 @@ export async function launchRun(
   const { agent } = launched;
   const { input, replayed, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
+  if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
   // The agent's input schema is for a message: results alone bring none.
   const answersAlone = !!asked.openingEntries?.length && input === undefined && !replayed;
   const inputSchema =

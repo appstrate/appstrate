@@ -7,7 +7,7 @@ import { platformToolName } from "@appstrate/core/integration";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runner-pi";
 import type { OrgScope } from "../../lib/scope.ts";
-import type { ConversationTurn, RunContinuation } from "../run-continuation.ts";
+import { opensTurn, type ConversationTurn, type RunContinuation } from "../run-continuation.ts";
 import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 import type { AppstrateRunPlan } from "./types.ts";
@@ -43,26 +43,22 @@ const conversationTooLong = () =>
  * kept, or all of them without a summary, then those its launch opened its own transcript on. A
  * turn older than the summary may be gone.
  */
-async function readEntries(
+async function readConversationEntries(
   scope: OrgScope,
   runId: string,
-  turns: RunContinuation["turns"],
+  { turns }: RunContinuation,
 ): Promise<TranscriptEntry[]> {
   const runIds = turns.map((turn) => turn.runId);
   const { entries, complete } = await listConversationEntries(
     scope,
-    [...runIds, runId],
+    { runIds: [...runIds, runId] },
     HISTORY_BYTE_LIMIT,
   );
   if (!complete) throw conversationTooLong();
-  const tasks = new Set(
-    entries.flatMap((entry) =>
-      entry.kind === "message" && entry.role === "user" ? [entry.turn_id] : [],
-    ),
-  );
+  const opened = new Set(entries.flatMap((entry) => (opensTurn(entry) ? [entry.turn_id] : [])));
   const summarized = resolveSummaryCheckpoint(entries) !== undefined;
   const first = summarized ? runIds.indexOf(entries[0]!.turn_id) + 1 : 0;
-  const gone = runIds.slice(first).find((turn) => !tasks.has(turn));
+  const gone = runIds.slice(first).find((turn) => !opened.has(turn));
   if (gone) throw transcriptGone(gone);
   return entries;
 }
@@ -80,13 +76,14 @@ function unfinished({ status }: ConversationTurn) {
 export async function loadRunHistory(
   scope: OrgScope,
   runId: string,
-  { turns }: RunContinuation,
+  continuation: RunContinuation,
   model: AppstrateRunPlan["llmConfig"],
 ): Promise<{
   history: NonNullable<PiRunnerOptions["history"]>;
   continues: NonNullable<PlatformPromptFacts["continues"]>;
 }> {
-  const entries = await readEntries(scope, runId, turns);
+  const { turns } = continuation;
+  const entries = await readConversationEntries(scope, runId, continuation);
   const sameModel = new Set(
     turns
       .filter(

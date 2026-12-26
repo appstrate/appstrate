@@ -87,6 +87,7 @@ import { assertSpaceInScope } from "../services/space-lookup.ts";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
+import { assertNoRemoteAssistant } from "../services/assistant/launch.ts";
 
 /** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
 async function assertSandboxEgressEnforceable(
@@ -312,8 +313,8 @@ export function createRunsRemoteRouter() {
         // Server-resolved attribution. The runner names the package; we
         // load manifest+prompt from our own catalog. No fingerprint
         // reconciliation, no shadow row, no "Inline" badge.
-        //
-        // FIRST, and before the draft-authority gate below: this is where the
+        await assertNoRemoteAssistant(src.packageId, actor);
+        // Before the draft-authority gate below: this is where the
         // execution question is asked, and its `not_placed` answer is the same
         // 404 a nonexistent id gets. The platform run route gets that ordering
         // from its middleware (`requireAgent()` loads the agent before the

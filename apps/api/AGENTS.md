@@ -134,7 +134,7 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     the scheduler tick ask the same verdict (`agentExecutionBlock`) with no middleware.
 - **One rule per resource, whatever the door**. Every operation of the MCP catalog is also
   reachable through `invoke_operation`, dispatched in-process, with every kind of credential:
-  session, CLI and MCP instance tokens, chat loopback bearers, API keys, third-party OAuth clients,
+  session, CLI and MCP instance tokens, the bearer of a run or a chat message, API keys, third-party OAuth clients,
   end-user tokens. A few paths are left out (`isExcludedOperation`, `modules/mcp/catalog.ts`); the
   credential proxy is one, and `call_integration_tool` re-enters it. So:
   - A dedicated tool or route is never a boundary on its own.
@@ -142,7 +142,7 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     credential; an MCP instance token is the `user` principal, not a delegate).
   - List the doors × credentials that reach the resource, and put the rule in the service,
     computed from the caller, so every door calls one function and none restates it.
-  - Test with the chat's loopback token AND a real minted MCP instance token, not only a session.
+  - Test with a message's bearer (`test/helpers/message-headers.ts`) AND a real minted MCP instance token, not only a session.
   - Worked example: `services/credential-proxy/access.ts` (`authorizeProxyCall` for a run,
     `reachOutsideRun` outside one).
 - **Model credentials**: who pays a model call is `requestPayerUserId(c)`
@@ -220,12 +220,17 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     (`packages/runner-pi/src/harness-tools.ts`). `output` exists when the agent declares an
     `output.schema`; `publish_file` on every run, with a workspace `path` only when there is a
     workspace (`services/run-loop/run-file-publisher.ts`).
-  - `log`, `note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`, `start_run`,
-    `cancel_run` are tools of the `@appstrate/platform` system integration, declared like any other
+  - `log`, `note`, `edit_note`, `pin`, `recall_memory`, `run_history`, `run_context`, `notify`,
+    `start_run`, `cancel_run`, and `propose_settings` for a personal assistant, are tools of the
+    `@appstrate/platform` system integration, declared like any other
     (`services/run-tools-mcp.ts`). `start_run` / `cancel_run` work only on a loop this platform
     hosts; a child's end reaches its parent's loop through `PiRunner`'s `childRuns` port
     (`packages/runner-pi/src/child-runs.ts`, `../../docs/architecture/RUN_TREES.md`).
   - Outbound third-party API access goes through integrations only.
+- **Personal assistant** (`spaces.assistant_package_id`, `services/assistant/`): an agent only its
+  owner changes, from the dashboard. A new write that names an agent, or a skill it loads, takes an
+  `AgentWriter` and calls `assertAssistantWrite` in the service; the list of writes, and the test
+  that proves it: `../../docs/architecture/ASSISTANT.md`.
 - **System agents**: system and local agents all live in the DB. System ones are loaded from the
   `system-packages/` archives at boot with `orgId: null` (`syncSystemPackagesToDb`).
 - **Space packages** (`space_packages`). ONE row = the package is placed in that space, and its

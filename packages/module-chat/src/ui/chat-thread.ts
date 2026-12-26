@@ -214,7 +214,7 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
   return source?.role === "assistant" ? source.end : null;
 }
 
-/** Whether ended runs started the turn behind `message` (`run-wake.ts`), not the user message above. */
+/** Whether ended runs started the turn behind `message` (`chat-messages/wake.ts` of the API), not the user message above. */
 export function startedByRuns(message: unknown): boolean {
   const source = chatSourceOf(message);
   return (
@@ -233,9 +233,17 @@ export function startedByRuns(message: unknown): boolean {
 type LikePart = Exclude<ThreadMessageLike["content"], string>[number];
 type LikeAttachment = NonNullable<ThreadMessageLike["attachments"]>[number];
 
-/** The turn's own failure is the message's error (`MessageError`), never one of its steps. */
-function ownFailure(entry: PublicTranscriptEntry, end: ChatTurnEnd | null): boolean {
-  return entry.kind === "step" && entry.type === "error" && turnFailed(end);
+/**
+ * The steps a reply does not draw: the turn's own failure, which is the message's error
+ * (`MessageError`), and a warning of level info, which says of the run replied to what somebody
+ * chose for it: its page tells it.
+ */
+function leftOut(entry: PublicTranscriptEntry, end: ChatTurnEnd | null): boolean {
+  if (entry.kind !== "step") return false;
+  return (
+    (entry.type === "error" && turnFailed(end)) ||
+    (entry.type === "warning" && entry.level === "info")
+  );
 }
 
 const itemsOfReply = new WeakMap<AssistantThreadMessage, readonly TranscriptItem[]>();
@@ -247,7 +255,7 @@ const itemsOfReply = new WeakMap<AssistantThreadMessage, readonly TranscriptItem
 export function replyItems(message: AssistantThreadMessage): readonly TranscriptItem[] {
   let items = itemsOfReply.get(message);
   if (!items) {
-    const entries = message.entries.filter((entry) => !ownFailure(entry, message.end));
+    const entries = message.entries.filter((entry) => !leftOut(entry, message.end));
     items = transcriptItems(entries, message.live, { running: message.running });
     itemsOfReply.set(message, items);
   }

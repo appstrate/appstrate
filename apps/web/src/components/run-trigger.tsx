@@ -12,14 +12,20 @@ import {
   Workflow,
   Globe,
   GitBranch,
+  MessageSquare,
   type LucideIcon,
 } from "lucide-react";
 import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageHref } from "../hooks/use-run-page-href";
+import { useChatPath } from "../hooks/use-scope";
 import { runReference } from "../lib/run-title";
 import { getRunTriggerActor, getRunTriggerType } from "../lib/run-trigger";
+
+/** A link of the cell, raised over the row's own. */
+const OVER_ROW_LINK_CLASS =
+  "focus-visible:outline-ring relative z-10 -my-1.5 flex min-w-0 items-center rounded-sm py-1.5 hover:underline focus-visible:outline-2";
 
 function runnerIcon(kind: string | null | undefined): LucideIcon {
   if (kind === "cli") return Terminal;
@@ -79,12 +85,19 @@ function OriginRunLine({
   );
   if (!href) return line;
   return (
-    <Link
-      to={href}
-      state={{ runNumber: origin.runNumber }}
-      className="focus-visible:outline-ring relative z-10 -my-1.5 flex min-w-0 items-center rounded-sm py-1.5 hover:underline focus-visible:outline-2"
-    >
+    <Link to={href} state={{ runNumber: origin.runNumber }} className={OVER_ROW_LINK_CLASS}>
       {line}
+    </Link>
+  );
+}
+
+/** The conversation a message is in, which only its reader sees listed. */
+function MessageLine({ conversationId }: { conversationId: string }) {
+  const { t } = useTranslation("agents");
+  const chat = useChatPath();
+  return (
+    <Link to={chat(conversationId, "all")} className={OVER_ROW_LINK_CLASS}>
+      <TriggerLine icon={MessageSquare} label={t("run.triggerType.message")} />
     </Link>
   );
 }
@@ -92,12 +105,13 @@ function OriginRunLine({
 /**
  * Displays the run trigger as icon + label. Priority order:
  *
- *   1. Another run: that run, or the person it runs as when the reader may not read it
- *   2. Schedule (cron-driven)
- *   3. End-user impersonation
- *   4. API key (e.g. CI integrations without runner metadata)
- *   5. Runner label (CLI hostname, GitHub Action workflow, …)
- *   6. Dashboard user
+ *   1. A chat message: its conversation
+ *   2. Another run: that run, or the person it runs as when the reader may not read it
+ *   3. Schedule (cron-driven)
+ *   4. End-user impersonation
+ *   5. API key (e.g. CI integrations without runner metadata)
+ *   6. Runner label (CLI hostname, GitHub Action workflow, …)
+ *   7. Dashboard user
  */
 export function RunTrigger({
   run,
@@ -108,6 +122,7 @@ export function RunTrigger({
   agentName: (run: NamedRun) => string;
 }) {
   const { t } = useTranslation("agents");
+  if (run.message_session_id) return <MessageLine conversationId={run.message_session_id} />;
   if (getRunTriggerType(run) === "parent") {
     const parent = t("run.triggerType.parent");
     const actor = getRunTriggerActor(run);

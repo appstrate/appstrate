@@ -25,6 +25,8 @@ const budget: SessionSummary = {
   unread: false,
   generating: false,
   active_runs: 0,
+  model_id: null,
+  generation: null,
   updatedAt: "",
   spaceId: "spc_a",
   restricted: false,

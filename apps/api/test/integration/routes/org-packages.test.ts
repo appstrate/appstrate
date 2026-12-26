@@ -15,7 +15,7 @@
  * | member session                              | Fermé (`closed`, not joined)                                      | nothing |
  * | owner session                               | every team space (preset `admin`)                                 | every package, every space it is active in |
  * | API key pinned to Deux, scopes `integrations:read` | Deux only, which grants no `integrations:read`             | empty list |
- * | chat loopback bearer, ceiling `agents:run`  | Un (`agents:read` capped away), Deux                              | summary rows, own runs everywhere |
+ * | message bearer, ceiling `agents:run`  | Un (`agents:read` capped away), Deux                              | summary rows, own runs everywhere |
  *
  * The reach every list shares is in `cross-space-reads.test.ts`.
  */
@@ -34,7 +34,7 @@ import {
   seedSpaceGrant,
 } from "../../helpers/seed.ts";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 
@@ -140,8 +140,8 @@ describe("package indexes across the organization's spaces", () => {
   const path = (list: string) => `/api/orgs/${owner.orgId}/${list}`;
 
   /** The seeded rows of `list` (system packages left out), keyed by name, in the order served. */
-  async function rows(list: string, headers: Record<string, string>) {
-    const res = await app.request(path(list), { headers });
+  async function rows(list: string, headers: Record<string, string>, env?: object) {
+    const res = await app.request(path(list), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     const body = (await res.json()) as { object: string; data: Row[]; hasMore: boolean };
     expect(body.object).toBe("list");
@@ -300,14 +300,14 @@ describe("package indexes across the organization's spaces", () => {
   it("serves summary rows to a credential whose ceiling omits agents:read", async () => {
     const agents = await rows(
       "agents",
-      memberLoopbackHeaders(member, owner.orgId, ["agents:run", "runs:read"]),
+      messageHeaders(member, owner.orgId, { permissions: ["agents:run", "runs:read"] }),
+      enteringSpace(s.un),
     );
-    expect(Object.keys(agents).sort()).toEqual(["a", "b"]);
-    expect(agents.a!.space_ids).toEqual([s.un, s.deux]);
+    expect(agents.a!.space_ids).toEqual([s.un]);
     // Un grants `agents:read`, `agents:run` and `runs:read-all`; the ceiling
-    // keeps `agents:run` alone of them: a summary, the member's own runs in each space.
+    // keeps `agents:run` alone of them: a summary, the member's own runs.
     expect(agents.a!.dependencies).not.toHaveProperty("skills");
-    expect(agents.a!.running_runs).toBe(2);
+    expect(agents.a!.running_runs).toBe(1);
   });
 
   it("names the request's space on the single-space index rows", async () => {

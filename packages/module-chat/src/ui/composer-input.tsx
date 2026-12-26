@@ -16,7 +16,7 @@ import { mergeRegister } from "@lexical/utils";
 import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND } from "lexical";
 import { useComposerAttach } from "./composer-attach.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
-import { markdownDirectiveFormatter } from "../directives.ts";
+import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
 import { ComposerDirectiveChip } from "./directive-chip.tsx";
 import { COMPOSER_INPUT_CLASS } from "./phone-text.ts";
 import { shouldBlurAfterRunStart } from "./run-start-focus.ts";

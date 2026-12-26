@@ -75,7 +75,7 @@ describe("deletePackageRuns", () => {
     const runA = await seed("success");
     const runB = await seed("failed");
 
-    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toBe(2);
+    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({ deleted: 2, messagesKept: 0 });
 
     for (const runId of [runA, runB]) {
       const jobs = await deletionJobsFor(runId);
@@ -136,7 +136,7 @@ describe("deletePackageRuns", () => {
     // A RUNNING run of another package is none of this delete's business — the
     // active-run guard is scoped to the package being emptied, exactly like the
     // route-level count it replaced.
-    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toBe(1);
+    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({ deleted: 1, messagesKept: 0 });
 
     const surviving = await db.select({ id: runs.id }).from(runs).where(eq(runs.orgId, ctx.orgId));
     expect(surviving.map((r) => r.id)).toEqual([other.id]);

@@ -14,7 +14,7 @@ import { AssistantRuntimeProvider, useAui, type CompleteAttachment } from "@assi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { EMPTY_TRANSCRIPT } from "@appstrate/ui/transcript/state";
-import { AGENT_DIRECTIVE, serializeDirective } from "../src/directives.ts";
+import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { agentOfTurn } from "../src/ui/agent-prompt-part.ts";
 import { resumeMessage } from "../src/ui/auth-offer.ts";
 import { refusedTurnIdOf } from "../src/ui/chat-thread.ts";
@@ -110,6 +110,7 @@ async function open(...refusals: string[]) {
     serverGenerating: undefined,
     onCreated: () => {},
     turnSkills: { takeForTurn: () => undefined },
+    choiceForTurn: () => ({}),
     getCreation: () => undefined,
   };
   function Conversation() {

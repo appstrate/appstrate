@@ -114,4 +114,14 @@ describe("fetchRunPage", () => {
       unread: true,
     });
   });
+
+  it("asks for the messages of the chat only when told to", async () => {
+    const asked = async (messages?: boolean) => {
+      get.mockClear();
+      await fetchRunPage({ messages, acrossOrgId: null, limit: 15 });
+      return (get.mock.calls[0]![1] as { params: { query: object } }).params.query;
+    };
+    expect(await asked(true)).toMatchObject({ include_messages: true });
+    expect(await asked()).toMatchObject({ include_messages: undefined });
+  });
 });

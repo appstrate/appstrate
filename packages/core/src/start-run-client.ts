@@ -17,7 +17,7 @@ import {
  *
  * A caller that DOES have one (a chat turn, whose ceiling is
  * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it. See
- * `module-chat/src/run-budget.ts`.
+ * `apps/api/src/services/chat-messages/run-budget.ts`.
  */
 export const START_RUN_MAX_MS = 30 * 60_000;
 export const START_RUN_BACKOFF_MS = 500;

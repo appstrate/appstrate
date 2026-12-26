@@ -71,9 +71,14 @@ class PlainNode {
   contains(node: PlainNode | null): boolean {
     return node === this || (node?.parentNode ? this.contains(node.parentNode) : false);
   }
+  getRootNode() {
+    return this.ownerDocument;
+  }
   addEventListener = noop;
   removeEventListener = noop;
   scrollIntoView = noop;
+  focus = noop;
+  matches = () => false;
   querySelector = () => null;
 }
 

@@ -45,6 +45,7 @@ import { getPackage } from "./package-catalog.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { readVersionArchive, requirePublishedPrompt } from "./package-versions.ts";
 import { resolveExportVersion } from "./bundle-assembly.ts";
+import { assistantHasNoVersion, assistantOwner } from "./assistant/lock.ts";
 import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { validateManifest } from "@appstrate/core/validation";
@@ -113,7 +114,11 @@ export async function resolveRegistryAgent(
     });
   }
 
-  if (stage === "draft") {
+  // An assistant has no version: named, it is refused, else the run takes what its owner saved.
+  const assistant = stage === "published" && (await assistantOwner(packageId)) !== null;
+  if (assistant && spec) throw assistantHasNoVersion();
+
+  if (stage === "draft" || assistant) {
     // `getPackage` already returned the draft state (`draftManifest`/
     // `draftContent`). Run the full AFPS structural validation —
     // type-dispatched so an agent with a corrupt `dependencies` shape,

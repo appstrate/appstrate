@@ -47,6 +47,8 @@ interface RunListProps {
   agent?: string;
   period?: RunPeriod;
   unread?: boolean;
+  /** Also the messages of the reader's own conversations. */
+  messages?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
@@ -75,6 +77,7 @@ export function RunList({
   agent,
   period,
   unread,
+  messages,
   spanning = false,
   spaces,
   levels,
@@ -100,6 +103,7 @@ export function RunList({
     search: querySearch || undefined,
     period,
     unread,
+    messages,
   };
   const query = useRuns({ ...request, level: levels?.level });
   const { data, isLoading, isError, error } = query;

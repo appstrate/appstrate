@@ -6,7 +6,7 @@
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { TranscriptStreamFrame } from "@appstrate/core/transcript";
+import { toPublicTranscriptEntry, type TranscriptStreamFrame } from "@appstrate/core/transcript";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { logger } from "../../lib/logger.ts";
@@ -158,7 +158,7 @@ export async function streamResponse(
   const ended = await reader.readRun();
   if (!ended) throw new Error("The run was deleted");
   for await (const entry of storedEntries(reader, lastEntry)) {
-    take({ event: "entry", data: entry });
+    take({ event: "entry", data: toPublicTranscriptEntry(entry) });
     await drained();
   }
   begin();

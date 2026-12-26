@@ -88,6 +88,7 @@ import { createOrgIntegrationsRouter } from "../../src/routes/org-integrations.t
 import { createOrgPackagesRouter } from "../../src/routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "../../src/routes/connection-requests.ts";
 import { createCrossSpaceReadsRouter } from "../../src/routes/cross-space-reads.ts";
+import { createAssistantRouter } from "../../src/routes/assistant.ts";
 import orgsRouter from "../../src/routes/organizations.ts";
 import { ORG_PATH_MIDDLEWARE } from "../../src/middleware/org-path-context.ts";
 import meRouter from "../../src/routes/me.ts";
@@ -325,6 +326,7 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
 
   app.route("/api/orgs", orgsRouter);
   app.route("/api/orgs", createCrossSpaceReadsRouter());
+  app.route("/api/orgs", createAssistantRouter());
   // The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
   app.route("/api/orgs", createOrgRealtimeRouter());
   app.route("/api/me", meRouter);

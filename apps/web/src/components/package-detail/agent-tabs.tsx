@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { MemoryPanel } from "../persistence/memory-panel";
+import { useOwnPersonalSpaceId } from "../../hooks/use-spaces";
 import { useSchedules } from "../../hooks/use-schedules";
 import { schemaHasFileFields } from "@appstrate/core/form";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
@@ -23,11 +24,15 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   // The overview's counters open this tab already filtered.
   const list = usePanelListParams(AGENT_RUN_PARAMS);
+  // An assistant is an agent of its person's own space.
+  const { data: detail } = usePackageDetail("agent", packageId);
+  const { spaceId: personal } = useOwnPersonalSpaceId();
 
   return (
     <ScopedRunList
       scope={{ packageId }}
       list={list}
+      withMessages={personal !== null && detail?.home_space_id === personal}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
           <AgentRunButton packageId={packageId} />

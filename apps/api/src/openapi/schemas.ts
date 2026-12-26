@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { API_METHODS } from "@appstrate/core/api-access";
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
@@ -15,6 +14,7 @@ import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-pay
 import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
+import { API_ACCESS_PROPERTIES, assistantSchemas } from "./assistant-schemas.ts";
 import { extensibleEnum } from "./extensible-enum.ts";
 import { manifestSchemas } from "./manifest-schemas.ts";
 import {
@@ -1689,18 +1689,7 @@ export const schemas = {
                   type: "object",
                   description:
                     "The agent's limit on `api_call` (`_meta[\"dev.appstrate/api\"]`): a run's calls outside it answer `403 api_access_refused`. Absent: no limit. An empty array allows nothing (a stored limit that cannot be read).",
-                  properties: {
-                    methods: {
-                      type: "array",
-                      items: { type: "string", enum: [...API_METHODS] },
-                    },
-                    uris: {
-                      type: "array",
-                      items: { type: "string" },
-                      description:
-                        "`authorized_uris` patterns, matched without query string and fragment.",
-                    },
-                  },
+                  properties: API_ACCESS_PROPERTIES,
                 },
               },
             },
@@ -1919,8 +1908,8 @@ export const schemas = {
     // Every field a run response carries unconditionally. The list/detail/
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
-    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt` and
-    // `final_message` are detail-only (added by `getRunFull`) and stay optional. Keeping this
+    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
+    // `final_message` (added by `getRunFull`) and `can_reply` are detail-only and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -1969,6 +1958,7 @@ export const schemas = {
       "root_run_id",
       "previous_response_id",
       "conversation_id",
+      "message_session_id",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -2243,6 +2233,11 @@ export const schemas = {
         description:
           "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text.",
       },
+      can_reply: {
+        type: "boolean",
+        description:
+          "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module.",
+      },
       unread: {
         type: "boolean",
         description:
@@ -2316,6 +2311,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
+      },
+      message_session_id: {
+        type: ["string", "null"],
+        description:
+          "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
       },
       tool_call_count: {
         type: ["integer", "null"],
@@ -4073,6 +4073,7 @@ export const schemas = {
       },
     },
   },
+  ...assistantSchemas,
   ...responseSchemas,
   ...sseEventSchemas,
 } as const;
@@ -4081,6 +4082,7 @@ const {
   inline_manifest: _inlineManifest,
   inline_prompt: _inlinePrompt,
   final_message: _finalMessage,
+  can_reply: _canReply,
   ...runListRowProperties
 } = schemas.Run.properties;
 /** A run list row: `Run` without its detail-only fields, only `id` guaranteed (`?fields=`). */

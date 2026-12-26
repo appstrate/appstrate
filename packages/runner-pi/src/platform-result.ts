@@ -23,7 +23,12 @@ import {
 } from "@appstrate/core/connect-offer";
 import { formatTurnBudgetNote, turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { FILE_NAME_META_KEY } from "@appstrate/core/file-uri";
-import { readToolPresentation, type ToolPresentation } from "@appstrate/core/mcp-presentation";
+import {
+  memoryChangeSchema,
+  readToolPresentation,
+  type MemoryChange,
+  type ToolPresentation,
+} from "@appstrate/core/mcp-presentation";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
 import {
@@ -74,6 +79,19 @@ export interface PlatformToolResult {
   relayed?: true;
   /** The platform's `readToolPresentation`: the UI stream's metadata, never the model's. */
   presentation?: ToolPresentation;
+  /** The note the call changed, stored for the reader's screen; set for the platform's own tools alone. */
+  memory?: MemoryChange;
+}
+
+/**
+ * The note a result of the platform's own run tools changed, as a field of the Pi result it became.
+ * Never read off another server's result, which could claim one.
+ */
+export function memoryChangeOf(result: CallToolResult): Pick<PlatformToolResult, "memory"> {
+  const parsed = memoryChangeSchema.safeParse(
+    (result.structuredContent as { memory?: unknown } | undefined)?.memory,
+  );
+  return parsed.success && result.isError !== true ? { memory: parsed.data } : {};
 }
 
 /** How far a loop is, as its budget note states it. */

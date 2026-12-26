@@ -711,6 +711,7 @@ const ALERT_REASON_KEYS: Record<string, string> = {
 /** The warnings worded here; any other says its stored message. */
 const WARNING_KEYS: Record<string, string> = {
   appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
+  model_fallback: "transcript.step.warning.model_fallback",
 };
 
 /** A run as a step names it: its name, else its agent's id, else its own. */

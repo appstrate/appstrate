@@ -7,6 +7,12 @@ import type { paths } from "../../apps/web/src/api/schema.d.ts";
 type RunRow =
   paths["/api/runs"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
+/** What a run's own read adds to it. */
+type RunDetail = Pick<
+  paths["/api/runs/{id}"]["get"]["responses"][200]["content"]["application/json"],
+  "can_reply"
+>;
+
 type RunsSummary =
   paths["/api/orgs/{orgId}/runs/summary"]["get"]["responses"][200]["content"]["application/json"];
 
@@ -28,6 +34,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   root_run_id: null,
   previous_response_id: null,
   conversation_id: null,
+  message_session_id: null,
   origin_run: null,
   previous_run: null,
   sub_runs: null,
@@ -54,7 +61,11 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
  * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
  * a run pushed on `runs` is answered too.
  */
-export async function stubRunTree(page: Page, spaceId: string, lead: Partial<RunRow> = {}) {
+export async function stubRunTree(
+  page: Page,
+  spaceId: string,
+  lead: Partial<RunRow & RunDetail> = {},
+) {
   const under = (origin: { id: string; runNumber: number; agent_name: string }) =>
     ({
       origin_run_id: origin.id,

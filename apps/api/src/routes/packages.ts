@@ -61,10 +61,9 @@ import {
   CONFIG_BY_TYPE,
   assertContentConforms,
   assertArchiveContentConforms,
-  assertManifestConforms,
   type PackageTypeConfig,
 } from "../services/package-items/config.ts";
-import { validateManifest, type ManifestIssue, type PackageType } from "@appstrate/core/validation";
+import type { PackageType } from "@appstrate/core/validation";
 import { getSpaceScope } from "../lib/scope.ts";
 import { decodeSkillMarkdown } from "@appstrate/afps-shared/companion-files";
 import { SLUG_REGEX, attachmentDisposition } from "@appstrate/core/naming";
@@ -142,6 +141,10 @@ import { forkPackage } from "../services/package-fork.ts";
 import { tryParseSkillOnlyZip } from "../services/skill-zip.ts";
 import { fetchGithubDirectory, GithubImportError } from "../services/github-import.ts";
 import { validateAgentIntegrationSelections } from "../services/integration-scope-validation.ts";
+import {
+  assertAgentIntegrationScopesValid,
+  validateManifestForRoute,
+} from "../services/authored-manifest.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { buildServedSkills, servedSkillsContext } from "../services/served-skills.ts";
 import { assertSpaceId, isSpaceId } from "../lib/ids.ts";
@@ -187,130 +190,11 @@ import {
   notFound,
   conflict,
   internalError,
-  validationFailed,
-  type ValidationFieldError,
 } from "../lib/errors.ts";
-import { parsePathMessages } from "../lib/field-errors.ts";
 import { isManifestTextFallback } from "../lib/manifest-utils.ts";
-
-/**
- * The 400 items of an invalid manifest, each coded `invalid_manifest`: one per structured
- * issue. A dispatcher-level failure comes as strings only.
- */
-function manifestErrorsToFieldErrors(result: {
-  errors: string[];
-  issues?: ManifestIssue[];
-}): ValidationFieldError[] {
-  if (!result.issues) {
-    return parsePathMessages(result.errors, {
-      code: "invalid_manifest",
-      title: "Invalid Manifest",
-      fieldPrefix: "manifest.",
-    });
-  }
-  return result.issues.map((issue) => ({
-    field: issue.path ? `manifest.${issue.path}` : "manifest",
-    code: "invalid_manifest",
-    title: "Invalid Manifest",
-    message: issue.message,
-  }));
-}
-
-/**
- * After `validateManifest` accepts an agent manifest,
- * cross-check that any `integrations_configuration[id]` selection (§4.4)
- * is a subset of the referenced integration's catalog. Skips silently for
- * non-agent types, integrations with no configuration entry, and
- * integrations not visible to the org (the latter handled by run-time dep
- * validation).
- *
- * `requireCallableTools` adds the freeze-point gates on top. It belongs
- * to the paths that FREEZE an artifact (publish, import), never to a draft
- * write: the editor's own add-integration → tick-a-tool flow autosaves
- * through the empty state.
- */
-async function assertAgentIntegrationScopesValid(
-  manifest: Record<string, unknown>,
-  c: Context<AppEnv>,
-  requireCallableTools = false,
-): Promise<void> {
-  const scopeErrors = await validateAgentIntegrationSelections({
-    manifest,
-    orgId: c.get("orgId"),
-    requireCallableTools,
-  });
-  if (scopeErrors.length > 0) {
-    throw validationFailed(scopeErrors);
-  }
-}
-
-/**
- * The manifest gate every package write goes through — schema validation, the
- * route/manifest `type` agreement check, then the integration-scope subset
- * check — returning the VALIDATED (normalized) manifest callers persist.
- *
- * `direction` says where the manifest came from, and both policies key off it:
- *
- * - `"author"` — the manifest is in THIS request (create; a PATCH supplying
- *   `manifest`). The `type` gate applies: the route family fixes the package
- *   type while `validateManifest` dispatches purely on the manifest's own root
- *   `type`, so without it a wrong-type manifest validates against ITS OWN
- *   schema and then has `type` rewritten to the route's downstream —
- *   persisting a manifest no schema ever accepted. A retired `dependencies`
- *   key rejects.
- * - `"stored"` — the manifest is already persisted (PATCH content-only
- *   carry-forward; publishing an existing draft). NO `type` gate: stored
- *   artifacts are tolerated on read, and gating here would make a
- *   legacy drifted draft permanently un-publishable. A retired `dependencies`
- *   key is tolerated so such a draft stays editable and publishable.
- *
- * `direction` is orthogonal to `opts.requireCallableTools`: it says where the
- * bytes came from, not whether they are being frozen. Publishing a draft is
- * `"stored"` yet must run the declared-but-empty gate; a PATCH carrying a
- * manifest is `"author"` yet must not.
- */
-async function validateManifestForRoute(
-  manifest: unknown,
-  expectedType: PackageType,
-  c: Context<AppEnv>,
-  direction: "author" | "stored",
-  opts: {
-    requireCallableTools?: boolean;
-    previous?: Record<string, unknown>;
-  } = {},
-): Promise<Record<string, unknown> & { name: string }> {
-  const result = validateManifest(
-    manifest,
-    direction === "stored" ? { retiredDependencyKeys: "tolerate" } : undefined,
-  );
-  if (!result.valid) {
-    throw validationFailed(manifestErrorsToFieldErrors(result));
-  }
-  // Every AFPS manifest schema requires `name` as a string, so the validated
-  // shape always carries it — callers use it as the package id.
-  const validated = result.manifest as Record<string, unknown> & { name: string };
-
-  // Checked AFTER validation so a missing/unknown `type` keeps producing the
-  // validator's own typed `type:` error rather than a mismatch message.
-  if (direction === "author" && validated.type !== expectedType) {
-    throw validationFailed([
-      {
-        field: "manifest.type",
-        code: "invalid_manifest",
-        title: "Invalid Manifest",
-        message: `expected "${expectedType}", received "${String(validated.type)}"`,
-      },
-    ]);
-  }
-
-  if (direction === "author") {
-    // A `"stored"` manifest meets the same policy at its write, via `assertArchiveContentConforms`.
-    assertManifestConforms(expectedType, validated);
-    await assertPackageDependenciesAccessible(c, validated, opts.previous);
-  }
-  await assertAgentIntegrationScopesValid(validated, c, opts.requireCallableTools);
-  return validated;
-}
+import { endAssistantRole } from "../services/assistant/assistant.ts";
+import { assertNotAssistant, assistantOwner } from "../services/assistant/lock.ts";
+import { lockIdleAgent } from "../services/state/runs.ts";
 
 // ═══════════════════════════════════════════════
 // Shared helpers for package CRUD routes
@@ -1184,6 +1068,8 @@ function makeCreateVersionHandler(rcfg: PackageRouteConfig) {
     }
 
     await loadOrgItemOr404(rcfg, orgId, itemId);
+    // Its runs read the draft: a version would only be a copy for somebody else.
+    await assertNotAssistant(itemId, "Publishing a version");
 
     // Parse optional version override from request body. The body itself is
     // optional (OpenAPI `requestBody.required: false` — the SPA omits it
@@ -1846,6 +1732,11 @@ export function createPackagesRouter() {
           reportPermissionDenial(c, "integrations:configure");
           throw forbidden(refusal);
         }
+        // Another space's people will edit it: it stops being an assistant, once its runs are over.
+        if ((await assistantOwner(packageId, tx)) !== null) {
+          await lockIdleAgent(tx, { orgId }, packageId);
+          await endAssistantRole(tx, orgId, packageId);
+        }
         await tx
           .update(packages)
           .set({ homeSpaceId: target })
@@ -2365,6 +2256,7 @@ export function createPackagesRouter() {
 
     if (existing) {
       await assertPackageMutationAccess(c, packageId, "write");
+      await assertNotAssistant(packageId, "Importing over it");
       await assertExistingPackageActivationAccess(c, packageId, existing.type);
     }
     await assertPackageDependenciesAccessible(

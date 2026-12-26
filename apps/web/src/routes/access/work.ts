@@ -172,4 +172,11 @@ export const CHAT_ROUTES = {
     anyOf: ["chat:read"],
     operations: ["getChatSession"],
   },
+  // The reader's own, the same from every space.
+  "/o/:org/s/:space/assistant": {
+    feature: "chat",
+    spansSpaces: true,
+    anyOf: ["chat:write"],
+    operations: ["getAssistant"],
+  },
 } as const satisfies Record<string, RouteAccess>;

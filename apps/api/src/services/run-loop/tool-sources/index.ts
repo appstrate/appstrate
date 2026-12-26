@@ -58,6 +58,8 @@ export interface RunToolHost extends ApiCallRun {
   packageId: string;
   userId: string | null;
   endUserId: string | null;
+  /** `RunSinkContext.ofAssistant`. */
+  ofAssistant: boolean;
   runOrigin: "platform" | "remote";
   resolvedIntegrationVersions: Record<string, ResolvedIntegrationVersion> | null;
   /** What the run's Appstrate tools act under; `null`: it has none. */
@@ -275,6 +277,7 @@ async function openSources(
         spec: { ...spec, ...runTools },
         run: host,
         namedSpaces: host.platformCeiling !== null,
+        finishResult: input.finishResult,
       });
       const own =
         selected.length > 0

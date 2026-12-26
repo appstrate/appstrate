@@ -11,7 +11,7 @@
  * Locks follow the one order of the `oauth-clients.ts` header.
  */
 
-import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, inArray, ne, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -91,6 +91,7 @@ import {
 } from "./package-activation.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { personalSpaceProblem, spaceCoveredByAxis } from "./space-reach.ts";
+import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 
 // ---------------------------------------------------------------------------
 // Activate / Deactivate
@@ -771,6 +772,8 @@ export const DEFAULT_PACKAGE_HINT_LIMIT = 15;
  */
 interface HintOptions {
   limit?: number;
+  /** A package left out of the list. */
+  except?: string | null;
   homeWritable?: (pkg: {
     type: PackageType;
     source: string;
@@ -824,7 +827,12 @@ async function listActivePackageHints<T extends PackageHint>(
     })
     .from(packages)
     .leftJoin(packageDistTags, latestTagJoin(packages.id))
-    .where(activePackagesFilter(scope, type, scope.spaceId))
+    .where(
+      and(
+        activePackagesFilter(scope, type, scope.spaceId),
+        opts?.except ? ne(packages.id, opts.except) : undefined,
+      ),
+    )
     .orderBy(...packageListingOrder())
     .limit(limit);
 
@@ -936,8 +944,12 @@ export async function listActiveSkills(
 }
 
 /** The run gate: is this package active in this space (RBAC spec §6.10)? The row wins, system packages included; with no row the deployment default decides. Carries the org boundary itself. */
-export async function isPackageActiveHere(scope: SpaceScope, packageId: string): Promise<boolean> {
-  const [row] = await db
+export async function isPackageActiveHere(
+  scope: SpaceScope,
+  packageId: string,
+  executor: DbOrTx = db,
+): Promise<boolean> {
+  const [row] = await executor
     .select({ id: packages.id })
     .from(packages)
     .where(
@@ -1040,6 +1052,7 @@ export async function assertPlacedForSettings(scope: SpaceScope, packageId: stri
  * reaching it, else the one client reaching it, else 409 `oauth_client_default_missing`.
  */
 export async function updateSpacePackage(
+  writer: AgentWriter,
   scope: SpaceScope,
   packageId: string,
   updates: {
@@ -1047,6 +1060,7 @@ export async function updateSpacePackage(
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     runSize?: RunSize | null;
+    memoryEnabled?: boolean;
     oauthClientDefault?: { authKey: string; clientId: string | null };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
@@ -1060,6 +1074,7 @@ export async function updateSpacePackage(
     modelId: string | null;
     generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     runSize: RunSize | null;
+    memoryEnabled: boolean;
     oauthClientDefaults: SQL;
   }> = { updatedAt: new Date() };
   // The column's byte cap is enforced here, the one write path, not in a route schema.
@@ -1071,6 +1086,7 @@ export async function updateSpacePackage(
   if (updates.modelId !== undefined) set.modelId = updates.modelId;
   if (updates.generationConfig !== undefined) set.generationConfig = updates.generationConfig;
   if (updates.runSize !== undefined) set.runSize = updates.runSize;
+  if (updates.memoryEnabled !== undefined) set.memoryEnabled = updates.memoryEnabled;
   const clientDefault = updates.oauthClientDefault;
   if (clientDefault !== undefined) {
     set.oauthClientDefaults =
@@ -1080,6 +1096,7 @@ export async function updateSpacePackage(
   }
 
   const work = async (tx: Tx) => {
+    await assertAssistantWrite(writer, packageId, tx);
     // `FOR SHARE`: the home read below decides whether a row may be created.
     const pkg = await loadPlaceablePackage(tx, scope, packageId);
 
@@ -1116,6 +1133,7 @@ export async function updateSpacePackage(
           ? { generationConfig: updates.generationConfig }
           : {}),
         ...(updates.runSize !== undefined ? { runSize: updates.runSize } : {}),
+        ...(updates.memoryEnabled !== undefined ? { memoryEnabled: updates.memoryEnabled } : {}),
         ...(clientDefault?.clientId
           ? { oauthClientDefaults: { [clientDefault.authKey]: clientDefault.clientId } }
           : {}),

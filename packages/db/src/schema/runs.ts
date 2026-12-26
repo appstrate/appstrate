@@ -39,7 +39,7 @@ import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
 import { apiKeys, organizations, modelProviderCredentials } from "./organizations.ts";
 import { packages } from "./packages.ts";
-import { chatSessions } from "./chat.ts";
+import { chatSessions, type ChatSkillStatusEntry } from "./chat.ts";
 
 /**
  * Closed shape of the `runs.result` terminal payload written by
@@ -66,6 +66,20 @@ export type RunPlatformCeiling = {
   spaceIds: string[] | null;
   /** The conversation at the origin of the run, which records the spaces the run acts in. */
   chatSessionId: string | null;
+  /** The role preview it was launched under: its raw `X-View-As`, validated again at each use. */
+  viewAs?: string;
+};
+
+/** What a chat message was sent with besides its text (`runs.message_choices`); absent: the default. */
+export type RunMessageChoices = {
+  /** The interface's language, as a two-letter subtag. */
+  locale?: string;
+  /** The person's, as an IANA name. */
+  timeZone?: string;
+  inlineRunsUseChatModel?: boolean;
+  contextAllSpaces?: boolean;
+  /** What the message did with each skill then pinned to its conversation. */
+  pins?: Record<string, ChatSkillStatusEntry>;
 };
 
 /**
@@ -247,15 +261,22 @@ export const runs = pgTable(
     // What launched the run through the platform: a chat conversation's tool call, or a run's
     // call to the Appstrate MCP server. Filled at creation from the server-side context of the
     // in-process dispatch (`dispatchOrigin`, apps/api), never from a request a client writes;
-    // a launch from REST, the CLI or an external MCP client leaves all three NULL. At most one
-    // origin (CHECK below). The tool call id is written only beside an origin and outlives it: the
-    // origin FKs SET NULL on delete, which a CHECK pairing the two would refuse.
+    // a launch from REST, the CLI or an external MCP client leaves all three NULL. Both origins
+    // only on a run a chat message launched, itself a root (CHECK below). The tool call id is written
+    // only beside an origin and outlives it: the origin FKs SET NULL on delete, which a CHECK pairing
+    // the two would refuse.
     originChatSessionId: text("origin_chat_session_id"),
     originRunId: text("origin_run_id"),
     originToolCallId: text("origin_tool_call_id"),
     // The conversation that launched the run is not told its end yet: true from the creation of a
     // run it launched, false in the transaction that stores what tells it (module-chat).
     chatEndOwed: boolean("chat_end_owed").notNull().default(false),
+    // Set: this run is a message of that chat conversation, private to its author and deleted with it.
+    // What it changes for a reader or a count: `services/chat-messages/is-chat-message.ts` (apps/api).
+    messageSessionId: text("message_session_id"),
+    messageChoices: jsonb("message_choices").$type<RunMessageChoices>(),
+    // The agent was its owner's personal assistant when this run was launched.
+    ofAssistant: boolean("of_assistant").notNull().default(false),
     // The root of the run tree this run belongs to: set only on a run launched by the platform's
     // native `start_run` tool (its parent is `origin_run_id`), NULL on every other run, a tree's
     // root included. Every read of a whole tree goes by it: the cap on living descendants,
@@ -406,8 +427,11 @@ export const runs = pgTable(
     // Global runs list with NO status filter: WHERE space_id = ?
     // ORDER BY started_at DESC. The three-column index above needs a
     // status equality to serve the sort, so the unfiltered path keeps a
-    // two-column twin.
-    index("idx_runs_space_started").on(table.spaceId, table.startedAt),
+    // two-column twin. Without the messages, which these lists leave out: the
+    // total is then counted without reading the column in each row.
+    index("idx_runs_space_started")
+      .on(table.spaceId, table.startedAt)
+      .where(sql`${table.messageSessionId} IS NULL`),
     // MAX(run_number) per package (nextRunNumber) becomes a 1-row
     // backward index probe instead of an aggregate scan.
     index("idx_runs_package_run_number").on(table.packageId, table.runNumber),
@@ -425,6 +449,10 @@ export const runs = pgTable(
     index("idx_runs_origin_chat_session_started")
       .on(table.originChatSessionId, table.startedAt)
       .where(sql`${table.originChatSessionId} IS NOT NULL`),
+    // A conversation's messages in order; also the FK's cascade scan.
+    index("idx_runs_message_session_started")
+      .on(table.messageSessionId, table.startedAt)
+      .where(sql`${table.messageSessionId} IS NOT NULL`),
     // The sweep of the ends owed to a conversation (module-chat `owedConversations`).
     index("idx_runs_chat_end_owed")
       .on(table.completedAt)
@@ -478,6 +506,11 @@ export const runs = pgTable(
       foreignColumns: [chatSessions.id, chatSessions.orgId],
     }).onDelete("set null"),
     foreignKey({
+      name: "runs_message_session_id_org_id_fk",
+      columns: [table.messageSessionId, table.orgId],
+      foreignColumns: [chatSessions.id, chatSessions.orgId],
+    }).onDelete("cascade"),
+    foreignKey({
       name: "runs_origin_run_id_org_id_fk",
       columns: [table.originRunId, table.orgId],
       foreignColumns: [table.id, table.orgId],
@@ -493,7 +526,14 @@ export const runs = pgTable(
       foreignColumns: [table.id, table.orgId],
     }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),
-    check("runs_at_most_one_origin", sql`origin_run_id IS NULL OR origin_chat_session_id IS NULL`),
+    check(
+      "runs_two_origins_is_root",
+      sql`origin_run_id IS NULL OR origin_chat_session_id IS NULL OR root_run_id IS NULL`,
+    ),
+    check(
+      "runs_choices_of_message",
+      sql`message_choices IS NULL OR message_session_id IS NOT NULL`,
+    ),
     // Invariant: a sink that expires is one written over HTTP, so it has a secret to
     // verify signatures against. A platform run carries neither.
     check(
@@ -724,11 +764,11 @@ export const llmUsage = pgTable(
     runId: text("run_id").references(() => runs.id, {
       onDelete: "set null",
     }),
-    // Chat attribution — set on rows metered for a chat turn (source='proxy',
-    // run_id NULL). Same detach semantics as run_id above: a ledger row survives
-    // its chat session's deletion with chat_session_id NULLed, so a session
-    // delete cannot erase unswept spend. A row is attributable to at most one
-    // context — see the run_id/chat_session_id single-context check below.
+    // Chat attribution — set on rows metered for a conversation; a message's rows name their run
+    // too. Same detach semantics as run_id above: a ledger row survives its chat session's deletion
+    // with chat_session_id NULLed, so a session delete cannot erase unswept spend. The context a row
+    // is billed under is ONE, the conversation when it names one (`usageContextOf`, apps/api): a
+    // total sums rows, never the runs' sums and the conversations' together.
     chatSessionId: text("chat_session_id").references(() => chatSessions.id, {
       onDelete: "set null",
     }),
@@ -867,10 +907,6 @@ export const llmUsage = pgTable(
     // the run's own id, see llm-usage-ledger.ts — but a later run deletion
     // detaches it to NULL, which the dropped CHECK would have forbidden.)
     check("llm_usage_proxy_has_request_id", sql`source <> 'proxy' OR request_id IS NOT NULL`),
-    // Attribution is to at most one context: a ledger row belongs to a run OR
-    // a chat session, never both. NULL-friendly, so a detached row (both NULL)
-    // still passes.
-    check("llm_usage_context_single", sql`run_id IS NULL OR chat_session_id IS NULL`),
     // Money floor. This ledger is what billing reads (the billing module's sweeper
     // debits credits off it by serial-id cursor), and the runner upsert advances a row
     // MONOTONICALLY on cost — a negative value would both credit an org for

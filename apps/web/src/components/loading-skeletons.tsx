@@ -82,6 +82,7 @@ import {
   useOrgPath,
 } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, packageRest } from "../lib/addresses";
+import { PAGE_COLUMN } from "../lib/page-column";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -1273,6 +1274,7 @@ export function DashboardBodySkeleton() {
 export function WorkScopeSkeleton() {
   const address = useAddress();
   if (!isChatAddress(address)) return <DashboardSkeleton />;
+  if (address.rest === "assistant") return <AssistantSkeleton />;
   return chatConversationOf(address) === null ? (
     <ChatPanelSkeleton />
   ) : (
@@ -1559,8 +1561,61 @@ export function ChatConversationSkeleton() {
   );
 }
 
+/** Two rows of an « away » card of My assistant. */
+export function AssistantAwayRowsSkeleton() {
+  return (
+    <Waiting className="divide-border divide-y">
+      {Array.from({ length: 2 }, (_, i) => (
+        <div key={i} className="flex min-h-14 flex-col justify-center gap-2 px-4">
+          <Skeleton className="h-3.5 w-32" />
+          <Skeleton className="h-3 w-48 max-w-full" />
+        </div>
+      ))}
+    </Waiting>
+  );
+}
+
+/** My assistant under its title: the instructions, the model, then the skills and the memory. */
+export function AssistantBodySkeleton() {
+  return (
+    <Waiting>
+      <div className="pb-8">
+        <SkeletonLine className="w-28 text-sm" />
+        <Skeleton className="mt-3 h-44 w-full" />
+      </div>
+      <div className="mb-8">
+        <SkeletonLine className="w-16 text-sm" />
+        <Skeleton className="mt-3 h-10 w-full" />
+      </div>
+      {Array.from({ length: 2 }, (_, i) => (
+        <div key={i} className="mb-10">
+          <div className="mb-3 flex min-h-8 items-center">
+            <SkeletonLine className="w-32 text-base" />
+          </div>
+          <Skeleton className="h-32 w-full rounded-lg" />
+        </div>
+      ))}
+    </Waiting>
+  );
+}
+
+/** `/o/:org/s/:space/assistant` while its code loads. */
+export function AssistantSkeleton() {
+  const { t } = useTranslation("common");
+  return (
+    <div className="min-h-0 min-w-0 overflow-y-auto">
+      <div className={PAGE_COLUMN}>
+        <HeaderBlocks breadcrumbs={[{ label: t("products.chat") }]} deeds={2} />
+        <AssistantBodySkeleton />
+      </div>
+    </div>
+  );
+}
+
 /** The conversation list's shape while its permissions and chunk load: the module's own. */
 export function ChatSidebarSkeleton() {
   const { t } = useTranslation("chat");
-  return <ConversationListSkeleton newConversation={t("threads.new")} />;
+  return (
+    <ConversationListSkeleton newConversation={t("threads.new")} assistant={t("assistant.title")} />
+  );
 }

@@ -22,6 +22,7 @@ import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-run
 import { computeBackoffDelayMs, isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
 import type { RuntimeEventEmitter } from "@appstrate/runner-pi";
 import { ApiError, gone, notFound } from "@appstrate/core/api-errors";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
 import type { RunSinkContext } from "../../types/run-sink.ts";
@@ -29,6 +30,8 @@ import { assertSinkOpen } from "../../lib/run-signature.ts";
 import { finalizeRun, getRunSinkContext, ingestRunEvent } from "../run-event-ingestion.ts";
 
 export interface InProcessEventSink extends EventSink {
+  /** `closing`: the entry a chat message's transcript ends on (`FinalizeRunInput.closing`). */
+  finalize(result: TerminalRunResult, closing?: TranscriptEntryBody): Promise<void>;
   /** Fire-and-forget form for the runner's tools; a failed event is logged, never thrown. */
   readonly emit: RuntimeEventEmitter;
   /** Resolves once every event handed to the sink so far was delivered or refused. */
@@ -47,7 +50,7 @@ function isRetryable(err: unknown): boolean {
   return !(err instanceof ApiError) || isRetryableHttpStatus(err.status);
 }
 
-/** Opens the sink of `runId` from its run row, and throws when there is none. */
+/** Opens the sink of `runId` from its run row; a run that does not exist is a 404. */
 export async function openInProcessEventSink(
   runId: string,
   options: InProcessEventSinkOptions = {},
@@ -55,7 +58,7 @@ export async function openInProcessEventSink(
   const ingest = options.ingest ?? ingestRunEvent;
   const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
   const opened = await getRunSinkContext(runId);
-  if (!opened) throw new Error(`run ${runId} has no event sink`);
+  if (!opened) throw notFound(`run ${runId} not found`);
 
   let nextSequence = opened.lastEventSequence + 1;
   let finalized = false;
@@ -109,11 +112,11 @@ export async function openInProcessEventSink(
     drain: async () => {
       await queue;
     },
-    async finalize(result: TerminalRunResult) {
+    async finalize(result: TerminalRunResult, closing?: TranscriptEntryBody) {
       await queue;
       finalized = true;
       await withRetry(async () => {
-        await finalizeRun({ run: await currentRun(), result });
+        await finalizeRun({ run: await currentRun(), result, ...(closing ? { closing } : {}) });
       });
     },
     emit(event) {

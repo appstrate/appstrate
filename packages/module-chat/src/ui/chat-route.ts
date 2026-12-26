@@ -13,9 +13,9 @@ import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { TRANSCRIPT_PAGE, type TranscriptSource } from "@appstrate/ui/transcript/use-transcript";
-import type { ChatSkillSelection } from "../skills.ts";
-import type { ChatTurnAccepted } from "../attachments.ts";
-import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
+import type { ChatTurnAccepted } from "@appstrate/shared-types/chat/attachments";
+import type { ModelChoiceChange } from "./model-choice.ts";
 import {
   actsIn,
   errorStatus,
@@ -125,36 +125,26 @@ export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTur
 }
 
 /**
- * The body of a turn: the new message, the model and generation settings, the composer switches
+ * The body of a turn: the new message, what it changes of the conversation's model, the switches
  * and, on the turn that creates the conversation, its origin space, limit and skills (`creation`,
  * `skills`; the server ignores them for an existing conversation, whose skills change by PATCH).
  */
 export function turnBody(args: {
   id: string;
   message: SubmittedMessage;
-  modelId: string | null;
-  generation: ModelGenerationSettings;
+  model: ModelChoiceChange;
   inlineRunsUseChatModel: boolean;
   /** Details every space of the turn in its context; sent only when on. */
   contextAllSpaces: boolean;
   skills: ChatSkillSelection | undefined;
   creation: ConversationCreation | undefined;
 }) {
-  const {
-    id,
-    message,
-    modelId,
-    generation,
-    inlineRunsUseChatModel,
-    contextAllSpaces,
-    skills,
-    creation,
-  } = args;
+  const { id, message, model, inlineRunsUseChatModel, contextAllSpaces, skills, creation } = args;
   return {
     id,
     message,
-    ...(modelId ? { modelId } : {}),
-    generation,
+    ...(model.model_id ? { modelId: model.model_id } : {}),
+    ...(model.generation ? { generation: model.generation } : {}),
     inline_runs_use_chat_model: inlineRunsUseChatModel,
     ...(contextAllSpaces && { context_all_spaces: true }),
     ...creation,

@@ -88,8 +88,8 @@ import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { CHAT_LOOPBACK_AUTH_METHOD } from "@appstrate/core/chat-contract";
+import { messageHeaders } from "../../helpers/message-headers.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 
 const app = getTestApp();
 
@@ -1079,27 +1079,32 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     });
   });
 
-  /** The chat's loopback bearer of `ctx.user`, issued by conversation `chatSessionId`. */
-  const chatBearer = (chatSessionId: string) =>
-    loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "member",
+  /** What a message `ctx.user` sent calls with, and what names it. */
+  async function chatMessage() {
+    const chatSessionId = await seedConversation(ctx);
+    const { id } = await seedMessage(ctx, AGENT_ID, chatSessionId, { entries: [] });
+    const { Authorization } = messageHeaders(ctx, ctx.orgId, {
       permissions: [...CALL, "credential-proxy:call-own"],
       chatSessionId,
-    }).Authorization!;
+      run: { id, injectedSkills: { skills: {} } },
+    });
+    return { runId: id, chatSessionId, bearer: Authorization! };
+  }
 
-  it("journals a call issued by a chat conversation with that conversation", async () => {
-    const res = await call({ Authorization: chatBearer("chat_1"), "X-Connection-Id": own1 });
+  it("journals a call issued by a chat message with it and its conversation", async () => {
+    const { bearer, runId, chatSessionId } = await chatMessage();
+    const res = await call({ Authorization: bearer, "X-Connection-Id": own1 });
     expect(res.status).toBe(200);
 
     const rows = await journaled();
     expect(rows.map((row) => [row.authMethod, row.runId, row.chatSessionId])).toEqual([
-      [CHAT_LOOPBACK_AUTH_METHOD, null, "chat_1"],
+      ["run-tools", runId, chatSessionId],
     ]);
   });
 
-  it("journals a chat bearer's call naming a run with the run alone", async () => {
+  it("journals a chat message's call naming a run with that run alone", async () => {
     const runId = await runBinding([shared]);
-    const res = await call({ Authorization: chatBearer("chat_1"), "X-Run-Id": runId });
+    const res = await call({ Authorization: (await chatMessage()).bearer, "X-Run-Id": runId });
     expect(res.status).toBe(200);
 
     const rows = await journaled();

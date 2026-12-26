@@ -33,7 +33,9 @@
  * An organization pin or default write or delete takes the organization's governance key shared,
  * then 4 for every team space, then its row; a reset of spaces to either takes 4 for the spaces it
  * names, then their rows. A conversion takes that key exclusively, then 4 for the space and every
- * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row;
+ * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row,
+ * with 1 before the key and, between the key and 4, 2 then the conversations it erases
+ * (`docs/architecture/ASSISTANT.md` § "Lock order", which starts with the admission of runs);
  * a team space's creation takes it exclusively, then 2.
  * A pin or default write key-shares the connections it names (6) after 4.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
@@ -184,6 +186,7 @@ import { placementRowsWhere } from "./org-package-settings.ts";
 import { recordReachChange, recordSystemReachChange } from "./audit.ts";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
+import { PLATFORM_WRITER } from "./assistant/lock.ts";
 
 // ─────────────────────────────────────────────
 // Types
@@ -2468,6 +2471,8 @@ export async function setSpaceDefaultIntegrationClient(
       if (!locked) throw unusableClient(clientRef, integrationId, authKey);
     }
     await updateSpacePackage(
+      // An integration: no agent of anyone's.
+      PLATFORM_WRITER,
       scope,
       integrationId,
       { oauthClientDefault: { authKey, clientId: clientRef } },

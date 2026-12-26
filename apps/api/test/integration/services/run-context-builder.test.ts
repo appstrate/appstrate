@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { packages, spacePackages } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { warningSteps } from "../../helpers/transcript.ts";
 import { recordRunStep } from "../../../src/services/state/transcript.ts";
@@ -43,6 +43,8 @@ import { signRunToken, parseSignedToken } from "../../../src/lib/run-token.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { upsertPinned } from "../../../src/services/state/package-persistence.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 // ─── ModelNotConfiguredError ────────────────────────────────
 
@@ -296,6 +298,26 @@ describe("buildRunContext generation settings", () => {
     }
   });
 
+  it("puts what the agent pinned in view, and nothing of it once its memory is off", async () => {
+    const modelId = await flashModel(false);
+    const actor = { type: "user", id: ctx.user.id } as const;
+    const pinned = (key: string, content: unknown) =>
+      upsertPinned(agentId, ctx.defaultSpaceId, ctx.orgId, actor, key, content, null);
+    await pinned("preferences", "Always in Celsius");
+    await pinned("checkpoint", { cursor: 12 });
+    const shown = await build(modelId, {});
+    expect(JSON.stringify(shown.context)).toContain("Always in Celsius");
+    expect(shown.context.checkpoint).toEqual({ cursor: 12 });
+
+    await db
+      .update(spacePackages)
+      .set({ memoryEnabled: false })
+      .where(eq(spacePackages.packageId, agentId));
+    const off = await build(modelId, {});
+    expect(JSON.stringify(off.context)).not.toContain("Celsius");
+    expect(off.context.checkpoint).toBeUndefined();
+  });
+
   it("sends an aliased run the backing's nearest level, and records the requested one", async () => {
     const built = await build(await flashModel(true), { reasoning_level: "medium" });
     expect(built.plan.generationConfig?.reasoning_level).toBe("high");
@@ -315,7 +337,7 @@ describe("buildRunContext generation settings", () => {
     const space = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     expect((await build(modelId, {})).plan.resources.effective).toEqual({ memoryMb: 2048, cpu: 2 });
 
-    await updateSpacePackage(space, agentId, { runSize: "s" });
+    await updateSpacePackage(PLATFORM_WRITER, space, agentId, { runSize: "s" });
     const sized = await build(modelId, {});
     expect(sized.plan.resources.effective).toEqual({ memoryMb: 1024, cpu: 1 });
     expect(sized.plan.resources.workload).toEqual({
@@ -327,7 +349,7 @@ describe("buildRunContext generation settings", () => {
     // written while the ceiling allowed it, then the operator lowered it.
     _setRunLimitsForTesting({ max_run_size: "xl" }, {});
     try {
-      await updateSpacePackage(space, agentId, { runSize: "xl" });
+      await updateSpacePackage(PLATFORM_WRITER, space, agentId, { runSize: "xl" });
     } finally {
       _setRunLimitsForTesting({}, {});
     }

@@ -2,7 +2,7 @@
 
 /**
  * Its owner's connections under a credential bound to a SET of spaces (`AuthResolution.spaceIds`,
- * here the chat's MCP loopback bearer): `connectionPrincipal` binds it to its spaces, so it shares
+ * here a message's bearer): `connectionPrincipal` binds it to its spaces, so it shares
  * into and withdraws from none outside them, never shares into every space, reaches no row
  * outside them, and writes none serving the whole organization. The caller is the org owner, so
  * its permissions alone would serve every space.
@@ -16,7 +16,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, createTestOrg, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 
 const app = getTestApp();
@@ -43,8 +43,7 @@ beforeEach(async () => {
 
 /** The org owner's bearer allowlisting the default space alone. */
 const ownerBearer = () =>
-  loopbackHeaders(owner, owner.orgId, {
-    orgRole: "owner",
+  messageHeaders(owner, owner.orgId, {
     permissions: [...orgPermissions("owner"), ...presetPermissions("admin"), "mcp:read"],
     spaceIds: [owner.defaultSpaceId],
   });
@@ -205,8 +204,7 @@ describe("its owner's connections under a space allowlist", () => {
 
 describe("an unlimited conversation's bearer acts within its organization, as the member does", () => {
   const bearer = (restricted: boolean) =>
-    loopbackHeaders(owner, owner.orgId, {
-      orgRole: "owner",
+    messageHeaders(owner, owner.orgId, {
       permissions: [...orgPermissions("owner"), ...presetPermissions("admin"), "mcp:read"],
       spaceIds: [owner.defaultSpaceId],
       restricted,

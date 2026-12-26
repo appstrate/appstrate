@@ -129,6 +129,9 @@ export const spacePackages = pgTable(
       .notNull()
       .default({}),
     enabled: boolean("enabled").notNull(),
+    // An agent's memory in this space: `false` offers its runs no memory tool and shows them no
+    // note. The notes are kept.
+    memoryEnabled: boolean("memory_enabled").notNull().default(true),
     sharedBy: text("shared_by").references(() => user.id, { onDelete: "set null" }),
     // A row outside the package's home that exists only because the package is
     // offered to the organization (`org_package_offers`): a DECISION about the

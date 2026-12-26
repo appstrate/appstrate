@@ -16,6 +16,7 @@ import {
   type SessionsCache,
   type SessionSummary,
 } from "../src/ui/sessions.ts";
+import { NO_MODEL_CHOICE } from "../src/ui/model-choice.ts";
 import { requestAnswering, transportOver } from "./fake-request.ts";
 
 const row = (id: string): SessionSummary => ({
@@ -23,6 +24,8 @@ const row = (id: string): SessionSummary => ({
   title: null,
   generating: false,
   active_runs: 0,
+  model_id: null,
+  generation: null,
   unread: false,
   updatedAt: "2026-09-02T10:00:00.000Z",
   spaceId: "spc_a",
@@ -97,6 +100,8 @@ describe("a turn starting, in the open filter's list", () => {
     expect(next!.pages[0]!.data[0]).toMatchObject({
       generating: true,
       active_runs: 0,
+      model_id: null,
+      generation: null,
       updatedAt: NOW,
       spaceId: "spc_a",
     });
@@ -105,7 +110,11 @@ describe("a turn starting, in the open filter's list", () => {
   it("makes the row of the conversation the turn creates, with its origin as its only space", () => {
     const next = startTurnRow(twoPages(), {
       id: "new",
-      created: { originSpaceId: "spc_b", restricted: true },
+      created: {
+        originSpaceId: "spc_b",
+        restricted: true,
+        model: { model_id: "mdl_opus", generation: null },
+      },
       now: NOW,
     });
     expect(next!.pages[0]!.data[0]).toEqual({
@@ -117,12 +126,14 @@ describe("a turn starting, in the open filter's list", () => {
       space_ids: ["spc_b"],
       generating: true,
       active_runs: 0,
+      model_id: "mdl_opus",
+      generation: null,
       updatedAt: NOW,
     });
     expect(
       startTurnRow(undefined, {
         id: "new",
-        created: { originSpaceId: null, restricted: false },
+        created: { originSpaceId: null, restricted: false, model: NO_MODEL_CHOICE },
         now: NOW,
       })!.pages[0]!.data[0]!.space_ids,
     ).toEqual([]);

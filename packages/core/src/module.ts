@@ -19,18 +19,12 @@ import type { ModuleResource, ModuleResources, OrgRole, SpaceRolePreset } from "
 import type { ModulePrincipalPermissions } from "./principal-permissions.ts";
 import type { ModelPayer } from "./model-payer.ts";
 import type { CredentialDeathCause, ModelApiShape } from "./sidecar-types.ts";
-import type {
-  ChatAttachmentRequest,
-  ChatAttachmentContent,
-  ChatAttachmentRead,
-  ChatUsageRecord,
-  ResolvedChatAttachment,
-  ChatModelResolution,
-} from "./chat-contract.ts";
+import type { ChatConversationState, ChatSendBody } from "./chat-contract.ts";
+import type { ModelGenerationSettings } from "./model-generation.ts";
 import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
 import type { TerminalRunStatus } from "./run-status.ts";
-import type { TranscriptDelta, TranscriptEntry, TranscriptEntryBody } from "./transcript.ts";
+import type { TranscriptEntry } from "./transcript.ts";
 
 // ---------------------------------------------------------------------------
 // Module contract
@@ -925,7 +919,7 @@ export interface AuthStrategyRequest {
  * minted it, never inferred from `authMethod` or `deferOrgResolution`.
  *
  * - `"user"` — the platform user themselves, by any transport (cookie session,
- *   first-party OAuth token, server-minted loopback): their personal spaces,
+ *   first-party OAuth token, a run acting for them): their personal spaces,
  *   their per-principal grants, their memberships.
  * - `"delegate"` — a credential the user issued with its own life and ceiling
  *   (an API key, a third-party OAuth client): their authority, not their privacy.
@@ -992,15 +986,6 @@ interface AuthResolutionBase {
    * token never leaves the process. Propagated to `c.get("serverMinted")`.
    */
   serverMinted?: boolean;
-  /**
-   * Declares this caller a first-party inference loopback: a server-minted bearer
-   * (see {@link serverMinted}) that the LLM proxy accepts without an API key, books
-   * as chat usage, and that is shown the backing of a model alias. Narrower in what
-   * it is FOR than `serverMinted`, wider in what it opens: a strategy declares it
-   * only on the token its own inference calls carry. Propagated to
-   * `c.get("firstPartyLoopback")`.
-   */
-  firstPartyLoopback?: boolean;
 }
 
 /** The strategy resolves the caller's authority itself; `permissions` carries its ceiling. */
@@ -1245,6 +1230,12 @@ export interface RunStatusChangeParams {
    * round-trip.
    */
   packageEphemeral?: boolean;
+  /**
+   * The conversation this run is a message of; omitted for every other run, those a conversation
+   * launched included. A message is its author's exchange with their assistant: a consumer that
+   * tells anyone of runs leaves it out.
+   */
+  messageSessionId?: string;
   /** On `started` only; omitted when not recorded, `[]` when every integration is bound. */
   integrationsUnbound?: RunIntegrationUnbound[];
   /** Additional data for webhook payloads (result, error, etc.). */
@@ -1387,7 +1378,7 @@ export interface LlmUsageLedgerRow {
    * Which producer wrote the row.
    *
    *  - `"proxy"` — an immutable per-call row. Covers BOTH the inference proxy
-   *    AND the in-process chat engine, which drives a subscription model
+   *    AND a chat message's loop, which drives a subscription model
    *    directly and never traverses the proxy: they share the producer tag
    *    because they share the row shape (settled at insert, one row per call).
    *    Distinguish a chat turn by {@link contextType} `"chat"`, never by this.
@@ -1395,7 +1386,10 @@ export interface LlmUsageLedgerRow {
    *    {@link settled}).
    */
   source: "proxy" | "runner";
-  /** What the row is attributed to — an agent run, a chat session, or nothing. */
+  /**
+   * What the row is attributed to: an agent run, a chat session, or nothing. The row of a run that is
+   * a message of a chat session is that session's.
+   */
   contextType: "run" | "chat" | null;
   /** The run id / chat session id matching {@link contextType} (null when unattributed). */
   contextId: string | null;
@@ -1453,53 +1447,15 @@ export interface ReachableSpaceGrant {
   personal: boolean;
 }
 
-/** What {@link PlatformServices.reachableSpaces} answers: the reach, and whether the credential confines it. */
+/** What {@link PlatformServices.reachableSpaces} answers. */
 export interface ReachedSpaces {
   spaces: ReachableSpaceGrant[];
-  /**
-   * The credential itself is confined to spaces: pinned to one (a space API key, a space-bound
-   * token) or carrying a space allowlist (the chat's own bearer). `spaces` holds those alone.
-   */
-  confined: boolean;
   /**
    * The org-level half of the caller's grants (org role, principal grants, role preview): the part
    * every space's `permissions` shares. A permission is org-level or space-level, never both, so a
    * space's set minus this half is what the caller's role grants in that space.
    */
   orgPermissions: string[];
-}
-
-/**
- * What launched a run through an in-process dispatch: a chat conversation's tool call (in the
- * turn `turnId`), or a run's. Stored on the runs it creates (`runs.origin_*`); a run launched by a
- * tool call is also recorded in the launcher's transcript, in that turn (a `run_launched` step,
- * `@appstrate/core/transcript`). It travels beside the request, never in it, so no HTTP caller can
- * claim one.
- */
-export type LaunchOrigin =
-  | { chatSessionId: string; turnId: string; toolCallId: string | null }
-  | { runId: string; toolCallId: string | null };
-
-/** Server-side context of one {@link PlatformServices.inProcess} dispatch. */
-export interface InProcessDispatchOptions {
-  /** Recorded on every run the dispatched request, or a request it dispatches in turn, creates. */
-  origin?: LaunchOrigin;
-}
-
-/** The live side of one conversation turn (`PlatformServices.transcript.openLive`). */
-export interface ConversationLiveHost {
-  /** A piece of the message in progress; the first one starts a message. */
-  delta(delta: Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">): void;
-  /**
-   * The message in progress is handed to the store: its key, one drawn now when nothing of it
-   * streamed. The caller stamps the key on the stored entry (`message`), which retires the message
-   * in progress, and always calls `settled` with it: the next message is not sent before.
-   */
-  endMessage(): string;
-  /** The message `key` is over, once the store answered: stored, or abandoned (the write failed). */
-  settled(key: string): void;
-  /** The turn is over. */
-  close(): Promise<void>;
 }
 
 export interface PlatformServices {
@@ -1521,6 +1477,11 @@ export interface PlatformServices {
    */
   http: {
     rateLimit(maxPerMinute: number): MiddlewareHandler;
+    /**
+     * Refuses every credential but the dashboard's own cookie session
+     * (403 `dashboard_session_required`): for what only the person at their screen does.
+     */
+    requireDashboardSession: MiddlewareHandler;
     /**
      * Resolve the client IP for a request, honoring the platform's
      * `TRUST_PROXY` semantics (trusted `X-Forwarded-For` hops vs. socket
@@ -1596,106 +1557,6 @@ export interface PlatformServices {
     settledFrontier(): Promise<number>;
   };
   /**
-   * In-process dispatch into the fully-wired platform Hono app — the same
-   * request the loopback `fetch("http://127.0.0.1:<port>/api/…")` would make,
-   * but without the socket round-trip and HTTP (de)serialization. The auth
-   * pipeline + RBAC still run on every dispatched request (it goes through the
-   * whole middleware chain), so a caller can never exceed what the forwarded
-   * credential could do over REST. Callers MUST set the caller's auth/scoping
-   * headers on the `Request` exactly as they would for the loopback fetch.
-   */
-  inProcess: {
-    dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
-  };
-  /**
-   * The stop of a conversation turn, over the platform's cancel channel: `request` reaches the
-   * replica generating the turn, whichever one received it.
-   */
-  turnStop: {
-    /** `controller` aborts when a stop of `turnId` is requested. Returns the unregister. */
-    register(turnId: string, controller: AbortController): () => void;
-    request(turnId: string): void;
-  };
-  /**
-   * Resolve the chosen chat model row to its real upstream binding for one chat
-   * turn. For an oauth-subscription (claude-code/codex) model, returns the real
-   * model id + baseUrl + a FRESH access token so the chat module can drive the
-   * single generic in-process Pi chat engine inline; for an API-key / unknown
-   * provider it returns `{ subscription: false }` so the chat falls to its
-   * llm-proxy binding on the same engine; for a dead oauth credential it returns
-   * `{ subscription: true, needsReconnection: true }`. The chat module has no DB
-   * access — this is the seam that resolves the credential + token server-side,
-   * so the real subscription token never enters the module's own resolution
-   * (only the returned in-memory string, used to build the Pi `AuthStorage`).
-   * `userId` is the session user: their own subscription serves a model the
-   * organization leaves unbound.
-   */
-  resolveChatModel(orgId: string, presetId: string, userId: string): Promise<ChatModelResolution>;
-  /**
-   * Record one chat turn's LLM usage as an `llm_usage` ledger row (source
-   * `proxy`, `run_id` null). The chat module has no DB access, so metering for
-   * the inline Pi engine crosses through here — same ledger the llm-proxy meters
-   * into for proxy-routed chat turns and every agent run.
-   */
-  recordChatUsage(record: ChatUsageRecord): Promise<void>;
-  /**
-   * Resolve a chat composer file attachment to a durable `appfile://` URI:
-   * materialize an `upload://` staged upload into a chat-session-scoped file
-   * (purpose `user_upload`), or validate that an existing `appfile://` is
-   * readable by the session owner under the permissions the request carries.
-   * The files service is the platform's, so materialization + the
-   * container-inherited ACL check cross through here.
-   * Rejections (over-cap, over-limit, not-found/foreign file) are thrown as
-   * the platform's RFC 9457 errors, which the chat route surfaces to the user.
-   */
-  resolveChatAttachment(request: ChatAttachmentRequest): Promise<ResolvedChatAttachment>;
-  /** Read a model attachment under the container ACL and the file grant. A miss or oversized file returns null. */
-  readChatAttachment(request: ChatAttachmentRead): Promise<ChatAttachmentContent | null>;
-  /**
-   * Detach-or-delete the files contained by a chat session being deleted. A
-   * session file a run still consumes is detached (`chat_session_id = NULL`)
-   * so the run's rerun still resolves it; an unconsumed one is deleted (row +
-   * org counter + storage object). The chat module has DB access but no storage
-   * access and no files-service surface, so this crosses through here. Called
-   * by the DELETE session route BEFORE removing the `chat_sessions` row, so the
-   * FK cascade cannot destroy the evidence first.
-   *
-   * `tx` is the caller's open DB transaction handle (opaque here — core carries
-   * no Drizzle dependency). The chat module passes the SAME transaction it uses
-   * to delete the `chat_sessions` row, so the file teardown and the row
-   * delete commit atomically: a file materializing in the gap cannot
-   * be cascade-deleted without a storage-deletion outbox job. Omitted → the
-   * platform opens its own transaction, which is correct whenever the caller
-   * has no wider unit of work to join.
-   */
-  cleanupSessionFiles(chatSessionId: string, orgId: string, tx?: unknown): Promise<void>;
-  /**
-   * Chat admission gate — the chat-surface entry point into the `beforeUsage`
-   * hook. The chat module calls this before starting ANY turn, and the platform
-   * dispatches the hook for every one of them. Returns a
-   * {@link UsageRejection} to block the turn (the module surfaces it as an RFC
-   * 9457 problem response with the hook's status — 402 flows through), or null
-   * to allow.
-   *
-   * The platform resolves the chosen model for the session user server-side —
-   * the chat module has no model-registry access — and reports who pays it as
-   * the `credentialSource` fact: the owner of the credential the turn spends,
-   * `"user"` for the member's own, `"org"` for the organization's. Every turn
-   * is dispatched, because a chat turn always executes in the platform's own
-   * process: the platform supplies the compute even when it supplies no
-   * credential. `executionPlane` is consequently always `"platform"` on this
-   * surface. A module that only accounts for platform-supplied inference
-   * treats a turn on a non-platform credential as contributing nothing and
-   * admits it.
-   */
-  checkUsageAllowed(args: {
-    orgId: string;
-    presetId: string;
-    sessionId: string | null;
-    /** The session user: the payer whose personal credentials the turn may spend. */
-    userId: string;
-  }): Promise<UsageRejection | null>;
-  /**
    * Set (or clear) an organization's per-org file storage limit — the
    * technical byte ceiling the platform enforces on durable-file writes.
    * A metering module pilots per-org storage by mapping whatever entitlement
@@ -1716,38 +1577,52 @@ export interface PlatformServices {
    * names it) and their effective permission set there, for a route that
    * serves the organization as a whole and so enters no space. The same reach
    * every cross-space list reads, persona and credential ceiling included; an
-   * end-user is refused with a 403. Memoized per request. `confined` tells a route that
-   * must not serve a credential confined to spaces to refuse it itself.
+   * end-user is refused with a 403. Memoized per request.
    */
   reachableSpaces(c: Context, orgId: string): Promise<ReachedSpaces>;
   /**
-   * A conversation's transcript (`@appstrate/core/transcript`): the one store and live channel the
-   * runs use, for the owner `chat_session_id`. Entries are appended in order (positions ascend);
-   * the live host streams the message in progress to `GET /api/realtime/transcript`. Injected
-   * because the store and its live channel are the platform's: `transcript_entries` is written by
-   * one writer, and the live frames ride its pub/sub, which a module cannot reach.
+   * The messages of the chat module's conversations. Each is a run of its author's assistant, which
+   * the platform launches, records and closes like any other: the module owns the routes and the
+   * conversations' own settings, never a loop. A method given `c` acts for that request's person.
    */
-  transcript: {
-    /** `tx`: a transaction of the platform's database the append joins. */
-    append(
-      orgId: string,
-      owner: { chatSessionId: string; turnId: string },
-      entries: readonly TranscriptEntryBody[],
-      tx?: unknown,
-    ): Promise<number[]>;
-    /** The entries as stored, whole: what a turn rebuilds the conversation from. */
-    list(
-      orgId: string,
-      chatSessionId: string,
-      page: { afterId?: number; limit: number },
-    ): Promise<TranscriptEntry[]>;
-    /** The same entries as a reader is served them, page or live stream: large values cut. */
-    listServed(
+  chatMessages: {
+    /** Once, at the module's init: what is owed to the conversations is looked for from then on. */
+    start(): Promise<void>;
+    /** Store a person's message and start answering it: the whole answer of `POST …/chat`. */
+    send(c: Context, body: ChatSendBody): Promise<Response>;
+    /** Stop the message the conversation is answering, if one is. */
+    stop(orgId: string, chatSessionId: string): Promise<void>;
+    /** Delete the conversation with its messages and their files. */
+    remove(orgId: string, chatSessionId: string): Promise<void>;
+    /** The composer's `/` menu, for a conversation limited to `spaceId` when it is given. */
+    commands(c: Context, spaceId: string | undefined): Promise<Response>;
+    /** A page of the conversation's entries as a reader is served them. */
+    transcript(
       orgId: string,
       chatSessionId: string,
       page: { afterId?: number; limit: number },
     ): Promise<TranscriptEntry[]>;
-    openLive(chatSessionId: string, turnId: string): Promise<ConversationLiveHost>;
+    /** By conversation; one with no message and no run going is absent. */
+    states(
+      orgId: string,
+      chatSessionIds: readonly string[],
+    ): Promise<ReadonlyMap<string, ChatConversationState>>;
+    /** Refuse, naming `model_id`, a model the person cannot have a conversation answered by. */
+    judgeModelChoice(
+      orgId: string,
+      userId: string,
+      choice: { modelId?: string | null; generation?: ModelGenerationSettings | null },
+    ): Promise<void>;
+    /** Where a conversation replying to the run `runId` starts, or the refusal of one. */
+    replyOrigin(
+      c: Context,
+      orgId: string,
+      runId: string,
+    ): Promise<{ headRunId: string; spaceIds: string[] }>;
+    /** The status of a run changed: the conversation that launched it, if one did, is told. */
+    runStatusChanged(
+      change: Pick<RunStatusChangeParams, "orgId" | "runId" | "status">,
+    ): Promise<void>;
   };
   /**
    * Append one `audit_events` row for a module route's state change; org, space,

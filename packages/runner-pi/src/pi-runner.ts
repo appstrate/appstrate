@@ -274,11 +274,6 @@ export interface PiRunnerOptions {
    */
   systemPrompt: string;
   /**
-   * Keeps the sections Pi adds to the prompt (the model's name, the working directory), which a
-   * loop hosted without a workspace leaves out by default.
-   */
-  piPromptSections?: true;
-  /**
    * The run's task: the first user message, which opens the run's one turn.
    * In Appstrate, the `task` of `renderPlatformPrompt` (the run's data, then
    * the agent's prompt). Minimal consumers can pass
@@ -988,7 +983,7 @@ export class PiRunner {
             ),
           ]
         : []),
-      ...(hosted && !this.opts.piPromptSections ? [workspacelessPrompt(systemPrompt)] : []),
+      ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
       ...(promptReturn ? [promptReturn.extension] : []),
       ...(conversationReturn ? [conversationReturn.extension] : []),
       anchors.extension,

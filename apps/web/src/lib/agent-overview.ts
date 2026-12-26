@@ -20,6 +20,7 @@ export const AGENT_RUN_PARAMS = {
   user: "agentRunUser",
   period: "agentRunPeriod",
   read: "agentRunRead",
+  messages: "agentRunMessages",
   q: "agentRunSearch",
 } as const;
 

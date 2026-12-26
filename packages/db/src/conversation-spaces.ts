@@ -1,9 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { notifySessionUpdate } from "./conversation-signal.ts";
 import { chatSessions, chatSessionSpaces } from "./schema/index.ts";
+
+/**
+ * The touched set T of the outer `chat_sessions` row, as `(space_id, touched_at)` rows: its
+ * origin space (first), then each `chat_session_spaces` row by touch time. The one
+ * definition behind the list filter, the visibility rule and the DTO's `space_ids`.
+ */
+export const touchedSpaces = sql`(
+  SELECT ${chatSessions.spaceId} AS space_id, '-infinity'::timestamptz AS touched_at
+    WHERE ${chatSessions.spaceId} IS NOT NULL
+  UNION ALL
+  SELECT ${chatSessionSpaces.spaceId}, ${chatSessionSpaces.createdAt}
+    FROM ${chatSessionSpaces} WHERE ${chatSessionSpaces.sessionId} = ${chatSessions.id}
+)`;
+
+/**
+ * A conversation is visible while every space of its touched set is readable: none outside
+ * `readable`. One predicate for the open, the list and the turn, so none can drift from the
+ * others; the runs that are its messages follow it too (`apps/api/src/lib/run-visibility.ts`).
+ */
+export function sessionVisible(readable: readonly string[]): SQL {
+  const unreadable =
+    readable.length === 0
+      ? sql`true`
+      : sql`touched.space_id NOT IN (${sql.join(
+          readable.map((id) => sql`${id}`),
+          sql`, `,
+        )})`;
+  return sql`NOT EXISTS (SELECT 1 FROM ${touchedSpaces} AS touched WHERE ${unreadable})`;
+}
 
 /**
  * Record that a conversation acted in each of `spaceIds`, BEFORE the act is dispatched: it is then

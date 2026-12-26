@@ -25,6 +25,7 @@ import { sharedIntoEveryTeamSpace } from "./connection-reach.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import { applyAdminPinTransition, type PinState } from "./integration-pins-service.ts";
 import { overridesAmong, type VisibleSpace } from "./org-package-settings.ts";
+import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 
 const pinState = {
   connectionIds: orgIntegrationPins.connectionIds,
@@ -142,12 +143,14 @@ export async function validateOrgLevelTargets(
  * admin pin in force goes from the previous one to it ({@link applyAdminPinTransition}).
  */
 export async function upsertOrgIntegrationPin(
+  writer: AgentWriter,
   orgId: string,
   agentPackageId: string,
   integrationId: string,
   input: PinState,
 ): Promise<GovernanceChange<PinState>> {
   return db.transaction(async (tx) => {
+    await assertAssistantWrite(writer, agentPackageId, tx);
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
     await validateOrgLevelTargets(tx, orgId, integrationId, input.connectionIds);
@@ -187,11 +190,13 @@ export async function upsertOrgIntegrationPin(
  * with no admin pin in force ({@link applyAdminPinTransition}).
  */
 export async function deleteOrgIntegrationPin(
+  writer: AgentWriter,
   orgId: string,
   agentPackageId: string,
   integrationId: string,
 ): Promise<GovernanceChange<PinState>> {
   return db.transaction(async (tx) => {
+    await assertAssistantWrite(writer, agentPackageId, tx);
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
     const [row] = await tx

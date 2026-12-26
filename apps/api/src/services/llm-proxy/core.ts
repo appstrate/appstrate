@@ -68,9 +68,8 @@ interface ProxyCallInputs {
   /** Forwarded to `llm_usage.run_id`. Populated from the `X-Run-Id` header. */
   runId: string | null;
   /**
-   * Forwarded to `llm_usage.chat_session_id`. Read from the VALIDATED loopback
-   * bearer's claims (chat's proxy-routed turns), never a spoofable header;
-   * null for headless/CLI proxy calls.
+   * Forwarded to `llm_usage.chat_session_id`: the conversation a title is written for, given by
+   * the platform's own call; null for any call over HTTP, and for a message's (its run's).
    */
   chatSessionId: string | null;
   /**
@@ -139,8 +138,8 @@ export class LlmProxyModelApiMismatchError extends Error {
  * Thrown when an OAuth-subscription model is requested through this generic
  * gateway. The gateway forges nothing — a raw bearer alone won't satisfy a
  * subscription upstream — so subscription providers have no path here.
- * Subscription models are served exclusively by the Pi engine (the in-process
- * chat engine, and a run's loop holding its subscription token), where pi-ai emits the provider's own
+ * Subscription models are served exclusively by the Pi engine (the loop of a
+ * run or of a chat message, holding its subscription token), where pi-ai emits the provider's own
  * subscription request shape.
  */
 export class LlmProxyUnsupportedSubscriptionError extends Error {

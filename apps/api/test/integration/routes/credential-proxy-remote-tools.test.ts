@@ -43,8 +43,9 @@ import { discoverRemoteIntegration } from "../../../src/services/integration-dis
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { CHAT_LOOPBACK_AUTH_METHOD } from "@appstrate/core/chat-contract";
+import { assistantOf } from "../../helpers/assistant.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
@@ -927,13 +928,16 @@ describe("the typed tools of a remote MCP integration", () => {
     });
   });
 
-  it("journals a tools/call issued by a chat conversation with that conversation", async () => {
+  it("journals a tools/call issued by a chat message with it and its conversation", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
-    const bearer = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const chatSessionId = await seedConversation(ctx);
+    const { packageId } = await assistantOf(ctx);
+    const { id } = await seedMessage(ctx, packageId, chatSessionId, { entries: [] });
+    const bearer = messageHeaders(ctx, ctx.orgId, {
       permissions: ["credential-proxy:call-own"],
-      chatSessionId: "chat_journal",
+      chatSessionId,
+      run: { id, injectedSkills: { skills: {} } },
     }).Authorization!.slice("Bearer ".length);
 
     const res = await post("call", { integration_package_id: ID, name: "search" }, bearer);
@@ -944,7 +948,7 @@ describe("the typed tools of a remote MCP integration", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId));
     expect(rows.map((row) => [row.authMethod, row.runId, row.chatSessionId])).toEqual([
-      [CHAT_LOOPBACK_AUTH_METHOD, null, "chat_journal"],
+      ["run-tools", id, chatSessionId],
     ]);
   });
 

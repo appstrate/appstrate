@@ -16,7 +16,7 @@ import {
 import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
@@ -34,6 +34,7 @@ import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
+import { assistantOwner } from "./assistant/lock.ts";
 import { synthesiseFinalize } from "./run-event-ingestion.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
@@ -709,7 +710,7 @@ export async function prepareAndExecuteRun(
   });
 
   // Degradation markers — one `warning` step per integration the agent declared but the run
-  // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
+  // starts without (`warn`; `info` for an absence somebody chose), per stored generation setting the
   // model refuses, for a model pin that no longer loads, for loaded skills that fill the context,
   // and for the Appstrate tools an agent selects and this run does not hold. Without them a
   // degraded run is indistinguishable from a healthy one. The loop stores them right after the
@@ -724,7 +725,15 @@ export async function prepareAndExecuteRun(
     ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
     ...skillsWarnings.map(({ code, message }) => warningStep(code, message)),
     ...(appstrateTools.length > 0 && !platformCeiling
-      ? [warningStep("appstrate_tools_not_given", APPSTRATE_TOOLS_NOT_GIVEN)]
+      ? [
+          warningStep(
+            "appstrate_tools_not_given",
+            APPSTRATE_TOOLS_NOT_GIVEN,
+            {},
+            // An assistant selects them for its conversations: a run without them is as it should be.
+            (await assistantOwner(agent.id)) === null ? "warn" : "info",
+          ),
+        ]
       : []),
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);

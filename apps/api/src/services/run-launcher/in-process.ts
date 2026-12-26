@@ -239,6 +239,7 @@ interface RunHostRow {
   versionRef: string;
   userId: string | null;
   endUserId: string | null;
+  ofAssistant: boolean;
   apiKeyId: string | null;
   runOrigin: RunToolHost["runOrigin"];
   runSize: RunSize | null;
@@ -263,6 +264,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
       versionRef: runs.versionRef,
       userId: runs.userId,
       endUserId: runs.endUserId,
+      ofAssistant: runs.ofAssistant,
       apiKeyId: runs.apiKeyId,
       runOrigin: runs.runOrigin,
       runSize: runs.runSize,
@@ -285,6 +287,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     versionRef: row.versionRef,
     userId: row.userId,
     endUserId: row.endUserId,
+    ofAssistant: row.ofAssistant,
     apiKeyId: row.apiKeyId,
     // `null` once its user or end-user is deleted: its integrations then read no credential.
     actor: actorFromIds(row.userId, row.endUserId),
@@ -384,7 +387,7 @@ async function bindModel(
   return {
     model: binding.model,
     apiKey: binding.runtimeApiKey,
-    extensions: [binding.authExtension],
+    extensions: binding.authExtension ? [binding.authExtension] : [],
     modelRequests: { fetch: binding.dispatch },
   };
 }

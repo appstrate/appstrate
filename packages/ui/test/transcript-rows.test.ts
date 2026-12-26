@@ -632,7 +632,7 @@ describe("filters, search, counts, text", () => {
       user("1", "Find the invoice"),
       call("2", "c1", "search"),
       response("3", "c1", true),
-      step("4", "warning", "warn", { message: "slow", code: "model_fallback" }),
+      step("4", "warning", "warn", { message: "slow", code: "slow_tool" }),
       step("5", "error", "error", { message: "quota", error_category: "rate_limited" }),
       step("6", "file_published", "info", { name: "report.pdf" }),
       // The platform's record of a launch is no line: no filter, search, count or copy finds it.
@@ -657,7 +657,7 @@ describe("filters, search, counts, text", () => {
     expect(keep(["warnings", "steps"])).toEqual(["4", "5", "6"]);
     expect(keep([], "invoice")).toEqual(["1"]);
     expect(keep([], "report.pdf")).toEqual(["6"]);
-    expect(keep([], "model_fallback")).toEqual(["4"]);
+    expect(keep([], "slow_tool")).toEqual(["4"]);
     expect(keep(["steps"], "quota")).toEqual(["5"]);
     expect(keep([], "run_launched")).toEqual([]);
   });
@@ -748,11 +748,14 @@ describe("filters, search, counts, text", () => {
     ).toEqual({ label: "transcript.step.compaction" });
   });
 
-  it("words the warning of Appstrate tools not given, whatever message it holds", () => {
+  it("words the warnings it knows, whatever message they hold", () => {
     const warning = (data: Record<string, unknown>) =>
       stepText(step("9", "warning", "warn", data) as StepItem["step"], t).detail;
     expect(warning({ code: "appstrate_tools_not_given", message: "m" })).toBe(
       "transcript.step.warning.appstrate_tools_not_given",
+    );
+    expect(warning({ code: "model_fallback", message: "m" })).toBe(
+      "transcript.step.warning.model_fallback",
     );
     expect(warning({ code: "another_warning", message: "m" })).toBe("m");
   });

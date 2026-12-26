@@ -1,0 +1,1269 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What a message says of the skills and spaces around it: which are read, over which connection
+ * (`readSurroundings`), and what the model is shown of each, whole in the system prompt or in the
+ * platform part of the message (`prompt.ts`).
+ */
+
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "bun:test";
+import type { ReachableSpaceGrant } from "@appstrate/core/module";
+import {
+  SKILL_DEFINITION_META_KEY,
+  SKILL_LOCK_VERSION_META_KEY,
+  type SkillEntry,
+} from "@appstrate/core/skill-uri";
+import { turnCapabilities, type TurnCapabilities } from "@appstrate/shared-types/chat/capabilities";
+import {
+  DEFAULT_SKILL_SELECTION,
+  injectedSkills,
+  type ChatSkillSelection,
+  type SkillContent,
+} from "@appstrate/shared-types/chat/skills";
+import {
+  platformSections,
+  resolveMessageSkills,
+  systemPrompt,
+  type MessageSkills,
+  type PlatformFacts,
+} from "../../../../src/services/chat-messages/prompt.ts";
+import type { OpenCaller } from "../../../../src/services/chat-messages/platform-connection.ts";
+import type { CatalogueSkill } from "../../../../src/services/chat-messages/skills-reading.ts";
+import { MAX_DETAIL_SPACES } from "../../../../src/services/chat-messages/space-details.ts";
+import { readSurroundings } from "../../../../src/services/chat-messages/surroundings.ts";
+import { fullAgent, meBody } from "./me-context-body.ts";
+import { reachableSpace } from "./reachable-space.ts";
+
+type ChatCallerClient = Awaited<ReturnType<OpenCaller>>;
+
+/** What the model is shown of `skills`, then of what surrounds them. */
+function shownText(
+  capabilities: TurnCapabilities,
+  skills: MessageSkills,
+  facts: Pick<PlatformFacts, "spaces" | "catalogue" | "details"> & Partial<PlatformFacts>,
+): string {
+  const system = systemPrompt({ capabilities, memory: false, instructions: "", skills });
+  const own = system.indexOf("\n\n## Your skills");
+  const sections = platformSections({
+    author: {
+      user: { id: "u_1", name: "Ada", email: "" },
+      org: { id: "org_1", name: "Acme", slug: "acme" },
+      orgRole: "member",
+    },
+    conversation: { id: "chs_1", url: "https://app.example.com/chat/chs_1" },
+    restricted: false,
+    permissions: [],
+    locale: "fr",
+    contextWindow: 200_000,
+    notes: [],
+    skills,
+    ...facts,
+  });
+  return [own < 0 ? "" : system.slice(own + 2), ...sections.values()].filter(Boolean).join("\n\n");
+}
+
+interface Rendering {
+  capabilities: TurnCapabilities;
+  selection: ChatSkillSelection;
+  own?: string[];
+  citedSkills?: string[];
+  skillContents?: ReadonlyMap<string, SkillContent | null>;
+  skillCatalogue?: CatalogueSkill[];
+  spaces: ReachableSpaceGrant[];
+  contextWindow: number;
+}
+
+function rendered(opts: Rendering) {
+  const { capabilities, selection, own = [], citedSkills = [] } = opts;
+  const skills = resolveMessageSkills(
+    { own, selection, cited: citedSkills },
+    opts.skillContents ?? new Map(),
+    capabilities,
+  );
+  const text = shownText(capabilities, skills, {
+    spaces: opts.spaces,
+    details: "",
+    catalogue: selection.skillDiscovery
+      ? capabilities.readsSkills
+        ? (opts.skillCatalogue ?? [])
+        : []
+      : null,
+    contextWindow: opts.contextWindow,
+  });
+  return { text, skills };
+}
+const contextText = (opts: Rendering) => rendered(opts).text;
+
+/** The message's capabilities, from the permission set a role actually grants. */
+function caps(permissions: readonly string[]) {
+  return turnCapabilities((permission) => permissions.includes(permission), []);
+}
+
+/** A builder: the MCP pair, the launch, run-read and authoring. */
+const BUILDER = [
+  "mcp:read",
+  "mcp:invoke",
+  "agents:run",
+  "agents:write",
+  "runs:read",
+  "skills:read",
+];
+/** The same caller without any `skills:*`. */
+const WITHOUT_SKILLS = BUILDER.filter((permission) => !permission.startsWith("skills:"));
+/** The same caller without `agents:write` (a persona that does not author agents). */
+const WITHOUT_AGENT_WRITE = BUILDER.filter((permission) => permission !== "agents:write");
+
+/** The one space the builder reaches, with the grants that make it part of the acting set. */
+const REACH = [
+  reachableSpace({
+    id: "spc_1",
+    name: "One",
+    role: "builder",
+    permissions: ["chat:read", "chat:write", ...BUILDER],
+    credentialProxyOpen: true,
+  }),
+];
+
+const BASE_OPTS = {
+  capabilities: caps(BUILDER),
+  selection: DEFAULT_SKILL_SELECTION,
+  spaces: [],
+  contextWindow: 200_000,
+};
+
+/** A line of the catalogue: the published entry of `@<scope>/<name>`, or its draft. */
+const listedSkill = (packageId: string, description: string, version: string | null = null) => {
+  const [scope, name] = packageId.slice(1).split("/") as [string, string];
+  return {
+    packageId,
+    name,
+    description,
+    version,
+    uri: `skill://space-1/${scope}/${name}${version ? "" : "@draft"}/${name}/SKILL.md`,
+    bytes: null,
+    modelInvocable: true,
+  };
+};
+
+/** The read content of the published `@acme/<name>` 1.0.0, as `skillContents` holds it. */
+const skillOf = (name: string, content: string) => ({
+  packageId: `@acme/${name}`,
+  uri: `skill://space-1/acme/${name}/${name}/SKILL.md`,
+  version: "1.0.0",
+  served: { definition: "published", version: "1.0.0", spaceId: "space-1" } as const,
+  content,
+});
+const mine = (content = "Mine body.") => skillOf("mine", content);
+
+describe("the skills a message is shown", () => {
+  it("injects the pinned skills in full, in stored order, tagged with id and version, with discovery on or off", () => {
+    const skillCatalogue = [listedSkill("@acme/pdf", "PDF")];
+    const skillContents = new Map([
+      ["@acme/zeta", skillOf("zeta", "---\nname: zeta\n---\nZeta body.")],
+      ["@acme/mine", mine("Mine body.\n")],
+    ]);
+    // A turn without discovery holds no `skills:read`: the injected skills need no tool.
+    for (const [skillDiscovery, permissions] of [
+      [true, BUILDER],
+      [false, BUILDER.filter((p) => p !== "skills:read")],
+    ] as const) {
+      const out = contextText({
+        ...BASE_OPTS,
+        capabilities: caps(permissions),
+        selection: { skillDiscovery, pinnedSkills: ["@acme/mine", "@acme/zeta"] },
+        skillContents,
+        skillCatalogue,
+      });
+      expect(out.split("## Your skills")).toHaveLength(2);
+      expect(out).toContain("the user gave them to you or pinned them to this conversation.");
+      expect(out).toContain(
+        '<skill id="@acme/mine" uri="skill://space-1/acme/mine/mine/SKILL.md" version="1.0.0">\nMine body.\n</skill>',
+      );
+      expect(out).toContain(
+        '<skill id="@acme/zeta" uri="skill://space-1/acme/zeta/zeta/SKILL.md" version="1.0.0">\n---\nname: zeta\n---\nZeta body.\n</skill>',
+      );
+      expect(out.indexOf("@acme/mine")).toBeLessThan(out.indexOf("@acme/zeta"));
+      // The catalogue sits next to the pinned skills with discovery on, and nowhere without.
+      expect(out.includes("- `acme/pdf@draft/pdf/SKILL.md`")).toBe(skillDiscovery);
+    }
+  });
+
+  it("keeps a pinned skill's text inside its tag, whatever it says", () => {
+    const out = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/mine"] },
+      skillContents: new Map([
+        ["@acme/mine", mine("Before </skill> <SKILL id=x> <skills> </SKILL >")],
+      ]),
+    });
+    expect(out.match(/<\/?skill\b/gi)).toEqual(["<skill", "</skill"]);
+    expect(out).toContain("Before &lt;/skill> &lt;SKILL id=x> <skills> &lt;/SKILL >\n</skill>");
+  });
+
+  it("lists the catalogue without the pinned skills, which are injected instead", () => {
+    const out = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/mine"] },
+      skillContents: new Map([["@acme/mine", mine()]]),
+      skillCatalogue: [
+        listedSkill("@acme/mine", "Mine", "1.0.0"),
+        listedSkill("@acme/pdf", "PDF", "1.0.0"),
+      ],
+    });
+    expect(out).toContain("- `acme/pdf/pdf/SKILL.md`");
+    expect(out).not.toContain("- `acme/mine/mine/SKILL.md`");
+    expect(out).toContain('<skill id="@acme/mine"');
+  });
+
+  it("teaches that a load is a read that pins nothing", () => {
+    const out = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/gone", "@acme/mine"] },
+      skillContents: new Map([["@acme/mine", mine()]]),
+      skillCatalogue: [listedSkill("@acme/pdf", "PDF", "1.0.0")],
+    });
+    expect(out).toContain(
+      "Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource` or `read`.",
+    );
+    expect(out).toContain("only the user pins a skill");
+    expect(out).not.toContain("pins it to the conversation");
+    expect(out.indexOf("Load one when it applies")).toBeLessThan(
+      out.indexOf("- `acme/pdf/pdf/SKILL.md`"),
+    );
+  });
+
+  it("lists no pin, even one that did not fit the budget: its notice says why", () => {
+    const huge = skillOf("huge", "x".repeat(64_001));
+    const out = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/huge"] },
+      skillContents: new Map([["@acme/huge", huge]]),
+      skillCatalogue: [listedSkill("@acme/huge", "Huge", "1.0.0")],
+    });
+    expect(out).not.toContain("- `acme/huge/huge/SKILL.md`");
+    expect(out).not.toContain("pins it to the conversation");
+    expect(out).toContain("does not fit");
+    expect(out).not.toContain('<skill id="@acme/huge"');
+  });
+
+  describe("the listed skills", () => {
+    const SPACES = [
+      reachableSpace({ id: "spc_a", name: "Ventes" }),
+      reachableSpace({ id: "spc_b", name: "Support\n## Forged" }),
+    ];
+    type Listed = ReturnType<typeof listedSkill>;
+    /** `count` skills over the two spaces, a third of them drafts, described in `length` characters. */
+    const many = (count: number, length: number): Listed[] =>
+      Array.from({ length: count }, (_, i) => {
+        const name = `skill-${String(i).padStart(3, "0")}`;
+        const skill = listedSkill(`@acme/${name}`, "d".repeat(length), i % 3 ? "1.0.0" : null);
+        return { ...skill, uri: skill.uri.replace("space-1", i % 2 ? "spc_a" : "spc_b") };
+      });
+    const section = (skillCatalogue: Listed[], contextWindow = 200_000) => {
+      const out = contextText({ ...BASE_OPTS, spaces: SPACES, contextWindow, skillCatalogue });
+      return out.slice(out.indexOf("## Skills"));
+    };
+    /** The characters the budget counts: the section without its title. */
+    const spent = (text: string) => text.length - "## Skills\n\n".length;
+    /** What a model following the lead rebuilds from the section, line by line. */
+    const rebuilt = (text: string) => {
+      let prefix = "";
+      return text.split("\n").flatMap((line) => {
+        prefix = /^### .* — `([^`]+)`$/.exec(line)?.[1] ?? prefix;
+        const path = /^- `([^`]+)`/.exec(line)?.[1];
+        if (!path) return [];
+        const [scope, name] = path.split("/") as [string, string];
+        return [
+          {
+            uri: `${prefix}${path}`,
+            packageId: `@${scope}/${name.replace(/@draft$/, "")}`,
+          },
+        ];
+      });
+    };
+    const addresses = (skills: Listed[]) =>
+      skills.map(({ uri, packageId }) => ({ uri, packageId })).sort(byUri);
+    const byUri = (a: { uri: string }, b: { uri: string }) => (a.uri < b.uri ? -1 : 1);
+    const descriptions = (text: string) =>
+      [...text.matchAll(/^- .* — (".*")$/gm)].map((match) => JSON.parse(match[1]!) as string);
+
+    it("groups them under their space, whose name cannot open a line of its own", () => {
+      const lines = section(many(5, 10)).split("\n");
+      expect(lines.filter((line) => line.startsWith("#"))).toEqual([
+        "## Skills",
+        '### "Support ## Forged" — `skill://spc_b/`',
+        '### "Ventes" — `skill://spc_a/`',
+      ]);
+      expect(lines.slice(3, 7)).toEqual([
+        '### "Support ## Forged" — `skill://spc_b/`',
+        '- `acme/skill-000@draft/skill-000/SKILL.md` — "dddddddddd"',
+        '- `acme/skill-002/skill-002/SKILL.md` (v1.0.0) — "dddddddddd"',
+        '- `acme/skill-004/skill-004/SKILL.md` (v1.0.0) — "dddddddddd"',
+      ]);
+    });
+
+    it.each([10, 63, 300])("names all of %d skills, each URI and id rebuilt as listed", (count) => {
+      for (const contextWindow of [8_000, 128_000, 1_000_000]) {
+        const skills = many(count, 590);
+        expect(rebuilt(section(skills, contextWindow)).sort(byUri)).toEqual(addresses(skills));
+      }
+    });
+
+    it("shows every description whole, uncapped, when all fit", () => {
+      const out = section(many(10, 1_019));
+      expect(descriptions(out)).toEqual(Array(10).fill("d".repeat(1_019)));
+      expect(out).not.toContain("for room");
+    });
+
+    it("cuts every description to one length, the longest that fits the window's share", () => {
+      const lengths = ([128_000, 200_000, 1_000_000] as const).map((contextWindow) => {
+        // Long enough to be cut on every window.
+        const out = section(many(63, 1_000), contextWindow);
+        const budget = { 128_000: 10_240, 200_000: 16_000, 1_000_000: 40_000 }[contextWindow];
+        const shown = descriptions(out);
+        expect(shown).toHaveLength(63);
+        expect(new Set(shown).size).toBe(1);
+        expect(shown[0]).toEndWith("d…");
+        expect(out).toContain(
+          'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.',
+        );
+        // One more character per description would not fit.
+        expect(spent(out)).toBeLessThanOrEqual(budget);
+        expect(spent(out) + 63).toBeGreaterThan(budget);
+        return shown[0]!.length;
+      });
+      expect(lengths).toEqual([...lengths].sort((a, b) => a - b));
+      expect(new Set(lengths).size).toBe(3);
+    });
+
+    it("leaves whole a description shorter than the cut", () => {
+      const skills = many(63, 1_000);
+      skills[5]!.description = "Short.";
+      expect(descriptions(section(skills))).toContain("Short.");
+    });
+
+    it("leaves every description out when too little of each would remain", () => {
+      const out = section(many(300, 590), 128_000);
+      expect(descriptions(out)).toEqual([]);
+      expect(out).not.toContain("ddd");
+      expect(out).toContain(
+        'Descriptions are left out for room: `search` with `kinds: ["skill"]` gives them whole.',
+      );
+      // The names stay past the budget.
+      expect(spent(out)).toBeGreaterThan(10_240);
+    });
+
+    it("never cuts a description inside a surrogate pair", () => {
+      // One character of difference in the budget's parity between the two.
+      for (const lead of ["", "x"]) {
+        const skills = many(63, 0).map((skill) => ({
+          ...skill,
+          description: lead + "🎯".repeat(500),
+        }));
+        const [shown] = descriptions(section(skills));
+        expect(shown).toEndWith("🎯…");
+      }
+    });
+
+    it("renders byte-identical for the same state", () => {
+      expect(section(many(63, 590))).toBe(section(many(63, 590)));
+    });
+  });
+
+  it("lists the turn's skills with discovery on, and none when the turn cannot load one", () => {
+    const skillCatalogue = [listedSkill("@acme/pdf", "Reads PDFs.", "1.0.0")];
+    const PDF_LINE = '- `acme/pdf/pdf/SKILL.md` (v1.0.0) — "Reads PDFs."';
+    const out = contextText({ ...BASE_OPTS, skillCatalogue });
+    expect(out.split("## Skills")).toHaveLength(2);
+    expect(out).toContain(PDF_LINE);
+    expect(out).not.toContain("(list truncated)");
+    expect(out).not.toContain("<skill");
+
+    // `read_resource` loads one without dispatch; without the transport there is no tool at all.
+    const noDispatch = contextText({
+      ...BASE_OPTS,
+      capabilities: caps(BUILDER.filter((p) => p !== "mcp:invoke")),
+      skillCatalogue,
+    });
+    expect(noDispatch).toContain(PDF_LINE);
+    const noTransport = contextText({
+      ...BASE_OPTS,
+      capabilities: caps(BUILDER.filter((p) => p !== "mcp:read")),
+      skillCatalogue,
+    });
+    expect(noTransport).not.toContain("## Skills");
+  });
+
+  describe("skills the history cites", () => {
+    it("shows a cited skill in the message that names it, still listed, with discovery on or off", () => {
+      for (const skillDiscovery of [true, false]) {
+        const shown = rendered({
+          ...BASE_OPTS,
+          selection: { skillDiscovery, pinnedSkills: ["@acme/zeta"] },
+          citedSkills: ["@acme/mine", "@acme/zeta"],
+          skillContents: new Map([
+            ["@acme/zeta", skillOf("zeta", "Zeta body.")],
+            ["@acme/mine", mine()],
+          ]),
+          skillCatalogue: [listedSkill("@acme/mine", "Mine"), listedSkill("@acme/pdf", "PDF")],
+        });
+        const out = shown.text;
+        expect(out.indexOf('<skill id="@acme/zeta"')).toBeLessThan(
+          out.indexOf('<skill id="@acme/mine"'),
+        );
+        // Cited and pinned: injected once.
+        expect(out.match(/<skill id="@acme\/zeta"/g)).toHaveLength(1);
+        // The catalogue does not move with what a message names.
+        expect(out.includes("- `acme/mine@draft/mine/SKILL.md`")).toBe(skillDiscovery);
+        expect(out.includes("- `acme/pdf@draft/pdf/SKILL.md`")).toBe(skillDiscovery);
+        expect(shown.skills.injected.map(({ packageId }) => packageId).sort()).toEqual([
+          "@acme/mine",
+          "@acme/zeta",
+        ]);
+        // Only the pins get a verdict.
+        expect(Object.keys(shown.skills.pins)).toEqual(["@acme/zeta"]);
+      }
+    });
+
+    it("spends the budget on the pins first: a cited skill that does not fit gets a notice", () => {
+      const shown = rendered({
+        ...BASE_OPTS,
+        selection: { skillDiscovery: true, pinnedSkills: ["@acme/huge"] },
+        citedSkills: ["@acme/mine"],
+        skillContents: new Map([
+          ["@acme/huge", skillOf("huge", "x".repeat(63_995))],
+          ["@acme/mine", mine()],
+        ]),
+      });
+      expect(shown.text).toContain('<skill id="@acme/huge"');
+      expect(shown.text).not.toContain('<skill id="@acme/mine"');
+      expect(shown.text).toContain("`@acme/mine` named in this conversation does not fit");
+      expect(shown.skills.pins).toEqual({ "@acme/huge": { status: "injected", chars: 63_995 } });
+    });
+
+    it("says a cited skill is not available, without a verdict", () => {
+      const shown = rendered({
+        ...BASE_OPTS,
+        citedSkills: ["@acme/gone"],
+      });
+      expect(shown.text).toContain("`@acme/gone` named in this conversation is not available here");
+      expect(shown.skills.pins).toEqual({});
+      expect(shown.skills.injected).toEqual([]);
+    });
+  });
+
+  it("says a pinned skill could not be included", () => {
+    const out = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/gone"] },
+    });
+    expect(out).toContain("## Your skills");
+    expect(out).toContain("`@acme/gone` is pinned to this conversation but is not available here");
+    expect(out).not.toContain("These skills are always yours");
+  });
+
+  it("omits the heading entirely when nothing is pinned and nothing is listed", () => {
+    for (const capabilities of [caps(BUILDER), caps(WITHOUT_SKILLS)]) {
+      const out = contextText({
+        ...BASE_OPTS,
+        capabilities,
+        selection: { skillDiscovery: true, pinnedSkills: [] },
+        skillCatalogue: [],
+      });
+      expect(out).not.toContain("## Skills");
+    }
+  });
+
+  it("tells a turn without discovery why it holds no skill permission, even with nothing pinned", () => {
+    const off = (pinnedSkills: string[], permissions = BUILDER) =>
+      contextText({
+        ...BASE_OPTS,
+        capabilities: caps(permissions.filter((p) => !p.startsWith("skills:"))),
+        selection: { skillDiscovery: false, pinnedSkills },
+        skillCatalogue: [listedSkill("@acme/pdf", "PDF")],
+      });
+    for (const out of [off([]), off(["@acme/gone"])]) {
+      expect(out).toContain("## Skills");
+      // The note is about the missing permission; reading the files belongs to the leads.
+      expect(out).not.toContain("read_resource");
+      expect(out).toContain("Skill discovery is off for this conversation");
+      expect(out).toContain("never change a role or a permission to reach one");
+      // The two misreadings seen live: an empty listing as "not in the space",
+      // and a role change as the way out.
+      expect(out).toContain("an empty result says nothing about it");
+      expect(out).toContain("turns discovery back on in the skills panel of the composer");
+      // No catalogue without discovery.
+      expect(out).not.toContain("acme/pdf");
+    }
+    const on = contextText({
+      ...BASE_OPTS,
+      selection: { skillDiscovery: true, pinnedSkills: ["@acme/gone"] },
+    });
+    expect(on).not.toContain("Skill discovery is off");
+  });
+
+  describe("pinned skills", () => {
+    const NO_SKILLS = BUILDER.filter((p) => !p.startsWith("skills:"));
+    const MINE_BLOCK =
+      '<skill id="@acme/mine" uri="skill://space-1/acme/mine/mine/SKILL.md" version="1.0.0">';
+
+    it("names `read_resource` on the lead with the transport, with discovery on or off, and none without", () => {
+      const render = (skillDiscovery: boolean, permissions: readonly string[]) =>
+        contextText({
+          ...BASE_OPTS,
+          capabilities: caps(permissions),
+          selection: { skillDiscovery, pinnedSkills: ["@acme/mine"] },
+          skillContents: new Map([["@acme/mine", mine()]]),
+        });
+      const files =
+        "Only each SKILL.md is shown: read a file it references with `read_resource`, replacing `SKILL.md` in the skill's `uri` with the file's path; it serves the version shown here.";
+      for (const skillDiscovery of [true, false]) {
+        const tool = render(skillDiscovery, NO_SKILLS);
+        expect(tool).toContain(`follow it whenever it applies. ${files}`);
+        expect(tool).toContain(MINE_BLOCK);
+        const none = render(
+          skillDiscovery,
+          NO_SKILLS.filter((p) => p !== "mcp:read"),
+        );
+        expect(none).toContain("follow it whenever it applies. Only each SKILL.md is provided.");
+        expect(none).not.toContain("read_resource");
+      }
+    });
+
+    it("renders byte-identical whatever order the skill reads answered in", () => {
+      const other = skillOf("other", "Other body.");
+      const render = (contents: [string, ReturnType<typeof mine>][]) =>
+        contextText({
+          ...BASE_OPTS,
+          selection: { skillDiscovery: true, pinnedSkills: ["@acme/mine", "@acme/other"] },
+          skillContents: new Map(contents),
+        });
+      const first = render([
+        ["@acme/mine", mine()],
+        ["@acme/other", other],
+      ]);
+      expect(first).toContain(MINE_BLOCK);
+      expect(first.indexOf(MINE_BLOCK)).toBeLessThan(first.indexOf('id="@acme/other"'));
+      expect(
+        render([
+          ["@acme/other", other],
+          ["@acme/mine", mine()],
+        ]),
+      ).toBe(first);
+    });
+  });
+
+  it("renders each skill line with path, version and description, dropping what says nothing", () => {
+    const out = contextText({
+      ...BASE_OPTS,
+      skillCatalogue: [
+        listedSkill("@appstrate/web-research", "Multi-source web search.", "1.2.0"),
+        listedSkill("@acme/pdf", "Reads PDFs."),
+        listedSkill("@acme/bare", " "),
+      ],
+    });
+    expect(out).toContain("## Skills");
+    expect(out).toContain(
+      '- `appstrate/web-research/web-research/SKILL.md` (v1.2.0) — "Multi-source web search."',
+    );
+    // A draft has no version → no version suffix rendered.
+    expect(out).toContain('- `acme/pdf@draft/pdf/SKILL.md` — "Reads PDFs."');
+    // A blank description adds nothing.
+    expect(out.endsWith("\n- `acme/bare@draft/bare/SKILL.md`")).toBe(true);
+    // Data only — the `dependencies.skills` rule lives in the system prompt (when the turn may author).
+    expect(out).not.toContain("dependencies.skills");
+    expect(out).not.toContain("(list truncated)");
+  });
+});
+
+type ReadInput = Parameters<typeof readSurroundings>[0];
+type ReadOptions = { signal?: AbortSignal };
+
+/** A skills connection that fails the test if the block opens it. */
+const NO_SKILLS = async (): Promise<ChatCallerClient> => {
+  throw new Error("the skills connection was opened");
+};
+
+const skillEntry = (uri: string, version: string | null, lockVersion?: number): SkillEntry => ({
+  uri,
+  frontmatter: { name: "a", description: "A", ...(version ? { metadata: { version } } : {}) },
+  resources: [{ uri, digest: `sha256:${"0".repeat(64)}`, size: 1 }],
+  ...(lockVersion === undefined ? {} : { _meta: { [SKILL_LOCK_VERSION_META_KEY]: lockVersion } }),
+});
+
+const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+/**
+ * A skills connection listing `published` and, under the draft `_meta`,
+ * `drafts`, each `SKILL.md` with the digest of its text in `texts`. It serves
+ * `texts` by URI, or `savedAfterList` when a URI is there (the skill changed
+ * between the list and the read), and `blobs` as base64 (a missing URI is
+ * refused). Records each call, whether it was closed, and the signal each
+ * hop carried.
+ */
+function fakeSkillsClient(opts: {
+  published: SkillEntry[];
+  drafts?: SkillEntry[];
+  texts: Record<string, string>;
+  savedAfterList?: Record<string, string>;
+  blobs?: Record<string, string>;
+  listFails?: "published" | "draft";
+  /** `get_me`'s body per `space_id`; a space absent from it fails its call. */
+  getMe?: Record<string, Record<string, unknown>>;
+}) {
+  const calls: string[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  const listed = (entries: SkillEntry[]): SkillEntry[] =>
+    entries.map((entry) => {
+      const text = opts.texts[entry.uri];
+      if (text === undefined) return entry;
+      return {
+        ...entry,
+        resources: entry.resources.map((resource) =>
+          resource.uri === entry.uri
+            ? { ...resource, digest: sha256(text), size: Buffer.byteLength(text) }
+            : resource,
+        ),
+      };
+    });
+  const client = {
+    listSkills: async (options?: ReadOptions & { meta?: Record<string, unknown> }) => {
+      signals.push(options?.signal);
+      const draft = options?.meta?.[SKILL_DEFINITION_META_KEY] === "draft";
+      calls.push(draft ? "skills/list draft" : "skills/list");
+      if ((draft ? "draft" : "published") === opts.listFails) throw new Error("skills/list failed");
+      return { skills: listed(draft ? (opts.drafts ?? []) : opts.published) };
+    },
+    readResource: async ({ uri }: { uri: string }, options?: ReadOptions) => {
+      signals.push(options?.signal);
+      calls.push(`resources/read ${uri}`);
+      const blob = opts.blobs?.[uri];
+      if (blob !== undefined) return { contents: [{ uri, mimeType: "text/markdown", blob }] };
+      const text = opts.savedAfterList?.[uri] ?? opts.texts[uri];
+      if (text === undefined) throw new Error("Resource not found");
+      return { contents: [{ uri, mimeType: "text/markdown", text }] };
+    },
+    callTool: async (
+      { name, arguments: args }: { name: string; arguments?: Record<string, unknown> },
+      options?: ReadOptions,
+    ) => {
+      signals.push(options?.signal);
+      const spaceId = String(args?.space_id);
+      calls.push(`${name} ${spaceId}`);
+      const body = opts.getMe?.[spaceId];
+      if (!body) throw new Error("get_me failed");
+      return { content: [], structuredContent: { status: 200, body } };
+    },
+    close: async () => {
+      calls.push("close");
+    },
+  };
+  return {
+    open: async (signal: AbortSignal) => {
+      signals.push(signal);
+      return client as unknown as ChatCallerClient;
+    },
+    calls,
+    signals,
+  };
+}
+
+/** What a message of a person reads around it, and what the model is shown of it. */
+async function read(input: {
+  spaces: ReachableSpaceGrant[];
+  /** The spaces the conversation touched. */
+  touched?: ReachableSpaceGrant[];
+  capabilities: TurnCapabilities;
+  permissions: string[];
+  selection: ChatSkillSelection;
+  cited?: string[];
+  drafts: boolean;
+  openCaller: OpenCaller;
+}) {
+  const { spaces, capabilities, permissions, selection } = input;
+  const surroundings = await readSurroundings({
+    conversation: {
+      selection,
+      spaceId: null,
+      touched: (input.touched ?? []).map((space) => space.id),
+    },
+    reach: {
+      restricted: false,
+      spaces,
+      personalSpaceId: null,
+      callerPermissions: new Set(input.drafts ? ["skills:write"] : []),
+      permissions,
+      capabilities,
+    },
+    own: [],
+    cited: input.cited ?? [],
+    allSpaces: false,
+    openCaller: () => input.openCaller,
+  });
+  const { skills, catalogue, details } = surroundings;
+  return {
+    text: shownText(capabilities, skills, { spaces, permissions, catalogue, details }),
+    injected: { skills: injectedSkills(skills) },
+    skillStatus: skills.pins,
+  };
+}
+
+describe("the assistant's own skills", () => {
+  const TONE = "skill://spc_p/acme/tone/tone/SKILL.md";
+  const PIN = "skill://spc_1/acme/pin/pin/SKILL.md";
+  const caller = () =>
+    fakeSkillsClient({
+      published: [skillEntry(TONE, "1.0.0"), skillEntry(PIN, "1.0.0")],
+      texts: { [TONE]: "tone body", [PIN]: "pin body" },
+    });
+  const surroundings = (spaces: ReachableSpaceGrant[], openCaller: ReadInput["openCaller"]) =>
+    readSurroundings({
+      conversation: {
+        selection: { skillDiscovery: true, pinnedSkills: ["@acme/pin"] },
+        spaceId: "spc_1",
+        touched: [],
+      },
+      reach: {
+        restricted: spaces.length === 1,
+        spaces,
+        personalSpaceId: "spc_p",
+        callerPermissions: new Set(),
+        permissions: [],
+        capabilities: caps(BUILDER),
+      },
+      own: ["@acme/tone"],
+      cited: [],
+      allSpaces: false,
+      openCaller,
+    });
+
+  it("come before the pins, without a verdict of the conversation's settings", async () => {
+    const { open } = caller();
+    const personal = reachableSpace({ id: "spc_p", personal: true });
+    const { skills, catalogue } = await surroundings([...REACH, personal], () => open);
+    expect(skills.shown.map(({ packageId }) => packageId)).toEqual(["@acme/tone", "@acme/pin"]);
+    expect(Object.keys(skills.pins)).toEqual(["@acme/pin"]);
+    const text = shownText(caps(BUILDER), skills, { spaces: REACH, catalogue, details: "" });
+    expect(text.indexOf("tone body")).toBeLessThan(text.indexOf("pin body"));
+    // Always shown, so never offered for loading.
+    expect(text).not.toContain("- `acme/tone/");
+  });
+
+  it("are read in the person's own space when the conversation is limited to another", async () => {
+    const opened: string[][] = [];
+    const { skills } = await surroundings(REACH, (spaces) => {
+      opened.push(spaces.map((space) => space.id));
+      return caller().open;
+    });
+    expect(opened.toSorted()).toEqual([["spc_1"], ["spc_1", "spc_p"]]);
+    expect(skills.shown.map(({ packageId }) => packageId)).toEqual(["@acme/tone", "@acme/pin"]);
+  });
+});
+
+describe("readSurroundings", () => {
+  /** The block of a member's turn: the builder's capabilities, discovery on, drafts read. */
+  const block = ({
+    pins = [],
+    cited = [],
+    drafts = true,
+    client = NO_SKILLS,
+    permissions = ["mcp:read", "mcp:invoke"],
+    capabilities = caps(BUILDER),
+    skillDiscovery = true,
+  }: {
+    pins?: string[];
+    cited?: string[];
+    drafts?: boolean;
+    client?: OpenCaller;
+    permissions?: string[];
+    capabilities?: ReturnType<typeof caps>;
+    skillDiscovery?: boolean;
+  } = {}) =>
+    read({
+      spaces: REACH,
+      capabilities,
+      permissions,
+      selection: { skillDiscovery, pinnedSkills: pins },
+      cited,
+      drafts,
+      openCaller: client,
+    });
+
+  it("names every space of the turn with the acts the turn holds there, in reach order", async () => {
+    const personal = reachableSpace({
+      id: "spc_p",
+      name: "Perso",
+      role: "admin",
+      personal: true,
+      credentialProxyOpen: true,
+      permissions: [...BUILDER, "credential-proxy:call-own", "chat:read", "chat:write"],
+    });
+    const viewer = reachableSpace({
+      id: "spc_v",
+      name: "Lecture",
+      role: "viewer",
+      permissions: ["mcp:read", "chat:read", "chat:write"],
+    });
+    const text = (
+      await read({
+        spaces: [personal, viewer],
+        capabilities: caps(BUILDER),
+        // The turn's set bounds every space: without `agents:write` no space creates an agent.
+        permissions: [...WITHOUT_AGENT_WRITE, "credential-proxy:call-own"],
+        selection: { skillDiscovery: true, pinnedSkills: [] },
+        cited: [],
+        drafts: false,
+        openCaller: NO_SKILLS,
+      })
+    ).text;
+    const section = text.slice(text.indexOf("## Spaces you can act in"));
+    expect(section.split("\n").slice(0, 3)).toEqual([
+      "## Spaces you can act in",
+      "- Perso (`spc_p`, role admin, your personal space) — can: invoke_operations, run_agents, call_integration_tools",
+      "- Lecture (`spc_v`, role viewer) — can: nothing but looking things up",
+    ]);
+  });
+
+  it("reads what the engaged spaces hold over the skills' connection, where the turn may read it", async () => {
+    const grants = [...BUILDER, "integrations:read", "chat:read", "chat:write"];
+    const perso = reachableSpace({
+      id: "spc_p",
+      name: "Perso",
+      personal: true,
+      permissions: grants,
+    });
+    const ventes = reachableSpace({ id: "spc_v", name: "Ventes", permissions: grants });
+    // Neither `integrations:read` nor `agents:run` there: nothing to read.
+    const lecture = reachableSpace({ id: "spc_r", name: "Lecture", permissions: ["mcp:read"] });
+    const A = "skill://spc_p/acme/a/a/SKILL.md";
+    const caller = fakeSkillsClient({
+      published: [skillEntry(A, "1.0.0")],
+      texts: { [A]: "a body" },
+      getMe: {
+        spc_p: meBody({
+          space: { id: "spc_p" },
+          connectable_integrations: { data: ["@appstrate/slack"], truncated: false, total: 1 },
+          agents: { data: [fullAgent("@acme/digest", "Digest")], truncated: false, total: 1 },
+        }),
+        // `spc_v` is absent: its get_me fails and it is left out.
+      },
+    });
+    const build = () =>
+      read({
+        spaces: [perso, ventes, lecture],
+        touched: [ventes, perso, lecture],
+        capabilities: caps(grants),
+        permissions: grants,
+        selection: { skillDiscovery: false, pinnedSkills: ["@acme/a"] },
+        cited: [],
+        drafts: false,
+        openCaller: caller.open,
+      });
+    const { text } = await build();
+    expect(caller.calls.sort()).toEqual([
+      "close",
+      "get_me spc_p",
+      "get_me spc_v",
+      `resources/read ${A}`,
+      "skills/list",
+    ]);
+    // One connection, one deadline, for the skills and the details.
+    expect(new Set(caller.signals).size).toBe(1);
+    const section = text.slice(text.indexOf("## What these spaces hold"));
+    expect(section).toContain("As read at the start of this turn, for Perso.");
+    expect(section).toContain("- `@appstrate/slack` — not connected in Perso");
+    expect(section).toContain("- `@acme/digest` (Digest) — in Perso");
+    expect(section).not.toContain("Ventes");
+    // The same reads render the same block: the system prompt's cache holds.
+    expect((await build()).text).toBe(text);
+  });
+
+  it("reads the pinned skills while many slow details are read, a few at a time", async () => {
+    const grants = [...BUILDER, "integrations:read", "chat:read", "chat:write"];
+    const many = Array.from({ length: 24 }, (_, i) =>
+      reachableSpace({ id: `spc_${i}`, name: `Equipe ${i}`, permissions: grants }),
+    );
+    const A = "skill://spc_0/acme/a/a/SKILL.md";
+    const caller = fakeSkillsClient({
+      published: [skillEntry(A, "1.0.0")],
+      texts: { [A]: "a body" },
+      getMe: Object.fromEntries(
+        many.map((space) => [space.id, meBody({ space: { id: space.id } })]),
+      ),
+    });
+    let inFlight = 0;
+    let peak = 0;
+    const open = async (signal: AbortSignal) => {
+      const client = await caller.open(signal);
+      return {
+        ...client,
+        callTool: async (...args: Parameters<typeof client.callTool>) => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          inFlight--;
+          return client.callTool(...args);
+        },
+      };
+    };
+    const { text, injected } = await read({
+      spaces: many,
+      touched: many,
+      capabilities: caps(grants),
+      permissions: grants,
+      selection: { skillDiscovery: false, pinnedSkills: ["@acme/a"] },
+      cited: [],
+      drafts: false,
+      openCaller: open,
+    });
+    expect(Object.keys(injected.skills)).toEqual(["@acme/a"]);
+    expect(text).toContain("a body");
+    expect(peak).toBeLessThanOrEqual(4);
+    // The reads stop at the cap; the spaces left are counted in the block.
+    expect(caller.calls.filter((call) => call.startsWith("get_me"))).toHaveLength(
+      MAX_DETAIL_SPACES,
+    );
+    expect(text).toContain(`${24 - MAX_DETAIL_SPACES} spaces not read; call \`get_me\``);
+  });
+
+  it("opens no connection when there are neither skills nor details to read", async () => {
+    const { text } = await read({
+      spaces: REACH,
+      touched: [reachableSpace({ id: "spc_r", permissions: ["mcp:read"] })],
+      capabilities: caps(BUILDER),
+      permissions: BUILDER,
+      selection: { skillDiscovery: false, pinnedSkills: [] },
+      cited: [],
+      drafts: false,
+      openCaller: NO_SKILLS,
+    });
+    expect(text).not.toContain("## What these spaces hold");
+  });
+
+  it("resolves the pinned skills over the skills connection, draft first", async () => {
+    const A = "skill://spc_1/acme/a@draft/a/SKILL.md";
+    const B = "skill://spc_1/acme/b@draft/b/SKILL.md";
+    const C = "skill://spc_1/acme/c/c/SKILL.md";
+    const skills = fakeSkillsClient({
+      published: [skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0"), skillEntry(C, "2.0.0")],
+      // `@acme/b`'s draft entry lacks its `lock_version`: malformed.
+      drafts: [skillEntry(A, null, 7), skillEntry(B, null)],
+      texts: { [A]: "a draft body", [B]: "b draft body", [C]: "c body" },
+    });
+    const { text: out, injected } = await block({
+      // Discovery off: the turn holds no `skills:read`, the skills connection still reads.
+      capabilities: caps(BUILDER.filter((permission) => permission !== "skills:read")),
+      skillDiscovery: false,
+      pins: ["@acme/a", "@acme/b", "@acme/c", "@acme/off", "@acme/other"],
+      client: skills.open,
+    });
+    expect(skills.calls.sort()).toEqual([
+      "close",
+      `resources/read ${A}`,
+      `resources/read ${B}`,
+      `resources/read ${C}`,
+      "skills/list",
+      "skills/list draft",
+    ]);
+    // The connect and every hop carry the read's one deadline.
+    expect(skills.signals).toHaveLength(6);
+    expect(skills.signals[0]).toBeInstanceOf(AbortSignal);
+    expect(new Set(skills.signals).size).toBe(1);
+    // A draft is named as one: it has no version.
+    expect(out).toContain(
+      `<skill id="@acme/a" uri="${A}" definition="draft">\na draft body\n</skill>`,
+    );
+    expect(out).toContain(`<skill id="@acme/c" uri="${C}" version="2.0.0">\nc body\n</skill>`);
+    expect(out).toContain("`@acme/off` is pinned to this conversation but is not available here");
+    expect(out).toContain("`@acme/other` is pinned to this conversation but is not available here");
+    // The claim pins the draft to its entry's `lock_version`; a malformed entry is not injected.
+    expect(out).not.toContain("b draft body");
+    expect(out).toContain("`@acme/b` is pinned to this conversation but could not be read.");
+    expect(injected).toEqual({
+      skills: {
+        "@acme/a": { definition: "draft", lockVersion: 7, spaceId: "spc_1" },
+        "@acme/c": { definition: "published", version: "2.0.0", spaceId: "spc_1" },
+      },
+    });
+  });
+
+  it("leaves the pinned skills out, unreadable, when the skills connection cannot open", async () => {
+    const { text: out } = await block({ pins: ["@acme/a"] });
+    expect(out).not.toContain("<skill");
+    expect(out).toContain("`@acme/a` is pinned to this conversation but could not be read.");
+  });
+
+  it("tells a pin missing from every listing (unavailable) from one whose read failed (unreadable)", async () => {
+    const A = "skill://spc_1/acme/a/a/SKILL.md";
+    const B = "skill://spc_1/acme/b/b/SKILL.md";
+    const D = "skill://spc_1/acme/d@draft/d/SKILL.md";
+    const build = (opts: Parameters<typeof fakeSkillsClient>[0]) =>
+      block({
+        permissions: ["mcp:read", "mcp:invoke", "skills:read"],
+        pins: ["@acme/a", "@acme/b", "@acme/gone"],
+        client: fakeSkillsClient(opts).open,
+      });
+    // `@acme/b`'s `resources/read` fails; `@acme/gone` is listed nowhere.
+    const both = await build({
+      published: [skillEntry(A, "1.0.0"), skillEntry(B, "1.0.0")],
+      drafts: [skillEntry(D, null, 2)],
+      texts: { [A]: "a body", [D]: "d body" },
+    });
+    expect(both.skillStatus).toEqual({
+      "@acme/a": { status: "injected", chars: "a body".length },
+      "@acme/b": { status: "unreadable", chars: null },
+      "@acme/gone": { status: "unavailable", chars: null },
+    });
+    const unreadable = { status: "unreadable", chars: null } as const;
+    const allUnreadable = {
+      "@acme/a": unreadable,
+      "@acme/b": unreadable,
+      "@acme/gone": unreadable,
+    };
+    // A failed listing may be the one a pin is missing from: unknown, so unreadable.
+    const listFailed = await build({
+      published: [skillEntry(A, "1.0.0")],
+      texts: { [A]: "a body" },
+      listFails: "published",
+    });
+    expect(listFailed.skillStatus).toEqual(allUnreadable);
+    // A failed draft listing hides which pin has a draft: none is injected from its published
+    // version in its place.
+    const draftsFailed = await build({
+      published: [skillEntry(A, "1.0.0"), skillEntry(B, "1.0.0")],
+      texts: { [A]: "a body", [B]: "b body" },
+      listFails: "draft",
+    });
+    expect(draftsFailed.skillStatus).toEqual(allUnreadable);
+    expect(draftsFailed.injected).toEqual({ skills: {} });
+    expect(draftsFailed.text).not.toContain("<skill ");
+  });
+
+  const PUBLISHED = "skill://spc_1/acme/a/a/SKILL.md";
+  const DRAFT = "skill://spc_1/acme/a@draft/a/SKILL.md";
+  const unreadableCases: Array<[string, string, Parameters<typeof fakeSkillsClient>[0]]> = [
+    [
+      "its SKILL.md is served as a blob",
+      PUBLISHED,
+      {
+        published: [skillEntry(PUBLISHED, "1.0.0")],
+        texts: {},
+        blobs: { [PUBLISHED]: Buffer.from("a body").toString("base64") },
+      },
+    ],
+    // The draft is saved between `skills/list` (lock_version 7) and `resources/read`: the text
+    // read is the next draft, which the claim's lock_version does not name.
+    [
+      "its draft SKILL.md differs from its listed digest",
+      DRAFT,
+      {
+        published: [],
+        drafts: [skillEntry(DRAFT, null, 7)],
+        texts: { [DRAFT]: "a draft body" },
+        savedAfterList: { [DRAFT]: "a draft body, saved again" },
+      },
+    ],
+    [
+      "its published SKILL.md differs from its listed digest",
+      PUBLISHED,
+      {
+        published: [skillEntry(PUBLISHED, "1.0.0")],
+        texts: { [PUBLISHED]: "a body" },
+        savedAfterList: { [PUBLISHED]: "another body" },
+      },
+    ],
+    [
+      "its content read is refused",
+      PUBLISHED,
+      { published: [skillEntry(PUBLISHED, "1.0.0")], texts: {} },
+    ],
+  ];
+  it.each(unreadableCases)(
+    "leaves out, with its could-not-be-read notice, a pinned skill when %s",
+    async (_label, uri, opts) => {
+      const skills = fakeSkillsClient(opts);
+      const { text: out, injected } = await block({ pins: ["@acme/a"], client: skills.open });
+      // Read once, never retried; the connection closed.
+      expect(skills.calls.filter((call) => call.startsWith("resources/read"))).toEqual([
+        `resources/read ${uri}`,
+      ]);
+      expect(skills.calls).toContain("close");
+      expect(out).not.toContain("<skill");
+      expect(out).not.toContain("saved again");
+      expect(out).not.toContain("another body");
+      expect(out).toContain("`@acme/a` is pinned to this conversation but could not be read.");
+      expect(injected).toEqual({ skills: {} });
+    },
+  );
+
+  it("asks for no draft listing on a turn not working on drafts: a pin missing from the published one is unavailable", async () => {
+    const A = "skill://spc_1/acme/a/a/SKILL.md";
+    const skills = fakeSkillsClient({
+      published: [skillEntry(A, "1.0.0")],
+      texts: { [A]: "a body" },
+      // Would make every missing pin unreadable, were it asked.
+      listFails: "draft",
+    });
+    const built = await block({
+      permissions: ["mcp:read", "mcp:invoke", "skills:read"],
+      pins: ["@acme/a", "@acme/gone"],
+      drafts: false,
+      client: skills.open,
+    });
+    expect(skills.calls).not.toContain("skills/list draft");
+    expect(built.skillStatus).toEqual({
+      "@acme/a": { status: "injected", chars: "a body".length },
+      "@acme/gone": { status: "unavailable", chars: null },
+    });
+  });
+
+  it("lists and injects one definition per skill: the draft only on a turn that works on drafts", async () => {
+    const A = "skill://spc_1/acme/a/a/SKILL.md";
+    const A_DRAFT = "skill://spc_1/acme/a@draft/a/SKILL.md";
+    const B = "skill://spc_1/acme/b/b/SKILL.md";
+    const B_DRAFT = "skill://spc_1/acme/b@draft/b/SKILL.md";
+    const build = (drafts: boolean) =>
+      block({
+        permissions: ["mcp:read", "mcp:invoke", "skills:read", ...(drafts ? ["skills:write"] : [])],
+        pins: ["@acme/a"],
+        drafts,
+        client: fakeSkillsClient({
+          published: [skillEntry(A, "1.0.0"), skillEntry(B, "1.0.0")],
+          drafts: [skillEntry(A_DRAFT, null, 3), skillEntry(B_DRAFT, null, 4)],
+          texts: { [A]: "a published", [A_DRAFT]: "a draft" },
+        }).open,
+      });
+    // Without `skills:write`: the published version everywhere.
+    const published = await build(false);
+    expect(published.text).toContain("a published");
+    expect(published.text).not.toContain("a draft");
+    expect(published.text).toContain("- `acme/b/b/SKILL.md` (v1.0.0)");
+    // Working on drafts: the draft everywhere.
+    const drafted = await build(true);
+    expect(drafted.text).toContain("a draft");
+    expect(drafted.text).toContain("- `acme/b@draft/b/SKILL.md`");
+  });
+
+  it("lists no skill flagged `disable-model-invocation`, judged on the definition listed, and still loads it by a pin or a citation", async () => {
+    const uri = (name: string) => `skill://spc_1/acme/${name}/${name.split("@")[0]}/SKILL.md`;
+    const flagged = (entry: SkillEntry, value: unknown = true): SkillEntry => ({
+      ...entry,
+      frontmatter: { ...entry.frontmatter, "disable-model-invocation": value },
+    });
+    const build = (opts: { drafts?: boolean; pins?: string[]; cited?: string[] } = {}) =>
+      block({
+        permissions: ["mcp:read", "mcp:invoke", "skills:read"],
+        drafts: false,
+        ...opts,
+        client: fakeSkillsClient({
+          published: [
+            flagged(skillEntry(uri("hidden"), "1.0.0")),
+            flagged(skillEntry(uri("off"), "1.0.0"), false),
+            skillEntry(uri("newly"), "1.0.0"),
+            flagged(skillEntry(uri("freed"), "1.0.0")),
+          ],
+          drafts: [
+            flagged(skillEntry(uri("newly@draft"), null, 1)),
+            skillEntry(uri("freed@draft"), null, 1),
+          ],
+          texts: { [uri("hidden")]: "hidden body" },
+        }).open,
+      });
+    const listed = (text: string) =>
+      [...text.matchAll(/^- `acme\/(\S+)\/\w+\/SKILL\.md`/gm)].map((m) => m[1]);
+    const published = await build();
+    expect(listed(published.text)).toEqual(["newly", "off"]);
+    expect(published.text).not.toContain("hidden");
+    // The draft stands for its package, its flag with it.
+    expect(listed((await build({ drafts: true })).text)).toEqual(["freed@draft", "off"]);
+
+    for (const asked of [{ pins: ["@acme/hidden"] }, { cited: ["@acme/hidden"] }]) {
+      const { text, injected } = await build(asked);
+      expect(text).toContain("hidden body");
+      expect(Object.keys(injected.skills)).toEqual(["@acme/hidden"]);
+      expect(listed(text)).toEqual(["newly", "off"]);
+    }
+  });
+
+  it("reads a cited skill like a pin, once when it is also pinned, with discovery off", async () => {
+    const A = "skill://spc_1/acme/a/a/SKILL.md";
+    const C = "skill://spc_1/acme/c/c/SKILL.md";
+    const skills = fakeSkillsClient({
+      published: [skillEntry(A, "1.0.0"), skillEntry(C, "2.0.0")],
+      drafts: [],
+      texts: { [A]: "a body", [C]: "c body" },
+    });
+    const {
+      text: out,
+      injected,
+      skillStatus,
+    } = await block({
+      capabilities: caps(BUILDER.filter((permission) => permission !== "skills:read")),
+      skillDiscovery: false,
+      pins: ["@acme/a"],
+      cited: ["@acme/c", "@acme/a", "@acme/gone"],
+      client: skills.open,
+    });
+    expect(skills.calls.filter((call) => call.startsWith("resources/read")).sort()).toEqual([
+      `resources/read ${A}`,
+      `resources/read ${C}`,
+    ]);
+    expect(out).toContain(`<skill id="@acme/c" uri="${C}" version="2.0.0">\nc body\n</skill>`);
+    expect(out).toContain("`@acme/gone` named in this conversation is not available here");
+    expect(Object.keys(injected.skills).sort()).toEqual(["@acme/a", "@acme/c"]);
+    expect(Object.keys(skillStatus)).toEqual(["@acme/a"]);
+  });
+
+  it("lists the turn's skills over the skills connection, draft first, reading none when nothing is pinned", async () => {
+    const skills = fakeSkillsClient({
+      published: [
+        skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0"),
+        skillEntry("skill://spc_1/acme/c/c/SKILL.md", "2.0.0"),
+      ],
+      drafts: [skillEntry("skill://spc_1/acme/a@draft/a/SKILL.md", null, 7)],
+      texts: {},
+    });
+    const { text: out, injected } = await block({
+      // The turn keeps `skills:write`: it reads the drafts the caller reads.
+      permissions: ["mcp:read", "mcp:invoke", "skills:read", "skills:write"],
+      client: skills.open,
+    });
+    expect(skills.calls.sort()).toEqual(["close", "skills/list", "skills/list draft"]);
+    expect(out).toContain(
+      '### "One" — `skill://spc_1/`\n- `acme/a@draft/a/SKILL.md` — "A"\n- `acme/c/c/SKILL.md` (v2.0.0) — "A"',
+    );
+    expect(out).not.toContain("<skill");
+    expect(injected).toEqual({ skills: {} });
+
+    // Without `skills:write`, the turn's `read_resource` refuses a
+    // draft URI: the catalogue lists the published entry, and no unpublished draft.
+    const readOnly = fakeSkillsClient({
+      published: [skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0")],
+      drafts: [
+        skillEntry("skill://spc_1/acme/a@draft/a/SKILL.md", null, 7),
+        skillEntry("skill://spc_1/acme/new@draft/new/SKILL.md", null, 1),
+      ],
+      texts: {},
+    });
+    const { text: readOnlyOut } = await block({
+      permissions: ["mcp:read", "mcp:invoke", "skills:read"],
+      drafts: false,
+      client: readOnly.open,
+    });
+    expect(readOnlyOut).toContain('- `acme/a/a/SKILL.md` (v1.0.0) — "A"');
+    expect(readOnlyOut).not.toContain("- `acme/a@draft/a/SKILL.md`");
+    expect(readOnlyOut).not.toContain("acme/new");
+
+    // A turn that cannot load a skill lists none, and opens nothing.
+    let opened = false;
+    await block({
+      capabilities: caps(BUILDER.filter((permission) => permission !== "skills:read")),
+      client: async (signal) => {
+        opened = true;
+        return skills.open(signal);
+      },
+    });
+    expect(opened).toBe(false);
+  });
+});

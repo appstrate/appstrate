@@ -42,7 +42,15 @@ import {
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { MCP_ACCEPT, mintMcpInstanceToken, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
+import {
+  MCP_ACCEPT,
+  mcpRpc,
+  mintMcpInstanceToken,
+  type JsonRpcEnvelope,
+} from "../../helpers/mcp.ts";
+import { assistantOf } from "../../helpers/assistant.ts";
+import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 
 const app = getTestApp();
@@ -161,6 +169,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       versionRef: null,
       userId: ctx.user.id,
       endUserId: null,
+      ofAssistant: false,
       runOrigin: "platform",
       actor: actorFromIds(ctx.user.id, null),
       apiKeyId: null,
@@ -220,6 +229,20 @@ describe("a run calling the platform's own MCP endpoint", () => {
     return { sources, tools, notStarted };
   }
 
+  /** The arguments of `start_run` for the assistant of the person whose token the integration holds. */
+  async function assistantLaunch() {
+    const { packageId, scope } = await assistantOf(ctx);
+    const [owner, name] = packageId.split("/");
+    return {
+      kind: "agent",
+      scope: owner,
+      name,
+      space_id: scope.spaceId,
+      input: { request: "What do you remember?" },
+      wait: 0,
+    };
+  }
+
   /** Every run but the parent, with its origin. */
   const childRuns = () =>
     db
@@ -260,6 +283,49 @@ describe("a run calling the platform's own MCP endpoint", () => {
     }
     // Nothing went over the network to another server.
     expect(elsewhereHits).toEqual([]);
+  }, 60_000);
+
+  it("launches no assistant from a run, which reaches it with its person's own token", async () => {
+    const spec = await seedParentRun(getMcpOrgResourceUri(ctx.orgId), [`${appOrigin}/**`]);
+    const { sources, tools } = await openSources(spec);
+    try {
+      const launch = tools.get("self__start_run")!.execute("toolu_1", await assistantLaunch());
+      const answer = await launch.then(JSON.stringify, String);
+      expect(answer).toContain("assistant_not_launchable_here");
+      expect(await childRuns()).toEqual([]);
+    } finally {
+      await sources.close();
+    }
+  }, 60_000);
+
+  it("knows a conversation through the same integration: no assistant, and its message is the origin", async () => {
+    await seedParentRun(getMcpOrgResourceUri(ctx.orgId), [`${appOrigin}/**`]);
+    const message = await seedMessage(ctx, null, await seedConversation(ctx));
+    const headers = messageHeaders(ctx, ctx.orgId, {
+      permissions: everyPermission(),
+      run: { id: message.id, injectedSkills: { skills: {} } },
+    });
+    const call = async (args: Record<string, unknown>) => {
+      const { envelope } = await mcpRpc(app)(headers, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "call_integration_tool",
+          arguments: {
+            space_id: ctx.defaultSpaceId,
+            tool: "acme_self__start_run",
+            arguments: args,
+          },
+        },
+      });
+      return JSON.stringify(envelope);
+    };
+    expect(await call(await assistantLaunch())).toContain("assistant_not_launchable_here");
+    const others = async () => (await childRuns()).filter(({ id }) => id !== message.id);
+    expect(await others()).toEqual([]);
+    const launched = await call(LAUNCH);
+    expect(await others(), launched).toMatchObject([{ originRunId: message.id }]);
   }, 60_000);
 
   it("records no origin for the same launch from an external MCP client, whatever it sends", async () => {

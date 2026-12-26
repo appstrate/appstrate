@@ -44,7 +44,7 @@ import { CONFIG_BY_TYPE } from "./package-items/config.ts";
  * summary unless one of its spaces grants the content read. `reach` (the
  * caller's `packageAccessSpaces`) is awaited alongside the index's own reads.
  * `singleSpaceId`: the one space a single-space index lists, whose activations
- * name each row's `inactive_required_integrations`.
+ * name each row's `inactive_required_integrations`. `except`: an agent left out.
  */
 export async function listAgentIndex(
   orgId: string,
@@ -52,14 +52,16 @@ export async function listAgentIndex(
   actor: Actor,
   reach: Promise<PackageAccessSpace[]>,
   singleSpaceId?: string,
+  except?: string | null,
 ) {
   const permissions = new Map(grants.map((g) => [g.spaceId, g.permissions]));
-  const [rows, runningCounts, unreadCounts, accessible] = await Promise.all([
+  const [listed, runningCounts, unreadCounts, accessible] = await Promise.all([
     listActivePackages(orgId, [...permissions.keys()], "agent"),
     getRunningRunCounts(orgId, grants, actor),
     getUnreadRunCountsByAgent(orgId, grants, actor),
     reach,
   ]);
+  const rows = listed.filter((row) => row.id !== except);
   // What a launch with `version` omitted runs, not the draft: the integrations a row names are
   // the ones its run uses.
   const used = await usedIntegrations(await selectorlessLaunchManifests(rows), orgId);

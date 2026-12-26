@@ -19,7 +19,7 @@ import { createTestContext, type TestContext } from "../../../../../test/helpers
 import { seedSpace } from "../../../../../test/helpers/seed.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import { db } from "@appstrate/db/client";
 import { asRecord } from "@appstrate/core/safe-json";
 import { OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
@@ -239,8 +239,7 @@ describe("file reads on the space-pinned MCP endpoint", () => {
     const sessionId = `chs_${crypto.randomUUID()}`;
     const own = await conversationUpload(sessionId);
     const endpoint = `/api/mcp/o/${ctx.orgId}`;
-    const bound = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bound = messageHeaders(ctx, ctx.orgId, {
       permissions: ["files:read", "runs:read", "mcp:read", "mcp:invoke"],
       spaceIds: [pinned, other],
       chatSessionId: sessionId,

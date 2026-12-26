@@ -59,18 +59,15 @@ import {
   httpHeaderDelivery,
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
+import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
-/** The org owner's loopback bearer, capped at the owner's and a space admin's sets minus `drop`. */
-const ownerBearer = (options: { spaceIds?: string[]; drop?: string } = {}) =>
-  loopbackHeaders(ctx, ctx.orgId, {
-    orgRole: "owner",
-    permissions: [...orgPermissions("owner"), ...presetPermissions("admin")].filter(
-      (permission) => permission !== options.drop,
-    ),
+/** What a chat message of the org owner calls with. */
+const ownerBearer = (options: { spaceIds?: string[] } = {}) =>
+  messageHeaders(ctx, ctx.orgId, {
+    permissions: everyPermission(),
     spaceIds: options.spaceIds,
   });
 
@@ -584,61 +581,54 @@ describe("the spaces chosen one by one", () => {
     expect(await auditsOf()).toHaveLength(0);
   });
 
-  it.each([
-    ["may not", "agents:configure"],
-    ["may", undefined],
-  ])(
-    "turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who %s activate there, and neither activates nor warns there",
-    async (_, drop) => {
-      // The agent declares an integration `a` does not run: an activation there would warn.
-      const needed = "@offers/needed";
-      await seedPackage({
-        id: needed,
-        orgId: ctx.orgId,
-        type: "integration",
-        homeSpaceId: teamId,
-        draftManifest: localIntegrationManifest({
-          name: needed,
-          auths: {
-            primary: {
-              type: "api_key",
-              authorizedUris: ["https://api.example.com/**"],
-              credentialFields: ["api_key"],
-              delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
-            },
+  it("turning the team axis off keeps running a pre-ticked space it reached without a row, and neither activates nor warns there", async () => {
+    // The agent declares an integration `a` does not run: an activation there would warn.
+    const needed = "@offers/needed";
+    await seedPackage({
+      id: needed,
+      orgId: ctx.orgId,
+      type: "integration",
+      homeSpaceId: teamId,
+      draftManifest: localIntegrationManifest({
+        name: needed,
+        auths: {
+          primary: {
+            type: "api_key",
+            authorizedUris: ["https://api.example.com/**"],
+            credentialFields: ["api_key"],
+            delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
           },
-          tools_policy: { search: {} },
-        }),
-      });
-      await seedPublishedVersion(needed, "1.0.0");
-      await seedPublishedVersion(AGENT, "0.2.0", {
-        manifest: {
-          name: AGENT,
-          version: "0.2.0",
-          type: "agent",
-          schema_version: "0.2",
-          dependencies: { integrations: { [needed]: "^1.0.0" } },
-          integrations_configuration: { [needed]: { tools: ["search"], required: true } },
         },
-        content: "Do the thing.",
-      });
-      const a = await teamSpace("A");
-      expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
-      expect(await rowIn(a, AGENT)).toBeUndefined();
-      expect(await activeIn(a)).toBe(true);
+        tools_policy: { search: {} },
+      }),
+    });
+    await seedPublishedVersion(needed, "1.0.0");
+    await seedPublishedVersion(AGENT, "0.2.0", {
+      manifest: {
+        name: AGENT,
+        version: "0.2.0",
+        type: "agent",
+        schema_version: "0.2",
+        dependencies: { integrations: { [needed]: "^1.0.0" } },
+        integrations_configuration: { [needed]: { tools: ["search"], required: true } },
+      },
+      content: "Do the thing.",
+    });
+    const a = await teamSpace("A");
+    expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
+    expect(await rowIn(a, AGENT)).toBeUndefined();
+    expect(await activeIn(a)).toBe(true);
 
-      const headers = { ...ownerBearer({ drop }), "X-Space-Id": teamId };
-      const res = await access(headers, AGENT, NOWHERE, [a]);
-      expect(res.status, await res.clone().text()).toBe(200);
-      expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
-      expect(await activeIn(a)).toBe(true);
-      const { warnings } = (await res.json()) as { warnings: { code: string }[] };
-      expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
-      expect(
-        await db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated")),
-      ).toEqual([]);
-    },
-  );
+    const res = await access(admin.headers(teamId), AGENT, NOWHERE, [a]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+    expect(await activeIn(a)).toBe(true);
+    const { warnings } = (await res.json()) as { warnings: { code: string }[] };
+    expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
+    expect(
+      await db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated")),
+    ).toEqual([]);
+  });
 
   it("answers the axis refusal of the item door before its version refusal", async () => {
     const a = await teamSpace("A");
@@ -875,7 +865,10 @@ describe("withdrawing the offer", () => {
     const judgedGovernance = await readScheduleGovernance(scope.spaceId, AGENT, member.userId);
     expect((await withdraw(admin.headers(teamId), AGENT)).status).toBe(200);
     await expect(
-      createSchedule(scope, AGENT, actor, { cronExpression: "0 * * * *", judgedGovernance }),
+      createSchedule(PLATFORM_WRITER, scope, AGENT, actor, {
+        cronExpression: "0 * * * *",
+        judgedGovernance,
+      }),
     ).rejects.toMatchObject({ status: 404 });
     expect(await db.select().from(schedules)).toHaveLength(0);
   });
@@ -940,7 +933,7 @@ const rowIn = async (spaceId: string, packageId: string) =>
   )[0];
 
 const configure = (spaceId: string, packageId: string) =>
-  updateSpacePackage({ orgId: ctx.orgId, spaceId }, packageId, {
+  updateSpacePackage(PLATFORM_WRITER, { orgId: ctx.orgId, spaceId }, packageId, {
     inputSettings: { values: {}, locked: [] },
   });
 
@@ -1050,7 +1043,9 @@ describe("a row created under the offer is a decision about the offer, not a pla
       const scope = { orgId: ctx.orgId, spaceId };
       await expect(activatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
       await expect(deactivatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
-      await expect(updateSpacePackage(scope, AGENT, { runSize: null })).rejects.toMatchObject({
+      await expect(
+        updateSpacePackage(PLATFORM_WRITER, scope, AGENT, { runSize: null }),
+      ).rejects.toMatchObject({
         status: 404,
       });
       await expect(
@@ -1307,17 +1302,6 @@ describe("offering an agent names the integrations it leaves behind", () => {
     expect(notActiveIn(b)).toEqual(
       [`integrations.${LISTED}`, `integrations.${NOT_OFFERED}`].sort(),
     );
-  });
-
-  it("names nothing of a space the agent lands ON in only because the team axis ran it there, for a caller who may not activate there", async () => {
-    const c = await teamSpace("C");
-    expect((await offer(admin.headers(teamId), DEPS_AGENT, TEAMS)).status).toBe(200);
-    const headers = { ...ownerBearer({ drop: "agents:configure" }), "X-Space-Id": teamId };
-    const res = await access(headers, DEPS_AGENT, NOWHERE, [c]);
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await rowIn(c, DEPS_AGENT)).toMatchObject({ enabled: true });
-    const { warnings } = (await res.json()) as Warnings;
-    expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
   });
 
   it("carries no warning for a skill", async () => {

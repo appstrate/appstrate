@@ -23,12 +23,8 @@ import { cancelRun } from "../services/run-cancel.ts";
 import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts";
-import {
-  runReadCondition,
-  runVisibilityFilter,
-  assertRunVisible,
-  requireRunsRead,
-} from "../lib/run-visibility.ts";
+import { assertRunVisible, messageReader, readNamedRun } from "../lib/named-run.ts";
+import { runReadCondition, runVisibilityFilter, requireRunsRead } from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -55,6 +51,7 @@ import { recordAuditFromContext } from "../services/audit.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
+  includeMessagesFilter,
   parseGlobalRunFilterQuery,
   parseGlobalRunListQuery,
   parseRunListFields,
@@ -67,6 +64,8 @@ import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
+import { canReply } from "../services/chat-messages/reply.ts";
+import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -170,12 +169,20 @@ const scopedRunListQuery = z.strictObject({
   fields: z.string().optional(),
 });
 
-/** An agent's list also answers "which runs continue this one"; a schedule's continue none. */
+/**
+ * An agent's list also answers "which runs continue this one" and may hold the messages it answers;
+ * a schedule's continue none and are none.
+ */
 const agentRunListQuery = scopedRunListQuery.extend({
   previous_response_id: z.string().optional(),
+  include_messages: includeMessagesFilter,
 });
 
 /** Agent and schedule histories read the same visible runs and expose the same pagination. */
+/** Whose messages a run list brings in: no one's unless it was asked for them. */
+const listedMessages = (c: Context<AppEnv>, orgId: string, asked: boolean) =>
+  asked ? messageReader(c, orgId) : null;
+
 export async function respondScopedRunList(
   c: Context<AppEnv>,
   id: string,
@@ -183,14 +190,17 @@ export async function respondScopedRunList(
   querySchema: z.ZodType<z.infer<typeof agentRunListQuery>> = scopedRunListQuery,
 ) {
   const query = parseStrictQuery(c, querySchema);
-  const result = await list(getSpaceScope(c), id, {
+  const scope = getSpaceScope(c);
+  const actor = getActor(c);
+  const messages = await listedMessages(c, scope.orgId, query.include_messages === "true");
+  const result = await list(scope, id, {
     limit: parseListLimit(c, { defaultLimit: 20 }),
     ...parseRunListFilters(query),
     fields: parseRunListFields(c),
     startingAfter: query.startingAfter || undefined,
     previousRunId: query.previous_response_id || undefined,
-    actor: getActor(c),
-    visibility: runVisibilityFilter(c),
+    actor,
+    visibility: runReadCondition([callerSpaceGrant(c)], actor, { messages }),
     canReadAgentInput: !agentReadIsSummary(c),
   });
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
@@ -199,20 +209,21 @@ export async function respondScopedRunList(
 
 /** The global run list over `grants`: `GET /api/runs` and `GET /api/orgs/{orgId}/runs`. */
 export async function respondRunList(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
-  const filters = parseGlobalRunListQuery(c);
-  const result = await listGlobalRuns(orgId, grants, { ...filters, actor: getActor(c) });
+  const { includeMessages, ...filters } = parseGlobalRunListQuery(c);
+  const result = await listGlobalRuns(orgId, grants, {
+    ...filters,
+    actor: getActor(c),
+    messages: await listedMessages(c, orgId, includeMessages),
+  });
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);
 }
 
 /** `GET /api/orgs/{orgId}/runs/summary`: what the runs of the same filters add up to. */
 export async function respondRunsSummary(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
-  const summary = await summarizeGlobalRuns(
-    orgId,
-    grants,
-    parseGlobalRunFilterQuery(c),
-    getActor(c),
-  );
+  const { includeMessages, ...filters } = parseGlobalRunFilterQuery(c);
+  const messages = await listedMessages(c, orgId, includeMessages);
+  const summary = await summarizeGlobalRuns(orgId, grants, filters, getActor(c), messages);
   return c.json({ object: "runs_summary", ...summary });
 }
 
@@ -239,12 +250,12 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   // run the caller could not read.
   const waitMs = parseWaitQuery(parseStrictQuery(c, runReadQuerySchema).wait);
   const actor = getActor(c);
-  const visibility = runReadCondition(grants, actor);
-  const read = () => getRunFull(orgId, grants, runId, actor, visibility);
+  const read = () =>
+    readNamedRun(c, (visibility) => getRunFull(orgId, grants, runId, actor, visibility), grants);
 
   const row = await read();
   if (!row) throw notFound("Run not found");
-  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status)) return c.json(row);
+  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status)) return c.json(await withReply(c, row));
 
   const apiKeyId = c.get("apiKeyId");
   await waitForRunTerminal({
@@ -263,8 +274,14 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   // The run can be deleted mid-wait (e.g. DELETE agent runs): the same 404.
   const fresh = await read();
   if (!fresh) throw notFound("Run not found");
-  return c.json(fresh);
+  return c.json(await withReply(c, fresh));
 }
+
+/** A run as its page reads it: with whether its reader may reply to it. */
+const withReply = async (c: Context<AppEnv>, run: EnrichedRun): Promise<EnrichedRun> => ({
+  ...run,
+  can_reply: await canReply(c, run.orgId, run.id),
+});
 
 /**
  * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
@@ -282,7 +299,7 @@ export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Pro
   // without `runs:read-all` — an end-user holding the OIDC-granted scope, an
   // operator — cancels only what it may read, and a run it may not read 404s
   // rather than 403s. Scope alone (org+space) is not enough here.
-  assertRunVisible(c, run);
+  await assertRunVisible(c, run);
 
   // Verify cancellable
   if (run.status !== "pending" && run.status !== "running") {
@@ -400,7 +417,7 @@ export function createRunsRouter() {
     const scope = getSpaceScope(c);
     const exec = await getRun(scope, runId);
     if (!exec) throw notFound("Run not found");
-    assertRunVisible(c, exec);
+    await assertRunVisible(c, exec);
 
     const withheld = await runTranscriptWithheld(scope, runId, callerPermissions(c));
     // Empty reads as absent, as `after` does.
@@ -415,7 +432,10 @@ export function createRunsRouter() {
   router.get("/runs/:id/progress", requireRunsRead, rateLimit(120), async (c) => {
     parseStrictQuery(c, z.strictObject({}));
     const { orgId } = getSpaceScope(c);
-    const progress = await readRunProgress({ orgId }, c.req.param("id")!, runVisibilityFilter(c));
+    const runId = c.req.param("id")!;
+    const progress = await readNamedRun(c, (readable) =>
+      readRunProgress({ orgId }, runId, readable),
+    );
     if (!progress) throw notFound("Run not found");
     return c.json(progress);
   });
@@ -430,7 +450,7 @@ export function createRunsRouter() {
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
   router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
-    c.json(await cancelRequestedRun(c, c.req.param("id")!)),
+    c.json(await withReply(c, await cancelRequestedRun(c, c.req.param("id")!))),
   );
 
   // POST /api/runs/inline — execute an inline (no persisted package) agent.
@@ -531,14 +551,15 @@ export function createRunsRouter() {
       // throws the same 409 `run_in_progress`. A count taken out here would be
       // stale by the time the transaction opens — false assurance, and a
       // second copy of the rule to keep in sync.
-      const deleted = await deletePackageRuns(scope, agent.id);
+      await assertAssistantWrite(agentWriter(c), agent.id);
+      const { deleted, messagesKept } = await deletePackageRuns(scope, agent.id);
       await recordAuditFromContext(c, {
         action: "agent.runs_bulk_deleted",
         resourceType: "agent",
         resourceId: agent.id,
-        after: { deletedCount: deleted },
+        after: { deletedCount: deleted, messagesKept },
       });
-      return c.json({ deleted_count: deleted });
+      return c.json({ deleted_count: deleted, messages_kept: messagesKept });
     },
   );
 

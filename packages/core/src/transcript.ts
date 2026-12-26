@@ -145,6 +145,59 @@ const integrationResumedPartSchema = z.strictObject({
   icon: z.string().max(2048).optional(),
 });
 
+/**
+ * What the platform tells the model before what the person wrote (their spaces, the date, notes):
+ * stored so that every later turn sends the same bytes, never served, and never the person's words.
+ */
+const platformPartSchema = z.strictObject({
+  type: z.literal("platform"),
+  /** When the message was sent, as told to the model. */
+  now: z.string(),
+  /** The person's, as an IANA name, when their client gave one. */
+  timeZone: z.string().optional(),
+  /** What changed since the conversation last held it, by section name. */
+  sections: z.array(z.strictObject({ key: z.string().min(1), text: z.string() })),
+});
+export type PlatformPart = z.infer<typeof platformPartSchema>;
+
+const PLATFORM_TAG = "appstrate_context";
+
+/** `text` between the tags the assistant's rules name; member-written text neither opens nor closes them. */
+export function platformBlock(texts: readonly string[]): string {
+  const inside = texts.join("\n\n").replace(/<(?=\/?appstrate_context\b)/gi, "&lt;");
+  return `<${PLATFORM_TAG}>\n${inside}\n</${PLATFORM_TAG}>`;
+}
+
+/** What the model reads of a `platform` part. */
+export function platformPartText({ now, timeZone, sections }: PlatformPart): string {
+  return platformBlock([
+    `Current date and time: ${now} (UTC).${timeZone ? ` The user's time zone is ${timeZone}.` : ""}`,
+    ...sections.map((section) => section.text),
+  ]);
+}
+
+/** The `platform` part an entry was stored with: a user message's, or a `reprompt` step's. */
+export function platformPartOf(entry: TranscriptEntryBody): PlatformPart | undefined {
+  if (entry.kind === "message") {
+    return entry.role === "user"
+      ? entry.parts.find((part): part is PlatformPart => part.type === "platform")
+      : undefined;
+  }
+  return entry.type === "reprompt"
+    ? platformPartSchema.safeParse(entry.data[REPROMPT_PLATFORM_KEY]).data
+    : undefined;
+}
+
+/** The `data` key of a `reprompt` step holding what a user entry holds as a `platform` part. */
+export const REPROMPT_PLATFORM_KEY = "platform";
+
+const publicUserParts = [
+  textPartSchema,
+  filePartSchema,
+  agentLaunchPartSchema,
+  integrationResumedPartSchema,
+] as const;
+
 /** OpenTelemetry GenAI finish reasons, plus `cancelled` (stopped on request), which is ours. */
 export const TRANSCRIPT_FINISH_REASONS = [
   "stop",
@@ -217,14 +270,18 @@ const stepShape = {
  */
 const storedAssistantShape = { effort: z.string().min(1).optional() };
 
-/** The entry union, with an assistant's own parts and fields, and `extra` on every member. */
+/**
+ * The entry union, with a user's parts, an assistant's own parts and fields, and `extra` on every
+ * member.
+ */
 function entrySchema<
+  U extends z.ZodType,
   T extends z.ZodType,
   R extends z.ZodType,
   C extends z.ZodType,
   A extends z.ZodRawShape,
   X extends z.ZodRawShape,
->(assistant: { text: T; reasoning: R; toolCall: C; shape: A }, extra: X) {
+>(userPart: U, assistant: { text: T; reasoning: R; toolCall: C; shape: A }, extra: X) {
   return z.discriminatedUnion("kind", [
     z.discriminatedUnion("role", [
       z
@@ -241,16 +298,7 @@ function entrySchema<
         ...extra,
         kind: z.literal("message"),
         role: z.literal("user"),
-        parts: z
-          .array(
-            z.discriminatedUnion("type", [
-              textPartSchema,
-              filePartSchema,
-              agentLaunchPartSchema,
-              integrationResumedPartSchema,
-            ]),
-          )
-          .min(1),
+        parts: z.array(userPart).min(1),
       }),
       z.strictObject({
         ...extra,
@@ -311,6 +359,7 @@ function entrySchema<
  * no id: its position is assigned when it is stored.
  */
 export const transcriptEntryBodySchema = entrySchema(
+  z.discriminatedUnion("type", [...publicUserParts, platformPartSchema]),
   {
     text: storedTextPartSchema,
     reasoning: storedReasoningPartSchema,
@@ -327,8 +376,9 @@ export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
  */
 export type TranscriptEntry = TranscriptEntryBody & { id: string; turn_id: string };
 
-/** A served entry: its position, its turn and its body without its provider's state. */
+/** A served entry: its position, its turn and its body without what only a model or a provider reads. */
 export const publicTranscriptEntrySchema = entrySchema(
+  z.discriminatedUnion("type", publicUserParts),
   {
     text: textPartSchema,
     reasoning: publicReasoningPartSchema,
@@ -343,10 +393,22 @@ export const publicTranscriptEntrySchema = entrySchema(
 );
 export type PublicTranscriptEntry = z.infer<typeof publicTranscriptEntrySchema>;
 
-/** `entry` as the API serves it: its provider's state removed. */
+/** `entry` as the API serves it: without its provider's state, nor what the platform told the model. */
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
-  // `withoutProviderState` copies every other key, `id` and `turn_id` included.
-  return withoutProviderState(entry) as PublicTranscriptEntry;
+  // Every other key is copied, `id` and `turn_id` included.
+  return withoutPlatformWords(withoutProviderState(entry)) as PublicTranscriptEntry;
+}
+
+/** `entry` without what the platform told the model in it. */
+function withoutPlatformWords(entry: TranscriptEntryBody): TranscriptEntryBody {
+  if (entry.kind === "message" && entry.role === "user") {
+    return { ...entry, parts: entry.parts.filter((part) => part.type !== "platform") };
+  }
+  if (entry.kind === "step" && entry.type === "reprompt" && REPROMPT_PLATFORM_KEY in entry.data) {
+    const { [REPROMPT_PLATFORM_KEY]: _platform, ...data } = entry.data;
+    return { ...entry, data };
+  }
+  return entry;
 }
 
 /** `entry` without what only its provider reads: what may leave the process that produced it. */
@@ -443,6 +505,15 @@ export function boundTranscriptEntry(
           }
           if (part.type === "agent_launch") {
             return { ...part, instructions: boundText(part.instructions, partBudgetBytes) };
+          }
+          if (part.type === "platform") {
+            return {
+              ...part,
+              sections: part.sections.map((section) => ({
+                ...section,
+                text: boundText(section.text, partBudgetBytes),
+              })),
+            };
           }
           return part;
         }),

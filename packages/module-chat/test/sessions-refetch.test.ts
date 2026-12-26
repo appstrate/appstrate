@@ -9,6 +9,8 @@ const row = (id: string, generating: boolean): SessionSummary => ({
   title: null,
   generating,
   active_runs: 0,
+  model_id: null,
+  generation: null,
   unread: false,
   updatedAt: "2026-09-02T10:00:00.000Z",
   spaceId: null,

@@ -45,6 +45,7 @@ import {
 } from "../services/package-settings-audit.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { agentInputSchema } from "./agents.ts";
+import { agentWriter } from "../services/assistant/lock.ts";
 
 /** Body of `PATCH /api/org-packages/{scope}/{name}/settings`: the space doors' spellings (`PATCH /api/spaces/{id}/packages/…`). */
 export const orgPackageSettingsPatchSchema = z
@@ -264,7 +265,12 @@ export function createOrgPackagesRouter() {
         values:
           sent && schema && ((stored) => storedInputValues(schema, mergeFields(stored, sent))),
       };
-      const { before, after } = await updateOrgPackageSettings(orgId, pkg.id, patch);
+      const { before, after } = await updateOrgPackageSettings(
+        agentWriter(c),
+        orgId,
+        pkg.id,
+        patch,
+      );
       await recordSettingsChanges(c, [
         {
           packageId: pkg.id,
@@ -305,7 +311,13 @@ export function createOrgPackagesRouter() {
         reset.setting === "value"
           ? { setting: "value", field: body.field! }
           : { setting: reset.setting };
-      const written = await resetSpaceSettings(orgId, pkg.id, body.space_ids, target);
+      const written = await resetSpaceSettings(
+        agentWriter(c),
+        orgId,
+        pkg.id,
+        body.space_ids,
+        target,
+      );
       // A connection switch is the integration's own trail, written by its door in a space too.
       if (
         reset.setting === "blockUserConnections" ||

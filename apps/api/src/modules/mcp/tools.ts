@@ -2826,7 +2826,9 @@ function spaceIdProperty(
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
 ): { type: "string"; enum?: string[]; description: string } {
-  const reached = describeSpaceList(spaces.reachable);
+  const reached = spaces.toldApart
+    ? "one of the spaces your context lists"
+    : describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")
     description =
@@ -2844,11 +2846,11 @@ function spaceIdProperty(
       "server instructions." +
       (spaces.listedOnce ? " A space you create during the run is accepted too." : "") +
       (perOperation ? ORGANIZATION_LEVEL_SPACE_ID : "");
-  // Above the cap, or to a caller that lists once, the schema does not close the list: a space the
-  // call names is checked server-side, and the refusal lists the ids it accepts.
+  // Above the cap, or to a caller that lists once or is told apart, the schema does not close the
+  // list: a space the call names is checked server-side, and the refusal lists the ids it accepts.
   return {
     type: "string",
-    ...(!spaces.listedOnce && spaces.reachable.length <= SPACE_LIST_INLINE_MAX
+    ...(!spaces.listedOnce && !spaces.toldApart && spaces.reachable.length <= SPACE_LIST_INLINE_MAX
       ? { enum: spaces.reachable.map((s) => s.id) }
       : {}),
     description,
@@ -2901,7 +2903,7 @@ function withSpaceArgument(
   const act = declared.grant;
   const holds = (need: keyof McpSurface | null) => (space: McpSpace) =>
     need === null || space.surface[need];
-  const granted = grantedSpaces(spaces, holds(act));
+  const granted = spaces.toldApart ? undefined : grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
   const descriptor: AppstrateTool = {
     ...tool.descriptor,

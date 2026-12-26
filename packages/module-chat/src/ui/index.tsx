@@ -83,17 +83,10 @@ import { TurnResendProvider } from "./turn-retry.ts";
 import { ConversationReadBanner } from "./conversation-read-banner.tsx";
 import { useConversationLimit } from "./conversation-limit.ts";
 import { ConversationScopeProvider, conversationTurnCan } from "./conversation-scope.ts";
-import {
-  subscribeGeneration,
-  subscribeModel,
-  getCompatibleGenerationSettings,
-  getSelectedModel,
-  editGenerationSettings,
-  setModelCatalog,
-  setSelectedModel,
-} from "./model-store.ts";
+import type { ModelChoice } from "./model-choice.ts";
+import { useConversationModel } from "./use-conversation-model.ts";
 import { ComposerTools } from "./composer-tools.tsx";
-import { canPinSkills } from "../capabilities.ts";
+import { canPinSkills } from "@appstrate/shared-types/chat/capabilities";
 import { hasReply, ReplyFilesProvider } from "./reply-files.ts";
 import { ConversationSkillsProvider, useConversationSkills } from "./use-conversation-skills.ts";
 import {
@@ -188,6 +181,11 @@ export interface ChatPageProps {
   attachTarget: ChatHost["attachTarget"];
   /** The organization's model configurations, `undefined` until known (see `ChatHost`). Pass a stable array. */
   modelConfigs: ChatHost["modelConfigs"];
+  /**
+   * The assistant's own model, which a conversation that chose none is on: `undefined` while it is
+   * read, `null` when it is not known. Pass a stable value.
+   */
+  assistantModel: ModelChoice | null | undefined;
   /** The credentials naming the model picker's groups (see `ChatHost`). Pass a stable array. */
   modelCredentials: ChatHost["modelCredentials"];
   /** Renders a byte count in the host's language. Pass a stable function. */
@@ -196,6 +194,10 @@ export interface ChatPageProps {
   lang: ChatHost["lang"];
   /** Refreshes the host's package lists (see `ChatHost`). Pass a stable function. */
   onPackagesChanged: ChatHost["onPackagesChanged"];
+  /** Erases a memory of the assistant (see `ChatHost`). Pass a stable function. */
+  deleteMemory: ChatHost["deleteMemory"];
+  /** Draws a change the assistant proposed (see `ChatHost`). Pass a stable component. */
+  ProposalCard: ChatHost["ProposalCard"];
   /** The user's first name, greeted on a new conversation (see `ChatHost`). */
   firstName?: ChatHost["firstName"];
   /** Names spaces (see `ChatHost`). Pass a stable function. */
@@ -226,10 +228,13 @@ export function ChatPage({
   actingSpaceIds,
   attachTarget,
   modelConfigs,
+  assistantModel,
   modelCredentials,
   formatBytes,
   lang,
   onPackagesChanged,
+  deleteMemory,
+  ProposalCard,
   firstName,
   renderSpaces,
   runHref,
@@ -264,31 +269,26 @@ export function ChatPage({
     staleTime: MODELS_STALE_MS,
   });
   const models = modelsQuery.data ?? EMPTY_MODELS;
-  const modelsPending = modelsQuery.isPending;
+  const modelsPending = modelsQuery.isPending || assistantModel === undefined;
   const modelsFailed = modelsQuery.isError;
-  // Model selection lives in an external store (localStorage-backed), not React
-  // state: the transport's header builder reads it per request through a stable
-  // function (see ConversationInner), so a switch applies to the very next send
-  // without remounting the conversation. This hook only mirrors it for the picker.
-  const selectedModel = useSyncExternalStore(subscribeModel, getSelectedModel, getSelectedModel);
-  const generation = useSyncExternalStore(
-    subscribeGeneration,
-    getCompatibleGenerationSettings,
-    getCompatibleGenerationSettings,
-  );
-
-  // Runs on every catalog change (first load, refetch after `staleTime`), not
-  // just on mount — a cached list served on re-entry still has to reconcile
-  // the selection. External-store sync in an effect (no setState).
-  useEffect(() => {
-    if (modelsQuery.data) setModelCatalog(modelsQuery.data);
-  }, [modelsQuery.data]);
 
   // Unread replies for conversations the user left mid-generation. `unread` is
   // server-computed (read-state lives in `chat_sessions`, shared across
   // devices); the list stays fresh via the `chat_session_update` SSE signal.
   // There is no toast — the pill is the only notification.
   const activeRow = useActiveSession(transport, activeId, isPersisted);
+  const {
+    selected: selectedModel,
+    pick,
+    setGeneration,
+    choiceForTurn,
+  } = useConversationModel({
+    transport,
+    id: activeId,
+    stored: activeRow,
+    assistant: assistantModel ?? null,
+    models: modelsQuery.data,
+  });
   // The list is read under the host's space filter, and so is its cache key (see `sessions.ts`).
   const filterSpaceId = transport?.spaceId ?? null;
   const queryClient = useQueryClient();
@@ -324,7 +324,7 @@ export function ChatPage({
   // The host services, published as ONE value (see `runtime-context.ts`). Every
   // member is a stable host function, so this object is referentially stable
   // between renders and consumers re-render no more than with a context each.
-  const selectedPreset = models.find((model) => model.id === selectedModel);
+  const selectedPreset = models.find((model) => model.id === selectedModel.id);
   const modelLabel = selectedPreset?.label ?? selectedPreset?.modelId ?? null;
   const selectedSizing = useMemo(
     () => (selectedPreset ? modelSizing(selectedPreset) : null),
@@ -346,8 +346,11 @@ export function ChatPage({
       formatBytes,
       lang,
       onPackagesChanged,
+      deleteMemory,
+      ProposalCard,
       firstName,
-      modelId: selectedModel,
+      modelId: selectedModel.id,
+      modelSends: selectedModel.sends,
       modelLabel,
       modelSizing: selectedSizing,
       renderSpaces,
@@ -371,6 +374,8 @@ export function ChatPage({
       formatBytes,
       lang,
       onPackagesChanged,
+      deleteMemory,
+      ProposalCard,
       firstName,
       selectedModel,
       modelLabel,
@@ -386,20 +391,18 @@ export function ChatPage({
   // Built once per catalog/selection change, NOT per `ChatPage` render: this
   // page re-renders on every session-list refetch (SSE frame, safety-net poll,
   // the local-first row patch on send), and an inline object here would hand
-  // `ModelPickerProvider` a new value each time and re-render every reader. The
-  // setters are stable module functions, so the deps are exactly the values
-  // the picker displays.
+  // `ModelPickerProvider` a new value each time and re-render every reader.
   const modelPicker = useMemo<ModelPickerProps>(
     () => ({
       models,
-      selectedId: selectedModel,
-      onSelect: setSelectedModel,
-      generation,
-      onGenerationChange: editGenerationSettings,
+      selectedId: selectedModel.id,
+      onSelect: pick,
+      generation: selectedModel.generation,
+      onGenerationChange: setGeneration,
       pending: modelsPending,
       failed: modelsFailed,
     }),
-    [models, selectedModel, generation, modelsPending, modelsFailed],
+    [models, selectedModel, pick, setGeneration, modelsPending, modelsFailed],
   );
 
   // The active row reduced to primitives so the memoised `Conversation` re-renders only when
@@ -435,6 +438,7 @@ export function ChatPage({
                 storedSpaceId={storedSpaceId}
                 storedRestricted={storedRestricted}
                 activeRuns={activeRow?.active_runs}
+                choiceForTurn={choiceForTurn}
                 composerBand={composerBand}
               />
             </div>
@@ -447,7 +451,13 @@ export function ChatPage({
 
 interface ConversationProps extends Pick<
   ConversationRuntimeProps,
-  "id" | "transport" | "isPersisted" | "onConversationChange" | "uploadFile" | "serverGenerating"
+  | "id"
+  | "transport"
+  | "isPersisted"
+  | "onConversationChange"
+  | "uploadFile"
+  | "serverGenerating"
+  | "choiceForTurn"
 > {
   initialComposerDraft?: string;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */

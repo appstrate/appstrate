@@ -7,7 +7,10 @@ import type { ReactElement } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
-installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
+installSpaStorage({
+  __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] },
+  location: { pathname: "/", origin: "http://localhost" },
+});
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { AgentRunsTab } = await import("../../components/package-detail/agent-tabs.tsx");
@@ -27,6 +30,7 @@ type Asked = {
   spaceKind?: string;
   status?: string;
   user?: string;
+  messages?: boolean;
   unread?: boolean;
 };
 
@@ -38,11 +42,11 @@ function show(
   node: ReactElement,
   search = "",
   total?: number | "failed",
-  { spanning = false }: { spanning?: boolean } = {},
+  { spanning = false, writes = false }: { spanning?: boolean; writes?: boolean } = {},
 ) {
   const client = () => {
     const queryClient = memberSpaceClient([
-      testSpace("spc_a", READS),
+      testSpace("spc_a", writes ? [...READS, "chat:write", "chat:read", "mcp:read"] : READS),
       ...(spanning ? [{ ...testSpace("spc_b", READS), personal: true }] : []),
     ]);
     queryClient.setQueryData(["agents", "org_1", "spc_a"], []);
@@ -149,6 +153,25 @@ describe("the runs page", () => {
 
   it("says nothing when none matches", () => {
     expect(show(<RunsPage />, "?status=failed", 0).html).not.toContain("Les afficher");
+  });
+});
+
+describe("the messages of the chat", () => {
+  it("are listed on demand, for who writes in the chat", () => {
+    const shown = show(<RunsPage />, "?messages=shown", undefined, { writes: true });
+    expect(shown.asked[0]!.messages).toBe(true);
+    expect(shown.html).toContain("Messages du chat");
+    expect(show(<RunsPage />, "", undefined, { writes: true }).asked[0]!.messages).toBeUndefined();
+
+    const reader = show(<RunsPage />, "?messages=shown");
+    expect(reader.asked[0]!.messages).toBeUndefined();
+    expect(reader.html).not.toContain("Messages du chat");
+  });
+
+  it("are not offered in the tab of an agent that answers in no chat", () => {
+    const tab = <AgentRunsTab packageId="@acme/reporter" />;
+    const { html } = show(tab, "?agentRunMessages=shown", undefined, { writes: true });
+    expect(html).not.toContain("Messages du chat");
   });
 });
 

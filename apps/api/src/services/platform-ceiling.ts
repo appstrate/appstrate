@@ -13,7 +13,8 @@ import { db } from "@appstrate/db/client";
 import { packages, spaces, type RunPlatformCeiling } from "@appstrate/db/schema";
 import { isAppstrateToolName, type AppstrateToolName } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
-import { issuingChatSessionId, type Actor } from "../lib/actor.ts";
+import type { Actor } from "../lib/actor.ts";
+import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { issuingRun } from "../lib/run-bearer.ts";
 import { personaFor } from "../lib/view-as.ts";
 import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
@@ -24,6 +25,7 @@ const platformCeilingSchema: z.ZodType<RunPlatformCeiling> = z.strictObject({
   permissions: z.array(z.string()).nullable(),
   spaceIds: z.array(z.string()).nullable(),
   chatSessionId: z.string().nullable(),
+  viewAs: z.string().optional(),
 });
 
 /** The message of the `appstrate_tools_not_given` launch warning. */
@@ -38,34 +40,28 @@ export function readPlatformCeiling(stored: unknown): RunPlatformCeiling | null 
 }
 
 /**
- * What launched a run. `other`: an API key, a token, an MCP client, a schedule, the Responses API;
- * also a launch that says nothing.
+ * What launched a run. `other`: an API key, a token, an MCP client, a schedule, an application of
+ * the Responses API; also a launch that says nothing.
  */
 export type LaunchedFrom =
   | { kind: "dashboard" }
-  | { kind: "chat"; ceiling: RunPlatformCeiling }
+  | { kind: "chat"; ceiling: RunPlatformCeiling | null }
   | { kind: "run"; ceiling: RunPlatformCeiling | null }
   | { kind: "other" };
 
+/**
+ * A run or a message is known by its own bearer, or by the origin this process hands a request it
+ * serves for one: through an integration that points here, it holds its person's token instead.
+ */
 export function requestLaunchedFrom(c: Context<AppEnv>): LaunchedFrom {
   // A preview acts as nobody, and nobody owns a personal space.
-  if (personaFor(c, c.get("orgId"))) return { kind: "other" };
-  if (isDashboardSession(c)) return { kind: "dashboard" };
+  const previewed = personaFor(c, c.get("orgId")) !== undefined;
   const run = issuingRun(c);
-  if (run) return { kind: "run", ceiling: run.ceiling };
-  const chatSessionId = issuingChatSessionId(c);
-  if (chatSessionId === null) return { kind: "other" };
-  return {
-    kind: "chat",
-    ceiling: {
-      permissions: [...(c.get("scopeCeiling") ?? [])],
-      spaceIds:
-        c.get("credentialSpaceIdsRestricted") === false
-          ? null
-          : [...(c.get("credentialSpaceIds") ?? [])],
-      chatSessionId,
-    },
-  };
+  if (run) {
+    return { kind: run.message ? "chat" : "run", ceiling: previewed ? null : run.ceiling };
+  }
+  if (dispatchOrigin(c)) return { kind: "run", ceiling: null };
+  return { kind: isDashboardSession(c) && !previewed ? "dashboard" : "other" };
 }
 
 /** The ceiling the run holds the Appstrate tools under; `null`: it does not hold them. */

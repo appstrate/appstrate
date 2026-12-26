@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { chatSessions, chatSessionSpaces, spaces } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, runs, spaces } from "@appstrate/db/schema";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import {
@@ -31,9 +31,11 @@ import {
 } from "../../../apps/api/test/helpers/seed.ts";
 import { deleteOrganization } from "../../../apps/api/src/services/organizations.ts";
 import { touchSessionSpaces } from "@appstrate/db/conversation-spaces";
-import { ensureSession, writingOriginSpace } from "../src/persistence.ts";
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
-import { orgPermissions } from "../../../apps/api/src/lib/permissions.ts";
+import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
+import { ensureSession } from "../../../apps/api/src/services/chat-messages/conversation.ts";
+import { everyPermission, messageHeaders } from "../../../apps/api/test/helpers/message-headers.ts";
+import { mcpInstanceDispatchHeaders } from "../../../apps/api/test/helpers/mcp.ts";
+import { seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
 import { installPermissionAuditLogger } from "../../../apps/api/src/lib/permission-audit.ts";
 import { readHandlerMarker } from "../../../apps/api/src/middleware/handler-marker.ts";
 import { buildModuleInitContext } from "../../../apps/api/src/lib/modules/registry.ts";
@@ -41,12 +43,22 @@ import {
   PERMISSION_REQUIREMENT_MARKER,
   setPermissionDenialHandler,
 } from "@appstrate/core/permissions";
-import { createChatRouter } from "../src/routes.ts";
-import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
+import { createChatRouter, type ChatDeps } from "../src/routes.ts";
 import { appendTranscriptEntry } from "../../../apps/api/src/services/state/transcript.ts";
-import { buildChatPlatformDeps } from "../src/platform-services.ts";
 
 const app = getTestApp();
+
+/** What the module takes of the platform at its init. */
+function chatDeps(): ChatDeps {
+  const { http, reachableSpaces, chatMessages } = buildModuleInitContext().services;
+  return {
+    publicOrigin: "http://localhost:3000",
+    rateLimit: http.rateLimit,
+    requireDashboardSession: http.requireDashboardSession,
+    reachableSpaces,
+    messages: chatMessages,
+  };
+}
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -411,25 +423,6 @@ describe("chat sessions", () => {
       expect((await updatedAtOf()).getTime()).toBeGreaterThan(before.getTime());
     });
 
-    it("a rename clears a dead process's marker instead of making it live again, and keeps a live one", async () => {
-      const created = await createSession(ctx, { spaceId: spaceB });
-      const markerOf = async () =>
-        (await db.select().from(chatSessions).where(eq(chatSessions.id, created.id)))[0]!
-          .activeStreamId;
-      await db
-        .update(chatSessions)
-        .set({ activeStreamId: "stream_live" })
-        .where(eq(chatSessions.id, created.id));
-      expect((await patch(ctx, created.id, { title: "T1" })).status).toBe(204);
-      expect(await markerOf()).toBe("stream_live");
-      await db
-        .update(chatSessions)
-        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
-        .where(eq(chatSessions.id, created.id));
-      expect((await patch(ctx, created.id, { title: "T2" })).status).toBe(204);
-      expect(await markerOf()).toBeNull();
-    });
-
     it("refuses a limit without an origin space (400 naming the field), but lifts one always", async () => {
       const overview = await createSession(ctx);
       const refused = await patch(ctx, overview.id, { restricted: true });
@@ -561,10 +554,7 @@ describe("chat sessions", () => {
 
       it("refuses it while a turn is running (409): the turn claims on the scope it read", async () => {
         const overview = await createSession(ctx);
-        await db
-          .update(chatSessions)
-          .set({ activeStreamId: "stream_live" })
-          .where(eq(chatSessions.id, overview.id));
+        await seedMessage(ctx, null, overview.id, { status: "running", entries: [] });
         const refused = await patch(ctx, overview.id, { spaceId: spaceB, restricted: true });
         expect(refused.status).toBe(409);
         expect(((await refused.json()) as { code: string }).code).toBe("chat_turn_in_flight");
@@ -574,10 +564,7 @@ describe("chat sessions", () => {
 
     it("refuses changing the limit while a turn is running (409), and still renames", async () => {
       const created = await createSession(ctx, { spaceId: spaceB });
-      await db
-        .update(chatSessions)
-        .set({ activeStreamId: "stream_live" })
-        .where(eq(chatSessions.id, created.id));
+      await seedMessage(ctx, null, created.id, { status: "running", entries: [] });
       const refused = await patch(ctx, created.id, { title: "T", restricted: true });
       expect(refused.status).toBe(409);
       expect(((await refused.json()) as { code: string }).code).toBe("chat_turn_in_flight");
@@ -589,10 +576,7 @@ describe("chat sessions", () => {
 
     it("refuses lifting the limit while a turn is running (409): the turn keeps its narrow reach", async () => {
       const created = await createSession(ctx, { spaceId: spaceB, restricted: true });
-      await db
-        .update(chatSessions)
-        .set({ activeStreamId: "stream_live" })
-        .where(eq(chatSessions.id, created.id));
+      await seedMessage(ctx, null, created.id, { status: "running", entries: [] });
       const refused = await patch(ctx, created.id, { restricted: false });
       expect(refused.status).toBe(409);
       expect(((await refused.json()) as { code: string }).code).toBe("chat_turn_in_flight");
@@ -600,11 +584,8 @@ describe("chat sessions", () => {
       // Restating the limit changes nothing, so the turn does not stand in the way.
       expect((await patch(ctx, created.id, { restricted: true })).status).toBe(204);
       expect(await restrictedOf(created.id)).toBe(true);
-      // A marker past the turn deadline is a dead process's: it no longer stands in the way.
-      await db
-        .update(chatSessions)
-        .set({ updatedAt: new Date(Date.now() - STALE_MARKER_MIN_AGE_MS - 1_000) })
-        .where(eq(chatSessions.id, created.id));
+      // The message ended: it no longer stands in the way.
+      await db.update(runs).set({ status: "failed" }).where(eq(runs.messageSessionId, created.id));
       expect((await patch(ctx, created.id, { restricted: false })).status).toBe(204);
     });
   });
@@ -809,8 +790,6 @@ describe("chat sessions", () => {
   });
 
   it("ignores X-Space-Id like every organization route, and refuses another organization's path with a 403", async () => {
-    // The MCP router sets `x-space-id` on every dispatched hop: a route that refused it would
-    // be unreachable through `invoke_operation`.
     const withHeader = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, {
       headers: authHeaders(ctx),
     });
@@ -873,7 +852,7 @@ describe("chat sessions", () => {
   });
 
   it("stamps each route with what its guards enforce, a turn with the three grants it acts on", () => {
-    const router = createChatRouter(buildChatPlatformDeps(buildModuleInitContext()));
+    const router = createChatRouter(chatDeps());
     const requirements = (method: string, path: string) =>
       router.routes
         .filter((route) => route.method === method && route.path === path)
@@ -897,31 +876,36 @@ describe("chat sessions", () => {
     }
   });
 
-  it("refuses a credential pinned to a space, whatever it grants", async () => {
+  it("answers the dashboard under a role preview", async () => {
+    const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, {
+      headers: {
+        ...orgOnlyHeaders(ctx),
+        "X-View-As": `org_role=member; space=${ctx.defaultSpaceId}; role=preset:operator`,
+      },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+  });
+
+  it("refuses an API key and an MCP client, whatever they grant", async () => {
     const key = await seedApiKey({
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
       scopes: ["chat:read", "chat:write", "mcp:read"],
     });
-    const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, {
-      headers: { Authorization: `Bearer ${key.rawKey}` },
-    });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { detail: string }).detail).toContain("confined to spaces");
+    for (const headers of [
+      { Authorization: `Bearer ${key.rawKey}` },
+      await mcpInstanceDispatchHeaders(app, ctx),
+    ]) {
+      const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, { headers });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "dashboard_session_required" });
+    }
   });
 
-  it("refuses a turn's own bearer (a space allowlist): a turn opens no conversation nor turn", async () => {
+  it("refuses a message's own bearer: a message opens no conversation and sends no message", async () => {
     const headers = {
-      Authorization: `Bearer ${mintMcpLoopbackToken({
-        userId: ctx.user.id,
-        email: ctx.user.email,
-        name: ctx.user.name,
-        orgId: ctx.orgId,
-        orgRole: "owner",
-        permissions: [...orgPermissions("owner"), "chat:read", "chat:write", "mcp:read"],
-        spaceIds: [ctx.defaultSpaceId],
-      })}`,
+      ...messageHeaders(ctx, ctx.orgId, { permissions: everyPermission() }),
       "Content-Type": "application/json",
     };
     const list = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, { headers });
@@ -937,7 +921,7 @@ describe("chat sessions", () => {
     });
     for (const res of [list, created, turn]) {
       expect(res.status).toBe(403);
-      expect(((await res.json()) as { detail: string }).detail).toContain("confined to spaces");
+      expect(await res.json()).toMatchObject({ code: "dashboard_session_required" });
     }
     expect(await db.select({ id: chatSessions.id }).from(chatSessions)).toEqual([]);
   });

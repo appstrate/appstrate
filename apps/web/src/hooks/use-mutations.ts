@@ -319,7 +319,10 @@ export function useDeleteAgentRuns(packageId: string) {
       });
       return data!;
     },
-    onSuccess: () => {
+    onSuccess: ({ messages_kept }) => {
+      if (messages_kept > 0) {
+        toast.success(i18n.t("agents:detail.clearRunsKept", { count: messages_kept }));
+      }
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
       qc.invalidateQueries({ queryKey: runTreeKeys.all });
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });

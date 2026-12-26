@@ -95,7 +95,7 @@ import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.3.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json";
 
 getTestApp();
 
@@ -249,6 +249,7 @@ describe("run trees", () => {
     packageId: agentId,
     userId: ctx.user.id,
     endUserId: null,
+    ofAssistant: false,
   });
 
   /** A second model of the organization, which is not its default. */
@@ -1760,6 +1761,7 @@ describe("run trees", () => {
         run: run(),
         namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       }).announced.map((tool) => tool.descriptor.name);
 
@@ -1811,6 +1813,7 @@ describe("run trees", () => {
         run: { ...run(), id: parentId },
         namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       });
       const name = source.announced.find((t) => t.descriptor.name.endsWith("start_run"))!;

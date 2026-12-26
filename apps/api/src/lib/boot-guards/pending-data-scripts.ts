@@ -143,6 +143,29 @@ export const MISSING_PERSONAL_SPACE: SQL = sql`(NOT EXISTS (SELECT 1 FROM spaces
   WHERE s.org_id = m.org_id AND s.owner_user_id = m.user_id AND s.orphaned_at IS NULL))`;
 
 /**
+ * Over `chat_sessions s`: a conversation whose newest turn is not a run, what
+ * `scripts/migration/0078-chat-conversations-to-runs.ts` converts, which imports it. A conversation
+ * is converted whole and later messages come after it, so its newest turn tells for all of them,
+ * whatever its length; an entry of the conversation alone (a notice) is no turn. Deleted with that
+ * entry.
+ */
+export const TURNS_NOT_RUNS: SQL = sql`COALESCE((
+  SELECT t.run_id IS NULL FROM transcript_entries t
+  WHERE t.chat_session_id = s.id AND (t.run_id IS NOT NULL OR starts_with(t.turn_id, 'trn_'))
+  ORDER BY t.id DESC LIMIT 1), false)`;
+
+/**
+ * Over `chat_sessions s` and the author's personal space `sp`: whether the boot waits for `s` to be
+ * converted, read by the `0078` entry and by the script's dry run. The author was there when it was
+ * last used, or nothing is converted yet. Once something is, one who left and came back holds up no
+ * boot: the script left their conversations because they were gone. Deleted with that entry.
+ */
+export const CONVERSION_AWAITED: SQL = sql`(sp.created_at <= s.updated_at
+  OR EXISTS (SELECT 1 FROM org_members m
+    WHERE m.org_id = s.org_id AND m.user_id = s.user_id AND m.joined_at <= s.updated_at)
+  OR NOT EXISTS (SELECT 1 FROM runs WHERE message_session_id IS NOT NULL))`;
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
  * reaches the release that shipped it (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire").
@@ -254,6 +277,28 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the script, `scripts/test/0076-provision-personal-spaces.test.ts` and the `0076` section of " +
       "`scripts/migration/README.md`. Not before: no migration reads these rows, so nothing else " +
       "refuses a database `0076` has not run on.",
+  },
+  {
+    script: "scripts/migration/0078-chat-conversations-to-runs.ts",
+    opens: { migration: "0152" },
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM chat_sessions s
+          JOIN spaces sp ON sp.org_id = s.org_id AND sp.owner_user_id = s.user_id
+          WHERE ${CONVERSION_AWAITED} AND ${TURNS_NOT_RUNS}`,
+      ),
+    consequence:
+      "Chat conversations whose messages are not runs of their author's assistant (migration 0152 " +
+      "applied, `0078` not). The model would still read them, but the first message sent in one would " +
+      "leave the earlier ones out of `0078` for good: they would never become runs.",
+    removeWhen:
+      "the upgrade floor reaches the release that ships `0078`: delete this entry, " +
+      "`TURNS_NOT_RUNS`, `CONVERSION_AWAITED`, the script, `scripts/test/0078-chat-conversations-to-runs.test.ts` and the " +
+      "`0078` section of `scripts/migration/README.md`. Add the drizzle migration that deletes the " +
+      "conversations still holding a `trn_` turn without a run whose author has no personal space, " +
+      "then drops " +
+      "`chat_sessions.active_stream_id`, `turn_choices` and `skill_status`.",
   },
 ];
 

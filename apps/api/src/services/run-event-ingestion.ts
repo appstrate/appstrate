@@ -22,6 +22,9 @@
  * The HTTP half lives in `routes/runs-events.ts`.
  */
 
+import { isChatMessage } from "./chat-messages/is-chat-message.ts";
+import { recordAnswer } from "./chat-messages/conversation.ts";
+import { cutMessageEnd } from "./chat-messages/turn-end.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -83,6 +86,7 @@ import { clearRunMetricBroadcastState } from "./run-metric-broadcaster.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { runResultSchema } from "../lib/jsonb-schemas.ts";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { TokenUsage } from "@appstrate/shared-types";
 
 // ---------------------------------------------------------------------------
@@ -109,6 +113,11 @@ interface IngestRunEventInput {
 interface FinalizeRunInput {
   run: RunSinkContext;
   result: TerminalRunResult;
+  /**
+   * The entry closing the run's transcript, stored with its terminal status: a message's loop hands
+   * its own `turn_end`; one ended from outside gets the one its status says.
+   */
+  closing?: TranscriptEntryBody;
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +160,8 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
       agentName: runs.agentName,
       userId: runs.userId,
       endUserId: runs.endUserId,
+      messageSessionId: runs.messageSessionId,
+      ofAssistant: runs.ofAssistant,
       runOrigin: runs.runOrigin,
       sinkSecretEncrypted: runs.sinkSecretEncrypted,
       sinkExpiresAt: runs.sinkExpiresAt,
@@ -159,6 +170,9 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
       startedAt: runs.startedAt,
       versionRef: runs.versionRef,
       modelSource: runs.modelSource,
+      modelId: runs.modelId,
+      modelLabel: runs.modelLabel,
+      modelConnectionLabel: runs.modelConnectionLabel,
       payerUserId: runs.payerUserId,
       modelCredentialId: runs.modelCredentialId,
       inferenceRoute: runs.inferenceRoute,
@@ -362,9 +376,11 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //    names one, the draft otherwise. Validating against the mutable draft
   //    let a post-kickoff schema edit flip a pinned run's outcome (false
   //    failure on a tightened draft schema, false success on a loosened one).
-  const effective = await getRunEffectiveAgent(run);
+  //    A chat message answers in its text: it has no output to check.
+  const message = isChatMessage(run);
+  const effective = message ? null : await getRunEffectiveAgent(run);
   const outputSchema =
-    effective.status === "ok" ? readDeclaredOutputSchema(effective.manifest) : undefined;
+    effective?.status === "ok" ? readDeclaredOutputSchema(effective.manifest) : undefined;
 
   // 3. Derive final status + error message. Pure computation — no DB writes
   //    before the CAS so concurrent synthesis + the runner's own finalize
@@ -373,7 +389,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   let errorMessage: string | null = result.error?.message ?? null;
   let outputValidationErrors: string[] | null = null;
 
-  if (effective.status === "version_deleted") {
+  if (effective?.status === "version_deleted") {
     // The pinned `package_versions` snapshot was deleted mid-run while the
     // agent itself still exists, so the output contract this run agreed to
     // cannot be read. Optional chaining here used to skip validation entirely
@@ -386,7 +402,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
       status = "failed";
       errorMessage = runPinnedVersionGoneDetail(effective);
     }
-  } else if (effective.status === "agent_deleted") {
+  } else if (effective?.status === "agent_deleted") {
     // Deliberately NOT the branch above, and deliberately not a failure:
     // `agent_deleted` is a designed state (see `runAgentIdentity` in
     // `state/runs.ts`). Failing the run here would fabricate a verdict about
@@ -483,7 +499,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     validatedUsage = { input_tokens: 0, output_tokens: 0 };
   }
 
-  if (status === "success") {
+  // A message says itself whether its model answered.
+  if (status === "success" && !message) {
     if (runHadZeroTokens(validatedUsage) && !result.cutAtDeadline) {
       status = "failed";
       errorMessage = LLM_UNREACHABLE_MESSAGE;
@@ -583,6 +600,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   // objects is durable too. (The enqueue is a bounded INSERT of two rows and
   // does NO storage I/O — the outbox worker performs the physical deletes — so
   // it adds no latency to the terminal broadcast below.)
+  let closedAt: number | undefined;
   const closed = await db.transaction(async (tx) => {
     // Cost and its provenance are read together, AFTER the barriers above so
     // both see the run's terminal runner row and proxy rows, and under the run
@@ -634,11 +652,20 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     // Only the CAS winner enqueues — a losing retry would re-enqueue keys the
     // winner already queued (deduped by the outbox, but pointless work).
     if (closed.length > 0) {
-      await enqueueStorageDeletion(tx, runWorkspaceDeletionJobs(run.id, "run_workspace_deleted"));
-      // The run's read state (`run_reads`) and its bell entry commit WITH the
-      // terminal status: the status change is what tells a client the run is
-      // over, and a run-detail page marks the run read on that signal.
-      await recordRunFinished(scope, run.id, tx);
+      if (message) {
+        closedAt = await appendTranscriptEntry(
+          scope,
+          { runId: run.id },
+          input.closing ?? cutMessageEnd(run, status),
+          tx,
+        );
+      } else {
+        await enqueueStorageDeletion(tx, runWorkspaceDeletionJobs(run.id, "run_workspace_deleted"));
+        // The run's read state (`run_reads`) and its bell entry commit WITH the
+        // terminal status: the status change is what tells a client the run is
+        // over, and a run-detail page marks the run read on that signal.
+        await recordRunFinished(scope, run.id, tx);
+      }
       // The run's last transcript entry commits with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
       if (outputValidationErrors && errorMessage) {
@@ -661,12 +688,23 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     spaceId: run.spaceId,
     status,
     packageEphemeral,
+    ...(isChatMessage(run) ? { messageSessionId: run.messageSessionId } : {}),
     duration: resolvedDurationMs,
   };
 
   if (closed.length === 0) {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
     return false;
+  }
+
+  // A message is read in its conversation: its answer marks it unread, and frees it for the next.
+  if (message && closedAt !== undefined) {
+    await recordAnswer(run.messageSessionId, closedAt).catch((err) => {
+      logger.error("finalize: a message's answer was not marked", {
+        runId: run.id,
+        err: getErrorMessage(err),
+      });
+    });
   }
 
   // NOTE: the per-run metric throttle entry is released in `finalizeRun`'s
@@ -708,8 +746,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),
   };
   void emitEvent("onRunStatusChange", broadcastParams);
-  // 7b. The run's end cancels the children it launched with `start_run` (`run-tree.ts`).
-  void cancelLivingChildren(run, status);
+  // 7b. The run's end cancels the children it launched with `start_run` (`run-tree.ts`). What a
+  //     message launched goes on: each is the root of its own tree.
+  if (!message) void cancelLivingChildren(run, status);
 
   // 8. Drop whatever the gap drain in step 1 could not commit. The sink is
   //    closed, so no drain will ever look at this buffer again and its entries

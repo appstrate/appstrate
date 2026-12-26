@@ -14,7 +14,7 @@ import { prefixedId } from "@appstrate/db/ids";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestUser, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { gatedAnswer, responsesSuite, watchJudgings } from "../../helpers/responses-api.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -166,8 +166,7 @@ describe("a caller of the Responses API beyond a plain API key", () => {
       [
         "the chat's bearer",
         async () => {
-          const { Authorization, ...headers } = loopbackHeaders(api.ctx, api.ctx.orgId, {
-            orgRole: "owner",
+          const { Authorization, ...headers } = messageHeaders(api.ctx, api.ctx.orgId, {
             permissions: ["agents:run", "runs:read"],
           });
           return bearing(Authorization!.slice("Bearer ".length), { ...here(), ...headers });
@@ -198,8 +197,7 @@ describe("a caller of the Responses API beyond a plain API key", () => {
 
   it("the chat's own bearer is held to its permissions and its spaces", async () => {
     const bearer = (permissions: string[], spaceIds: string[]) => {
-      const { Authorization, ...headers } = loopbackHeaders(api.ctx, api.ctx.orgId, {
-        orgRole: "owner",
+      const { Authorization, ...headers } = messageHeaders(api.ctx, api.ctx.orgId, {
         permissions,
         spaceIds,
       });

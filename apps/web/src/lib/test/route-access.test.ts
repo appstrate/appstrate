@@ -29,7 +29,7 @@ describe("route declarations", () => {
   it("keeps each level's routes under its own prefix", () => {
     for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
     for (const path of Object.keys(CHAT_ROUTES)) {
-      expect(path).toMatch(/^\/o\/:org\/s\/:space\/chat(\/|$)/);
+      expect(path).toMatch(/^\/o\/:org\/s\/:space\/(chat|assistant)(\/|$)/);
     }
     for (const path of Object.keys(ORGANIZATION_ROUTES)) {
       expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);

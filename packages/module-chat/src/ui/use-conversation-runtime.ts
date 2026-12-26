@@ -5,7 +5,7 @@
  * draws. Apart from it so it is tested without a DOM.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
@@ -36,17 +36,13 @@ import {
 import { convertChatMessage, createChatThread, type PendingTurn } from "./chat-thread.ts";
 import { LOST_ANSWER, answerWasLost, storedEntryOfTurn } from "./turn-retry.ts";
 import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
-import { refusalCode, turnRefusalOf } from "../turn-error.ts";
+import { refusalCode, turnRefusalOf } from "@appstrate/shared-types/chat/turn-error";
 import { useConversationScope } from "./conversation-scope.ts";
-import {
-  attachConversation,
-  getCompatibleGenerationSettings,
-  getSelectedModel,
-} from "./model-store.ts";
+import { NO_MODEL_CHOICE } from "./model-choice.ts";
+import type { ConversationModel } from "./use-conversation-model.ts";
 import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useOffersContextAllSpaces } from "./composer-panel.ts";
 import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
-import { latestTurnModelId } from "./turn-model.ts";
 import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
 import type { ConversationSkillsState } from "./use-conversation-skills.ts";
@@ -87,6 +83,8 @@ export interface ConversationRuntimeProps {
   onCreated: () => void;
   /** The skills a first turn creates the conversation with. */
   turnSkills: Pick<ConversationSkillsState, "takeForTurn">;
+  /** What the turn being sent says of the conversation's model. */
+  choiceForTurn: ConversationModel["choiceForTurn"];
   /** The origin space and limit the turn being sent creates the conversation with. */
   getCreation: () => ConversationCreation | undefined;
 }
@@ -102,6 +100,7 @@ export function useConversationRuntime({
   uploadFile,
   serverGenerating,
   turnSkills,
+  choiceForTurn,
   getCreation,
 }: ConversationRuntimeProps) {
   const queryClient = useQueryClient();
@@ -154,16 +153,6 @@ export function useConversationRuntime({
     () => buildThread({ entries, live, pending, running }),
     [buildThread, entries, live, pending, running],
   );
-
-  // Pre-select the model of this conversation's newest turn. A layout effect,
-  // so the composer never paints one frame of the stored default first.
-  const [seedModelId] = useState(() => latestTurnModelId(messages));
-  useLayoutEffect(() => {
-    attachConversation(id, seedModelId);
-  }, [id, seedModelId]);
-
-  // Detach on unmount, in its own effect so a re-run above never drops a pick.
-  useLayoutEffect(() => () => attachConversation(null, null), []);
 
   // On the first message of a brand-new conversation, adopt its id into the URL (the server
   // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
@@ -247,8 +236,7 @@ export function useConversationRuntime({
           turnBody({
             id,
             message: turn.message,
-            modelId: getSelectedModel(),
-            generation: getCompatibleGenerationSettings(),
+            model: choiceForTurn(),
             inlineRunsUseChatModel: getInlineRunModelEnabled(),
             contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
             skills: takeForTurn(),
@@ -286,6 +274,7 @@ export function useConversationRuntime({
       onConversationChange,
       getOffersContextAllSpaces,
       takeForTurn,
+      choiceForTurn,
       getCreation,
       messageQueue,
     ],
@@ -347,7 +336,9 @@ export function useConversationRuntime({
       queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         startTurnRow(prev, {
           id,
-          created: isPersisted ? null : scope,
+          created: isPersisted
+            ? null
+            : { ...scope, model: { ...NO_MODEL_CHOICE, ...choiceForTurn() } },
           now: new Date().toISOString(),
         }),
       );
@@ -360,7 +351,7 @@ export function useConversationRuntime({
       void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
     }
     wasRunning.current = running;
-  }, [running, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
+  }, [running, id, isPersisted, listOrgId, filterSpaceId, getScope, choiceForTurn, queryClient]);
 
   // The server stops the turn (`POST …/stop`); its `turn_end` says so on the transcript. Every
   // stop path (button, Escape) lands here, so this is also where the message queue learns the

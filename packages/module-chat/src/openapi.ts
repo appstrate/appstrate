@@ -2,15 +2,14 @@
 
 /**
  * OpenAPI contribution for the chat module — merged into the platform spec
- * at boot (absent when the module is disabled). Because these are normal
- * documented operations, the `mcp` module's meta-tools expose them to MCP
- * clients automatically (search/describe/invoke_operation).
+ * at boot (absent when the module is disabled). Every operation answers the dashboard's own session
+ * alone, and stays out of the MCP catalog.
  */
 
-import { catalogueSources } from "./commands.ts";
+import { catalogueSources } from "@appstrate/shared-types/chat/commands";
 import { SESSION_ID_PATTERN } from "./session-id.ts";
 import { scopedNameRegex } from "@appstrate/core/validation";
-import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "./skills.ts";
+import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
 
 const problem = {
@@ -20,6 +19,14 @@ const problem = {
 const stdHeaders = {
   "Request-Id": { $ref: "#/components/headers/RequestId" },
   "Appstrate-Version": { $ref: "#/components/headers/AppstrateVersion" },
+} as const;
+
+/** Every operation of the chat: a conversation is its person's, at their dashboard. */
+const dashboardSession = [{ cookieAuth: [] }] as const;
+const forbidden = {
+  $ref: "#/components/responses/Forbidden",
+  description:
+    "`dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission.",
 } as const;
 
 /** The person's new message: the composer's parts, resolved by the server into the user entry. */
@@ -80,6 +87,11 @@ const submittedMessage = {
   additionalProperties: true,
 } as const;
 
+/** The model settings a conversation keeps, `null` when it has none of its own. */
+const nullableGeneration = {
+  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+} as const;
+
 /** A list of `@scope/name` package ids, as `pins` carries it. */
 const skillIds = {
   type: "array",
@@ -99,6 +111,8 @@ export const chatComponentSchemas = {
       "generating",
       "active_runs",
       "unread",
+      "model_id",
+      "generation",
       "skill_discovery",
       "pins",
       "spaceId",
@@ -113,23 +127,33 @@ export const chatComponentSchemas = {
       title: { type: ["string", "null"] },
       generating: {
         type: "boolean",
-        description: "Whether a turn is currently generating in this conversation.",
+        description: "Whether a message of this conversation is being answered.",
       },
       active_runs: {
         type: "integer",
         minimum: 0,
         description:
-          "How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the turn that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`.",
+          "How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the message that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`.",
       },
       unread: {
         type: "boolean",
         description:
           "Whether an assistant reply landed after the caller last read the conversation. Computed server-side; cleared via PUT /api/orgs/{orgId}/chat/sessions/{id}/read.",
       },
+      model_id: {
+        type: ["string", "null"],
+        description:
+          "The model chosen for this conversation (`GET /api/models`), which answers its next message. Null when none was: its assistant's model answers, else the organization's default. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}, or by a message carrying `modelId`. A model that no longer serves the caller is skipped, and the answer says so.",
+      },
+      generation: {
+        ...nullableGeneration,
+        description:
+          "The settings chosen with `model_id`; null for the model's own. Replaced with it: another model starts from its own settings.",
+      },
       skill_discovery: {
         type: "boolean",
         description:
-          "Whether the assistant may find skills beyond the pinned ones. On: the skills of the spaces the conversation can act in (its origin space alone when it is limited), minus the pinned ones, are listed in the context and the assistant loads what fits. Off: the turn holds no `skills:*` permission, so it lists, loads, declares and writes no other skill. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the turn that creates the conversation.",
+          "Whether the assistant may find skills beyond the pinned ones. On: the skills of the spaces the conversation can act in (its origin space alone when it is limited), minus the pinned ones, are listed in the context and the assistant loads what fits. Off: the message holds no `skills:*` permission, so it lists, loads, declares and writes no other skill. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the message that creates the conversation.",
       },
       pins: {
         type: "array",
@@ -141,16 +165,16 @@ export const chatComponentSchemas = {
             status: {
               type: ["string", "null"],
               enum: [...chatSkillStatusValues, null],
-              description: `What the last turn that claimed the conversation (the turn's start, past every refusal) did with it — recorded even if that turn failed afterwards: \`injected\` (in the assistant's context), or left out — \`over_budget\` (the pinned skills share a ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, spent in pin order), \`unavailable\` (in no skill listing the turn read: removed, deactivated or out of reach), \`unreadable\` (its read failed, or its SKILL.md was not the text listed). Null until a turn evaluates it.`,
+              description: `What the last message did with it, recorded even if its answer failed afterwards: \`injected\` (in the assistant's context), or left out — \`over_budget\` (the pinned skills share a ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, spent in pin order), \`unavailable\` (in no skill listing the message read: removed, deactivated or out of reach), \`unreadable\` (its read failed, or its SKILL.md was not the text listed). Null until a message evaluates it.`,
             },
             chars: {
               type: ["integer", "null"],
               minimum: 0,
-              description: `The characters its SKILL.md takes of the ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, as that turn read it (with \`injected\` and \`over_budget\`); null otherwise.`,
+              description: `The characters its SKILL.md takes of the ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, as that message read it (with \`injected\` and \`over_budget\`); null otherwise.`,
             },
           },
         },
-        description: `The skills the user pinned to this conversation, sorted by id: injected in full on every turn, in that order, within the ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, whatever \`skill_discovery\`; a pin that does not fit is reported \`over_budget\`. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the turn that creates the conversation. The assistant reading a skill's SKILL.md pins nothing.`,
+        description: `The skills the user pinned to this conversation, sorted by id: injected in full in every message, in that order, within the ${CHAT_SKILLS_CONTENT_BUDGET_CHARS}-character budget, whatever \`skill_discovery\`; a pin that does not fit is reported \`over_budget\`. Set by PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills, or by the message that creates the conversation. The assistant reading a skill's SKILL.md pins nothing.`,
       },
       spaceId: {
         type: ["string", "null"],
@@ -298,11 +322,12 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions": {
     get: {
       operationId: "listChatSessions",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "List chat sessions",
       description:
-        'List every conversation the caller can open in the organization, most recent activity (`updatedAt`) first: their own whose touched spaces they all reach with `chat:read`; with `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
+        "List every conversation the caller can open in the organization, most recent activity (`updatedAt`) first: their own whose touched spaces they all reach with `chat:read`; with `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard's own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session's `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel=\"next\"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -355,16 +380,17 @@ export const chatPaths = {
           },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
       },
     },
     post: {
       operationId: "createChatSession",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Create a chat session",
       description:
-        "Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else. `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403).",
+        "Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else.\n\n`restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).\n\n`reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.\n\nIgnores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).",
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }],
       requestBody: {
         required: false,
@@ -384,6 +410,12 @@ export const chatPaths = {
                   type: "boolean",
                   description: "Limit the conversation to its origin space; needs `spaceId`.",
                 },
+                reply_to_run_id: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "The run of the caller's assistant the conversation replies to, once it has ended.",
+                },
               },
               additionalProperties: false,
             },
@@ -399,7 +431,17 @@ export const chatPaths = {
           },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
+        "404": {
+          $ref: "#/components/responses/NotFound",
+          description:
+            "`reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted in a space they no longer read, or asked for during a role preview.",
+        },
+        "409": {
+          description:
+            "`run_in_progress`: the run to reply to has not ended. `run_not_continuable`: it no longer has its transcript. RFC 9457 problem+json.",
+          content: problem,
+        },
         "429": {
           $ref: "#/components/responses/RateLimited",
           description: "Rate limited (30/min per caller)",
@@ -410,11 +452,12 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}": {
     get: {
       operationId: "getChatSession",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Get a chat session",
       description:
-        "One conversation, with the tokens and cost of its own turns. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
+        "One conversation, with the tokens and cost of its own messages. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -436,7 +479,7 @@ export const chatPaths = {
                       usage: {
                         $ref: "#/components/schemas/TokenUsage",
                         description:
-                          "Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run.",
+                          "Tokens of every model call metered for the conversation's messages. Runs launched from it are metered to the run.",
                       },
                       cost: {
                         type: ["number", "null"],
@@ -456,17 +499,18 @@ export const chatPaths = {
             },
           },
         },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
       },
     },
     patch: {
       operationId: "updateChatSession",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
-      summary: "Rename a chat session or change its limit",
+      summary: "Rename a chat session, choose its model or change its limit",
       description:
-        "`title` renames the conversation. `restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded. Changing the limit is refused while a turn is running (409 `chat_turn_in_flight`): a running turn keeps the reach it started with.",
+        "`title` renames the conversation.\n\n`model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.\n\n`restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded.\n\nChanging the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -486,10 +530,18 @@ export const chatPaths = {
                   description:
                     "The origin space of a conversation without one (with `restricted: true` only).",
                 },
+                model_id: {
+                  type: ["string", "null"],
+                  minLength: 1,
+                  description:
+                    "One of the models the caller can choose, else a 400 naming `model_id`.",
+                },
+                generation: {
+                  ...nullableGeneration,
+                  description: "Settings of the conversation's model, which must support them.",
+                },
               },
-              // `title` or `restricted` (a top-level `anyOf` would read as a union of shapes).
-              if: { not: { properties: { title: {} }, required: ["title"] } },
-              then: { properties: { restricted: {} }, required: ["restricted"] },
+              minProperties: 1,
               dependentSchemas: {
                 spaceId: {
                   properties: { restricted: { const: true } },
@@ -504,29 +556,30 @@ export const chatPaths = {
       responses: {
         "204": { description: "Session updated" },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`chat_turn_in_flight` — `restricted` would change while a turn is running. RFC 9457 problem+json.",
+            "`chat_turn_in_flight` — `restricted` would change while a message is being answered. RFC 9457 problem+json.",
           content: problem,
         },
       },
     },
     delete: {
       operationId: "deleteChatSession",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Delete a chat session",
       description:
-        "Deletes the conversation, its transcript and the files attached to it. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.",
+        "Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: {
-        "204": { description: "Session deleted (its transcript cascades)" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "204": { description: "Session deleted, with its messages and transcript" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
       },
     },
@@ -534,6 +587,7 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}/integrations": {
     get: {
       operationId: "listChatSessionIntegrations",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "List the integrations a chat session reached",
@@ -564,7 +618,7 @@ export const chatPaths = {
             },
           },
         },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",
@@ -576,10 +630,11 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}/skills": {
     patch: {
       operationId: "updateChatSessionSkills",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Set a chat session's pinned skills or skill discovery",
-      description: `\`pins\` replaces the whole set of pinned skills (deduplicated and sorted; any number, held to the content budget each turn); a pin it drops loses its status, a new one has none until a turn evaluates it. \`skill_discovery\` sets the discovery switch. The single-pin form sets or clears one pin atomically on the latest selection. Supply at least one field, and choose either the full set or a single pin. Allowed while a turn is running: that turn keeps the skills it started with, and the next turn reads these. Never reorders the conversation list.`,
+      description: `\`pins\` replaces the whole set of pinned skills (deduplicated and sorted; any number, held to the content budget in each message); a new pin has no status until a message evaluates it. \`skill_discovery\` sets the discovery switch. The single-pin form sets or clears one pin atomically on the latest selection. Supply at least one field, and choose either the full set or a single pin. Allowed while a message is being answered: that message keeps the skills it started with, and the next one reads these. Never reorders the conversation list.`,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -616,7 +671,7 @@ export const chatPaths = {
           },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",
@@ -628,6 +683,7 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}/read": {
     put: {
       operationId: "markChatSessionRead",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Mark a chat session read",
@@ -639,7 +695,7 @@ export const chatPaths = {
       ],
       responses: {
         "204": { description: "Session marked read" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",
@@ -651,11 +707,12 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}/transcript": {
     get: {
       operationId: "getChatSessionTranscript",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Get a chat session's transcript",
       description:
-        "One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: \"list\", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. No part carries its provider's signature.\n\nLong values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: \"size\", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.\n\nPass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel=\"next\"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).",
+        'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the person, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. A conversation that replies to a run (`reply_to_run_id`) opens on that run\'s own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider\'s signature.\n\nLong values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call\'s arguments or a step\'s value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.\n\nPass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -705,7 +762,7 @@ export const chatPaths = {
           description:
             "`after` or `limit` malformed or out of range, or an unknown parameter (`param` names it).",
         },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",
@@ -717,11 +774,12 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/commands": {
     get: {
       operationId: "listChatCommands",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "List the composer's commands",
       description:
-        "The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it).\n\nWith `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).\n\nA failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces is refused (403).",
+        "The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it).\n\nWith `skills:write`, a skill is listed at the caller's draft when there is one (the definition a message injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`).\n\nA failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -741,7 +799,7 @@ export const chatPaths = {
           },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "429": {
           $ref: "#/components/responses/RateLimited",
           description: "Rate limited (60/min per caller)",
@@ -757,18 +815,19 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat": {
     post: {
       operationId: "streamChat",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Send a message to a conversation",
       description: [
-        "Stores the person's new message and starts the turn that answers it. Answers `202` at once, with the turn's id and the stored entry's id. The turn runs on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
-        "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` cancels the turn. A turn lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
-        "**Model.** The turn runs on one of the organization's configured models. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
-        "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the turn uses: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
+        "Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
+        "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
+        "**Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
+        "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
         "**Visibility.** Every space a call acts in, or a result discloses, is recorded on the conversation, which stays openable only while the caller reaches all of them with `chat:read`.",
-        "**Agent launch.** A message may carry one `data-agent-prompt` part, `{ name, title }`, from the composer's menu (`listChatCommands`). The launch instructions of `name` are read with `prompts/get` before anything is stored (an unknown name is a 400). The model reads them in place of the message's text, on this turn and later ones.",
+        "**Agent launch.** A message may carry one `data-agent-prompt` part, `{ name, title }`, from the composer's menu (`listChatCommands`). The launch instructions of `name` are read with `prompts/get` before anything is stored (an unknown name is a 400). The model reads them in place of the message's text, in this message and later ones.",
         "**Files.** Each `upload://` file part is stored with the conversation; `uploads` in the answer maps it to its `appfile://` file.",
-        "Ignores `X-Space-Id`. A credential confined to spaces (pinned to one, or carrying a space allowlist, such as the bearer of a chat turn) is refused (403). Rate limited (20/min per caller).",
+        "Ignores `X-Space-Id`. Only the dashboard's own session is served (403 `dashboard_session_required`). Rate limited (20/min per caller).",
       ].join("\n\n"),
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -777,6 +836,13 @@ export const chatPaths = {
           in: "header",
           description:
             "The interface's language, such as `fr` or `en-US`: the assistant is told its two-letter subtag. Absent or malformed means `fr`.",
+          schema: { type: "string" },
+        },
+        {
+          name: "X-Chat-Time-Zone",
+          in: "header",
+          description:
+            "The person's time zone, as an IANA name such as `Europe/Paris`: the assistant is told it beside the date, and proposes schedules in it. Absent or malformed, the assistant asks when it needs one.",
           schema: { type: "string" },
         },
       ],
@@ -796,38 +862,42 @@ export const chatPaths = {
                     "Conversation ID (`chs_` followed by 32 lowercase hex digits, as `createChatSession` mints it); its first message creates it.",
                 },
                 message: submittedMessage,
-                modelId: { type: "string" },
+                modelId: {
+                  type: "string",
+                  description:
+                    "Chooses the conversation's model (see ChatSession `model_id`), from this message on. Absent: its choice stands.",
+                },
                 spaceId: {
                   type: "string",
                   minLength: 1,
                   description:
-                    "The origin space of a conversation this turn creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview.",
+                    "The origin space of a conversation this message creates, one of the spaces it can act in (else a 400 naming the field). Ignored for an existing conversation. Absent from the overview.",
                 },
                 restricted: {
                   type: "boolean",
                   description:
-                    "Limits a conversation this turn creates to its origin space; needs `spaceId` (else a 400 naming the field). Ignored for an existing conversation.",
+                    "Limits a conversation this message creates to its origin space; needs `spaceId` (else a 400 naming the field). Ignored for an existing conversation.",
                 },
                 generation: { $ref: "#/components/schemas/ModelGenerationSettings" },
                 inline_runs_use_chat_model: {
                   type: "boolean",
                   description:
-                    "Launches the inline runs of this turn on the turn's model and generation settings (`modelId` and `generation` of `POST /api/runs/inline`, judged like any explicit model); absent = off, they run on the default model. A saved agent's run keeps its own model.",
+                    "Launches the inline runs of this message on the model that answers it, with its settings (`modelId` and `generation` of `POST /api/runs/inline`, judged like any explicit model); absent = off, they run on the default model. A saved agent's run keeps its own model.",
                 },
                 context_all_spaces: {
                   type: "boolean",
                   description:
-                    "Details in the assistant's context the integrations and agents of every space of the turn, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does.",
+                    "Details in the assistant's context the integrations and agents of every space the message can act in, not only those the conversation already depends on (its origin, the caller's personal space, the spaces it acted in); absent = off. Detailing a space does not record it on the conversation: only an act, a read or a search result does.",
                 },
                 pins: {
                   ...skillIds,
                   description:
-                    "The pins of a conversation this turn creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills.",
+                    "The pins of a conversation this message creates (see ChatSession `pins`), written with its row. Ignored for an existing conversation, whose pins change through PATCH /api/orgs/{orgId}/chat/sessions/{id}/skills.",
                 },
                 skill_discovery: {
                   type: "boolean",
                   description:
-                    "The discovery switch of a conversation this turn creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation.",
+                    "The discovery switch of a conversation this message creates (see ChatSession `skill_discovery`); absent = on. Same rule as `pins`: ignored for an existing conversation.",
                 },
               },
             },
@@ -836,7 +906,7 @@ export const chatPaths = {
       },
       responses: {
         "202": {
-          description: "The message is stored and its turn started.",
+          description: "The message is stored and its answer started.",
           headers: stdHeaders,
           content: {
             "application/json": {
@@ -848,7 +918,7 @@ export const chatPaths = {
                   turn_id: {
                     type: "string",
                     description:
-                      "The turn's id (`trn_` prefix), carried by the user entry and every entry answering it.",
+                      "The id of the run answering the message, carried by the user entry and every entry answering it.",
                   },
                   user_entry_id: {
                     type: "string",
@@ -887,17 +957,17 @@ export const chatPaths = {
             "Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled.",
           content: problem,
         },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the turn is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the turn was starting; nothing was written, and sending the message again starts it with the new scope. Or `chat_turn_in_flight`: another turn of the conversation is running (a conversation runs one turn at a time); nothing was written, and the message can be sent again once that turn ends.",
+            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) changed while the message was starting; nothing was written, and sending it again starts it with the new scope. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.",
           content: problem,
         },
         "429": {
           $ref: "#/components/responses/RateLimited",
           description:
-            "Rate limited (20/min per caller), or `chat_capacity` — the instance is at its concurrent chat-turn cap. Both carry `Retry-After`.",
+            "Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`.",
         },
         "502": {
           description:
@@ -915,18 +985,19 @@ export const chatPaths = {
   "/api/orgs/{orgId}/chat/sessions/{id}/stop": {
     post: {
       operationId: "stopChatStream",
+      security: dashboardSession,
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
       summary: "Stop an in-progress chat generation",
       description:
-        "Explicitly aborts the session's turn in flight (distinct from a client disconnect, which never cancels a turn). The turn is resolved server-side from the session; it records what it settled and ends with `finish_reason: cancelled`. No-op if no turn is generating.",
+        "Stops the message being answered (distinct from a client disconnect, which never stops one). What it wrote stays, and it ends with `finish_reason: cancelled`; the runs it launched go on. No-op if no message is being answered.",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: {
         "204": { description: "Stop signal accepted" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": {
           $ref: "#/components/responses/RateLimited",

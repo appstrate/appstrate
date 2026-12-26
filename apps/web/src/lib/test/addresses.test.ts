@@ -72,6 +72,9 @@ describe("the chat's addresses", () => {
   it("tells the chat from the Studio's pages", () => {
     expect(isChatAddress(readAddress("/o/acme/s/all/dashboard"))).toBe(false);
     expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
+    // My assistant is the chat's, and no conversation.
+    expect(isChatAddress(readAddress("/o/acme/s/all/assistant"))).toBe(true);
+    expect(chatConversationOf(readAddress("/o/acme/s/all/assistant"))).toBeNull();
     expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
   });
 

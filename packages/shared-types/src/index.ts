@@ -219,6 +219,8 @@ export interface RunWireDto {
   previous_response_id: string | null;
   /** The run that opened the conversation this run continues; null on a run that continues none. */
   conversation_id: string | null;
+  /** The chat conversation this run is a message of; null on every other run. */
+  message_session_id: string | null;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -330,6 +332,8 @@ export type EnrichedRun = RunWireDto & {
   inline_prompt?: string | null;
   /** Detail read only — the last message of an ended run that gave no `output`, else null. */
   final_message?: string | null;
+  /** Detail read only — whether the caller may reply to this run of their assistant, in the chat. */
+  can_reply?: boolean;
 };
 
 // --- App Config Types ---

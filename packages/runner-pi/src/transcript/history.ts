@@ -19,6 +19,8 @@
 
 import {
   isCutPart,
+  platformPartOf,
+  platformPartText,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -218,13 +220,15 @@ function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage
 }
 
 /** What the model was told through a step, as a user message; `undefined` for any other step. */
-function promptOf(
-  step: Pick<Extract<TranscriptEntryBody, { kind: "step" }>, "type" | "data">,
-): string | undefined {
+function promptOf(step: Extract<TranscriptEntryBody, { kind: "step" }>): string | undefined {
   const { text, message } = step.data;
   switch (step.type) {
-    case "reprompt":
-      return typeof text === "string" ? text : typeof message === "string" ? message : undefined;
+    case "reprompt": {
+      const told = typeof text === "string" ? text : typeof message === "string" ? message : null;
+      const platform = platformPartOf(step);
+      if (told === null) return undefined;
+      return platform ? joinedTexts([platformPartText(platform), told]) : told;
+    }
     case "deadline":
     case "child_run_ended":
     case "child_run_alert":

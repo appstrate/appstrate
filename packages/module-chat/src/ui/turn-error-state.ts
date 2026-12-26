@@ -22,7 +22,7 @@ import {
   problemRequestId,
   refusalCode,
   type ClientTurnError,
-} from "../turn-error.ts";
+} from "@appstrate/shared-types/chat/turn-error";
 import type { PickerConfig } from "@appstrate/ui/components/model-picker-groups";
 import type { ChatCan, ChatOrgHref, ChatTranslate } from "./runtime-context.ts";
 import { turnEndOf } from "./chat-thread.ts";

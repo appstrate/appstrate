@@ -21,7 +21,7 @@ import { drainJournal, journaledCalls } from "../../helpers/connection-calls.ts"
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import {
@@ -330,12 +330,11 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect(called.body.errors).toBeUndefined();
     });
 
-    it("is called without a credential through an MCP instance token and the chat's loopback token", async () => {
+    it("is called without a credential through an MCP instance token and a message's bearer", async () => {
       await seedProxyIntegration(ctx, browse(open));
       const space = { "X-Space-Id": ctx.defaultSpaceId };
       const instance = await mcpInstanceDispatchHeaders(getTestApp(), ctx);
-      const chat = loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      const chat = messageHeaders(ctx, ctx.orgId, {
         permissions: ["credential-proxy:call-own"],
         chatSessionId: "chat_optional",
       });

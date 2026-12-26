@@ -28,6 +28,19 @@ describe("showCall, a run calling the platform's own tools", () => {
     ).toMatchObject({ ...chat, subject: { id: PLATFORM_INTEGRATION_ID } });
   });
 
+  it("names the memory and settings tools as the chat does", () => {
+    for (const [tool, args, detail] of [
+      ["pin", { key: "ville", content: "Lyon" }, "ville"],
+      ["recall_memory", { q: "thé" }, "thé"],
+      ["propose_settings", { reason: "…" }, undefined],
+    ] as const) {
+      const shown = showCall({ toolName: platformToolName(tool), args }, t);
+      expect(shown.label).toBe(showCall({ toolName: tool, args }, t).label);
+      expect(shown.label).not.toContain("Platform");
+      expect(shown.idText).toBe(detail);
+    }
+  });
+
   it("leaves the platform's other tools, and another integration's, to their own title", () => {
     const log = { toolName: platformToolName("log"), args: {} };
     expect(

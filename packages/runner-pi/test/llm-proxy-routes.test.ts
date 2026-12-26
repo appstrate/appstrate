@@ -5,7 +5,7 @@
  * than as three pinned strings.
  *
  * Before this file the table had no direct test at all. Coverage was entirely
- * indirect and entirely literal: `pi-chat-model-binding.test.ts` and the CLI's
+ * indirect and entirely literal: `model-binding.test.ts` and the CLI's
  * `run-model.test.ts` each pin the three base URLs by hand, and the API's
  * integration suite requests the three mounted paths by hand. Three suites, in
  * three packages, none of which a fourth table entry would reach — so a new
@@ -86,8 +86,8 @@ describe("llm-proxy route table", () => {
 
   it("normalises a trailing slash on the origin", () => {
     // The doc says "no trailing slash" but the function did not enforce it, and
-    // only one of the two callers trimmed: the CLI did, chat passed
-    // `CHAT_SELF_ORIGIN` — an operator-set value — straight through. A
+    // only one of the two callers trimmed: the CLI did, the chat
+    // passed an operator-set value straight through. A
     // precondition documented in three places and honoured in two is a bug
     // waiting on whoever sets the variable with a slash.
     for (const shape of SHAPES) {

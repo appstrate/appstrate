@@ -28,7 +28,7 @@ packages/core (@appstrate/core)→ 0 pi-* imports
 Agent runs execute the SDK in the API process
 (`apps/api/src/services/run-launcher/in-process.ts`), and the API process reaches
 it only through `@appstrate/runner-pi`: the run loop, the model registry and
-pricing (`pi-model.ts`, below) and the in-process chat engine, whose per-turn
+pricing (`pi-model.ts`, below) and the loop of a chat message, whose
 credential store (`InMemoryCredentialStore`) comes from the barrel. One file
 outside the platform imports it directly: the server of the `@appstrate/sandbox`
 system integration (`scripts/system-packages/integration-sandbox-1.0.2/server/index.ts`)

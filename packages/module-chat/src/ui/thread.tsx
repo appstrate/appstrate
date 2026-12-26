@@ -41,11 +41,6 @@ import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
-import {
-  getSelectedModelSendsImages,
-  getSelectedModelSendsPdf,
-  subscribeModel,
-} from "./model-store.ts";
 import { resolveAttachmentContent } from "./run-events.ts";
 import {
   resolvedUploadsSnapshot,
@@ -112,7 +107,7 @@ import { refusedTurnIdOf } from "./chat-thread.ts";
 import { useResendTurn } from "./turn-retry.ts";
 import { DirectiveText } from "./directive-chip.tsx";
 import { namesSeveralAgents } from "./directive-send.ts";
-import { readableDirectives } from "../directives.ts";
+import { readableDirectives } from "@appstrate/shared-types/chat/directives";
 import { ComposerEditor } from "./composer-input.tsx";
 import { CommandPopover, CommandTriggers } from "./composer-popover.tsx";
 import {
@@ -359,22 +354,12 @@ function ComposerAttachmentChip() {
   const file = useAuiState((s) => s.attachment.file);
   const status = useAuiState((s) => s.attachment.status);
   const size = file?.size ?? 0;
-  const { formatBytes, openFile, t } = useChatHost();
+  const { formatBytes, modelSends, openFile, t } = useChatHost();
   // A file the selected model is declared unable to take only gets its pointer: say so under the chip.
-  const sendsImages = React.useSyncExternalStore(
-    subscribeModel,
-    getSelectedModelSendsImages,
-    getSelectedModelSendsImages,
-  );
-  const sendsPdf = React.useSyncExternalStore(
-    subscribeModel,
-    getSelectedModelSendsPdf,
-    getSelectedModelSendsPdf,
-  );
   const notice =
-    file && isImageMime(file.type) && !sendsImages
+    file && isImageMime(file.type) && !modelSends.image
       ? t("composer.imageNotSent")
-      : file?.type === "application/pdf" && !sendsPdf
+      : file?.type === "application/pdf" && !modelSends.pdf
         ? t("composer.pdfNotSent")
         : undefined;
   const preview =
@@ -488,16 +473,7 @@ function useDraftCrossesThreshold(): boolean {
   const reading = useConversationContext();
   const textLength = useAuiState((s) => s.composer.text.length);
   const attachments = useAuiState((s) => s.composer.attachments);
-  const readsImages = React.useSyncExternalStore(
-    subscribeModel,
-    getSelectedModelSendsImages,
-    getSelectedModelSendsImages,
-  );
-  const readsPdf = React.useSyncExternalStore(
-    subscribeModel,
-    getSelectedModelSendsPdf,
-    getSelectedModelSendsPdf,
-  );
+  const { image: readsImages, pdf: readsPdf } = useChatHost().modelSends;
   const draftTokens = React.useMemo(
     () =>
       estimateDraftTokens(

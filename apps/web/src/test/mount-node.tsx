@@ -64,8 +64,11 @@ export async function mountNode(
     elements,
     buttons,
     field,
+    /** Where the router stands. */
+    address: () => router.state.location.pathname,
     text: () => at.textContent ?? "",
-    type: (value: string) => act(async () => propsOf(field()!).onChange({ target: { value } })),
+    type: (value: string, at = field()!) =>
+      act(async () => propsOf(at).onChange({ target: { value } })),
     /** Presses the first button whose name starts with `label`. */
     press: async (label: string) => {
       const button = buttons().find((candidate) => nameOf(candidate).startsWith(label))!;

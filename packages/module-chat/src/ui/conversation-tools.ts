@@ -19,7 +19,7 @@ import type {
   ChatThreadMessage,
   UserThreadMessage,
 } from "./chat-thread.ts";
-import { userEntryTitleText } from "../message-text.ts";
+import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 
 export interface ConversationToolCall {
   item: ToolCallItem;
