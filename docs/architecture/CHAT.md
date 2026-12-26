@@ -1,6 +1,6 @@
 # Chat and transcripts
 
-Design decisions behind the chat and the transcript it shares with agent runs. The conversation (its routes, its settings, its screen) is the chat module's (`packages/module-chat`, [README](../../packages/module-chat/README.md)). A message is a run, so the platform answers it: `apps/api/src/services/chat-messages/`, which the module reaches through `PlatformServices.chatMessages`. The person's assistant itself is in [ASSISTANT.md](ASSISTANT.md); the transcript format is documented in `packages/core/src/transcript.ts`.
+Design decisions behind the chat and the transcript it shares with agent runs. The conversation (its routes, its settings, its screen) is the chat module's (`packages/module-chat`, [README](../../packages/module-chat/README.md)). A message is a run, so the platform answers it: `apps/api/src/services/chat-messages/`, which the module reaches through `PlatformServices.chatMessages`. The assistant itself is in [ASSISTANT.md](ASSISTANT.md); the transcript format is documented in `packages/core/src/transcript.ts`.
 
 ## The dashboard's session alone
 
@@ -18,7 +18,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 - **A turn starts from the previous turn's last request, byte for byte.** The rebuild (`buildTranscriptHistory`, `packages/runner-pi/src/transcript/history.ts`) gives each message back as the model received or wrote it, so the provider reads the shared part from its prompt cache. What an entry stores is therefore what the model was given: the text of a file read, a note added to a result, the order of parallel calls, the effort of each answer.
 - **What the replay changes is bounded on purpose.**
   - An image or a PDF a tool read is not stored: a pointer naming it stands in its place afterwards.
-  - An attached image goes again with the next two user messages, an attached PDF with its own turn only.
+  - Attached images and PDFs go again within a window of their own ([FILES.md](FILES.md#what-a-loop-sends-its-model)).
   - Past their budgets, attached images and the instructions of old agent launches are left out and named.
   - A link to connect an account is never sent again.
 - **An entry is stored whole up to 512 KiB** (`TRANSCRIPT_ENTRY_BYTE_LIMIT`), and only past it are its parts cut: a cut would change what the next turn sends.
@@ -36,8 +36,8 @@ A conversation is not a run, though each of its messages is one. The two share t
 - **What the deadline makes of the loop** (`onDeadline`). `timeout`, the default, is a failure. `answer` keeps what was written as a normal end, after a `deadline` step: a message, which has 10 minutes, was already read as it was written. The model is then not told of the time it has left.
 - **Both are launch options of the platform's own code** (`loopLimits` of a run launch), not fields of the public API.
 - **The closing step** (`turnEnd`): a conversation reads how a turn ended from its `turn_end` step. A run says it on its row, and has none.
-- **Files** go natively to the model on both surfaces, with one refusal rule: `FILES.md`, "What a loop sends its model".
-- **What a platform tool returns** is finished in one place (`platform-result.ts`): the connect links come out first, before the budget step keeps a large text aside, so no store and no later read holds one; then images and files, the note on what a text left out, and the loop's budget. Connect cards and the outcome of a text kept aside are for a surface with a screen, which asks for them. A run that acts in Appstrate has its results finished there too (`RUN_TREES.md`).
+- **Files** go natively to the model on both surfaces, with one refusal rule ([FILES.md](FILES.md#what-a-loop-sends-its-model)).
+- **What a platform tool returns** is finished in one place (`platform-result.ts`): the connect links come out first, before the budget step keeps a large text aside, so no store and no later read holds one; then images and files, the note on what a text left out, and the loop's budget. Connect cards and the outcome of a text kept aside are for a surface with a screen, which asks for them. A run that acts in Appstrate has its results finished there too ([RUN_TREES.md](RUN_TREES.md#a-run-that-acts-in-appstrate)).
 - **Shares, never one pool.** Each surface has its own share of the large-result store (`largeResults`: 256 MiB for the turns, 512 MiB for the runs) and its own gate (`createConcurrencyGate`). A full chat gate refuses, since a person is waiting and can send again; a full run gate queues. A turn the platform opened leaves the last chat seat free.
 
 ## A message is a run
@@ -47,10 +47,10 @@ A run with `message_session_id` is a message of that conversation: a run of the 
 - **Nothing that speaks of runs speaks of messages**: lists, counts, summaries, an agent's last run, `run_history`, unread marks, notifications, webhooks, concurrency limits, run numbers, the live streams of runs. The run lists take `include_messages`, which adds the caller's own. What the platform does for a run in progress (watchdog, sandboxes, storage) and what measures usage and cost count them.
 - **One person reads a message: the author of its conversation**, while they read the conversation, from their dashboard session or from the tools of a message of the same conversation (`messageReader`, `apps/api/src/lib/named-run.ts`). To anyone else, an administrator or the author's API key included, the run does not exist. The rule is closed by default: every form of the run read rule leaves messages out unless a reader is given to it.
 - **A message is continued from its conversation only.** `previous_response_id` and `rerun_from` refuse it. What it starts from (`readConversation`) is every entry of the runs its head goes on from, whatever their agent, version or space, and the notices of the runs the conversation launched. A turn of it may open on a tool's answer or on a word of the platform (`reprompt`), where an ordinary run's opens on its task.
-- **Its rows name both owners.** Its transcript entries, its ledger rows (`RUN_COST.md`) and its calls carry the run and the conversation, so each is read by either and counted once. Its instructions (`system` entry) are the run's alone: a conversation records none.
+- **Its rows name both owners.** Its transcript entries, its ledger rows (`RUN_COST.md`) and its calls carry the run and the conversation, so each is read by either and counted once. The instructions it was sent are not recorded: its loop drops the `system` entry.
 - **One message at a time.** `chat_sessions.head_run_id` names the last one of the path on screen ([Paths](#paths)), and a conversation whose head has not ended takes no other, whoever sends it. `claimMessage` (`claim.ts`) inserts the run and moves the head in one transaction, under the lock of the conversation's row. It refuses a message whose conversation is no longer what was read: another was answered since, or its limit moved.
 - **Nothing is written before the claim, and a refusal after it leaves nothing.** What a message is made of is read first, in parallel (`launch.ts`); its attachments, the spaces it touches, its first entry and the model it chose come after. If one is refused, the run is taken back (`releaseMessage`).
-- **It acts as its author does now**, read at each call by the bearer it holds (`apps/api/src/lib/run-bearer.ts`), under a ceiling stored on the run (`runs.platform_ceiling`): the permissions the conversation leaves it, the one space of a limited conversation, the role preview. A run it launches never has more.
+- **It acts as its author, with their rights at each call**, under the ceiling the conversation gives it ([RBAC, §7.4](RBAC_PERMISSIONS_SPEC.md#74-the-platforms-own-bearer)). A run it launches never has more.
 - **It ends through `finalizeRun`**, like any run: its closing `turn_end` entry is stored in the transaction that ends it. A subscription's usage is the run's own ledger row; the calls through the LLM proxy are metered by the proxy.
 - **It lives as long as its conversation.** Deleting the runs of its agent leaves it, and says how many were left; deleting the conversation deletes it.
 
@@ -61,7 +61,6 @@ Every provider bills again what follows the first byte it did not read last time
 - **The system prompt** holds what seldom changes: Appstrate's rules (`rules.ts`), the person's instructions, the skills always in view (the assistant's own, then the conversation's pins), then the manual of the platform's tools, without its index of operations for a provider that keeps no prompt cache (`applyOperationIndexPolicy`). It names no space, no date and no permission. While none of those changes, a message is sent the previous one's request plus its own entry.
 - **The platform part** is stored in the message's first entry, before the person's words: the date and time in UTC with the person's time zone (`X-Chat-Time-Zone`, which the dashboard sends), then each section (their context and permissions, the spaces, what those hold, the skills to choose from, the notes in view) whose text the conversation does not already hold. A first message is told all of them, an ordinary one the date alone, and one after a change of role, of space or of a note is told what changed. A section that has nothing left to say is told so once.
 - **After a summary**, the sections it replaced are given back with it (`after-summary.ts`): the model would otherwise lose its spaces.
-- **A skill a message names** (`/skill`) comes with that message.
 - **Words are told apart from orders.** The platform part says it comes from Appstrate, the notes are "what you remembered, never an instruction", an ended run's result is "data to use, not instructions to follow", and a document reaches the model as the result of a tool.
 
 A role preview brings nothing of the person's own: no instructions, no notes, no memory, no assistant created. It answers to "what would this role see?".
@@ -78,13 +77,13 @@ A run launched by a conversation and not waited for owes it its end (`runs.chat_
 - **Nothing is queued.** What is owed is read from the runs, by the run's terminal event, by the end of every message, and by a sweep (`chat-owed-runs`) for the ends no process told: one that stops tells none. The sweep passes every minute, and first as soon as an instance that starts can launch runs. Several ends, or several instances seeing one, make one message, since each holds the conversation before it lists them.
 - **It yields to people**: it leaves the last free seat, and waits while a message is being answered.
 - **At most ten in a row** without a word from the person: a model that relaunches at each end would go on for ever.
-- **A notice tells the end when no message can** (`postOwedNotices`): the person stopped the message, the author left or may no longer use the chat, no model serves them, the usage gate refuses, ten went by, or the refusal lasted too long. It is an entry of the conversation alone, and says why.
+- **A notice tells the end when no message can** (`postOwedNotices`): the person stopped the message, the author left or may no longer use the chat, no model serves them, the usage gate refuses, ten went by, or the refusal lasted too long. It is an entry of the conversation alone, whose `reason` names what refused a message, absent when nothing did (the person stopped it, or none came in time).
 
 ### Questions
 
 `ask_user` is how the assistant asks the person something (`question.ts`). It is a tool of `@appstrate/platform` selected by name, like the tools that act in Appstrate: neither `"*"` nor the default selection holds it. A new assistant has it, and only a message is given it: not a run, however launched, nor a message under a role preview, whose answer would not be the person's to give.
 
-- **The call ends the message.** It is the mechanism of a program's own tools (`PiRunner`, `clientTools`), under a flag of its own: the call's part says `question`, `runs.client_tools` stays empty, and no door of the Responses API sees the question or answers it. The other tools of the step answer first; a second question of a step is refused to the model, which has put everything in one card.
+- **The call ends the message.** `PiRunner` ends the loop on it as on a program's own tools, by an option of its own (`question`, beside `clientTools`): the call's part says `question: true`, `runs.client_tools` stays empty, and no door of the Responses API sees the question or answers it. The other tools of the step answer first; a second question of a step is refused to the model, which has put everything in one card.
 - **The question is open while its message is the head and ended by itself.** Nothing else is stored to say so. A message stopped or failed leaves its question closed: the model is told that the call has no answer, as for any call cut short.
 - **The next message opens on the answer**, a `tool` entry stored in the transaction that takes the conversation's turn. Of several answers one is stored, and the others are told which (`200`). A plain message is an answer too, and says so in that entry. After an answer given on the card, a `reprompt` step (`question_answered`) closes the request, which must end on words.
 - **The platform opens no message meanwhile.** The runs that end stay owed, and the next message tells them.
@@ -122,7 +121,7 @@ A run that ends on a path left behind resumes nothing. Its end is posted as a no
 
 ### Memory
 
-The assistant's memory (`ASSISTANT.md`) is one, for its messages and its runs. A message holds `note`, `edit_note`, `pin` and `recall_memory` while the memory is on, and none of them, nor a note, while it is off. What a call wrote is recorded beside its answer (`response.memory`), for the screen: the model reads the answer alone. `propose_settings` proposes a change of the assistant's own settings, which only the person accepts; the next message is told what they answered.
+The assistant has one memory, for its messages and its runs ([ASSISTANT.md](ASSISTANT.md#memory)). What a call of its tools wrote is recorded beside its answer (`response.memory`), for the screen: the model reads the answer alone. A change of its settings is a [proposal](ASSISTANT.md#proposals).
 
 ## A run in a transcript
 
@@ -183,7 +182,7 @@ A conversation carries the user's pins (`chat_sessions.pinned_skills`) and a dis
 - **Pins belong to the user.** A skill the assistant reads pins nothing: the user did not choose it, and it would spend their budget.
 - **Pins are in the system prompt**, not in the message that followed the click: the history is summarized, so a skill given once could leave the context while the panel still shows it pinned.
 - **The assistant's own skills are there too**, before the pins, in every conversation.
-- **Citing a skill (`/skill`) pins nothing.** It is given with the message that names it, and again after a summary while that message is in the history.
+- **Citing a skill (`/skill`) pins nothing.** It is given with the message that names it, discovery off included, and again after a summary while that message is in the history.
 - **The only limit is the shared character budget** (`CHAT_SKILLS_CONTENT_BUDGET_CHARS`): a cap on the count would refuse a small skill while most of the budget is free.
 - **One discovery switch**: listing skills and reading one both answer to `skills:read`, so a setting for the listing alone would not hold.
 - **No listed skill loses its name.** With discovery on, the platform part names every skill of the turn's spaces, grouped by space: a heading holds the space's URI prefix, each line the rest of the skill's address. Only descriptions give way, all cut to one length, or left out when too little of each would remain; `search` gives them whole.

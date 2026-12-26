@@ -330,10 +330,8 @@ who hold it there. Never API-key-grantable. Creating and cancelling need a cooki
 - `read` shows the runs the principal launched, its own schedules' included. `read-all` widens to
   every run of the space: colleagues', end-users' and runs with no actor. `admin` and `builder` hold
   `read-all`; `operator` and `viewer` do not; a custom role may grant it.
-- Neither opens a chat message (a run with `message_session_id`). Its conversation's author reads it,
-  from their dashboard session or from that conversation's own tools, while they reach every space the
-  conversation touched. Anyone else, an `admin` or the author's own API key included, gets the answer
-  of a run that does not exist (`MessageReader`, `lib/run-visibility.ts`; `CHAT.md`).
+- Neither opens a chat message (a run with `message_session_id`), which its conversation's author alone
+  reads ([CHAT.md](./CHAT.md#a-message-is-a-run)).
 - `cancel` gates the action, and visibility gates which rows: a run the caller may not read is 404,
   never 403.
 - `delete` gates bulk deletion of an agent's runs (`DELETE /api/agents/{scope}/{name}/runs`, which also
@@ -1390,8 +1388,9 @@ with a 403 naming the race. Placing checks authority **before** `share_target_is
 who no longer governs the package cannot learn whether that space is its home. Content writes (draft,
 publish, restore, delete) are checked once: they change bytes, not the graph the next check reads.
 
-The personal-space sweeper takes the erasure's locks (`ASSISTANT.md`), then the order of the
-`services/oauth-clients.ts` header: the swept space's homed packages before the organization row, so it cannot deadlock with an activation.
+The personal-space sweeper takes the erasure's locks ([ASSISTANT.md](./ASSISTANT.md#lock-order)), then
+the order of the `services/oauth-clients.ts` header: the swept space's homed packages before the
+organization row, so it cannot deadlock with an activation.
 
 #### Read follows placement
 
@@ -2215,15 +2214,18 @@ when the set holds it. It is a `user` principal, so personal-space access follow
 
 A run that acts in Appstrate and a chat message, which is one, call the platform inside its own process
 with a bearer that names an entry of that process's memory (`lib/run-bearer.ts`). No HTTP client can
-mint or keep one: it opens nothing once the run's tools are closed.
+mint or keep one: it is on no row, in no log and in no sandbox, and opens nothing once the run's tools
+are closed.
 
 - **It proves the person alone.** Their membership, role and spaces are read at each request
   (`personStanding`), under the ceiling stored on the run (`runs.platform_ceiling`): the permissions
   the conversation leaves it, its spaces, the role preview. A right lost while the run goes is lost at
   its next call, and nothing amplifies it. A conversation whose skill discovery is off holds no
   `skills:*`.
-- It is always bound to a set of spaces (`credentialSpaceIds`, §7.3): those of the conversation, or
-  every space the person acts in.
+- It is always bound to one organization and to a set of spaces (`credentialSpaceIds`, §7.3): those of
+  the conversation, or every space the person acts in. Without a set it would span their connections of
+  every organization.
+- It is no dashboard session: `requireDashboardSession` refuses it.
 - It declares `principalKind: "user"`: it is the person by another transport, so personal spaces and
   per-principal grants answer as they do for them.
 - It declares `serverMinted` (`@appstrate/core/module`): it never reached a browser, so the

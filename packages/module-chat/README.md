@@ -26,11 +26,8 @@ Il n'y a qu'un type de conversation. Elle appartient à l'organisation et à son
 - **Espace d'origine** (`chat_sessions.space_id`, nullable) : l'espace sélectionné à la création, `NULL` depuis « Tous les espaces ». Ce n'est pas un propriétaire : il désigne l'espace d'une demande qui n'en nomme pas. Les règles de choix sont celles du serveur MCP (l'espace personnel passe d'abord pour certains actes ; sans destination, le modèle demande).
 - **Limiter à cet espace** (`restricted`) : la conversation passe toujours par le MCP de l'organisation, mais le bearer du message n'autorise que cet espace. Une conversation sans origine en reçoit une en étant limitée (`PATCH …/sessions/{id}` avec `spaceId` et `restricted: true`), et l'origine ne change plus ensuite.
 - **Espaces touchés** (l'origine et `chat_session_spaces`) : un filtre de liste (`GET …/sessions?spaceId=`) et la condition de visibilité, tous devant être lisibles avec `chat:read`.
-- **Un message à la fois** : la tête de la conversation (`chat_sessions.head_run_id`) est son dernier message ; un second envoi pendant qu'il court est refusé (409 `chat_turn_in_flight`).
-- **Revenir en arrière** : une autre version d'un message (`replaces_turn_id`) part du message d'avant, et la tête choisit le chemin affiché (`PUT …/sessions/{id}/head`). Le modèle, la page et le flux ne lisent que ce chemin ; coût, espaces et fichiers sont ceux de la conversation (`docs/architecture/CHAT.md`, « Paths »).
-- **Question de l'assistant** (`ask_user`) : le message se termine sur elle, et le suivant s'ouvre sur la réponse (`answer`), ou sur un message ordinaire.
-- **Modèle** (`chat_sessions.model_id`, `generation`) : celui du dernier envoi qui en nomme un, ou d'un `PATCH`. Sans lui, celui de l'assistant, puis le défaut de l'organisation.
-- **Répondre à un run** : `POST …/chat/sessions` avec `reply_to_run_id` ouvre une conversation dont la tête est un run terminé de son propre assistant.
+- **Un message à la fois** : un second envoi pendant qu'un message court est refusé (409 `chat_turn_in_flight`).
+- Les versions d'un message, les questions de l'assistant, le modèle qui répond et la réponse à un run : [`CHAT.md`](../../docs/architecture/CHAT.md#a-message-is-a-run).
 - **Pièces jointes** : un fichier joint depuis l'ordinateur va dans l'espace personnel de l'appelant (« Mon espace »). Cet espace n'entre pas dans les espaces de la conversation, qui lit ses pièces jointes par son conteneur.
 
 ## Persistance
@@ -47,21 +44,15 @@ Un message qui lance un agent depuis ce menu porte une partie `data-agent-prompt
 
 ## Compétences d'une conversation
 
-- **Épinglées** (`chat_sessions.pinned_skills`) : sans limite de nombre, données en entier dans le prompt système de chaque message, après celles de l'assistant, dans un budget commun de 64 000 caractères.
-- **Découverte automatique** (`skill_discovery`) : désactivée, le message perd les permissions `skills:*`.
+Les règles (épingles, découverte, citation) sont dans [`CHAT.md`](../../docs/architecture/CHAT.md#skills). Le budget commun est de 64 000 caractères (`CHAT_SKILLS_CONTENT_BUDGET_CHARS`).
+
 - **Écriture** : `PATCH …/sessions/{id}/skills` remplace les réglages ; le premier message d'une conversation peut les porter (`pins`, `skill_discovery`).
 - **Verdict** : chaque message écrit `skill_status` par compétence (`injected`, `over_budget`, `unavailable`, `unreadable`).
-- **Citation** : une compétence nommée par `:skill` est donnée avec le message qui la nomme, dans le même budget, même découverte coupée. Elle n'est ni épinglée ni jugée ; non donnée, elle reçoit une ligne d'avis.
-
-Ni l'envoi d'un message ni la lecture d'un `SKILL.md` par l'assistant n'épingle quoi que ce soit.
-
-## Fin des runs lancés
-
-Un run qui se termine sans avoir été lu par la conversation qui l'a lancé **ouvre un message** de la plateforme, sans mot de la personne, avec les choix de son dernier envoi. Quand aucun message ne peut le raconter, un **avis** le fait, et dit pourquoi (`reason`). Voir « A message the platform opens » dans [`CHAT.md`](../../docs/architecture/CHAT.md).
+- **Citation** : une compétence nommée par `:skill` compte dans le même budget et n'a pas de verdict ; non donnée, elle reçoit une ligne d'avis.
 
 ## Front
 
-assistant-ui sur un store externe (`useExternalStoreRuntime`) alimenté par le transcript de la conversation. Chaque réponse est dessinée par le rendu partagé du Journal des runs (`ChatReply`, `@appstrate/ui/transcript`), runs lancés compris. Les décisions de conception sont dans [`docs/architecture/CHAT.md`](../../docs/architecture/CHAT.md).
+assistant-ui sur un store externe (`useExternalStoreRuntime`) alimenté par le transcript de la conversation. Chaque réponse est dessinée par le rendu partagé du Journal des runs (`ChatReply`, `@appstrate/ui/transcript`), runs lancés compris.
 
 ## Lecture des fichiers
 

@@ -50,7 +50,8 @@ token authenticates is emitted by Pi at run time.
 Both subscription providers share the SAME loop (`PiRunner`,
 `packages/runner-pi`), in the platform process, whether it answers a chat
 message (`apps/api/src/services/chat-messages/loop.ts`) or hosts another run
-(`apps/api/src/services/run-launcher/in-process.ts`). In both, the real token is held in memory by the loop and never handed to a tool
+(`apps/api/src/services/run-launcher/in-process.ts`). In both, the real token is held
+in memory by the loop and never handed to a tool
 or to a run's sandbox (§1.3). There is no per-provider engine or handler
 anywhere.
 

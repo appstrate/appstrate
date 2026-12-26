@@ -805,7 +805,7 @@ Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
 `0078` entry of `PENDING_DATA_SCRIPTS`). An instance with no conversation boots without it.** Staging
 applies it unattended.
 
-A message of the chat is now a run of its author's personal assistant (`docs/architecture/ASSISTANT.md`).
+A message of the chat is a run of its author's personal assistant (`docs/architecture/ASSISTANT.md`).
 Each turn stored by `v1.0.0-beta.77` or a build since becomes one finished run in its author's
 personal space, linked to the one before it; the assistant is created for a member who has none. An
 entry gains its run (`run_id`, and `turn_id` that names it) and keeps its position, date and bytes.
@@ -815,7 +815,8 @@ entry gains its run (`run_id`, and `turn_id` that names it) and keeps its positi
 - **Cost.** The ledger (`llm_usage`) is not written. The spend stays the conversation's, with the same
   totals per conversation and per organization, and a converted message shows none of its own.
 - **Choices.** The conversation keeps the model it last ran on, and its last message the language, the
-  role preview and what became of each pinned skill, which the next message goes on with.
+  role preview, the model of the one-off runs, the context of every space and what became of each pinned
+  skill, which the next message goes on with.
 - **Launched runs** name the message that launched them (`runs.origin_run_id`). One whose call is in no
   message is listed and stays the conversation's. An end still owed to the conversation stays owed.
 - **Left alone:** a run's notice (an entry of the conversation alone, no message), and the
@@ -828,7 +829,8 @@ under PGlite, the database named and the app stopped (`lib/database-target.ts`).
 and entries it would convert, then each kind of anomaly with its count and the first 50 ids: messages
 the platform cut or that lasted more than 24.8 days (the longest duration a run can tell, which they
 get), answers with no message before them, launched runs tied to no message, conversations of authors who
-left. None of these stops `--apply`. It needs the release's schema: to see the report before
+left. None of these stops `--apply`. A `WARNING` says that a run gave a sign of life less than a minute
+ago: stop the platform. It needs the release's schema: to see the report before
 the window, run it on a restored dump that the release has migrated.
 
 **It refuses to start**, dry run included, exit 1 and nothing written, while `0074` or `0076` has work

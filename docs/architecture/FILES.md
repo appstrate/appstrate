@@ -76,7 +76,7 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
   All three are gated on `capabilities.download`, so a member never receives a working preview link (nor a non-null `preview_kind`) for another member's `user_upload`. The preview token additionally binds the minting actor, and the preview route re-checks it against a `user_upload`'s creator — a hand-crafted token that verifies is still refused (401).
 
-`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`). The files of a chat message are listed, read, kept and deleted by its reader alone (`ofHiddenMessage`, `CHAT.md`).
+`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`). The files of a chat message are listed, read, kept and deleted by [its reader](CHAT.md#a-message-is-a-run) alone (`ofHiddenMessage`).
 
 Keyset pagination on `(createdAt, id)` DESC, each page with the `total` of its filters. It takes one grant per space (`SpaceGrant`: the space and the caller's effective set there) and decides each row by its own space's: `GET /api/files` passes the request's space, `GET /api/orgs/{orgId}/files` one per space where the caller holds `files:read` (`docs/architecture/SPACES.md`, "Reading across spaces").
 

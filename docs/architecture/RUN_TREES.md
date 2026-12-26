@@ -120,8 +120,8 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
-The images and PDFs given as input add two ends of the shared start: a PDF goes to its own turn only,
-and an image to the three most recent messages (`FILES.md`, "What a loop sends its model").
+The images and PDFs given as input end the shared start too, where they stop being sent
+([FILES.md](FILES.md#what-a-loop-sends-its-model)).
 `run-continued-context.test.ts` holds the rule on the Anthropic, OpenAI (both), Mistral and Gemini wire
 formats.
 
@@ -131,8 +131,8 @@ formats.
   entry is skipped, and without any the whole conversation is read. The system instructions each turn
   recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
   from less than it says.
-- **Then the opening entries of the run itself**, read in the same query (`run-launcher/run-history.ts`): the calls and
-  their results follow each other, for this run and for every later one of the conversation.
+- **Then the opening entries of the run itself**, read in the same query
+  (`run-launcher/run-history.ts`): the calls and their results follow each other, for this run and for every later one of the conversation.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
@@ -192,8 +192,8 @@ agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the 
 run and records it. A launch refused as not ready has read no input file. A schedule's fire
 (`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
 
-The actor, payer and API key are the
-parent's, and the space too unless the call names another; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
+The actor, payer and API key are the parent's, and the space too unless the call names another; the
+actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
@@ -297,8 +297,8 @@ parent's space. In another space (`otherSpace`, `services/run-tree-launch.ts`):
 The tools of `APPSTRATE_TOOL_NAMES` (`@appstrate/core/integration`) are the MCP server's own, offered
 in a run under `@appstrate/platform` when its agent selects them by name. `"*"` selects none.
 
-**Who holds them** is decided once per launch, by `platformCeilingFor`
-(`services/platform-ceiling.ts`), from `prepareAndExecuteRun`, which every launch reaches: a saved
+**Who holds them** is decided once per launch, in `prepareAndExecuteRun`, which every launch reaches,
+by `platformCeilingFor` (`services/platform-ceiling.ts`): a saved
 agent whose home is the personal space of the person launching it, launched in that space, by them,
 from the dashboard, from the chat, or from a run that holds them. An API key, a token, an MCP client,
 a schedule, the Responses API and a role preview give none, and neither does a launch that does not
@@ -307,17 +307,11 @@ a value that does not parse. A replay and a continued run are judged anew. A run
 tools it is not given starts without them, with one `appstrate_tools_not_given` warning step (level
 `info` for a run of a personal assistant, which selects them for its conversations).
 
-**The ceiling** (`permissions`, `spaceIds`, `chatSessionId`) only narrows. From the dashboard it is
-empty; from the chat it is the turn's; a child takes its parent's as it is, never a wider one.
+**The ceiling** (`permissions`, `spaceIds`, `chatSessionId`, `viewAs`) only narrows. From the dashboard
+it is empty; from the chat it is the turn's; a child takes its parent's as it is, never a wider one.
 
-**The credential** (`lib/run-bearer.ts`). `openRunBearer` puts an entry in this process's memory under
-a random token, and closing the tool source deletes it: it is on no row, in no log, and no sandbox
-sees it. Its strategy proves the person and nothing more. Their membership, roles and permissions are
-read at each request, so a role lowered or a member removed during the run counts from the next call.
-A request carries the spaces reachable at that moment, even when the ceiling sets no limit: without a
-set, a person's credential would span their connections of every organization. It names one
-organization, is no dashboard session (`requireDashboardSession` refuses it), and the inference proxy
-does not take it.
+**The credential** is the platform's own bearer, which proves the person and is judged on their rights
+at each request: [RBAC, §7.4](RBAC_PERMISSIONS_SPEC.md#74-the-platforms-own-bearer).
 
 **The calls** (`run-loop/tool-sources/appstrate-source.ts`) go to `/api/mcp/o/{orgId}` in process,
 through one client opened beside the run's other tool sources, one listing for all the tools. The calls
@@ -325,8 +319,9 @@ of one turn run in parallel, reads and acts alike, as in the chat. Before each c
 to be still in flight. The server knows the caller for a run (`issuingRun`): it offers no `start_run`,
 since the run has its own whose children join its tree, never closes the list of spaces in a schema
 the run reads once, and records a space on the conversation before the act. With the module absent, or
-its listing failed, the run goes on without the tools, with one `appstrate_tools_unavailable` step. The server's instructions become a section of the system prompt
-that holds nothing of the run, so it stays the same bytes while the person's rights and spaces do.
+its listing failed, the run goes on without the tools, with one `appstrate_tools_unavailable` step.
+The server's instructions become a section of the system prompt that holds nothing of the run, so it
+stays the same bytes while the person's rights and spaces do.
 
 **The results** go through the finisher the chat uses (`finishPlatformResult`,
 `packages/runner-pi/src/platform-result.ts`; `CHAT.md`, "One engine"), with a run's options. No screen:

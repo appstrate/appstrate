@@ -324,8 +324,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     names the panel in its heading. Never choose the container by hand (`useIsMobile` + a `Sheet`):
     use the primitive.
   - The chat composer is one line for good on a phone: "+" (attach, skills, model, space limit, the
-    context of every space, the assistant's settings, the disclaimer), the field, send; the model is named in the field's
-    placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
+    context of every space, the assistant's settings, the disclaimer), the field, send; the model is
+    named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
     the field. A dot on the "+" says a setting is off its default (never the space limit, which is
     on whenever the address names a space).
   - The model panel has no tabs: one icon at the end of each model that has settings picks it and
@@ -1418,8 +1418,8 @@ Studio, first of its Réglages (§3), and the chat leads there from its composer
 row, « Réglages de l'assistant », under a rule, as the rows above act on the conversation alone. The
 row is a link the host gives (`ChatHost.assistantSettings`). Text and model wait for one save bar;
 skills and the memory switch apply at once; what only the agent editor can change is a read-only card
-whose heading links there. The Studio's agents and the dashboard leave the assistant out
-(`listedAgents`); it stays wherever an agent is named or picked for work.
+whose heading links there. Which lists show the assistant:
+`docs/architecture/ASSISTANT.md`.
 
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
@@ -1487,8 +1487,8 @@ versions, the switch « 1 / 2 » (`version-switch.tsx`), the same on an answered
 (`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
 place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
 reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a
-tool acted, an agent was launched or a file was published after the message. A version shown keeps the message where it was on screen and
-the focus on the switch. On screen it is a « version », never a branch.
+tool acted, an agent was launched or a file was published after the message. A version shown keeps the
+message where it was on screen and the focus on the switch. On screen it is a « version », never a branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

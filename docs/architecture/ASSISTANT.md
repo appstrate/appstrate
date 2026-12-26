@@ -14,7 +14,7 @@ memory it keeps. The code is `apps/api/src/services/assistant/`.
   chat after a deletion brings none back.
 - Two creations at once make one assistant: each holds the person's `spaces` row. Someone who left
   the organization, also between the two reads, gets none.
-- Its id is random (`@<org>/assistant-<8 hex>`): others read it in a run's record.
+- Its id is random (`@<org>/assistant-<8 hex>`), since others read it in a run's record.
 - It is the assistant until it is deleted, which clears the pointer (`ON DELETE SET NULL`). The next
   message, or **My assistant**, creates a new one, empty. Once its owner left, it goes with its space:
   [When its owner leaves](#when-its-owner-leaves).
@@ -46,14 +46,11 @@ What would put the assistant in other hands is `409 assistant_not_shareable` eve
 is told to duplicate it: another owner, a share, an offer, a second space, a published version, an
 import over it. The copy is an ordinary agent, without the memory.
 
-So it is not in the catalogue, where packages are found, shared and given access to. `GET /api/library`
-lists it to its owner with `is_assistant`, which the pages about it read, and one function leaves it out
-of the catalogue and its counts (`catalogueRows`, `apps/web/src/hooks/use-library.ts`).
-
-**My assistant** is a page of the Studio, among its settings, the same from every space; the composer's
-settings panel links there. `GET /api/agents` lists the assistant with the same `is_assistant`, and
-`listedAgents` (`apps/web/src/hooks/use-packages.ts`) leaves it out of the Studio's agents and of the
-dashboard. It stays in what names an agent or picks one for work: runs, filters, a schedule's agent.
+`GET /api/library` and `GET /api/agents` list it to its owner with `is_assistant`. The web app leaves it
+out of the catalogue and its counts (`catalogueRows`, `apps/web/src/hooks/use-library.ts`), of the
+Studio's agents and of the dashboard (`listedAgents`, `apps/web/src/hooks/use-packages.ts`). It stays in
+what names an agent or picks one for work: runs, filters, a schedule's agent. **My assistant**, its page,
+is in [DESIGN_SYSTEM.md](../../apps/web/DESIGN_SYSTEM.md).
 
 `POST …/fork` accepts the caller's own assistant, the only package of the organization it does
 (`services/package-fork.ts`). It reads the draft under the draft lock, then follows the ordinary fork:
@@ -129,16 +126,16 @@ acts for the owner or is refused.
 - `space_packages.memory_enabled = false` holds for any agent, though only **My assistant** sets it:
   the run is built without the memory tools and with nothing in view, a tool called by a run already
   going is refused, and the rows stay (`services/agent-memory.ts`).
-- A full memory refuses a note and says how to make room. Nothing is evicted. The
-  list of memories says it too (`full`).
+- A full memory refuses a note and says how to make room. Nothing is evicted. The list of memories says
+  it too (`full`).
 
 ## Proposals
 
 `propose_settings`, served only to an assistant's hosted run, stores a change that the person applies
-by a click. Any other agent that selects it (a copy of an assistant) goes
-without it, its run not degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run
-that answers no message (`RunToolsRun.messageSessionId` unset) stores nothing and is told that the
-person does it on **My assistant**.
+by a click. Any other agent that selects it (a copy of an assistant) goes without it, its run not
+degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run that answers no message
+(`RunToolsRun.messageSessionId` unset) stores nothing and is told that the person does it on
+**My assistant**.
 
 - The kinds are a closed list (`change-requests.ts`): instructions, skill, model, memory switch,
   integration, schedule. The strict schema refuses a field the card cannot show.
@@ -147,17 +144,17 @@ person does it on **My assistant**.
 - A schedule's card also describes the run it makes: its model, which the organization must serve, its
   integrations with their accounts and tools, and which tools can write. An integration is read only
   unless the change says `access: "write"`; a writing tool is refused otherwise.
-- **Accept** (`acceptProposal`) plans the stored request again as the person stands now: each right
-  asked again, for each change. The card it makes is compared with the one stored. The same card is
-  written by the ordinary services in one transaction, behind a lock on the proposal's
-  row; any difference makes the whole card `out_of_date` and writes nothing. A missing right answers
-  403 and leaves the card open.
+- **Accept** (`acceptProposal`) plans the stored request again as the person stands at the click, asking
+  each right again, and compares the card with the one stored. The same card is written by the ordinary
+  services in one transaction, behind a lock on the proposal's row; any difference makes the whole card
+  `out_of_date` and writes nothing. A missing right answers 403 and leaves the card open.
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
-  assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the conversation is on another path
-  is refused (`chat_head_moved`), and it is open again on return (`CHAT.md`, "Paths").
+  assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the
+  conversation is on another path is refused (`chat_head_moved`), and it is open again on return
+  ([Paths](CHAT.md#paths)).
 - A decided proposal gives its first answer to any later click, whichever it is.
-- `describeProposalAnswers` gives the next message what was decided on its path since the last one: ids, kinds and
-  outcome, never the text of a card.
+- `describeProposalAnswers` gives the next message what was decided on its path since the last one:
+  ids, kinds and outcome, never the text of a card.
 
 ## When its owner leaves
 
@@ -184,13 +181,12 @@ are their author's alone, and the author is no longer a member.
 | The assistant: draft, versions and their archives, placement, settings, pins                             | `spaces.assistant_package_id`                                                            | kept                                                              | found again                          | erased                                                      | erased, even placed elsewhere                               |
 | Its memory                                                                                               | `package_persistence.package_id`                                                         | kept                                                              | found again                          | erased                                                      | erased                                                      |
 | Its schedules                                                                                            | `schedules.package_id`                                                                   | switched off                                                      | found again, switched off            | erased                                                      | erased                                                      |
-| Webhooks that name it                                                                                    | `webhooks.package_id`                                                                    | kept                                                              | found again                          | switched off                                                | switched off; those of the space go with it                 |
 | The rest of the personal space                                                                           | `home_space_id`, `space_id`                                                              | kept                                                              | found again                          | kept, the team's                                            | moved to the default space when used elsewhere, else erased |
 | Personal model connections                                                                               | `model_provider_credentials.owner_user_id`                                               | erased                                                            | gone: the next model in order serves | —                                                           | —                                                           |
 | Spend, billing records, journal of integration calls, audit                                              | `llm_usage`, `ee_*`, `connection_calls`, `audit_events`                                  | kept                                                              | kept                                 | kept                                                        | kept; what an erased row was named by is null               |
 
 Stored bytes go through the outbox (`storage_deletion_jobs`), written in the transaction that deletes
-the rows. A webhook that names it is switched off: it has nothing left to report.
+the rows.
 
 **Interrupted half way.** Conversion and emptying are one transaction: they happen or not, and the
 sweep tries again every hour. The departure commits first, then cancels; what a crash leaves running,
