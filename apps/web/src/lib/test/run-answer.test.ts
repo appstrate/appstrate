@@ -19,7 +19,9 @@ it("names what launched the run before the person it runs for", () => {
   expect(by({})).toBe("Par Alice");
   expect(by({ end_user_name: "Sam" })).toBe("Par Sam");
   expect(by({ user_name: null })).toBeNull();
-  expect(by({ origin_chat_session_id: "chs_1" })).toBe("Par l’assistant, dans une conversation");
+  expect(by({ origin_run_id: "run_0", origin_chat_session_id: "chs_1" })).toBe(
+    "Dans une conversation avec l’assistant",
+  );
   const origin_run = { agent_name: "Veille" } as EnrichedRun["origin_run"];
   expect(by({ origin_run_id: "run_0", origin_run })).toBe("Par l’agent Veille");
   expect(by({ origin_run_id: "run_0" })).toBe("Par l’agent qui a lancé ce run");

@@ -109,7 +109,8 @@ export function RunExecutionView({
   }
 
   const exchange = useExchange(run);
-  const next = exchange.runs.filter((each) => each.previous_response_id === run.id);
+  // Oldest first, as they are read.
+  const next = exchange.runs.filter((each) => each.previous_response_id === run.id).reverse();
   const [scroll] = useState(createThreadScroll);
   const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
   const field = run.message_field;

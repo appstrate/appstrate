@@ -600,7 +600,7 @@
   "run.answer.by": "By {{name}}",
   "run.answer.byAgent": "By the agent {{name}}",
   "run.answer.byParent": "By the agent that launched this run",
-  "run.answer.byAssistant": "By the assistant, in a conversation",
+  "run.answer.inChat": "In a conversation with the assistant",
   "run.message.label": "Message {{agent}}",
   "run.message.send": "Send",
   "run.message.wait": "The agent is working: you can send once this run ends.",

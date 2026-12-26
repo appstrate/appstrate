@@ -2413,7 +2413,7 @@ export const schemas = {
       origin_run_id: {
         type: ["string", "null"],
         description:
-          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). When that run is a chat message, `origin_chat_session_id` names its conversation. Both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
       },
       origin_chat_session_id: {
         type: ["string", "null"],

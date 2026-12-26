@@ -203,9 +203,8 @@ export interface RunWireDto {
    */
   dependency_overrides: unknown;
   /**
-   * What launched the run through the platform, at most one of the two: a run's call to the
-   * Appstrate MCP server, or a chat conversation's tool call. Null for a launch from REST, the
-   * CLI, a schedule or an external MCP client.
+   * What launched the run through the platform: a run's tool call, and the chat conversation that run
+   * is a message of. Null for a launch from REST, the CLI, a schedule or an external MCP client.
    */
   origin_run_id: string | null;
   origin_chat_session_id: string | null;

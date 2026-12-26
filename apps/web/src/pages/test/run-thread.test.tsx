@@ -52,10 +52,10 @@ describe("the parts of a thread", () => {
     expect(page.hrefs()).toEqual([agentPage("run_1"), agentPage("run_3")]);
   });
 
-  it("lead to every run that continues it", async () => {
+  it("lead to every run that continues it, in order", async () => {
     const page = await view([message(1, null), message(2, 1), message(3, 1)], { at: "run_1" });
-    expect(page.said()).toMatch(/Réponse 1.*Suite dans le run #\d.*Suite dans le run #\d$/);
-    expect(new Set(page.hrefs())).toEqual(new Set([agentPage("run_2"), agentPage("run_3")]));
+    expect(page.said()).toMatch(/Réponse 1.*Suite dans le run #2.*Suite dans le run #3$/);
+    expect(page.hrefs()).toEqual([agentPage("run_2"), agentPage("run_3")]);
   });
 
   it("are the agent's alone for a run on its own, without its line nor what it was given", async () => {
