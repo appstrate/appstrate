@@ -591,7 +591,7 @@
   "run.question.purged": "Le contenu de ce run n’est plus conservé, la question non plus : on ne peut plus y répondre, seulement l’abandonner.",
   "run.question.nobody": "Personne ne peut plus répondre à cette question.",
   "run.question.unable": "Cette question vous attend, mais vous ne pouvez pas y répondre : l’agent n’existe plus, ou votre rôle ne permet pas de le lancer.",
-  "run.question.awaits": "En attente de la réponse de {{name}}.",
+  "run.question.awaits": "C’est à {{name}} d’y répondre.",
   "run.question.awaitsPerson": "En attente de la réponse de la personne qui a lancé ce run.",
   "run.question.awaitsAgent": "En attente de la réponse de l’agent {{name}}, qui a lancé ce run.",
   "run.question.awaitsRun": "En attente de la réponse de l’agent qui a lancé ce run.",

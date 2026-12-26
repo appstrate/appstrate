@@ -95,7 +95,7 @@ describe("a run launched from a run's page", () => {
         spyOn(client, "POST").mockResolvedValue({
           data: { ...launched, message_field },
           response: new Response(),
-        } as never),
+        }),
       );
       let here = "";
       function Probe() {

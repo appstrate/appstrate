@@ -149,10 +149,7 @@ export function useNestedRunHost(
  * Re-reads what a file run `runId` published moves: the file lists, the run's file counts, the
  * organization's storage use.
  */
-function useRefreshPublishedFiles(
-  runId: string | undefined,
-  spaceId: string | null | undefined,
-) {
+function useRefreshPublishedFiles(runId: string | undefined, spaceId: string | null | undefined) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   return () => {
