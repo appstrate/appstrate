@@ -755,8 +755,11 @@ is `{$credential.webhook_url}` alone, `https://{{host}}/v1/items` for
 
 A `{{<field>}}` works anywhere in `target`, a path segment or a query value included,
 in a header value, and in the body with `substitute_body: true`. That is how to call an
-API that wants its key in the URL path or in the body. The field names are in
-`getIntegration`, under `manifest.auths.<auth_key>.credentials.schema`.
+API that wants its key in the URL path or in the body. The fields are what the
+connection stores: `access_token` on an `oauth2` auth; else, in `getIntegration` under
+`manifest.auths.<auth_key>`, the `outputs` of `connect.login` or the `produces` of a
+`connect.tool` (`credentials.schema` is then only the login form), and with no `connect`,
+the properties of `credentials.schema`.
 
 #### Calling an `api_call`
 

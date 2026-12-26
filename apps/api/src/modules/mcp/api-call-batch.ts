@@ -127,8 +127,10 @@ const requestSchema = z.strictObject({
       "Absolute URL matching one of the connection's `authorized_uris`. `{{<field>}}` anywhere in " +
         "it, a path segment or a query value included, takes that field of the connection's " +
         "credential, which you never see, ask for or type: `https://api.example.com/{{api_key}}/send`, " +
-        "or `{{site_url}}/wp-json/…` where an entry writes `{$credential.site_url}`. The fields are " +
-        "in `getIntegration`: `manifest.auths.<auth_key>.credentials.schema`.",
+        "or `{{site_url}}/wp-json/…` where an entry writes `{$credential.site_url}`. The fields are, " +
+        "on an `oauth2` auth, `access_token`; else, in `getIntegration` under " +
+        "`manifest.auths.<auth_key>`, the `outputs` of `connect.login` or the `produces` of a " +
+        "`connect.tool`, and with no `connect`, the properties of `credentials.schema`.",
     ),
   headers: z
     .record(z.string(), z.string())
