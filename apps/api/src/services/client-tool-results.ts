@@ -3,6 +3,7 @@
 /** The application's results of the client tool calls a run handed over to it. */
 
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import { COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   fitTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
@@ -88,9 +89,12 @@ export function answerPendingCalls(
   });
 }
 
-/** Only a run that succeeded handed its calls over: any other owes no result, and takes none. */
+/**
+ * Only a run that ended on its last message handed its calls over, a question to the person beside
+ * them or not: any other owes no result, and takes none.
+ */
 const lastCallsOf = async (scope: OrgScope, runId: string, status: RunStatus) =>
-  status === "success" ? listLastCalls(scope, runId) : [];
+  COMPLETED_RUN_STATUSES.has(status) ? listLastCalls(scope, runId) : [];
 
 /** The calls `run` handed over to the application, in order, as they are stored: whole. */
 export async function handedOverCalls(

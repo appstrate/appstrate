@@ -63,15 +63,15 @@ format is refused until somebody decides what it means here.
 
 ## The response
 
-| Field                  | From the run                                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                   | its id                                                                                                                                 |
-| `status`               | `pending` → `queued`, `running` → `in_progress`, `success` → `completed`, `failed` and `timeout` → `failed`, `cancelled` → `cancelled` |
-| `error`                | `server_error` with the platform's reason and the run's error, when `failed`                                                           |
-| `model`                | the agent and the version that ran                                                                                                     |
-| `usage`                | the run's recorded token usage; `reasoning_tokens` is always 0, the platform not counting them apart                                   |
-| `previous_response_id` | the run it continues                                                                                                                   |
-| `output`               | what the caller may read of its transcript                                                                                             |
+| Field                  | From the run                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | its id                                                                                                                                                      |
+| `status`               | `pending` → `queued`, `running` → `in_progress`, `success` and `input_required` → `completed`, `failed` and `timeout` → `failed`, `cancelled` → `cancelled` |
+| `error`                | `server_error` with the platform's reason and the run's error, when `failed`                                                                                |
+| `model`                | the agent and the version that ran                                                                                                                          |
+| `usage`                | the run's recorded token usage; `reasoning_tokens` is always 0, the platform not counting them apart                                                        |
+| `previous_response_id` | the run it continues                                                                                                                                        |
+| `output`               | what the caller may read of its transcript                                                                                                                  |
 
 An output item is a text the agent wrote (`message`), a call to one of its tools (`mcp_call`, whose
 `server_label` is the integration's namespace) or a call to a client tool (`function_call`). The system prompt, the task, reasoning and the platform's
@@ -118,10 +118,11 @@ finished and never changes, so it can be answered several times, each answer on 
 later run of the conversation finds the results where the loop reads its history.
 
 **Which calls wait for an answer** is read from the transcript by one function, `pendingCalls`: the
-client calls of the last assistant message that nothing answers, for a run that succeeded. A run that
-failed, timed out or was cancelled handed nothing over: its response shows no `function_call`, and the
-next request brings no result. The projection and the launch both use it, so a response never shows a
-call that could not be answered.
+client calls of the last assistant message that nothing answers, for a run that succeeded or that
+ended on a question to the person beside them (`input_required`). A run that failed, timed out or
+was cancelled handed nothing over: its response shows no `function_call`, and the next request
+brings no result. The projection and the launch both use it, so a response never shows a call that
+could not be answered.
 
 **Which door owes the results.** This route speaks for the application, and says so by passing
 `application` to `launchAgentRun`: each pending call must then have exactly one result, or the request

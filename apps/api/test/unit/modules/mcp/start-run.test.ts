@@ -212,7 +212,7 @@ describe("start_run", () => {
   it("promises the launch warnings in its result shape", () => {
     const { tool } = makeStartRun({});
     expect(tool.descriptor.description).toContain(
-      "`{ id, packageId, status, done:true, result?, error?, warnings, files? }`",
+      "`{ id, packageId, status, done:true, result?, question?, error?, warnings, files? }`",
     );
     for (const code of [...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES]) {
       expect(tool.descriptor.description).toContain(`\`${code}\``);

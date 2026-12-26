@@ -42,6 +42,7 @@ import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
 import { Button } from "@appstrate/ui/components/button";
+import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
@@ -141,7 +142,7 @@ function RunDetailBody() {
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
       running: isRunning,
-      succeeded: status === "success",
+      handsOver: handsOverCalls(status),
       resultsAlone,
     });
     return {

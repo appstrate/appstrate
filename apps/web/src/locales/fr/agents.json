@@ -376,6 +376,8 @@
   "run.resultsMemoryChangesDescription": "Éléments de mémoire créés ou mis à jour par cette exécution.",
   "run.resultsEmpty": "Ce run n’a produit aucun résultat",
   "run.resultsEmptyHint": "Les logs restent disponibles dans Journal et l’instantané historique dans Vue d’ensemble.",
+  "run.resultsAsks": "Ce run s’est terminé sur une question",
+  "run.resultsAsksHint": "Il attend une réponse. La question est dans Journal.",
   "run.resultsHandedOver": "Ce run s’est terminé par l’appel d’un outil externe",
   "run.resultsHandedOverHint": "L’appel et ses paramètres sont dans Journal.",
   "run.externalTool.calledIn": "Appelé au <run>run #{{number}}</run> · fourni par {{caller}}",

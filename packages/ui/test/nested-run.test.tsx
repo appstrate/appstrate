@@ -224,6 +224,10 @@ describe("runCallOf", () => {
       expect(
         runSummary(TEXT, { ...base, status: "failed", facts: facts({ duration: 2600 }) }),
       ).toEqual(["common:status.failed", "2.6 sec"]);
+      // It waits for an answer: neither « terminé » nor a failure.
+      expect(runSummary(TEXT, { ...base, status: "input_required" })).toEqual([
+        "common:status.input_required",
+      ]);
     });
 
     it("names the runs below it as the page does", () => {
@@ -537,6 +541,10 @@ describe("NestedRunBlock", () => {
     const failed = render(block(launched("failed")));
     expect(failed).toContain("common:status.failed");
     expect(failed).toContain("text-destructive");
+    const asks = render(block(launched("input_required")));
+    expect(asks).toContain("common:status.input_required");
+    expect(asks).not.toContain("text-destructive");
+    expect(asks).not.toContain("transcript.run.ended");
   });
 
   it("takes the end the host tells over a launch's `pending`, never undoing one the call tells", () => {

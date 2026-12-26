@@ -11,7 +11,7 @@
  *   - `routes/runs.ts` emits "started" (when the platform spawns the
  *     container) + "cancelled" (cancel route).
  *   - `services/run-event-ingestion.ts` emits every *terminal* status
- *     (success / failed / timeout) because `finalizeRun` is the
+ *     (success / input_required / failed / timeout) because `finalizeRun` is the
  *     single convergence point for both platform and remote runners.
  *
  * We scan the union of those two files — losing the emission for a
@@ -28,7 +28,7 @@ const SOURCE_FILES = [
   resolve(import.meta.dir, "../../../src/services/run-event-ingestion.ts"),
   resolve(import.meta.dir, "../../../src/services/run-creation.ts"),
 ];
-const TRACKED_STATUSES = ["started", "success", "failed", "timeout", "cancelled"] as const;
+const TRACKED_STATUSES = ["started", ...terminalRunStatusValues] as const;
 
 describe("onRunStatusChange contract", () => {
   const source = SOURCE_FILES.map((p) => readFileSync(p, "utf-8")).join("\n");
@@ -41,10 +41,8 @@ describe("onRunStatusChange contract", () => {
   for (const status of TRACKED_STATUSES) {
     it(`covers status "${status}" with either a literal emission or a derived-status emission`, () => {
       // "started" and "cancelled" are literal `status: "…"` object keys
-      // at the call site; "success" / "failed" / "timeout" arrive via
-      // the `status` local `finalizeRun` seeds from the runner-declared
-      // `result.status`, which the finalize route validates against the
-      // terminal status tuple. Matching either shape means the contract is
+      // at the call site; the others arrive via the `status` local
+      // `finalizeRun` seeds from the runner-declared `result.status`. Matching either shape means the contract is
       // enforced without pinning the tests to a specific code style.
       const literalObjectKey = new RegExp(`status:\\s*["']${status}["']`);
       const derivedFromResult =

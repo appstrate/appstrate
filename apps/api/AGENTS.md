@@ -302,7 +302,8 @@ Headless API for embedding agents. Patterns mirror Stripe.
     `spaceId` against the org itself (`assertSpaceBelongsToOrg`).
   - Standard Webhooks signature (HMAC-SHA256), BullMQ delivery, 8 attempts with backoff; a DNS miss
     is final from attempt 3; `test.ping` is one real signed attempt. SSRF protection on URLs.
-  - Events `run.started`/`success`/`failed`/`timeout`/`cancelled`/`connection_missing` (a blocking
+  - Events `run.started`/`success`/`input_required` (with its `questions`)/`failed`/`timeout`/
+    `cancelled`/`connection_missing` (a blocking
     refusal only) and `credential.needs_reconnection`: `../../docs/site/features/webhooks.mdx`.
 - **API versioning**: header `Appstrate-Version` (request override, echoed back), org pin
   `settings.api_version`. One version exists and it gates no behaviour; what a second one needs is

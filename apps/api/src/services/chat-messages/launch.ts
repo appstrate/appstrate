@@ -215,7 +215,7 @@ async function prepareAndStart(
       ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
       : read;
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
-  const question = openQuestion(before, previousRunId);
+  const question = await openQuestion(orgId, previousRunId);
   if (answer) {
     if (question?.turnId !== answer.turn_id) {
       if (replaced) throw badAnswer("The message to replace did not follow this question.");
@@ -353,10 +353,12 @@ async function prepareAndStart(
   try {
     hosted.beat();
     const lastRead = before.at(-1);
-    const [{ entries: tail }, opened] = await Promise.all([
+    const [{ entries: tail }, late, opened] = await Promise.all([
       // What a message that was still ending stored since, and the response the claim stored. The
       // turn is held: the next writer is this message's own first entry.
       readConversation(conversationRef, lastRead ? { afterId: Number(lastRead.id) } : {}),
+      // Asked by a message that was still ending when the conversation was read.
+      question ? undefined : openQuestion(orgId, previousRunId),
       typeof opening === "function"
         ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
         : message
@@ -364,8 +366,6 @@ async function prepareAndStart(
           : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
     ]);
     const history = [...before, ...tail];
-    // Asked by a message that was still ending when the conversation was read.
-    const late = question ? undefined : openQuestion(history, previousRunId);
     if (late) {
       const body = answerEntry(late, { in_message: true });
       const id = await appendTranscriptEntry({ orgId }, { runId, whileOpen: true }, body);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the assistant asks the person (`ask_user`). The call ends its message, as a success, with no
- * response: the question is open for as long as that message is the conversation's head. The next
+ * What the assistant asks the person (`ask_user`). The call ends its message, `input_required`, with
+ * no response: the question is open for as long as that message is the conversation's head. The next
  * one opens on the response, whoever writes it first, and nothing else does: the claim of a message
  * stores it (`claim.ts`).
  */
@@ -30,6 +30,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
+import type { OrgScope } from "../../lib/scope.ts";
 import { conflict, invalidRequest } from "../../lib/errors.ts";
 import { listLastCalls } from "../state/transcript.ts";
 import type { ConversationRef } from "./conversation.ts";
@@ -137,31 +138,35 @@ const questionClosed = () =>
 
 export const badAnswer = (detail: string) => invalidRequest(detail, "answer");
 
-/**
- * The question the message `turnId` ended on, by the entries of its conversation; `undefined` when
- * it asked none, was stopped, or has not ended.
- */
-export function openQuestion(
-  entries: readonly TranscriptEntry[],
-  turnId: string | null,
-): Question | undefined {
-  const own = entries.filter((entry) => entry.turn_id === turnId);
-  const end = own.findLast((entry) => entry.kind === "step" && entry.type === "turn_end");
-  const reason = end?.kind === "step" ? end.data.finish_reason : undefined;
-  return reason === "stop" || reason === "deadline" ? unanswered(own) : undefined;
+/** The question a run's last message asks, however the run ended. */
+export const questionOf = async (
+  scope: OrgScope,
+  runId: string,
+  executor: DbOrTx = db,
+): Promise<Question | undefined> => unanswered(await listLastCalls(scope, runId, executor));
+
+/** The question the message `runId` ended on; `undefined` when it asked none, or has not ended. */
+export async function openQuestion(
+  orgId: string,
+  runId: string | null,
+): Promise<Question | undefined> {
+  return runId !== null && (await awaitsAnswer(orgId, runId))
+    ? questionOf({ orgId }, runId)
+    : undefined;
 }
 
-/** Whether the head `runId` of a conversation, once ended, waits for the person's answer. */
+/** Whether the head `runId` of a conversation waits for the person's answer. */
 export async function awaitsAnswer(
   orgId: string,
   runId: string | null,
   executor: DbOrTx = db,
 ): Promise<boolean> {
   if (runId === null) return false;
-  const [run] = await executor.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
-  // Only a message that succeeded waits: one stopped or failed takes no answer any more.
-  if (run?.status !== "success") return false;
-  return unanswered(await listLastCalls({ orgId }, runId, executor)) !== undefined;
+  const [run] = await executor
+    .select({ status: runs.status })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
+  return run?.status === "input_required";
 }
 
 /** Refuse a reply that does not fit the questions asked. */
@@ -278,9 +283,9 @@ export async function answeredBefore(
     .where(and(eq(runs.id, reply.turn_id), messageOf));
   if (!asking) throw badAnswer("This conversation has no such message.");
   if (!TERMINAL_RUN_STATUSES.has(asking.status)) throw turnInFlight();
-  const question = unanswered(await listLastCalls({ orgId }, reply.turn_id));
+  const question = await questionOf({ orgId }, reply.turn_id);
   if (question?.callId !== reply.call_id) throw badAnswer("This message asked no such question.");
-  if (asking.status !== "success") throw questionClosed();
+  if (asking.status !== "input_required") throw questionClosed();
   if (!asking.onPath) throw headMoved();
   const [next] = await db
     .select({ id: runs.id, status: runs.status, opening: firstEntries(1) })

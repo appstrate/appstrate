@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import type { RunStatus } from "@appstrate/core/run-status";
+import { terminalRunStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { startPeriodicJob, stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -87,11 +87,11 @@ afterEach(async () => {
 describe("reconcileSandboxes", () => {
   it("stops the sandbox of every run terminal for longer than the grace", async () => {
     const ids = await Promise.all(
-      (["success", "failed", "timeout", "cancelled"] as const).map((s) => seedRun(s, LONG_AGO)),
+      terminalRunStatusValues.map((status) => seedRun(status, LONG_AGO)),
     );
     const backend = fakeBackend(ids);
 
-    expect(await reconcileSandboxes(backend, { now: NOW })).toBe(4);
+    expect(await reconcileSandboxes(backend, { now: NOW })).toBe(ids.length);
     expect([...backend.stops].sort()).toEqual([...ids].sort());
     expect(backend.running.size).toBe(0);
   });

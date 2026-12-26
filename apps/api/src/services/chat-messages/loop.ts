@@ -70,8 +70,7 @@ type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 export type TurnPrompt = UserEntry | Extract<TranscriptEntry, { kind: "step" }>;
 
 /** How a message ended, for its run: the closing step, and what it used up to there. */
-export interface MessageEnding {
-  finishReason: LoopEnding["finishReason"];
+export interface MessageEnding extends Pick<LoopEnding, "finishReason" | "asked"> {
   /** The conversation's last entry of the message, stored as its run ends. */
   step: TranscriptStep;
   error?: RunError;
@@ -247,7 +246,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   /** The run whose end a call returned, by the call. */
   const endedRuns = new Map<string, string>();
   let failure: ClientTurnError | undefined;
-  let ending: Pick<LoopEnding, "finishReason"> | undefined;
+  let ending: Pick<LoopEnding, "finishReason" | "asked"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
   const describeFailure = (error: unknown): RunError => {
@@ -325,10 +324,11 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         graceMs: windDownGraceMs,
       });
     }
-    const { finishReason = "error" } = ending ?? {};
+    const { finishReason = "error", asked } = ending ?? {};
     await sink
       .end({
         finishReason,
+        ...(asked ? { asked } : {}),
         step: turnEndStep(data),
         ...used,
         // The provider's own words stay in the server log.

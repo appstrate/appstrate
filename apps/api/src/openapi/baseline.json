@@ -5139,6 +5139,7 @@
                               "pending",
                               "running",
                               "success",
+                              "input_required",
                               "failed",
                               "timeout",
                               "cancelled"
@@ -5980,7 +5981,7 @@
                   "status": {
                     "type": "string",
                     "enum": ["success", "failed", "timeout", "cancelled"],
-                    "description": "Terminal outcome as the runner saw it."
+                    "description": "Terminal outcome as the runner saw it. `input_required` is not one it can report: a run ends on a question to the person only when the platform hosts it."
                   },
                   "durationMs": {
                     "type": "integer",
@@ -50846,14 +50847,22 @@
         "name": "status",
         "in": "query",
         "required": false,
-        "description": "Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened.",
+        "description": "Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened.",
         "style": "form",
         "explode": false,
         "schema": {
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ]
           },
           "example": ["failed", "timeout"]
         }
@@ -51678,7 +51687,16 @@
           },
           "status": {
             "type": ["string", "null"],
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled", null]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled",
+              null
+            ]
           },
           "warnings": {
             "type": "array",
@@ -51722,7 +51740,16 @@
           },
           "status": {
             "type": ["string", "null"],
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled", null]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled",
+              null
+            ]
           },
           "warnings": {
             "type": "array",
@@ -51751,6 +51778,20 @@
           },
           "result": {
             "description": "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it."
+          },
+          "question": {
+            "type": "object",
+            "description": "What a run that ended `input_required` asks; absent on any other.",
+            "required": ["questions"],
+            "additionalProperties": false,
+            "properties": {
+              "questions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AskedQuestion"
+                }
+              }
+            }
           },
           "error": {
             "type": "string",
@@ -51799,6 +51840,38 @@
           "message": {
             "type": "string",
             "description": "How to read a truncated result."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AskedQuestion": {
+        "type": "object",
+        "required": ["question"],
+        "description": "One question a run asks, as its model wrote it.",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "description": "The answers offered; absent when the answer is to be written.",
+            "items": {
+              "type": "object",
+              "required": ["label"],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "Several choices may be taken together."
           }
         },
         "additionalProperties": false
@@ -53283,8 +53356,16 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"],
-            "description": "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ],
+            "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
           },
           "input": {
             "type": ["object", "null"],
@@ -59816,7 +59897,15 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ]
           },
           "userId": {
             "type": ["string", "null"]
@@ -61864,8 +61953,16 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"],
-            "description": "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ],
+            "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
           },
           "input": {
             "type": ["object", "null"],

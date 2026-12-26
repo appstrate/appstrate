@@ -144,6 +144,27 @@ describe("start_run client", () => {
     expect(projectStartRunPayload(said, false)).toEqual({ ...base, done: false });
   });
 
+  it("gives what a run that ended on a question asks, beside what it said", () => {
+    const questions = [{ question: "Which country?" }];
+    const run = {
+      id: "run_1",
+      packageId: "@acme/writer",
+      status: "input_required",
+      final_message: "One thing first.",
+      question: { asked: { call_id: "call_1", questions } },
+    };
+    expect(projectStartRunPayload(run, true)).toEqual({
+      id: "run_1",
+      packageId: "@acme/writer",
+      status: "input_required",
+      done: true,
+      result: { message: "One thing first." },
+      question: { questions },
+    });
+    // Nothing asked, or nothing left to read of it.
+    expect(projectStartRunPayload({ ...run, question: null }, true)).not.toHaveProperty("question");
+  });
+
   // #1830: the run resource the poll reads does not repeat the launch warnings,
   // so the client carries them from the 201 onto every step.
   it("carries the launch warnings onto the preliminary and terminal steps", async () => {

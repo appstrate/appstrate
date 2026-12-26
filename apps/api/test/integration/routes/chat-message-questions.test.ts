@@ -43,7 +43,7 @@ import {
   useChatScript,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
-import { said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
+import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
@@ -115,7 +115,7 @@ describe("a question of the assistant", () => {
       return ask(...questions);
     });
     const run = await chat.say(id, "prépare la facture");
-    expect(run.status).toBe("success");
+    expect(run.status).toBe("input_required");
     return { ...scripted, run, question: await questionOf(run.id) };
   }
 
@@ -138,7 +138,7 @@ describe("a question of the assistant", () => {
       ],
     });
     expect(end).toMatchObject({ type: "turn_end", data: { finish_reason: "stop" } });
-    expect(run).toMatchObject({ status: "success", clientTools: null });
+    expect(run).toMatchObject({ status: "input_required", clientTools: null });
     expect(await chat.session(id)).toMatchObject({ generating: false, unread: true });
     // It is the person's to answer, in the chat: the calls a program answers know nothing of it.
     const headers = { ...authHeaders(ctx), "Content-Type": "application/json" };
@@ -566,22 +566,7 @@ describe("a question of the assistant", () => {
           status: "running",
           previousRunId: (await chat.row(id))!.headRunId,
           ...silent,
-          entries: [
-            said("user", "et la suite ?"),
-            {
-              kind: "message",
-              role: "assistant",
-              parts: [
-                {
-                  type: "tool_call",
-                  id: "call_dead",
-                  name: "ask_user",
-                  arguments: { questions: [TEAMS] },
-                  question: true,
-                },
-              ],
-            },
-          ],
+          entries: [said("user", "et la suite ?"), askedCall("call_dead", TEAMS)],
         });
         expect(await sweep()).toBe(1);
         const refused = await chat.post(id, {

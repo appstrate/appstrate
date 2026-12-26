@@ -103,10 +103,11 @@ function serverDescription({ audience, inline, namesSpace }: ServerOptions): str
     " unless `wait` says otherwise; `wait: 0` returns right after the launch, for long or " +
     "parallel work)" +
     " and returns " +
-    "`{ id, packageId, status, done:true, result?, error?, warnings, files?" +
+    "`{ id, packageId, status, done:true, result?, question?, error?, warnings, files?" +
     (namesSpace ? ", space" : "") +
     " }` when the run reaches a terminal status; `result` is the run's `{ output }` or, when it " +
-    "gave none, `{ message }`, its last message; `error` is the run's own failure" +
+    "gave none, `{ message }`, its last message; `question` is what a run that ended " +
+    "`input_required` asks, no failure; `error` is the run's own failure" +
     (namesSpace ? " and `space` the space it ran in" : "") +
     `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
     `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +

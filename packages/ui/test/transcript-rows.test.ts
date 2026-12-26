@@ -496,25 +496,25 @@ describe("a call of an external tool", () => {
   const last = (...args: Parameters<typeof transcriptItems>) =>
     transcriptItems(...args).at(-1) as ToolCallItem;
 
-  it("runs while the run does, then was handed over by a success alone", () => {
+  it("runs while the run does, then was handed over by an end that hands its calls over", () => {
     expect(last(entries, [], { running: true }).state).toBe("running");
-    expect(last(entries, [], { running: false, succeeded: true }).state).toBe("handed_over");
+    expect(last(entries, [], { running: false, handsOver: true }).state).toBe("handed_over");
     // Failed, timed out or cancelled, the run handed nothing over.
-    expect(last(entries, [], { running: false, succeeded: false }).state).toBe("interrupted");
+    expect(last(entries, [], { running: false, handsOver: false }).state).toBe("interrupted");
   });
 
   it("failed when it was refused, whatever the run's end", () => {
     const refused = [asks("1", "c1"), response("2", "c1", true)];
-    expect(last(refused, [], { running: false, succeeded: true }).state).toBe("error");
+    expect(last(refused, [], { running: false, handsOver: true }).state).toBe("error");
   });
 
   it("is no other tool's: one of the agent's left unanswered was interrupted", () => {
     const own = [call("1", "c1", "search")];
-    expect(last(own, [], { running: false, succeeded: true }).state).toBe("interrupted");
+    expect(last(own, [], { running: false, handsOver: true }).state).toBe("interrupted");
   });
 
   it("is a call the agent made, and no failure", () => {
-    const items = transcriptItems(entries, [], { running: false, succeeded: true });
+    const items = transcriptItems(entries, [], { running: false, handsOver: true });
     expect(transcriptCounts(items)).toMatchObject({ tools: 2, errors: 0 });
     expect(itemAsText(items.at(-1)!, t)).toBe(
       '[external_tool:handed_over] ask_question\n  {"q":"Which?"}',
@@ -523,7 +523,7 @@ describe("a call of an external tool", () => {
 
   it("is a block of its own, between the activities around it", () => {
     const around = [...entries, call("4", "c3", "search")];
-    const items = transcriptItems(around, [], { running: false, succeeded: true });
+    const items = transcriptItems(around, [], { running: false, handsOver: true });
     expect(transcriptBlocks(items, { fold: true }).map(({ kind }) => kind)).toEqual([
       "activity",
       "tool",
@@ -562,7 +562,7 @@ describe("the result of an external tool the run before called", () => {
     user("4", "Go on"),
     call("5", "c1", "search"),
   ];
-  const items = transcriptItems(entries, [], { running: false, succeeded: true });
+  const items = transcriptItems(entries, [], { running: false, handsOver: true });
 
   it("follows the instructions under its tool's name, never as a call nor its answer", () => {
     expect(items.map((item) => item.id)).toEqual([

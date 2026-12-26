@@ -19,7 +19,7 @@ import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { connectionIdSetJsonSchema } from "./integrations.ts";
 import { MAX_WAIT_SECONDS } from "../../lib/run-wait-limits.ts";
-import { runStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
+import { reportedRunStatusValues, runStatusValues } from "@appstrate/core/run-status";
 import { TRANSCRIPT_STEP_LEVELS } from "@appstrate/core/transcript";
 import { extensibleEnum } from "../extensible-enum.ts";
 import { RUN_SUMS_PROPERTIES, RUN_SUMS_REQUIRED } from "../schemas.ts";
@@ -2067,8 +2067,9 @@ const canonicalRunsPaths = {
                 },
                 status: {
                   type: "string",
-                  enum: [...terminalRunStatusValues],
-                  description: "Terminal outcome as the runner saw it.",
+                  enum: [...reportedRunStatusValues],
+                  description:
+                    "Terminal outcome as the runner saw it. `input_required` is not one it can report: a run ends on a question to the person only when the platform hosts it.",
                 },
                 durationMs: { type: "integer", minimum: 0 },
                 usage: {

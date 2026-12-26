@@ -453,6 +453,7 @@
   "admin": "admin",
   "externalTool": "External tool",
   "status.success": "success",
+  "status.input_required": "waiting for an answer",
   "status.failed": "failed",
   "status.running": "running",
   "status.pending": "pending",

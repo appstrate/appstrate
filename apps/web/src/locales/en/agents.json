@@ -376,6 +376,8 @@
   "run.resultsMemoryChangesDescription": "Memory items created or updated by this Run.",
   "run.resultsEmpty": "This run produced no results",
   "run.resultsEmptyHint": "Logs remain available in Journal and the historical snapshot in Overview.",
+  "run.resultsAsks": "This run ended on a question",
+  "run.resultsAsksHint": "It is waiting for an answer. The question is in Journal.",
   "run.resultsHandedOver": "This run ended by calling an external tool",
   "run.resultsHandedOverHint": "The call and its arguments are in Journal.",
   "run.externalTool.calledIn": "Called in <run>run #{{number}}</run> · provided by {{caller}}",

@@ -218,6 +218,16 @@ describe("the dashboard", () => {
     expect(html).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*>50\u00a0%<\/p>/);
   });
 
+  it("leaves a run that waits for an answer out of both sides of its success rate", () => {
+    const rate = (...statuses: EnrichedRun["status"][]) => {
+      const figures = { total: statuses.length, data: statuses.map((status) => ({ status })) };
+      const html = asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
+      return html.match(/Réussite des derniers runs<\/span><div><p[^>]*>([^<]*)<\/p>/)?.[1];
+    };
+    expect(rate("success", "failed", "input_required")).toBe("50\u00a0%");
+    expect(rate("input_required")).toBe("—");
+  });
+
   it("holds the two cards' place while their runs load, and leaves them out when the read failed", () => {
     const drawn = (figures: DashboardData["figures"]) =>
       asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);

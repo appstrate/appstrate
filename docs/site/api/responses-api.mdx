@@ -121,6 +121,7 @@ Once the run is launched the HTTP status is `200`, whatever happens to the run. 
 | `pending`             | `queued`                                                                                                          |
 | `running`             | `in_progress`                                                                                                     |
 | `success`             | `completed`                                                                                                       |
+| `input_required`      | `completed`: the run ended on a question to the person (Preview)                                                  |
 | `failed` or `timeout` | `failed`. `error.code` is `server_error`, and `error.message` holds the platform's reason and the run's own error |
 | `cancelled`           | `cancelled`                                                                                                       |
 

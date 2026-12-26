@@ -9029,6 +9029,17 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description One question a run asks, as its model wrote it. */
+        AskedQuestion: {
+            question: string;
+            /** @description The answers offered; absent when the answer is to be written. */
+            choices?: {
+                label: string;
+                help?: string;
+            }[];
+            /** @description Several choices may be taken together. */
+            multiple?: boolean;
+        };
         /** @description The agent that answers a person in the chat, theirs alone. */
         Assistant: {
             /** @enum {string} */
@@ -10781,7 +10792,7 @@ export interface components {
             /** Format: uri */
             url: string;
             /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: https://docs.appstrate.com/features/webhooks */
-            events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
+            events: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
             packageId?: string | null;
             /**
              * @default full
@@ -11105,7 +11116,7 @@ export interface components {
             id: string;
             packageId: string | null;
             /** @enum {string} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+            status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
             userId: string | null;
             endUserId: string | null;
             orgId: string;
@@ -11519,10 +11530,10 @@ export interface components {
             userId: string | null;
             orgId: string;
             /**
-             * @description `pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.
+             * @description `pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.
              * @enum {string}
              */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+            status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
             /** @description The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way. */
             input: {
                 [key: string]: unknown;
@@ -11804,10 +11815,10 @@ export interface components {
             userId?: string | null;
             orgId?: string;
             /**
-             * @description `pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.
+             * @description `pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.
              * @enum {string}
              */
-            status?: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+            status?: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
             /** @description The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way. */
             input?: {
                 [key: string]: unknown;
@@ -12393,7 +12404,7 @@ export interface components {
             /** Format: uri */
             url: string;
             /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: https://docs.appstrate.com/features/webhooks */
-            events: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
+            events: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
             packageId?: string | null;
             /**
              * @default full
@@ -12409,7 +12420,7 @@ export interface components {
             /** @description The run's agent (`@scope/name`). */
             packageId: string | null;
             /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled" | null;
             /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
             warnings: components["schemas"]["ConnectionResolutionWarning"][];
             /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
@@ -12428,7 +12439,7 @@ export interface components {
             /** @description The run's agent (`@scope/name`). */
             packageId: string | null;
             /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled" | null;
             /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
             warnings: components["schemas"]["ConnectionResolutionWarning"][];
             /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
@@ -12440,6 +12451,10 @@ export interface components {
             done: true;
             /** @description What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it. */
             result?: unknown;
+            /** @description What a run that ended `input_required` asks; absent on any other. */
+            question?: {
+                questions: components["schemas"]["AskedQuestion"][];
+            };
             /** @description The run's own failure; never a wait outcome. */
             error?: string;
             /** @description Files the run published; absent when it published none. */
@@ -13258,8 +13273,8 @@ export interface components {
     parameters: {
         /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
         Offset: number;
-        /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
-        RunStatusFilter: ("pending" | "running" | "success" | "failed" | "timeout" | "cancelled")[];
+        /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+        RunStatusFilter: ("pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled")[];
         /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
         RunSearch: string;
         /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
@@ -15099,7 +15114,7 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
@@ -35623,7 +35638,7 @@ export interface operations {
                 user?: "me";
                 /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 kind?: "all" | "package" | "inline";
-                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
                 start_date?: string;
@@ -35718,7 +35733,7 @@ export interface operations {
                 user?: "me";
                 /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 kind?: "all" | "package" | "inline";
-                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
                 start_date?: string;
@@ -40113,7 +40128,7 @@ export interface operations {
                 user?: "me";
                 /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 kind?: "all" | "package" | "inline";
-                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
                 start_date?: string;
@@ -41172,7 +41187,7 @@ export interface operations {
                         stack?: string;
                     };
                     /**
-                     * @description Terminal outcome as the runner saw it.
+                     * @description Terminal outcome as the runner saw it. `input_required` is not one it can report: a run ends on a question to the person only when the platform hosts it.
                      * @enum {string}
                      */
                     status: "success" | "failed" | "timeout" | "cancelled";
@@ -41565,7 +41580,7 @@ export interface operations {
                             /** @description The agent's display name when the run was launched */
                             agent_name: string | null;
                             /** @enum {string} */
-                            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+                            status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
                             /**
                              * Format: date-time
                              * @description When the run was launched, before any wait in the queue
@@ -42012,7 +42027,7 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
@@ -43889,7 +43904,7 @@ export interface operations {
                 "application/json": {
                     /** Format: uri */
                     url?: string;
-                    events?: ("run.started" | "run.success" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
+                    events?: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
                     packageId?: string | null;
                     /** @enum {string} */
                     payloadMode?: "full" | "summary";

@@ -971,6 +971,15 @@ export const schemas = {
         description:
           "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it.",
       },
+      question: {
+        type: "object",
+        description: "What a run that ended `input_required` asks; absent on any other.",
+        required: ["questions"],
+        additionalProperties: false,
+        properties: {
+          questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
+        },
+      },
       error: { type: "string", description: "The run's own failure; never a wait outcome." },
       files: {
         type: "array",
@@ -996,6 +1005,26 @@ export const schemas = {
       result_size_bytes: { type: "integer", minimum: 0 },
       result_head: { type: "string" },
       message: { type: "string", description: "How to read a truncated result." },
+    },
+    additionalProperties: false,
+  },
+  AskedQuestion: {
+    type: "object",
+    required: ["question"],
+    description: "One question a run asks, as its model wrote it.",
+    properties: {
+      question: { type: "string" },
+      choices: {
+        type: "array",
+        description: "The answers offered; absent when the answer is to be written.",
+        items: {
+          type: "object",
+          required: ["label"],
+          properties: { label: { type: "string" }, help: { type: "string" } },
+          additionalProperties: false,
+        },
+      },
+      multiple: { type: "boolean", description: "Several choices may be taken together." },
     },
     additionalProperties: false,
   },
@@ -2017,7 +2046,7 @@ export const schemas = {
         type: "string",
         enum: [...runStatusValues],
         description:
-          "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
+          "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
       },
       input: {
         type: ["object", "null"],

@@ -98,7 +98,7 @@ export function ConversationMessage({
 
   // Whether a message brings the results of external tools is only on its run.
   const handedOver = work.items.some(
-    (item) => item.kind === "tool" && item.state === "handed_over",
+    (item) => item.kind === "tool" && item.client && item.state === "handed_over",
   );
   const turns = useRunsRead(handedOver ? following : []);
   const externalTool = useExternalToolFacts(run, { turns, total: following.length });

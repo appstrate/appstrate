@@ -85,7 +85,7 @@ export interface FinalizeThrownFailureOptions {
    * runner-enforced timeout passes `"timeout"` so the run surfaces its
    * specific terminal cause instead of a generic failure.
    */
-  terminalStatus?: Exclude<RunTerminalStatus, "success">;
+  terminalStatus?: Exclude<RunTerminalStatus, "success" | "input_required">;
   /** Extra terminal stamping (cost / durationMs) applied after `usage`. */
   stamp?: (result: TerminalRunResult, usage: TokenUsage) => void;
 }

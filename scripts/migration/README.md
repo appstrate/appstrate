@@ -27,6 +27,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0076`](#0076-a-personal-space-for-every-member)                    | A personal space for every member            | Release after `beta.77`, after migrations | Yes               |
 | [`0077`](#0077-run_and_wait-calls-renamed-start_run)                 | `run_and_wait` calls renamed `start_run`     | Release after `beta.77`, app serving      | No                |
 | [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
+| [`0079`](#0079-chat-messages-that-ended-on-a-question)               | Their status, `input_required`               | Release after `beta.77`, after `0078`     | Yes               |
 
 ## The upgrade floor
 
@@ -125,8 +126,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
    model without `config_id` (script `0062`, same tag), a yanked package version, or a webhook delivery
    stored as `pending`.
 3. With the app still stopped, run [`0076`](#0076-a-personal-space-for-every-member), then
-   [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
-   naming the script, while either has work left.
+   [`0078`](#0078-chat-messages-as-runs), then
+   [`0079`](#0079-chat-messages-that-ended-on-a-question), each dry run then `--apply`. The release
+   refuses to boot, naming the script, while one of them has work left.
 4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
    no older release reads a conversation `0078` converted, or that a new message was added to.
 5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
@@ -873,6 +875,32 @@ on PostgreSQL 17 on a laptop, under 270 MB of memory. A conversation of 100,000 
 would answer with no memory of it. Restore the dump taken before the migrations, which loses what was
 written since.
 
+## `0079`: chat messages that ended on a question
+
+**Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after its migrations (drizzle
+`0152`) and after `0078`: the release refuses to boot while such a message is stored as a success (the
+`0079` entry of `PENDING_DATA_SCRIPTS`). An instance with none boots without it.** Staging applies it
+unattended.
+
+A chat message that ends on `ask_user` has the status `input_required`, and the conversation reads that
+status alone to know that a question is open. `v1.0.0-beta.77` has no such tool: only an instance that
+ran a build since then holds such messages, stored `success`.
+
+The script sets the status of each message (`runs.message_session_id`) stored `success` whose last
+assistant message asks a question that no response of the same message follows
+(`QUESTION_STORED_AS_SUCCESS`), answered by the next message or not. A message that was stopped or that
+failed keeps its status, as does a run that is no message. No other column is written.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0079-question-messages-input-required.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`). The dry run writes
+nothing and prints the messages per organization. It refuses to start while drizzle `0152` is not
+applied or `0078` has work left. `--apply` commits one transaction and exits 1 unless the boot guard's
+count is then 0; a second `--apply` writes nothing. On 200,000 messages (1,200,000 entries, PostgreSQL 17
+on a laptop) the count took 0.8 s and the write of 20,000 of them under 2 s. Counts on a real database:
+UNMEASURED.
+
+Rollback: restore the `pg_dump`. A build before `0152` does not know the status.
+
 ## Drizzle `0132` to `0134` (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1012,3 +1040,4 @@ rows.
 | 0076 | not yet             | a personal space for every member; boot guard ([section](#0076-a-personal-space-for-every-member))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0077 | not yet             | stored `run_and_wait` calls renamed `start_run`; display only ([section](#0077-run_and_wait-calls-renamed-start_run))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0079 | not yet             | chat messages that ended on a question given the status `input_required`; boot guard ([section](#0079-chat-messages-that-ended-on-a-question))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

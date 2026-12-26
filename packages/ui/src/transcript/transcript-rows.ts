@@ -113,7 +113,7 @@ export interface ToolCallItem {
   lookup: boolean;
   /** The tool is external: the run's caller executes it. */
   client?: true;
-  /** The assistant asks the person. */
+  /** The agent asks the person. */
   question?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
@@ -191,11 +191,8 @@ const responseFailed = new WeakMap<ToolResponsePart, boolean>();
 interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
-  /**
-   * Its run ended `success`, the one end that hands over the unanswered calls of external tools and
-   * the assistant's question.
-   */
-  succeeded?: boolean;
+  /** Its run's end hands over the calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
+  handsOver?: boolean;
   /**
    * Its run was launched on results of external tools and nothing else: its first message is the
    * platform's alone, and is read with the instructions.
@@ -206,11 +203,11 @@ interface TranscriptProgress {
 function callState(
   call: Pick<ToolCallItem, "client" | "question">,
   response: ToolResponsePart | undefined,
-  { running, succeeded }: TranscriptProgress,
+  { running, handsOver }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    return (call.client || call.question) && succeeded ? "handed_over" : "interrupted";
+    return (call.client || call.question) && handsOver ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);

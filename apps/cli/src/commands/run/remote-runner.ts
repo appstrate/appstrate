@@ -66,6 +66,8 @@ const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
 const DEFAULT_MAX_DRAIN_WAIT_MS = 60_000;
 /** Entries asked per transcript page; a full page is followed at once by the next. */
 const TRANSCRIPT_PAGE_LIMIT = 200;
+/** The run ended `input_required`: neither done nor failed, it waits for an answer. */
+export const EXIT_INPUT_REQUIRED = 2;
 
 // `RunStatus` and `TerminalRunStatus` are imported from `@appstrate/shared-types`
 // (themselves derived from the Drizzle pgEnum in `packages/db`) — single source
@@ -111,7 +113,8 @@ export type RemoteRunOutcome =
       record: RemoteRunRecord;
       /**
        * Process exit code suggested by the outcome. `0` for success,
-       * `1` for any non-success terminal status (cancelled / failed / timeout).
+       * {@link EXIT_INPUT_REQUIRED} for a run that ended on a question,
+       * `1` for any other terminal status (cancelled / failed / timeout).
        */
       exitCode: number;
     }
@@ -491,8 +494,7 @@ export async function runRemote(
   }
 
   const status = finalRecord.status as TerminalRunStatus;
-  // A transcript that stops short is no success: the caller would act on a partial record.
-  const exitCode = status === "success" && transcriptComplete ? 0 : 1;
+  const exitCode = remoteExitCode(status, transcriptComplete);
 
   // ─── 4. Synthesize the trailing metric + finalize ──────────────────
   //
@@ -506,7 +508,7 @@ export async function runRemote(
   const metricEvent = buildMetricEvent(finalRecord);
   if (metricEvent) await consoleSink.handle(metricEvent);
 
-  // Finalize delegates the `[run complete]` / `[run failed]` line to
+  // Finalize delegates the `[run complete]` / `[run failed]` / `[waiting for an answer]` line to
   // the local sink, matching local mode byte-for-byte. JSONL mode's
   // `appstrate.finalize` envelope is emitted at the same point in the
   // event stream as local. The `--output` file write is handled below
@@ -790,6 +792,12 @@ function buildMetricEvent(record: RemoteRunRecord): RunEvent | null {
     ...(cost != null ? { cost } : {}),
     ...(record.duration != null ? { durationMs: record.duration } : {}),
   };
+}
+
+/** A transcript that stops short is no success: the caller would act on a partial record. */
+function remoteExitCode(status: TerminalRunStatus, transcriptComplete: boolean): number {
+  if (status === "input_required") return EXIT_INPUT_REQUIRED;
+  return status === "success" && transcriptComplete ? 0 : 1;
 }
 
 /**

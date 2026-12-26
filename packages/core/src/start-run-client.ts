@@ -522,9 +522,10 @@ export function isStartRunTerminalStatus(status: unknown): boolean {
 
 /**
  * Project a run record onto the documented start_run payload —
- * `{ id, packageId, status, done, result?, error? }` (`result`/`error` only once
+ * `{ id, packageId, status, done, result?, question?, error? }` (the last three only once
  * `done`). A run that gave no `result` has its last message for one, `{ message }`
- * (`final_message` of the run resource). The full run resource also carries operational fields
+ * (`final_message` of the run resource). One that ended `input_required` has its `question`,
+ * `{ questions }`, from `question.asked` of the record. The full run resource also carries operational fields
  * (cost, token usage, timestamps) the model has no use for: the
  * chat UI already renders live progress and metrics from the run's SSE stream,
  * and a model that sees a cost or a duration tends to quote it back at the
@@ -545,6 +546,8 @@ export function projectStartRunPayload(
   const message = asString(run?.final_message);
   if (run?.result !== undefined && run.result !== null) payload.result = run.result;
   else if (message) payload.result = { message };
+  const questions = asRecordOrUndefined(asRecordOrUndefined(run?.question)?.asked)?.questions;
+  if (Array.isArray(questions)) payload.question = { questions };
   const error = asString(run?.error);
   if (error) payload.error = error;
   return payload;

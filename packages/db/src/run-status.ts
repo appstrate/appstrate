@@ -21,8 +21,17 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(terminalRun
 export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(activeRunStatusValues);
 
 /**
- * RunEvent types that mark a run as terminal — `run.success`, `run.failed`,
- * `run.timeout`, `run.cancelled` — the event-stream side of the boundary.
+ * The runs whose model ended them itself, on what it had to say or on a question to the person: any
+ * other terminal status is a failure or a stop.
+ */
+export const COMPLETED_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+  "success",
+  "input_required",
+]);
+
+/**
+ * RunEvent types that mark a run as terminal — `run.` and a terminal status, such as
+ * `run.success` — the event-stream side of the boundary.
  */
 export const TERMINAL_RUN_EVENT_TYPES: ReadonlySet<string> = new Set(
   terminalRunStatusValues.map((status) => `run.${status}`),

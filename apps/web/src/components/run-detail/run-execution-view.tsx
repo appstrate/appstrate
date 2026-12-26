@@ -18,6 +18,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
+import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import {
   filterTranscriptItems,
   transcriptAsText,
@@ -82,7 +83,7 @@ export function RunExecutionView({
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
-  const succeeded = run.status === "success";
+  const handsOver = handsOverCalls(run.status);
   const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
   const actionId = useSearchParams()[0].get(ACTION_PARAM);
   const navigation = useNavigationType();
@@ -101,8 +102,8 @@ export function RunExecutionView({
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
     () =>
-      transcriptItems(transcript.entries, transcript.live, { running, succeeded, resultsAlone }),
-    [transcript.entries, transcript.live, running, succeeded, resultsAlone],
+      transcriptItems(transcript.entries, transcript.live, { running, handsOver, resultsAlone }),
+    [transcript.entries, transcript.live, running, handsOver, resultsAlone],
   );
   const shown = useMemo(
     () =>

@@ -163,6 +163,15 @@ describe("a run the reply launched, as read", () => {
     expect(drawn()).toMatch(/transcript\.run\.ended.*transcript\.run\.ended/);
   });
 
+  it("says of one that ended on a question that it waits for an answer, no failure and no success", async () => {
+    const { at } = mountAt(reply, api({ run_1: { ...lead, status: "input_required" } }, [], []));
+    await untilSaid(() => at.textContent ?? "", "Lead");
+    // On its line, then in its status region.
+    expect(at.textContent).toMatch(/(common:status\.input_required.*){2}/);
+    expect(at.textContent).not.toContain("transcript.run.ended");
+    expect(at.textContent).not.toContain("tool.reads.failed");
+  });
+
   it("open, says of the runs inside it what its tree does", async () => {
     setActivityAutoOpenEnabled(true);
     const drawn = mount(reply, api({ run_1: lead }, calls, [child]));

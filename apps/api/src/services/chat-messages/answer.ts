@@ -250,7 +250,7 @@ async function messageSink({
           },
         }
       : {}),
-    async end({ finishReason, step, error, usage, cost }) {
+    async end({ finishReason, asked, step, error, usage, cost }) {
       // A failure of the database here must neither leave the message running, which the watchdog
       // would close as failed, nor its runs owed, which another message would tell.
       await withSinkRetry(() => tellEnds(conversation, toldRunIds)).catch((err: unknown) => {
@@ -263,7 +263,7 @@ async function messageSink({
       await hosted.quiet();
       const result: TerminalRunResult = {
         ...emptyRunResult(),
-        status: STATUS_OF[finishReason],
+        status: asked ? "input_required" : STATUS_OF[finishReason],
         ...(finishReason === "deadline" ? { cutAtDeadline: true } : {}),
         ...(error ? { error } : {}),
         ...(usage ? { usage } : {}),

@@ -6,12 +6,33 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { RunStatusBadge } from "../status-badge.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+
+describe("RunStatusBadge", () => {
+  it("draws a run that waits for an answer apart from a success and from a failure", () => {
+    const html = render(<RunStatusBadge status="input_required" />);
+    expect(html).toContain("en attente de réponse");
+    expect(html).toContain("text-warning");
+    expect(html).not.toMatch(/text-(success|destructive)/);
+  });
+
+  it("gives every status a glyph of its own, and one to a status it does not know", () => {
+    const glyph = (status: string) => {
+      const [svg] = render(<RunStatusIcon status={status} />).match(/<svg.*<\/svg>/s) ?? [];
+      return svg;
+    };
+    const ended = [...terminalRunStatusValues, "later"].map(glyph);
+    expect(ended).not.toContain(undefined);
+    expect(new Set(ended).size).toBe(ended.length);
+  });
+});
 
 describe("RunStatusBadge compact", () => {
   const html = render(<RunStatusBadge status="success" compact />);

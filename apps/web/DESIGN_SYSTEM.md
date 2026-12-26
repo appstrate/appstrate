@@ -1093,9 +1093,10 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
 ### Badges and notices
 
 - **Status badge**: `RunStatusBadge` from `components/status-badge.tsx` maps a run status (success,
-  failed, running, pending, timeout, cancelled) to the `packages/ui` `Badge` variant, icon and
-  translated label; `compact` is a bare icon on a phone, `unread` adds the dot. Other statuses have
-  their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
+  input_required, failed, running, pending, timeout, cancelled) to the `packages/ui` `Badge` variant,
+  icon and translated label; `input_required` asks for something, so it takes the warning tone, with a
+  border that tells it from a timeout; `compact` is a bare icon on a phone, `unread` adds the dot.
+  Other statuses have their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
   `ModelUnavailableBadge`, `HealthIssueBadge`; an integration's tool wears one badge from
   `toolStatusBadge` (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn
   under it. The status tones (`success`, `warning`, `running`, `pending`, `failed`…) are variants of

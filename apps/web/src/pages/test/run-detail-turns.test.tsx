@@ -349,12 +349,13 @@ describe("the activity counted on a run's page", () => {
         await page(run({ status }), undefined, undefined, entries as PublicTranscriptEntry[])
       ).text();
     expect(await counted("success")).toMatch(/Appels d’outils1.*Erreurs0/);
+    expect(await counted("input_required")).toMatch(/Appels d’outils1.*Erreurs0/);
     expect(await counted("failed")).toMatch(/Appels d’outils1.*Erreurs1/);
   });
 });
 
 describe("the results of a run that called an external tool", () => {
-  it("say it ended on the call only when the run succeeded", async () => {
+  it("say what it ended on, a call or a question, unless it failed", async () => {
     const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
     const entry = { id: "0", turn_id: "run_2", kind: "message", role: "assistant", parts: [call] };
     const results = async (status: EnrichedRun["status"]) => {
@@ -363,6 +364,7 @@ describe("the results of a run that called an external tool", () => {
       return (await page(shown, undefined, undefined, transcript, "#results")).text();
     };
     expect(await results("success")).toContain("l’appel d’un outil externe");
+    expect(await results("input_required")).toContain("Ce run s’est terminé sur une question");
     expect(await results("failed")).toContain("Ce run n’a produit aucun résultat");
   });
 });

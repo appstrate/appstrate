@@ -56,9 +56,14 @@ const HEAD_CLASS =
 /** The sub-agents a line unfolds, before the link to its page. */
 const UNFOLDED_LINES = 5;
 
-const PAGE_TONE: Partial<Record<RunStatus, string>> = {
-  success: "text-success",
+const PAGE_TONE: Record<RunStatus, string | null> = {
+  pending: null,
   running: "text-primary",
+  success: "text-success",
+  input_required: "text-warning",
+  failed: "text-destructive",
+  timeout: "text-destructive",
+  cancelled: null,
 };
 
 /** It goes, or an agent below it does. */
@@ -95,8 +100,7 @@ export function AgentFacts({
     <span
       className={cn(
         "inline-block first-letter:uppercase",
-        onPage && PAGE_TONE[status],
-        failed && "text-destructive",
+        onPage ? PAGE_TONE[status] : failed && "text-destructive",
         !onPage && status === "success" && "sr-only",
       )}
     >

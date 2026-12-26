@@ -158,7 +158,7 @@ The model may think and ask for tools at once; a required source that fails to s
 
 A stop or the timeout wins over a success while the run waits for its required sources or sweeps its outputs (`deferredWorkspacePort` ends each wait on the operation's own signal); once the run's result is handed to the terminal write, the run ends as it finished.
 
-A run whose loop ends in success is declared `success` only once its required sources are ready (the sink's finalize in `run-launcher/in-process.ts` awaits `required`): a source that fails or does not start in time turns the result into the required-integration failure. A run that already failed, was cancelled or timed out does not wait, and an optional source is never waited for.
+A run whose loop ends in success, or on a question to the person, is declared `success` or `input_required` only once its required sources are ready (the sink's finalize in `run-launcher/in-process.ts` awaits `required`): a source that fails or does not start in time turns the result into the required-integration failure. A run that already failed, was cancelled or timed out does not wait, and an optional source is never waited for.
 
 ## AFPS Integrations MITM credential injection (`delivery.http`)
 

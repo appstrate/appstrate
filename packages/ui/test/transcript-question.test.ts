@@ -65,13 +65,13 @@ describe("a question as an entry", () => {
 
 describe("a question in a transcript", () => {
   const entries = parseTranscriptEntries([asking]);
-  const call = (progress: { running: boolean; succeeded?: boolean }) => {
+  const call = (progress: { running: boolean; handsOver?: boolean }) => {
     const items = transcriptItems(entries, [], progress);
     return items.find((item) => item.kind === "tool");
   };
 
-  it("waits for the person once its run succeeded, and is cut short otherwise", () => {
-    expect(call({ running: false, succeeded: true })?.state).toBe("handed_over");
+  it("waits for the person once its run ended on it, and is cut short otherwise", () => {
+    expect(call({ running: false, handsOver: true })?.state).toBe("handed_over");
     expect(call({ running: false })?.state).toBe("interrupted");
     expect(call({ running: true })?.state).toBe("running");
   });

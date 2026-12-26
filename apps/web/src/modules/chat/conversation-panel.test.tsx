@@ -477,6 +477,12 @@ describe("an agent's page", () => {
     );
   });
 
+  it("says it waits for an answer, neither done nor failed", () => {
+    const html = agentPage({ status: "input_required" });
+    expect(sentenceOf(html)).toContain("en attente de réponse · 4,2 s");
+    expect(html).toMatch(/text-warning[^>]*>en attente de réponse/);
+  });
+
   it("leads to the thread and to its run, under the way back", () => {
     const html = agentPage({});
     expect(html).toContain(`aria-label="${i18n.t("chat:context.showInThread")}"`);

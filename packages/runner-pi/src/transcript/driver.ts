@@ -166,6 +166,8 @@ export interface TranscriptDriver {
   readonly completed: boolean;
   /** A call was handed over, to the calling application or to the person. */
   readonly handedOver: boolean;
+  /** One of the calls handed over asks the person a question. */
+  readonly asked: boolean;
   /**
    * Why the latest message's call `toolCallId` cannot be handed over: who answers it reads the
    * stored arguments, and the entry does not hold them whole; or it asks the person again.
@@ -365,7 +367,10 @@ export function createTranscriptDriver(
   const clientCalls = new Set<string>();
   /** The latest message's calls that ask the person again, beside the one handed over. */
   const furtherQuestions = new Set<string>();
+  /** The latest message's question, among {@link clientCalls}. */
+  let questionCall: string | undefined;
   let handedOver = false;
+  let asked = false;
   const completed = (): boolean => outputCompleted || handedOver;
   const loopSettled = (): boolean => completed() || outputExhausted !== undefined;
   // The loop's own early stop once settled is a requested stop too.
@@ -510,6 +515,7 @@ export function createTranscriptDriver(
     );
     clientCalls.clear();
     furtherQuestions.clear();
+    questionCall = undefined;
     const parts = assistantParts(message);
     const model = options.model ?? message.model;
     // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
@@ -529,12 +535,11 @@ export function createTranscriptDriver(
       });
       // A part kept whole is the same object.
       const whole = new Set<unknown>("parts" in entry ? entry.parts : []);
-      let asked = false;
       for (const part of parts) {
         if (part.type !== "tool_call" || !(part.client || part.question)) continue;
-        if (part.question && asked) furtherQuestions.add(part.id);
+        if (part.question && questionCall !== undefined) furtherQuestions.add(part.id);
         else if (whole.has(part)) clientCalls.add(part.id);
-        asked ||= part.question === true;
+        if (part.question) questionCall ??= part.id;
       }
       void record(entry, message);
     }
@@ -551,6 +556,7 @@ export function createTranscriptDriver(
       toolStarts.delete(event.toolCallId);
       if (!isError && clientCalls.has(event.toolCallId)) {
         handedOver = true;
+        asked ||= event.toolCallId === questionCall;
         return; // Its response is the application's to give.
       }
       const kept =
@@ -693,6 +699,9 @@ export function createTranscriptDriver(
     },
     get handedOver() {
       return handedOver;
+    },
+    get asked() {
+      return asked;
     },
     clientCallRefusal: (toolCallId) =>
       clientCalls.has(toolCallId)

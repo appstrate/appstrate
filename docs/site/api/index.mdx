@@ -132,7 +132,7 @@ curl "http://localhost:3000/api/runs/$RUN_ID?wait=true" \
   -H "Authorization: Bearer $APPSTRATE_KEY"
 ```
 
-`wait` takes a number of seconds or `true`, and is capped at 55 seconds, below the idle timeout of common proxies. The call returns as soon as the run reaches a terminal status (`success`, `failed`, `timeout`, `cancelled`) or when the wait elapses, in which case the status is still non-terminal: call again. Each caller can hold at most 10 waits at once. Past that, the call returns immediately.
+`wait` takes a number of seconds or `true`, and is capped at 55 seconds, below the idle timeout of common proxies. The call returns as soon as the run reaches a terminal status (`success`, `input_required`, `failed`, `timeout`, `cancelled`) or when the wait elapses, in which case the status is still non-terminal: call again. Each caller can hold at most 10 waits at once. Past that, the call returns immediately.
 
 ## Realtime streams
 

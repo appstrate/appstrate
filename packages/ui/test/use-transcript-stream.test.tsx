@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
@@ -398,7 +399,7 @@ describe("useRunWork's stream", () => {
 
   it("is never opened for a run known to be over: what is stored is all of it", async () => {
     const stream = heldStream();
-    for (const status of ["success", "failed", "timeout", "cancelled"]) {
+    for (const status of terminalRunStatusValues) {
       const run = follow({ status, goes: false });
       await until(() => run.read().reading.status === "ready");
       expect(run.read().ended).toBe(true);

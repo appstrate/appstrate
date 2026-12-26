@@ -397,7 +397,7 @@ describe("a run with external tools", () => {
       <TranscriptTextContext value={{ t, locale: "en" }}>
         <TranscriptView
           blocks={transcriptBlocks(
-            transcriptItems([entry].flat(), [], { running, succeeded: !running }),
+            transcriptItems([entry].flat(), [], { running, handsOver: !running }),
             { fold: true },
           )}
           open={{}}

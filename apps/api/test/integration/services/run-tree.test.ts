@@ -23,10 +23,11 @@ import {
   storageDeletionJobs,
   transcriptEntries,
 } from "@appstrate/db/schema";
-import type { TerminalRunStatus } from "@appstrate/core/run-status";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
+import { emptyRunResult } from "@appstrate/afps-runtime/runner";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -58,6 +59,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { hang } from "../../helpers/scripted-model.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { askedCall } from "../../helpers/message-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -91,7 +93,11 @@ import {
   setInProcessRunTransport,
 } from "../../../src/services/run-launcher/run-transport.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
-import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
+import {
+  finalizeRun,
+  getRunSinkContext,
+  synthesiseFinalize,
+} from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
@@ -913,11 +919,8 @@ describe("run trees", () => {
   });
 
   describe("the end of a run", () => {
-    const ENDS: TerminalRunStatus[] = ["success", "failed", "timeout", "cancelled"];
-
     async function seedTree() {
-      // Usage recorded: a run that reached its model may end `success`.
-      const root = await seedLivingRun({ tokenUsage: { input_tokens: 100, output_tokens: 50 } });
+      const root = await seedLivingRun();
       const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
       const ended = await seedLivingRun({
@@ -930,11 +933,15 @@ describe("run trees", () => {
       return { root, child, grandchild, ended, mcpLaunched };
     }
 
-    for (const status of ENDS) {
+    for (const status of terminalRunStatusValues) {
       it(`cancels its living descendants when it ends ${status}, and nothing outside its tree`, async () => {
         const { root, child, grandchild, ended, mcpLaunched } = await seedTree();
 
-        expect(await synthesiseFinalize(root.id, { status })).toBe(true);
+        const run = (await getRunSinkContext(root.id))!;
+        const usage = { input_tokens: 100, output_tokens: 50 };
+        expect(await finalizeRun({ run, result: { ...emptyRunResult(), status, usage } })).toBe(
+          true,
+        );
         await waitUntil("the root's descendants to be cancelled", async () => {
           const rows = await db
             .select({ status: runs.status })
@@ -1985,6 +1992,32 @@ describe("run trees", () => {
       });
       const watch = watches.get(parent.id)!;
       expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    it("returns a child that ended on a question with what it asks, which is no error", async () => {
+      const asking = { question: "Quel pays ?", choices: [{ label: "France" }] };
+      const parent = await hostedParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
+      const [child] = await childrenOf(parent.id);
+      await appendTranscriptEntry(ctx, { runId: child!.id }, askedCall("call_q", asking));
+      await endRun(child!.id, { status: "input_required" });
+      const result = await pending;
+      expect(result.isError).toBeUndefined();
+      const payload = {
+        id: child!.id,
+        status: "input_required",
+        done: true,
+        question: { questions: [asking] },
+      };
+      expect(result.structuredContent).toMatchObject(payload);
+      // Its result address gives the same, where a child with neither says that it has none.
+      const text = await readChildResultText(ctx.orgId, parent.id, child!.id);
+      expect(JSON.parse(text!)).toMatchObject(payload);
     });
 
     describe("a child that starts without an integration it declares", () => {

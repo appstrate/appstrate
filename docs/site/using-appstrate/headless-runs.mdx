@@ -58,15 +58,15 @@ A **platform run** executes on the instance, in its sandbox, as if you had click
 
 A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment. You get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run with its input and streams signed events back. The run then shows in the dashboard with a **Remote** badge.
 
-|                      | Platform run                                                                                          | Remote run                                                                                        |
-| -------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Command              | `appstrate run @scope/agent`                                                                          | `appstrate run @scope/agent --local`, or `appstrate run ./bundle.afps-bundle`                     |
-| Where the agent runs | The instance's sandbox                                                                                | Your host                                                                                         |
-| Model                | The instance's. Only `--model <preset id>` is accepted                                                | Your own provider key (`env`), or the instance's models through the LLM proxy (`preset`)          |
-| Integrations         | The platform's connections                                                                            | `--integrations remote` (default, through the credential proxy), `local` (a creds file) or `none` |
-| Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when one is set | Your host's network                                                                               |
-| Reporting            | Native. `--report`, `--report-fallback` and `--sink-ttl` are refused                                  | `--report auto` by default: on when the run has credentials for an instance                       |
-| Exit code            | `0` on `success`, `1` otherwise, including a transcript that could not be read to the end             | The final status does not set the exit code. Read `status` in the `--output` file                 |
+|                      | Platform run                                                                                                                 | Remote run                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Command              | `appstrate run @scope/agent`                                                                                                 | `appstrate run @scope/agent --local`, or `appstrate run ./bundle.afps-bundle`                     |
+| Where the agent runs | The instance's sandbox                                                                                                       | Your host                                                                                         |
+| Model                | The instance's. Only `--model <preset id>` is accepted                                                                       | Your own provider key (`env`), or the instance's models through the LLM proxy (`preset`)          |
+| Integrations         | The platform's connections                                                                                                   | `--integrations remote` (default, through the credential proxy), `local` (a creds file) or `none` |
+| Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when one is set                        | Your host's network                                                                               |
+| Reporting            | Native. `--report`, `--report-fallback` and `--sink-ttl` are refused                                                         | `--report auto` by default: on when the run has credentials for an instance                       |
+| Exit code            | `0` on `success`, `2` on `input_required` (Preview), `1` otherwise, including a transcript that could not be read to the end | The final status does not set the exit code. Read `status` in the `--output` file                 |
 
 Use a platform run when the agent should behave exactly as it does in the dashboard. A CI step that triggers a production agent and waits for its result is the typical case.
 

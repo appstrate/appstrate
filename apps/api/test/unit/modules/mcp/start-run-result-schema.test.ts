@@ -90,6 +90,18 @@ describe("StartRunResult ↔ core's start_run projection", () => {
     expectValid(truncated!);
   });
 
+  it("accepts what a run that ended on a question asks", async () => {
+    const questions = [
+      { question: "Which teams?", choices: [{ label: "Sales", help: "12" }], multiple: true },
+    ];
+    const [, asking] = await payloads({
+      status: "input_required",
+      question: { asked: { call_id: "call_1", questions } },
+    });
+    expect(asking).toMatchObject({ done: true, question: { questions } });
+    expectValid(asking!);
+  });
+
   it("accepts the payload of a wait that ended first", async () => {
     const [, waited] = await payloads({ status: "running" }, { maxMs: 0 });
     expect(waited).toMatchObject({ done: false, warnings: [warning] });

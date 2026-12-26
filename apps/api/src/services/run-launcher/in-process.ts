@@ -29,6 +29,7 @@ import { readChildFile, readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs } from "@appstrate/db/schema";
 import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -522,7 +523,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           // failure raised mid-loop) wins and its own path names the terminal; then a required
           // source that did not become ready; then the runner's result. The abort is looked at
           // after each wait, the last time right before the terminal is written.
-          if (result.status === "success" && sources) {
+          if (COMPLETED_RUN_STATUSES.has(result.status) && sources) {
             const unready = await Promise.race([sources.required, abortedSignal(loop.signal)]);
             if (unready && !loop.signal.aborted) {
               // The run then ends as one a required source's failure aborts mid-loop: nothing is

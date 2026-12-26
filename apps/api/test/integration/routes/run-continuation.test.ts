@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { files, packages, runs, storageDeletionJobs, uploads } from "@appstrate/db/schema";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -224,7 +225,7 @@ describe("previous_response_id", () => {
       });
     });
 
-    for (const status of ["success", "failed", "timeout", "cancelled"] as const) {
+    for (const status of terminalRunStatusValues) {
       it(`continues a run that ended \`${status}\``, async () => {
         const opening = await seedTurn(ctx, agentId, { status });
         await launched(await launch({ previous_response_id: opening.id }));

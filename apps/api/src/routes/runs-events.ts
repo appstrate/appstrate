@@ -34,7 +34,7 @@ import { ingestRunEvent, finalizeRun } from "../services/run-event-ingestion.ts"
 import { recordRunHeartbeat } from "../services/run-heartbeat.ts";
 import { serveRunMcp } from "../services/run-tools-mcp.ts";
 import { parseTokenUsage } from "@appstrate/afps-shared/token-usage";
-import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { reportedRunStatusValues } from "@appstrate/core/run-status";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../lib/logger.ts";
@@ -94,7 +94,7 @@ export const RunResultSchema = z
           .catch(undefined),
       })
       .optional(),
-    status: z.enum(terminalRunStatusValues),
+    status: z.enum(reportedRunStatusValues),
     durationMs: z.number().int().nonnegative().optional().catch(undefined),
     // Authoritative token usage for finalize liveness and the terminal
     // `runs.tokenUsage` write. Required on a success (refinement below).

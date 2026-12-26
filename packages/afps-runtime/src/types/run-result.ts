@@ -52,7 +52,11 @@ export interface RunResult {
   artifacts?: RunArtifactsSummary;
 }
 
-/** Terminal outcome of a run — the `runs.status` values a runner can report. */
+/**
+ * Terminal outcome of a run — the `runs.status` values a runner can report. `input_required`, a run
+ * that ended on a question to the person, is believed of the platform's in-process loop alone: a
+ * remote runner's finalize body that says it is refused.
+ */
 export type RunTerminalStatus = TerminalRunStatus;
 
 /** A {@link RunResult} with its terminal `status` stamped — what {@link EventSink.finalize} accepts. */

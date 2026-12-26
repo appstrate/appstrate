@@ -72,6 +72,8 @@ echo '{"input": {"query": "hello"}}' \
 appstrate api GET '/api/runs/run_cm1abc123def456?wait=true'
 ```
 
+`input_required` is a terminal status too: the run ended on a question its agent asks, with no result to use. Read the question in the run's transcript (the `tool_call` part marked `question` that got no response), and never report such a run as done or failed.
+
 The realtime SSE streams (`GET /api/realtime/runs/{id}`, `GET /api/realtime/transcript`) are not reachable with the CLI's session credential: they authenticate with a browser cookie or an API key in `?token=`, and do not read the `Authorization` bearer the CLI sends. Page through the run's transcript with `GET /api/runs/{id}/transcript` instead (recipe below) — what `appstrate run --remote` does to print a run as it goes.
 
 ## Rules of engagement

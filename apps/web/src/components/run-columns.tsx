@@ -85,8 +85,8 @@ export function useRunColumns({
       hideHeader: true,
       // The pill alone plus the cell's padding (12px each side): the unread dot
       // is absolute and overflows into that padding. The longest pill,
-      // « en attente », measures 98.3px (100 with room); the compact icon is 16px.
-      width: 124,
+      // « en attente de réponse », measures 167.4px (170 with room); the compact icon is 16px.
+      width: 194,
       // In a table under 32rem the compact badge is its icon alone: the column follows.
       narrowWidth: 40,
       cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />,

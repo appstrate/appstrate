@@ -12,7 +12,8 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
-import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
+import { ACTIVE_RUN_STATUSES, COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
+import type { RunStatus } from "@appstrate/core/run-status";
 import {
   projectStartRunPayload,
   shapeStartRun,
@@ -27,6 +28,7 @@ import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readFinalMessage } from "./state/transcript.ts";
+import { questionOf } from "./chat-messages/question.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { readChildProgress } from "./run-progress.ts";
 import { descendantIds, hostedRunTreeScope } from "./run-tree.ts";
@@ -56,6 +58,12 @@ export async function childRunResult(
   return projectStartRunPayload({ ...run, final_message: finalMessage }, true).result;
 }
 
+/** What an ended child asks, as its `start_run` payload is projected from it. */
+async function childRunQuestion(orgId: string, run: { id: string; status: RunStatus }) {
+  if (run.status !== "input_required") return undefined;
+  return { asked: await questionOf({ orgId }, run.id) };
+}
+
 function isDescendant(orgId: string, runId: string, ancestorId: string) {
   return and(eq(runs.id, runId), inArray(runs.id, descendantIds(orgId, ancestorId)));
 }
@@ -66,9 +74,10 @@ const CHILD_RUNNING_MESSAGE =
   "and no tool call.";
 
 /**
- * The JSON text of an ended child's whole result, or, marked `done: false`, of where a living one
- * stands; null when `runId` does not descend from `parentRunId`. Throws, in the words its model
- * reads, for a descendant with neither to give it.
+ * The JSON text of an ended child's whole result, of the `start_run` payload of one that ended on a
+ * question, or, marked `done: false`, of where a living one stands; null when `runId` does not
+ * descend from `parentRunId`. Throws, in the words its model reads, for a descendant with none of
+ * them to give it.
  */
 export async function readChildResultText(
   orgId: string,
@@ -78,6 +87,7 @@ export async function readChildResultText(
   const [run] = await db
     .select({
       id: runs.id,
+      packageId: runs.packageId,
       originRunId: runs.originRunId,
       status: runs.status,
       result: runs.result,
@@ -103,6 +113,10 @@ export async function readChildResultText(
     return JSON.stringify({ id, status, done: false, message: CHILD_RUNNING_MESSAGE, ...where });
   }
   const result = await childRunResult(orgId, run);
+  const question = await childRunQuestion(orgId, run);
+  if (question) {
+    return JSON.stringify(projectStartRunPayload({ ...run, result, question }, true), null, 2);
+  }
   if (result === undefined) {
     throw new Error(`Run '${runId}' ended \`${run.status}\` and delivered no result.`);
   }
@@ -177,14 +191,14 @@ export interface ChildRunState {
   packageId: string | null;
   /** Its agent's display name, as the run list reads it. */
   name: string | null;
-  status: string;
+  status: RunStatus;
   done: boolean;
   payload: Record<string, unknown>;
 }
 
 /**
- * What `start_run` returns for a child: its status, and once it ended its result or error and the
- * files it published. `null` once the run is gone. The one shape both the call's return and the
+ * What `start_run` returns for a child: its status, and once it ended its result, question or error
+ * and the files it published. `null` once the run is gone. The one shape both the call's return and the
  * notice of an end (`run-tree-watch.ts`) carry, each adding the launch's `warnings`, which the
  * run's row lacks.
  */
@@ -215,12 +229,13 @@ export async function readChildRun(
       payload: projectStartRunPayload(run, false),
     };
   }
-  const [result, published] = await Promise.all([
+  const [result, question, published] = await Promise.all([
     childRunResult(scope.orgId, run),
+    childRunQuestion(scope.orgId, run),
     childRunFiles(scope.orgId, runId),
   ]);
   const payload = truncateStartRunPayload(
-    projectStartRunPayload({ ...run, result }, true),
+    projectStartRunPayload({ ...run, result, question }, true),
     `call \`read_resource\` with the uri \`${runResultUri(runId)}\` to read it`,
   );
   return {
@@ -312,7 +327,7 @@ export async function startChildRun(
     returned = state.done;
     return {
       payload: withLaunchWarnings(state.payload, { warnings }),
-      isError: state.done && state.status !== "success",
+      isError: state.done && !COMPLETED_RUN_STATUSES.has(state.status),
     };
   } finally {
     // A child this call does not return, a throw included, is told when it ends.

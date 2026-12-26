@@ -6,6 +6,7 @@ export const runStatusValues = [
   "pending",
   "running",
   "success",
+  "input_required",
   "failed",
   "timeout",
   "cancelled",
@@ -14,8 +15,21 @@ export const runStatusValues = [
 export type RunStatus = (typeof runStatusValues)[number];
 
 /** Terminal run statuses — runs in any of these states are no longer progressing. */
-export const terminalRunStatusValues = ["success", "failed", "timeout", "cancelled"] as const;
+export const terminalRunStatusValues = [
+  "success",
+  "input_required",
+  "failed",
+  "timeout",
+  "cancelled",
+] as const;
 export type TerminalRunStatus = (typeof terminalRunStatusValues)[number];
+
+/**
+ * The terminal statuses a runner outside the platform may report. `input_required` is not one: the
+ * platform asks the person through its own loop, and believes no other that says it did.
+ */
+export const reportedRunStatusValues = ["success", "failed", "timeout", "cancelled"] as const;
+export type ReportedRunStatus = (typeof reportedRunStatusValues)[number];
 
 /**
  * The `error` of a run a member cancelled. A run of a tree also ends `cancelled` by the run that

@@ -62,6 +62,11 @@ export function isFailedRunStatus(status: string | undefined): boolean {
   return status === "failed" || status === "timeout";
 }
 
+/** The run ended on calls the platform does not answer: an external tool's, or the agent's question. */
+export function handsOverCalls(status: string | undefined): boolean {
+  return status === "success" || status === "input_required";
+}
+
 export interface RunCall {
   /** `null` while the run is being launched (not created yet). */
   runId: string | null;
