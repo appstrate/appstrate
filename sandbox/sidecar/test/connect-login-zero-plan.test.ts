@@ -5,10 +5,8 @@
  * (empty `name`) when the manifest declares neither a usable
  * `delivery.env` nor a non-empty `delivery.http.name`.
  *
- * Rationale: the previous behaviour silently installed
- * `{ name: "", value: "" }`, which produced cryptic upstream 401s
- * with no operator-visible cause. The runtime now fails closed at boot so
- * the misconfiguration is surfaced where it can actually be fixed.
+ * Such a plan injects nothing: every call would get an upstream 401 with no
+ * operator-visible cause. Failing at boot names the misconfiguration.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -58,8 +56,6 @@ describe("runConnectLogin — zero-plan rejection (R8a)", () => {
         authKey: "primary",
         authType: "custom",
         authorizedUris: [],
-        // Empty header name — exactly the case the zero-plan path used
-        // to swallow. The runtime must now surface a clear error.
         deliveryHttp: { in: "header", name: "" } as any,
       }),
     ).rejects.toThrow(/no injectable credential/i);

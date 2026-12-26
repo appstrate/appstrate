@@ -283,6 +283,7 @@ describe("assertEncodableParameter", () => {
     }
     expect(caught).toBeInstanceOf(UnencodableParameterError);
     expect((caught as Error).message).toBe('Query parameter "key" cannot be percent-encoded');
+    expect(() => assertEncodableParameter("k\ud800", "v")).toThrow(UnencodableParameterError);
     expect(() => assertEncodableParameter("key", "\r\n\u0000 €😀")).not.toThrow();
   });
 });

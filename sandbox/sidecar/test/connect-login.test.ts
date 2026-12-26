@@ -399,11 +399,9 @@ describe("runConnectLogin", () => {
   });
 
   it("refuses to install a zero-plan injection when no header is injectable (R8a hardening)", async () => {
-    // R8a — the previous behaviour silently installed a `{ name: "" }`
-    // delivery plan, masking misconfigurations where the manifest declared
-    // neither `delivery.env` nor a non-empty `delivery.http.name`. The
-    // runtime now refuses the boot so operators see a clear error instead
-    // of upstream 401s with no obvious cause.
+    // R8a — a manifest with neither `delivery.env` nor a non-empty
+    // `delivery.http.name` delivers nothing: refusing the boot gives
+    // operators an error instead of upstream 401s with no obvious cause.
     const source = makeSource();
     const canned = {
       content: [

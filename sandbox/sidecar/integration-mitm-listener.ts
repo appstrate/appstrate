@@ -107,7 +107,6 @@ import {
 import { guardedFetch, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
 import {
   assertHttpFieldValue,
-  UnencodableParameterError,
   UnsendableValueError,
   withQueryParameter,
   type QueryCredential,
@@ -1301,11 +1300,7 @@ function buildOutbound(
     return { headers: out, queryCredential: injectedQueryCredential(injection) };
   } catch (err) {
     if (!(err instanceof UnsendableValueError)) throw err;
-    return {
-      invalid:
-        err instanceof UnencodableParameterError
-          ? "credential cannot be percent-encoded"
-          : "credential is not a valid header value",
-    };
+    // Names the header or the parameter, never the value.
+    return { invalid: err.message };
   }
 }

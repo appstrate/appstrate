@@ -207,10 +207,38 @@ function scrubTransportError(err: unknown, fields: Readonly<Record<string, strin
 const URL_BEARING_HEADERS = ["location", "content-location", "link", "refresh"] as const;
 
 /**
+ * `response` under `headers`, without its `url`, a failing body read scrubbed of `values` as a
+ * transport error is: Bun puts the request URL on that one too, and `Bun.serve` prints it. The body
+ * is relayed as the upstream wrote it.
+ */
+function withScrubbedBody(
+  response: Response,
+  headers: Headers,
+  values: Readonly<Record<string, string>>,
+): Response {
+  const reader = response.body?.getReader();
+  const body = reader
+    ? new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) controller.close();
+            else controller.enqueue(value);
+          } catch (err) {
+            controller.error(scrubTransportError(err, values));
+          }
+        },
+        cancel: (reason) => reader.cancel(reason),
+      })
+    : null;
+  const { status, statusText } = response;
+  return new Response(body, { status, statusText, headers });
+}
+
+/**
  * The response to a request whose query carried `credential`, as its caller may hold it: the pair
- * masked in the URL-bearing headers, no `url`, and a failing body read scrubbed as a transport
- * error is (Bun puts the request URL on that one too, and `Bun.serve` prints it). `REDACTED` rather
- * than `{{field}}`: the caller can call the URL as is. The body is relayed as the upstream wrote it.
+ * masked in the URL-bearing headers, the rest as {@link withScrubbedBody} leaves it. `REDACTED`
+ * rather than `{{field}}`: the caller can call the URL as is.
  */
 export function redactQueryCredential(
   response: Response,
@@ -222,23 +250,7 @@ export function redactQueryCredential(
     const value = headers.get(name);
     if (value !== null) headers.set(name, maskQueryCredential(value, credential));
   }
-  const reader = response.body?.getReader();
-  const body = reader
-    ? new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          try {
-            const { done, value } = await reader.read();
-            if (done) controller.close();
-            else controller.enqueue(value);
-          } catch (err) {
-            controller.error(scrubTransportError(err, scrubbedValues(fields, credential)));
-          }
-        },
-        cancel: (reason) => reader.cancel(reason),
-      })
-    : null;
-  const { status, statusText } = response;
-  return new Response(body, { status, statusText, headers });
+  return withScrubbedBody(response, headers, scrubbedValues(fields, credential));
 }
 
 function scrubbedValues(
@@ -306,7 +318,7 @@ export interface FetchApiCallOptions {
  * redirect off `authorized_uris` (when gated) is returned unfollowed, its 3xx as the upstream sent
  * it, unless the call substitutes a credential (then refused); so is any redirect of a
  * `ReadableStream` body, which cannot be replayed. The answer to a `queryCredential` goes through
- * {@link redactQueryCredential}.
+ * {@link redactQueryCredential}, that to any other templated call through {@link withScrubbedBody}.
  */
 export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFetchResult> {
   const { credentialFields: fields, queryCredential } = opts;
@@ -408,10 +420,14 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
         ...(opts.resolveHost ? { resolve: opts.resolveHost } : {}),
       },
     );
-    if (!queryCredential) return result;
+    const { response } = result;
+    if (!queryCredential) {
+      if (!substitutesCredential) return result;
+      return { ...result, response: withScrubbedBody(response, response.headers, fields) };
+    }
     return {
       ...result,
-      response: redactQueryCredential(result.response, queryCredential, fields),
+      response: redactQueryCredential(response, queryCredential, fields),
       finalUrl: maskQueryCredential(result.finalUrl, queryCredential),
     };
   } catch (err) {

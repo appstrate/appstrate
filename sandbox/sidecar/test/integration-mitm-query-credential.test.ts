@@ -151,7 +151,7 @@ describe("MITM listener — a credential in the query", () => {
   });
 
   it("refuses a value percent-encoding cannot write, on the first attempt and the replay", async () => {
-    const reason = "credential cannot be percent-encoded";
+    const reason = 'Query parameter "key" cannot be percent-encoded';
     const lone = plan({ value: "m1tm\ud800" });
     const first = await send({ plans: [lone] });
     expect(first.response.status).toBe(403);

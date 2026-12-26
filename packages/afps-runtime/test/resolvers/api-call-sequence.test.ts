@@ -195,6 +195,17 @@ describe("runApiCall — a credential in the query", () => {
     expect(await response.text()).toBe(`see ?${SENT}`);
   });
 
+  it("masks an echo nested in the final URL of a followed redirect", async () => {
+    const back = encodeURIComponent(`https://api.acme.com/v1?key=${encodeURIComponent(SECRET)}`);
+    const { outcome } = await callWithQueryKey([redirect(`/login?return_to=${back}`)], {
+      credentials: credentialSet(SECRET, { authorizedUris: ["https://api.acme.com/**"] }),
+    });
+    if (!outcome.ok) throw new Error("expected an answer");
+    expect(outcome.exchange.finalUrl).toBe(
+      "https://api.acme.com/login?return_to=https%3A%2F%2Fapi.acme.com%2Fv1%3Fkey%3DREDACTED",
+    );
+  });
+
   it("hands back a redirect off the allowlist, unfollowed, its Location masked", async () => {
     const nested = encodeURIComponent(encodeURIComponent(`/v1?${SENT}`));
     const { outcome, requested } = await callWithQueryKey([

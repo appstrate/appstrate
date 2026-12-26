@@ -296,7 +296,6 @@ function anySpelling(text: string): string {
  */
 export function maskQueryCredential(text: string, credential: QueryCredential): string {
   const { name, value } = credential;
-  if (value.length === 0) return text;
   const pair = new RegExp(
     `(?:(?<![\\w.~-])|(?<=%(?:25)*[\\dA-Fa-f]{2}))(${anySpelling(name)}${anySpelling("=")})${anySpelling(value)}`,
     "g",

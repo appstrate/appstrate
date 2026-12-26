@@ -215,6 +215,49 @@ describe("validateManifest", () => {
     });
   }
 
+  for (const [type, placement, message] of [
+    ["api_key", "cookie", /"cookie" is not accepted: a cookie is a request header.*name: "Cookie"/],
+    ["oauth2", "query", /"query" is not accepted on an oauth2 auth: .*RFC 9700/],
+    ["basic", "query", /"query" is not accepted on a basic auth: .*RFC 7617/],
+  ] as const) {
+    it(`gives the specific refusal of ${placement} on ${type}`, () => {
+      const result = validateManifest({
+        type: "integration",
+        name: "@acme/keyed",
+        version: "1.0.0",
+        schema_version: "0.3",
+        display_name: "Keyed",
+        source: { kind: "none" },
+        auths: {
+          key: {
+            type,
+            ...(type === "oauth2"
+              ? {
+                  authorization_endpoint: "https://auth.example.com/authorize",
+                  token_endpoint: "https://auth.example.com/token",
+                }
+              : {
+                  credentials: {
+                    schema: { type: "object", properties: { key: { type: "string" } } },
+                  },
+                }),
+            authorized_uris: ["https://api.example.com/**"],
+            delivery: {
+              http: {
+                in: placement,
+                name: "key",
+                value: `{$credential.${type === "oauth2" ? "access_token" : "key"}}`,
+              },
+            },
+          },
+        },
+        _meta: { "dev.appstrate/api": { auths: { key: {} } } },
+      });
+      expect(result.errors).toEqual([expect.stringMatching(message)]);
+      expect(result.errors[0]).toStartWith("auths.key.delivery.http.in: ");
+    });
+  }
+
   it("rejects every retired dependency key at once", () => {
     const result = validateManifest(
       validAgentManifest({ dependencies: { tools: {}, providers: {}, skills: {} } }),
