@@ -112,7 +112,7 @@ A run that ends on a path left behind resumes nothing. Its end is posted as a no
 ### Stop and restart
 
 - **Stopping** cancels the conversation's head like any run (`stop.ts`), whichever instance hosts it; what was written stays.
-- **An instance that stops** gives its messages the 30 seconds it gives its runs (`apps/api/src/lib/shutdown.ts`), then closes the ones still going as failed. What was stored stays, and the next message goes on from it.
+- **An instance that stops** gives its messages the 30 seconds it gives its runs (`apps/api/src/lib/shutdown.ts`), then closes the ones still going as failed. What was stored stays, and the next message goes on from it. A title being written is waited for: it is written once per conversation.
 - **An instance that dies** leaves a run without a heartbeat: the next boot or the watchdog closes it, with its `turn_end`, and the conversation is free again.
 
 ### Replying to a run

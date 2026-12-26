@@ -994,6 +994,8 @@ export class PiRunner {
     ];
     const requests = this.opts.requestMeter ?? createModelRequestMeter();
     const files = createFileRefusal(sessionModel.api);
+    // From here: a session still being built is left as soon as the run is stopped.
+    const abortRace = createAbortRace(signal, () => new Error("Run cancelled"));
     const session = await createPiSession({
       sdk,
       cwd,
@@ -1034,7 +1036,7 @@ export class PiRunner {
         : {}),
       requestMeter: requests,
       step: async (step, work) => {
-        const done = await work;
+        const done = await abortRace.race(work);
         if (step === "modelRuntime") markSetup("modelRuntimeMs");
         if (step === "resourceLoader") markSetup("resourceLoaderMs");
         return done;
@@ -1134,7 +1136,6 @@ export class PiRunner {
         }
       });
 
-      const abortRace = createAbortRace(signal, () => new Error("Run cancelled"));
       /**
        * Starts a prompt on a live signal only, and races it against the signal so the caller's
        * abort bubbles up at once.

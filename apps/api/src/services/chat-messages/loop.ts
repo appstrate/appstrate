@@ -316,8 +316,14 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     abortSignal.removeEventListener("abort", forwardAbort);
     // A subscription's usage is the run's own row, settled as the run ends: a request a stop cut
     // reports what it used a moment later. The proxy meters its calls itself.
-    if (modelBinding.metering.kind === "inline") {
-      await settledWithin(requests.settled(), windDownGraceMs);
+    if (
+      modelBinding.metering.kind === "inline" &&
+      !(await settledWithin(requests.settled(), windDownGraceMs))
+    ) {
+      logger.warn("chat message ends with a model request still unmetered", {
+        runId: input.runId,
+        graceMs: windDownGraceMs,
+      });
     }
     const { finishReason = "error" } = ending ?? {};
     await sink

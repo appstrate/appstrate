@@ -42,6 +42,7 @@ export function reachOf(
     );
   }
   const spaces = restricted && origin ? [origin] : acting;
+  if (spaces.length === 0) throw forbidden("You can act in no space of this organization.");
   const callerPermissions = callerGrants(spaces, restricted, author.orgHalf);
   const permissions = turnPermissions(callerPermissions, selection);
   return {

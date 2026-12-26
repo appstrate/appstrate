@@ -22,6 +22,7 @@ import {
 import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import { ianaTimeZone } from "../../lib/time-zone.ts";
 import type { AppEnv } from "../../types/index.ts";
+import { trackAudit } from "../audit.ts";
 import { authorOfRequest } from "./author.ts";
 import { ensureSession, titleFromText } from "./conversation.ts";
 import { launchMessage, type MessageRequest, type StartedMessage } from "./launch.ts";
@@ -108,7 +109,7 @@ async function titleConversation(
   const outcome = await ended;
   if (!outcome || prompt.kind !== "message") return;
   const userText = userEntryTitleText(prompt.parts);
-  await titleFirstTurn({
+  const titled = titleFirstTurn({
     sessionId,
     orgId,
     userId,
@@ -119,4 +120,6 @@ async function titleConversation(
     presetId: titleModel.presetId,
     credentialId: titleModel.subscriptionCredentialId,
   });
+  // Written once per conversation: a process that stops waits for it.
+  await trackAudit(titled);
 }

@@ -8,19 +8,18 @@
  * otherwise. A route that stops nothing still answers 204, and generation runs on, billing tokens.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import { chatOf } from "../../../apps/api/test/helpers/chat.ts";
+import { chatOf, useChatScript } from "../../../apps/api/test/helpers/chat.ts";
 import { seedConversation, seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
 import { waitUntil } from "../../../apps/api/test/helpers/run-connection-fixtures.ts";
 import {
   hang,
   runEnded,
-  scriptProvider,
   seedScriptedModel,
 } from "../../../apps/api/test/helpers/scripted-model.ts";
 import { getPubSub } from "../../../apps/api/src/infra/index.ts";
@@ -28,32 +27,24 @@ import { getPubSub } from "../../../apps/api/src/infra/index.ts";
 describe("POST /api/orgs/:orgId/chat/sessions/:id/stop", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
-  let restore: () => void;
-  /** The model requests nobody answers, in progress. */
-  let waiting: number;
+  const script = useChatScript();
 
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "chatstop" });
     chat = chatOf(ctx);
     await seedScriptedModel(ctx.orgId);
-    waiting = 0;
-    restore = scriptProvider((_body, signal) => {
-      waiting += 1;
-      return hang(signal);
-    });
   });
-
-  afterEach(() => restore());
 
   /** Conversations whose answer is being written, each with its message's run. */
   async function answering(count: number): Promise<{ id: string; runId: string }[]> {
+    const { requests } = script((_request, signal) => hang(signal));
     const going = [];
     for (let i = 0; i < count; i += 1) {
       const id = chat.newId();
       going.push({ id, runId: await chat.accepted(id, "raconte") });
     }
-    await waitUntil("the model requests", async () => waiting === count);
+    await waitUntil("the model requests", async () => requests.length === count);
     return going;
   }
 

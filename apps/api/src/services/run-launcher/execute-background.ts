@@ -3,7 +3,6 @@
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
-import { isChatMessage } from "../chat-messages/is-chat-message.ts";
 import { updateRun } from "../state/runs.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -110,7 +109,6 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       spaceId,
       status: "started",
       packageEphemeral,
-      ...(isChatMessage(started) ? { messageSessionId: started.messageSessionId } : {}),
       ...(input.integrationsUnbound ? { integrationsUnbound: input.integrationsUnbound } : {}),
     });
     return true;

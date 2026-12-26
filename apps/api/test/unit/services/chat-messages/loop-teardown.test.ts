@@ -212,6 +212,36 @@ describe("message loop teardown", () => {
     TURN_TIMEOUT_MS,
   );
 
+  for (const [ends, deadlineMs] of [
+    ["cancelled", undefined],
+    ["deadline", 1_000],
+  ] as const) {
+    it(
+      `ends as ${ends} while its session is still being built`,
+      async () => {
+        const steps: TranscriptEntryBody[] = [];
+        const stop = new AbortController();
+        const outcome = await runMessageLoop(
+          messageLoopInput({
+            modelBinding: BINDING,
+            sink: { append: async () => 2, end: async (ending) => void steps.push(ending.step) },
+            platformMcp: mcpTransport(),
+            abortSignal: stop.signal,
+            createSession: () => {
+              if (ends === "cancelled") stop.abort(new Error("stopped by user"));
+              return new Promise(() => {});
+            },
+            windDownGraceMs: WIND_DOWN_GRACE_MS,
+            ...(deadlineMs ? { deadlineMs } : {}),
+          }),
+        );
+        expect(outcome.finishReason).toBe(ends);
+        expect(steps).toMatchObject([{ type: "turn_end", data: { finish_reason: ends } }]);
+      },
+      TURN_TIMEOUT_MS,
+    );
+  }
+
   it(
     "stores every entry handed before the turn ends, when its closing throws",
     async () => {

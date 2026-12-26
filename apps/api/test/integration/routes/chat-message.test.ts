@@ -18,6 +18,7 @@ import {
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -32,7 +33,7 @@ import {
 } from "../../helpers/chat.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createOrgModel, waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { hang, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
   seedModelConfigFor,
   seedOrgModelProviderOAuth,
@@ -378,13 +379,33 @@ describe("a message of the chat", () => {
       expect(spent.filter((row) => row.runId === null)).toHaveLength(1);
     });
 
+    it("is waited for by a process that stops", async () => {
+      const written = Promise.withResolvers<string>();
+      const { titles } = script(
+        () => "Il fait beau.",
+        () => written.promise,
+      );
+      const id = chat.newId();
+      await chat.say(id, "quel temps fait-il ?");
+      await waitUntil("the title request", async () => titles.length === 1);
+      const drained = drainAudits(5_000);
+      written.resolve("Météo du jour");
+      expect(await drained).toMatchObject({ drained: true });
+      expect((await chat.row(id))!.title).toBe("Météo du jour");
+    });
+
     it("holds nobody: the next message goes while it is being written", async () => {
-      const { titles } = script(() => "Oui.", hang);
+      const written = Promise.withResolvers<string>();
+      const { titles } = script(
+        () => "Oui.",
+        () => written.promise,
+      );
       const id = chat.newId();
       await chat.say(id, "un");
       await waitUntil("the title request", async () => titles.length === 1);
       expect((await chat.say(id, "deux")).status).toBe("success");
       expect((await chat.row(id))!.title).toBe("Un");
+      written.resolve("Titre");
     });
   });
 
