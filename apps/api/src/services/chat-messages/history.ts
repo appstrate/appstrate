@@ -9,7 +9,8 @@
  */
 
 import { platformPartText, type TranscriptEntry } from "@appstrate/core/transcript";
-import { isImageMime } from "@appstrate/core/mime";
+import { isImageMime, isRasterImageMime } from "@appstrate/core/mime";
+import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import type { SummaryCheckpoint, TranscriptHost } from "@appstrate/runner-pi";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import { offerScopeOf, splitJsonText } from "@appstrate/core/connect-offer";
@@ -35,20 +36,33 @@ export interface UserTextContext {
   pdfReceipts?: ReadonlyMap<string, string>;
 }
 
-function attachmentLine(
+type FilePart = Extract<UserPart, { type: "file" }>;
+
+/** What the model is told of an image whose pixels are not in the request. */
+function absentImageNote(
   key: string,
-  part: Extract<UserPart, { type: "file" }>,
-  context: UserTextContext,
-): string {
-  let note = "";
-  if (isImageMime(part.mime_type)) {
-    if (!context.fileDelivery.image) {
-      note = " — you cannot view images with this model: say so rather than guess its content";
-    } else if (!context.sent.get(key)?.has(part.uri)) {
-      note =
-        " — its pixels are not part of this request (too old, too large or an unsupported format): say so rather than guess its content";
-    }
+  part: FilePart,
+  { fileDelivery, sent }: UserTextContext,
+): string | undefined {
+  if (!isImageMime(part.mime_type)) return undefined;
+  if (!fileDelivery.image) {
+    // A conversation can change models. Told only that it cannot view images, the new one calls
+    // what the previous one read from this one an invention: the note says where that came from.
+    return "only a model that views images can read it, and you now run as one that cannot. What your earlier answers say of it was read from the image and stands: repeat it as such. For the rest, say you cannot view it rather than guess";
   }
+  if (sent.get(key)?.has(part.uri)) return undefined;
+  // What a request may carry, `read` returns too: the image was sent and has expired, or its own
+  // message had no room for it. A model told only that it is absent takes back what it answered
+  // when it saw it.
+  if (isRasterImageMime(part.mime_type) && (part.size ?? 0) <= RESOURCE_BLOB_MAX_BYTES) {
+    return "not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read` with this URI";
+  }
+  return "never sent to you: too large or an unsupported format. Say so rather than guess its content";
+}
+
+function attachmentLine(key: string, part: FilePart, context: UserTextContext): string {
+  const absent = absentImageNote(key, part, context);
+  const note = absent ? ` — ${absent}` : "";
   const size = part.size !== undefined ? `, ${formatBytes(part.size)}` : "";
   const line = `[Attached file: ${part.name ?? UNNAMED_FILE} — ${part.uri} — ${part.mime_type}${size}${note}]`;
   const receipt =

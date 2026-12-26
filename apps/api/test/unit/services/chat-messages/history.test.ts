@@ -2,14 +2,15 @@
 
 /**
  * What a conversation adds to the shared rebuild of a transcript (`runner-pi`'s
- * `transcript-history`): the preset that wrote each message, the notices of the runs it launched.
- * What a user entry reads as (`userModelText`) is asserted through the user entry
- * (`user-entry`).
+ * `transcript-history`): the preset that wrote each message, the notices of the runs it launched,
+ * what the model is told of an attached image it is not sent.
  */
 
 import { describe, it, expect } from "bun:test";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
+import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import type { HistoryModel } from "@appstrate/runner-pi";
+import { userModelText } from "../../../../src/services/chat-messages/history.ts";
 import { buildConversationHistory } from "./conversation-history.ts";
 
 const MODEL: HistoryModel = {
@@ -177,5 +178,61 @@ describe("buildConversationHistory", () => {
       );
       expect(modelOf(history)).not.toBe("preset-1");
     });
+  });
+});
+
+describe("an attached image", () => {
+  const URI = "appfile://file_chart";
+  const READABLE =
+    " — not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read` with this URI]";
+  const NEVER_SENT =
+    " — never sent to you: too large or an unsupported format. Say so rather than guess its content]";
+  const TEXT_ONLY =
+    " — only a model that views images can read it, and you now run as one that cannot. What your earlier answers say of it was read from the image and stands: repeat it as such. For the rest, say you cannot view it rather than guess]";
+
+  const line = (
+    file: { mime_type?: string; size?: number },
+    { image = true, sent = false } = {},
+  ): string =>
+    userModelText(
+      { id: "1", parts: [{ type: "file", uri: URI, mime_type: "image/png", ...file }] },
+      {
+        fileDelivery: { image, pdf: false },
+        sent: new Map(
+          sent
+            ? [["1", new Map([[URI, { type: "image", data: "AQID", mimeType: "image/png" }]])]]
+            : [],
+        ),
+      },
+    ).join();
+
+  it("has no note while its pixels are in the request", () => {
+    expect(line({ size: 1024 }, { sent: true })).toEndWith("image/png, 1.0 KB]");
+  });
+
+  it("keeps the model's earlier answers and names `read` once it is no longer sent", () => {
+    for (const mime_type of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+      expect(line({ mime_type, size: RESOURCE_BLOB_MAX_BYTES })).toEndWith(READABLE);
+    }
+  });
+
+  it("sends to `read` for an image of unknown size, which answers for it", () => {
+    expect(line({})).toEndWith(READABLE);
+  });
+
+  it("was never sent over the size a request or `read` carries", () => {
+    expect(line({ size: RESOURCE_BLOB_MAX_BYTES + 1 })).toEndWith(NEVER_SENT);
+  });
+
+  it("was never sent in a format no model is sent", () => {
+    for (const mime_type of ["image/heic", "image/tiff", "image/svg+xml"]) {
+      expect(line({ mime_type, size: 1024 })).toEndWith(NEVER_SENT);
+    }
+  });
+
+  it("keeps the earlier answers for a model that takes no image, whatever the image", () => {
+    for (const size of [1024, RESOURCE_BLOB_MAX_BYTES + 1]) {
+      expect(line({ size }, { image: false })).toEndWith(TEXT_ONLY);
+    }
   });
 });
