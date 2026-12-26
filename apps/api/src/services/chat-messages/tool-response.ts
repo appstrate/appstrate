@@ -8,17 +8,6 @@ import type { ToolResponseRecord } from "@appstrate/runner-pi";
 import { datedConnectOffers } from "@appstrate/core/connect-offer";
 import type { PiToolResult } from "./tool-result.ts";
 
-/**
- * Strip an `mcp__<server>__` prefix so tool names match the bare MCP names
- * (`mcp__platform__search` → `search`). Tool names may themselves contain `__`, so the split
- * drops exactly the `mcp` + server segments. Non-MCP names pass through.
- */
-export function stripMcpToolPrefix(name: string): string {
-  const parts = name.split("__");
-  if (parts.length >= 3 && parts[0] === "mcp") return parts.slice(2).join("__");
-  return name;
-}
-
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
@@ -39,7 +28,6 @@ const RESPONSE_BYTE_LIMIT = TRANSCRIPT_ENTRY_BYTE_LIMIT - 16 * 1024;
  * the answer the user reads as it is, for the turn alone: the response says `shownToUser`.
  */
 export function chatToolResponse(
-  _toolName: string,
   result: unknown,
   isError: boolean,
 ): ToolResponseRecord & Pick<PiToolResult, "endedRunId" | "shownAnswer"> {

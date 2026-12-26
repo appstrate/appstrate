@@ -6,9 +6,8 @@
  */
 
 import { parseBearer } from "@appstrate/core/bearer";
-import type { SubscriptionModelRequests } from "@appstrate/core/chat-contract";
 import { isDeadOAuthCredentialStatus } from "@appstrate/core/sidecar-types";
-import { tokenRequestAuth } from "@appstrate/runner-pi";
+import { tokenRequestAuth, type SubscriptionModelRequests } from "@appstrate/runner-pi";
 import { ApiError } from "../../lib/errors.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
 import { inProcessRunTransport } from "../run-launcher/run-transport.ts";

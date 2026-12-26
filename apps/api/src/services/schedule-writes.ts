@@ -57,23 +57,9 @@ import {
   sameRecord,
   sameSet,
 } from "./schedule-connections.ts";
-import {
-  assertScheduleActorValid,
-  loadSchedule,
-  type NewSchedule,
-  type SchedulePatch,
-} from "./scheduler.ts";
+import { assertScheduleActorValid, type NewSchedule, type SchedulePatch } from "./scheduler.ts";
 
-// Both maps are the shared launch rules (`lib/launch-schemas.ts`). A schedule
-// freezes them onto the row and replays them on every tick, which is what makes
-// a second, drifting copy expensive here: the write answers 200 once and every
-// subsequent fire is silently wrong.
-
-/**
- * The 400 a schedule's stored input earns when it no longer satisfies the
- * agent's schema. One shape for the create route and the update route, so the
- * two cannot answer the same bad body differently.
- */
+/** The one 400 of a stored input that does not satisfy the agent's schema, on create and update. */
 function scheduleInputInvalid(errors: { field: string; message: string }[]): ApiError {
   return validationFailed(
     errors.map((e) => ({
@@ -86,28 +72,10 @@ function scheduleInputInvalid(errors: { field: string; message: string }[]): Api
 }
 
 /**
- * Refuse a cron/timezone pair the scheduler could never turn into a fire.
- *
- * `timezone` used to be a bare `z.string()` next to an `isValidCron`-gated
- * `cron_expression`, and an unknown zone is silent all the way down:
- * `CronExpressionParser.parse(expr, { tz })` accepts it and only `.next()`
- * throws, which `computeNextRun` swallows into `null` (row written with
- * `next_run_at = NULL`) and BullMQ's `getNextMillis` swallows into `undefined`
- * (no repeat job registered at all). The API answered `201 { enabled: true }`
- * for a schedule that would never run — no log line, no failed run, no
- * `failSchedule`.
- *
- * The gate is `computeNextRun` ITSELF rather than a zone allowlist
- * (`Intl.supportedValuesOf("timeZone")`) or a `new Intl.DateTimeFormat` probe.
- * An allowlist is a second source of truth that can disagree with the parser
- * — it already does, on the offset and `Etc/*` forms cron-parser accepts —
- * whereas this runs the exact function `createSchedule` / `updateSchedule`
- * call to fill `next_run_at`, over the same `cron-parser` version BullMQ
- * resolves for `getNextMillis`. Whatever this accepts therefore produces a
- * real `next_run_at` AND a registered repeat job, by construction.
- *
- * The cron check stays separate so a bad expression keeps blaming
- * `cron_expression`; past it, a `null` can only come from the zone.
+ * Refuses a cron/timezone pair no fire can come of. An unknown zone is silent all the way down:
+ * `computeNextRun` answers `null` and BullMQ registers no repeat job. So the judge is
+ * `computeNextRun` itself, which fills `next_run_at`, not a list of zones that could disagree with
+ * the parser. The cron is checked apart, so that a bad expression blames `cron_expression`.
  */
 export function assertFirable(cronExpression: string, timezone: string): void {
   if (!isValidCron(cronExpression)) {
@@ -131,21 +99,8 @@ export function assertFirable(cronExpression: string, timezone: string): void {
 }
 
 /**
- * Did this patch MOVE the draft selector, or merely echo the one already
- * stored?
- *
- * A stored value is not an act. The edit form reads the row, renders it, and
- * posts every field back, so `version_override: "draft"` arrives on a patch
- * whose author only touched the cron expression — and judging the echo refuses
- * that cron edit to every space member who did not write the AGENT, for a
- * working copy the request never asked to run. The row's selector was judged
- * when it was written, by whoever wrote it; re-deciding it on each subsequent
- * write would make authority a property of the last editor rather than of the
- * one who chose the draft.
- *
- * Only a value the patch CHANGES is a decision, and then the value judged is
- * the new one. Clearing it (`null`) is never refused: dropping back to the
- * published default takes nothing away from anyone.
+ * Whether this patch moves the draft selector. A value merely echoed is not an act: a form posts
+ * every field back, and its author may not write the agent whose draft was chosen before them.
  */
 function draftSelectorMoved(patched: string | null | undefined, stored: string | null): boolean {
   if (patched === undefined) return false;
@@ -153,19 +108,9 @@ function draftSelectorMoved(patched: string | null | undefined, stored: string |
 }
 
 /**
- * The same question, per dependency: the subset of `dependency_overrides` this
- * patch actually MOVES.
- *
- * Judged key by key rather than map by map, because the map is judged key by
- * key — authority over `@a/skill`'s draft says nothing about `@b/skill`'s — and
- * because the form posts the whole map back. A key whose value is unchanged was
- * already proven at the write that introduced it; a key this patch DROPS takes
- * a draft away, which needs no authority at all.
- *
- * AUTHORITY ONLY. Whether a key names a declared dependency at all is a
- * property of the map and the EFFECTIVE manifest together, and `version_override`
- * moves that manifest under a map nothing touched — so the form half is gated
- * on the pair, not on this delta. Do not re-attach it here.
+ * The entries of `dependency_overrides` this patch moves: authority over a draft is judged key by
+ * key, and a dropped key needs none. Whether each key names a declared dependency is judged over
+ * the whole map instead, which `version_override` can invalidate alone.
  */
 function movedDependencyOverrides(
   patched: Readonly<Record<string, string>> | null | undefined,
@@ -180,37 +125,9 @@ function movedDependencyOverrides(
 }
 
 /**
- * Validate a schedule's stored input against the manifest the schedule will
- * actually FIRE — not the editor's working copy.
- *
- * `getPackage()` returns `packages.draft_manifest`, but the fire path resolves
- * `version_override` through `resolveAgentRunVersion` (`services/scheduler.ts`),
- * and with no override that selector means the PUBLISHED version, never the
- * draft. Validating the draft here judged a definition the schedule will never
- * execute, and every disagreement between the two became a `201` followed by a
- * permanent, silent failure at every tick:
- *
- *  - a published schema requiring a field the draft dropped → accepted, then
- *    `failSchedule` on every fire;
- *  - an agent with NO published version → accepted, then a 404
- *    `no_published_version` on every fire (while `POST …/run` correctly 404s
- *    at the call);
- *  - the file-input refusal below — the whole reason this check exists — read
- *    a manifest that never runs, so an agent whose PUBLISHED schema has a file
- *    field was schedulable.
- *
- * Resolving first is what `routes/runs.ts` already does for a manual launch;
- * this is the same order on the surface that keeps its verdict forever.
- *
- * Authority over the DRAFT is decided by the caller, not here: create judges
- * the selector it receives, update judges only one that MOVES
- * ({@link draftSelectorMoved}). Both do it at the WRITE and never at fire time
- * — the authority is a property of the principal who writes the row, frozen
- * onto it exactly as `connection_overrides` are, and `services/scheduler.ts`
- * runs with no Hono context and deliberately re-checks nothing. The definition
- * judged here is the one the selector resolves to, including a `draft` the
- * caller did not judge, because the input has to be validated against the
- * manifest that will actually fire.
+ * Validates a schedule's stored input against the manifest its fires replay, never the editor's
+ * working copy: a disagreement accepted here fails at every tick. Who may choose the draft is
+ * judged by the caller, at the write: a fire has no request to judge it from.
  */
 function assertScheduleTargetValid(args: {
   /** The agent at the version every fire replays ({@link scheduledDefinition}). */
@@ -224,11 +141,8 @@ function assertScheduleTargetValid(args: {
     throw invalidRequest("Cannot schedule agents with file inputs");
   }
 
-  // The author defaults and the editor's stored values sit UNDER the
-  // schedule's own frozen values, so a required field the editor already
-  // answers must not be demanded again here. A schedule value naming a locked
-  // field is refused (400 `locked_input_field`) at this write rather than
-  // silently each tick.
+  // The editor's stored values sit under the schedule's own, so a required field they answer is not
+  // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
   const resolution = resolveAndValidateScheduleInput({
     inputSchema,
     editorDefaults: args.packageSettings.values,
@@ -250,28 +164,9 @@ async function scheduledDefinition(
   return (await resolveAgentRunVersion(agent, versionOverride)).agent;
 }
 
-/**
- * The bare schedule row for the two write routes (no per-caller counters), or the 404 every
- * `/schedules/:id` route answers. Who may act on it is the route's `assertMayGovern`.
- */
-export async function loadScheduleOr404(id: string, scope: SpaceScope) {
-  const schedule = await loadSchedule(id, scope);
-  if (!schedule) {
-    throw notFound(`Schedule '${id}' not found`);
-  }
-  return schedule;
-}
-
-// Schedule execution identity, chosen by an admin from the form.
-// XOR — exactly one of userId / endUserId. Omitted at create → defaults to
-// the caller (`getActor`). Omitted at update → actor left untouched. The actor
-// can never be cleared (a schedule always has an identity).
-// `strictObject` BEFORE `.refine()` — `.refine()` returns a ZodPipe on which
-// `.strict()` is no longer chainable, and the enclosing bodies' own `.strict()`
-// only closes their ROOT. Without it, `{ actor: { userId, endUserIds } }`
-// strips the typo, the XOR below counts exactly one key and the schedule is
-// frozen onto the WRONG identity with a 201 as the only receipt — the very
-// failure {@link createScheduleSchema}'s docstring closes the root against.
+// The identity a schedule runs as: exactly one of the two ids. Omitted at create, the caller; at
+// update, unchanged. `strictObject` before `.refine()`, which returns a pipe `.strict()` does not
+// chain on: a mistyped key would be stripped, and the schedule frozen onto the wrong identity.
 const actorSchema = z
   .strictObject({
     userId: z.string().min(1).optional(),
@@ -338,24 +233,11 @@ export function selectedActor(
   return actorFromIds(selected?.userId ?? null, selected?.endUserId ?? null);
 }
 
-/**
- * Resolves + validates a selected schedule actor against the org/space scope.
- * Validates org membership (user) or space ownership (end-user) so a schedule
- * can never be pinned to an identity outside the caller's tenant. Returns
- * `fallback` when no actor was selected (the create-route default).
- */
+/** The selected actor, within the caller's tenant: a member of the organization, an end user of the space. */
 async function resolveScheduleActor(
   scope: SpaceScope,
-  selected: { userId?: string; endUserId?: string } | undefined,
-  fallback?: Actor,
+  selected: z.output<typeof actorSchema>,
 ): Promise<Actor> {
-  if (!selected || (!selected.userId && !selected.endUserId)) {
-    if (fallback) return fallback;
-    throw invalidRequest("actor.userId or actor.endUserId is required", "actor");
-  }
-  if (selected.userId && selected.endUserId) {
-    throw invalidRequest("actor.userId and actor.endUserId are mutually exclusive", "actor");
-  }
   if (selected.userId) {
     const member = await getOrgMember(scope.orgId, selected.userId);
     if (!member) {
@@ -363,8 +245,7 @@ async function resolveScheduleActor(
     }
     return { type: "user", id: selected.userId };
   }
-  // endUserId present. Translate getEndUser's 404 into a 400 so both actor
-  // branches report an invalid selection consistently as a bad request.
+  // Its 404 becomes a 400: both ids are an invalid selection.
   try {
     await getEndUser(scope, selected.endUserId!);
   } catch (err) {
@@ -376,13 +257,7 @@ async function resolveScheduleActor(
   return { type: "end_user", id: selected.endUserId! };
 }
 
-/**
- * `.strict()`: an unknown field is a
- * 400, never a silent drop. A schedule is the strongest case for it — the other
- * launch surfaces mis-execute ONE run, whereas a schedule freezes exactly these
- * fields onto `package_schedules` and replays them on every fire, so a stripped
- * field is a wrong run forever with a 201 as the only receipt.
- */
+/** `.strict()`: a field stripped in silence would be a wrong run at every fire. */
 export const createScheduleSchema = z
   .object({
     name: z.string().overwrite(toPgSafe).optional(),
@@ -427,7 +302,7 @@ export function scheduleVersion(schedule: { updatedAt: string }): number {
 }
 
 /** What a schedule will fire when its agent changes with it: not stored yet, so handed in. */
-interface FiringAgent {
+export interface FiringAgent {
   agent: LoadedPackage;
   packageSettings: PackageSettingsInForce;
 }
@@ -449,17 +324,11 @@ export async function prepareScheduleCreate(
   assertFirable(data.cron_expression, data.timezone);
 
   const packageSettings = settings ?? (await getPackageSettingsInForce(scope, agent.id));
-  // A creation names every selector it carries, so every one of them is an
-  // act: `version_override: "draft"` here IS the request to freeze the
-  // author's working copy onto a row that replays it forever.
+  // A creation chooses every selector it carries, so each is judged.
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
   assertScheduleTargetValid({ definition: effectiveAgent, packageSettings, input: data.input });
-  // The same proof for every dependency the schedule opts into its working
-  // copy — frozen onto the row here, replayed unchecked at every fire. A
-  // key the effective manifest does not declare is refused here as a
-  // malformed request, rather than freezing onto the row and 400-ing at
-  // every tick.
+  // Refused here, not at every tick: a key the effective manifest does not declare.
   assertConnectionOverridesAllowed(
     effectiveAgent.manifest as unknown as Record<string, unknown>,
     data.connection_overrides,
@@ -472,11 +341,9 @@ export async function prepareScheduleCreate(
 
   // Before resolving the actor, so a refused caller cannot probe who is a member.
   assertMayGovern(c, selectedActor(data.actor), "name");
-  const actor = await resolveScheduleActor(scope, data.actor, getActor(c));
+  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : getActor(c);
 
-  // Reject a `model_id_override` that references no real model up front, so
-  // a bad id fails at schedule-create time instead of silently each tick.
-  // Kept for its 404: the cascade below falls through silently on an unknown id.
+  // For its 404: the cascade below falls through silently on an unknown id.
   await assertExplicitModelExists(scope.orgId, data.model_id_override);
   // A schedule has no payer: its EFFECTIVE model (override, else the agent's model here,
   // else the org default) must be bound to an organization credential.
@@ -586,10 +453,8 @@ export async function prepareScheduleUpdate(
   audit: ContextAuditInput | null;
 }> {
   const scope = getSpaceScope(c);
-  // Only when this patch touches either half: an unrelated patch (say
-  // `{enabled:false}`) on a row written before this gate existed must stay
-  // applicable. `updateSchedule` recomputes `next_run_at` from the EFFECTIVE
-  // pair, so that is the pair checked here — same `??` fallbacks.
+  // Only when the patch touches either half, over the effective pair: an unrelated patch must stay
+  // applicable whatever the row holds.
   if (data.cron_expression !== undefined || data.timezone !== undefined) {
     assertFirable(
       data.cron_expression ?? existing.cron_expression,
@@ -597,15 +462,10 @@ export async function prepareScheduleUpdate(
     );
   }
 
-  // The agent's settings in force — read once and shared by the
-  // locked-field refusal and the generation-config reconciliation below,
-  // which can both run on the same request.
   const packageSettings =
     firing?.packageSettings ?? (await getPackageSettingsInForce(scope, existing.packageId));
 
-  // The selector this row will replay after the patch: `null` clears the
-  // override, i.e. back to the unified default; omitted leaves whatever the
-  // row already holds. Every judgement below is made against THIS value.
+  // The selector the row replays after the patch: every judgement below is made against it.
   const nextVersionOverride =
     (data.version_override !== undefined ? data.version_override : existing.version_override) ??
     undefined;
@@ -616,37 +476,12 @@ export async function prepareScheduleUpdate(
       ? Promise.resolve(firing.agent)
       : (fired ??= scheduledDefinition(existing.packageId, scope.orgId, nextVersionOverride));
 
-  // A `version_override` this patch MOVES is an act and proves itself; one it
-  // merely echoes back was judged at the write that chose it. Outside the
-  // input gate on purpose: that gate asks "does the manifest decision move",
-  // and a selector that moves always does, while a patch that only re-sends
-  // it must reach the input validation without being refused.
   if (draftSelectorMoved(data.version_override, existing.version_override)) {
     await assertDraftSelectorAllowed(c, existing.packageId, data.version_override);
   }
 
-  // Same resolve-and-validate the create route runs, for the same stated
-  // reason: refuse at THIS write rather than silently at every tick. A PATCH
-  // replacing `input` with a wrong-typed or incomplete value used to answer
-  // 200 and then die on every subsequent fire, visible only in the
-  // schedule's failure record.
-  //
-  // Gated on the patch actually MOVING the manifest decision, which is
-  // exactly `input` and `version_override` — the only two request fields
-  // `assertScheduleTargetValid` reads (its other two arguments, the agent
-  // and the space-level `packageSettings`, are not patchable from here). Run
-  // unconditionally, it also judged patches that cannot invalidate anything,
-  // and its resolve step 404s `no_published_version` on an agent that has
-  // never been published. Schedules on such agents exist — POST accepted
-  // them before this gate — so `{"enabled": false}` on one answered 404 and
-  // an operator could no longer disable a misfiring legacy schedule, only
-  // delete it. A patch that merely REDUCES what the row does must always be
-  // applicable; one that changes what it fires is what has to prove itself.
-  //
-  // `data.input ?? existing.input` because a patch that moves only
-  // `version_override` must still be checked against the input the row will
-  // keep replaying (and vice versa) — the pair is validated together, the
-  // gate only decides whether to look at all.
+  // Only when the patch moves the input or the manifest, as a pair: a patch that reduces what the row
+  // does (`enabled: false`) must apply even to an agent whose version no longer resolves.
   if (data.input !== undefined || data.version_override !== undefined) {
     assertScheduleTargetValid({
       definition: await firedDefinition(),
@@ -655,25 +490,8 @@ export async function prepareScheduleUpdate(
     });
   }
 
-  // `dependency_overrides` is judged in two halves, and they do NOT share a
-  // trigger.
-  //
-  // FORM — "does this key name a dependency the manifest declares?" — is a
-  // property of the (map, effective manifest) PAIR, and `version_override`
-  // moves the manifest. A patch sending `{version_override:"draft"}` alone
-  // re-points the row at a definition that may no longer declare the skill
-  // the stored map pins, so the map has to be re-judged against the new
-  // target even though not one of its entries moved. Gated on `movedDeps`
-  // alone, the write would answer 200 and the row would 400 in
-  // `freezeRunSpawnDependencies` at every tick: the silent permanent
-  // failure `assertScheduleTargetValid` exists to prevent. So the
-  // form half runs whenever EITHER half of the pair moves, over the WHOLE
-  // effective map — the one the row will replay, not the patch's delta.
-  //
-  // AUTHORITY — "may I pin `draft` on that package?" — stays on the moving
-  // entries only, judged package by package by `movedDependencyOverrides`:
-  // re-sending a stored selector is not asking for it again, and a key this
-  // patch DROPS takes a draft away.
+  // Judged in two halves. Form: whether each key names a declared dependency, over the whole map the
+  // row will replay, whenever the map or the manifest moves. Authority: over the moved entries alone.
   const effectiveDependencyOverrides =
     data.dependency_overrides !== undefined
       ? data.dependency_overrides
@@ -687,25 +505,14 @@ export async function prepareScheduleUpdate(
     effectiveDependencyOverrides &&
     Object.keys(effectiveDependencyOverrides).length > 0
   ) {
-    // The manifest the keys are judged against is the one this row will
-    // FIRE, so a patch that only moves the dependency map still resolves it —
-    // adding an override changes what the schedule executes, and that is the
-    // half of a patch that has to prove itself.
     const targetManifest = (await firedDefinition()).manifest as unknown as Record<string, unknown>;
     assertDependencyOverrideKeysDeclared(targetManifest, effectiveDependencyOverrides);
     if (movedDeps && Object.keys(movedDeps).length > 0) {
-      // Re-runs the key gate over the moving subset — a subset of the map
-      // just cleared, so it can only pass. Kept whole rather than reaching
-      // for `assertDraftSelectorAllowed` directly: the form-before-authority
-      // ordering is stated inside that helper and no caller should be able
-      // to order the two wrong.
       await assertDependencyDraftOverridesAllowed(c, movedDeps, targetManifest);
     }
   }
 
-  // Reject a `model_id_override` that references no real model (no-op when
-  // the field isn't part of this patch). Kept for its 404: the cascade below
-  // falls through silently on an unknown id.
+  // For its 404: the cascade below falls through silently on an unknown id.
   await assertExplicitModelExists(scope.orgId, data.model_id_override);
   let generationConfigOverride = data.generation_config_override;
   const reconcilesGeneration =
@@ -748,29 +555,22 @@ export async function prepareScheduleUpdate(
     }
   }
 
-  // Re-point the actor when the caller selected one (validated against
-  // this org/space scope). `undefined` leaves the existing actor untouched.
   assertMayGovern(c, selectedActor(data.actor), "name");
   const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
 
-  // Only a *real* identity change invalidates frozen connection picks. Picking
-  // the same actor (or omitting it) leaves overrides untouched.
   // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
   const existingActor = actorFromIds(existing.userId, existing.endUserId)!;
   const actorChanged =
     !!actor && (actor.type !== existingActor.type || actor.id !== existingActor.id);
 
-  // On a real change, frozen `connection_overrides` reference the previous
-  // identity's connections — reset them unless this patch supplies fresh
-  // picks, forcing a re-pick under the new identity.
+  // The stored picks are the previous identity's connections: dropped unless the patch brings its own.
   let connectionOverrides =
     actorChanged && data.connection_overrides === undefined ? null : data.connection_overrides;
 
   const nextActor = actor ?? existingActor;
   let nextOverrides =
     connectionOverrides !== undefined ? connectionOverrides : existing.connection_overrides;
-  // FORM, on the same trigger as the dependency map above: either half of the
-  // (map, fired manifest) pair moving re-judges the whole map the row replays.
+  // Form, on the same trigger as the dependency map above.
   if (
     (data.version_override !== undefined || data.connection_overrides !== undefined) &&
     nextOverrides &&

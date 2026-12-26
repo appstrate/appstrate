@@ -36,7 +36,7 @@ import {
   type PlatformPromptOptions,
   type RunLauncher,
 } from "@appstrate/afps-runtime/bundle";
-import { applyOperationIndexPolicy } from "@appstrate/core/chat-contract";
+import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getEnv } from "@appstrate/env";
 import { inputFilePath } from "@appstrate/runner-pi";

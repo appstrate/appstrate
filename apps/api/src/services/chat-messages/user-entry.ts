@@ -2,25 +2,22 @@
 
 /** The `user` entry a submitted message becomes (`@appstrate/core/transcript`). */
 
-import type { z } from "zod";
-import type { ResolvedChatAttachment } from "@appstrate/core/chat-contract";
-import type { submittedChatMessageSchema } from "@appstrate/core/chat-message";
-import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
+import { AGENT_PROMPT_PART_TYPE, type SubmittedChatMessage } from "@appstrate/core/chat-message";
 import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { AgentLaunch } from "./agent-launch.ts";
 import {
   isSubmittedFilePart,
   resolveFilePart,
+  type ResolvedChatAttachment,
   type UploadResolution,
 } from "@appstrate/shared-types/chat/attachments";
 
-export type SubmittedMessage = z.infer<typeof submittedChatMessageSchema>;
 export type UserEntryBody = Extract<TranscriptEntryBody, { kind: "message"; role: "user" }>;
 type UserPart = UserEntryBody["parts"][number];
 
 /** The integration a message resumes after (`metadata.appstrate.resume`), when it names one. */
-function resumedPart(message: SubmittedMessage): UserPart | undefined {
+function resumedPart(message: SubmittedChatMessage): UserPart | undefined {
   const metadata = (message as { metadata?: { appstrate?: { resume?: unknown } } | null }).metadata;
   const parsed = appstrateResumeSchema.safeParse(metadata?.appstrate?.resume);
   if (!parsed.success) return undefined;
@@ -39,7 +36,7 @@ function resumedPart(message: SubmittedMessage): UserPart | undefined {
  * `upload://` became, for the composer.
  */
 export async function userEntryOf(
-  message: SubmittedMessage,
+  message: SubmittedChatMessage,
   launch: AgentLaunch | null,
   resolve: (uri: string) => Promise<ResolvedChatAttachment>,
 ): Promise<{ entry: UserEntryBody; uploads: UploadResolution[] }> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Which skills a chat turn injects. Pure and browser-safe: the UI imports it (src/ui/*), so no
-// runtime import of the logger or any server module.
+// Which skills a chat turn injects. Pure and browser-safe, the chat's screens read it: no runtime
+// import of the logger or any server module.
 
 import type { InjectedSkill, InjectedSkills } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatus, ChatSkillStatusEntry } from "@appstrate/db/schema";

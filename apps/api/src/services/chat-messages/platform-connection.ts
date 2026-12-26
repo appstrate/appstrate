@@ -6,11 +6,8 @@
  */
 
 import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
-import { IN_PROCESS_PLATFORM_ORIGIN, inProcessFetch } from "../run-launcher/run-transport.ts";
-import { currentLaunchOrigin } from "./launch-origin.ts";
-
-/** Origin of every platform URL of a message: the dispatcher routes on the path alone. */
-export const PLATFORM_ORIGIN = IN_PROCESS_PLATFORM_ORIGIN;
+import { platformFetch } from "../run-launcher/platform-fetch.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
 
 /**
  * URL of the organization's MCP endpoint, where every space-acting tool names its `space_id`.
@@ -18,16 +15,8 @@ export const PLATFORM_ORIGIN = IN_PROCESS_PLATFORM_ORIGIN;
  * told when a run it launched ends, so its instructions say so; the tools are any client's.
  */
 export function platformMcpUrl(orgId: string): string {
-  return `${PLATFORM_ORIGIN}/api/mcp/o/${encodeURIComponent(orgId)}?renders_cards=true`;
+  return `${IN_PROCESS_PLATFORM_ORIGIN}/api/mcp/o/${encodeURIComponent(orgId)}?renders_cards=true`;
 }
-
-/** The platform app as a `fetch`, each hop carrying the tool call that makes it, if one does. */
-export const platformFetch: typeof fetch = inProcessFetch(async (request) => {
-  const origin = currentLaunchOrigin();
-  // Loaded on use: the platform app reaches the services back through the OpenAPI document.
-  const { dispatchInProcess } = await import("../../lib/platform-app.ts");
-  return dispatchInProcess(request, origin ? { origin } : {});
-});
 
 /** What a connection to the platform's MCP server is opened with. */
 export interface PlatformMcpAccess {
@@ -77,13 +66,13 @@ const CALLER_READ_TIMEOUT_MS = 10_000;
  * `use` over a connection opened by `openCaller` under {@link CALLER_READ_TIMEOUT_MS}, always
  * closed after. A failed connect rethrows, or answers `unreachable(err)` when given.
  */
-export async function withCallerClient<C extends { close(): Promise<unknown> }, T>(
-  openCaller: (signal: AbortSignal) => Promise<C>,
-  use: (client: C, signal: AbortSignal) => Promise<T>,
+export async function withCallerClient<T>(
+  openCaller: OpenCaller,
+  use: (client: AppstrateMcpClient, signal: AbortSignal) => Promise<T>,
   unreachable?: (err: unknown) => T,
 ): Promise<T> {
   const signal = AbortSignal.timeout(CALLER_READ_TIMEOUT_MS);
-  let client: C;
+  let client: AppstrateMcpClient;
   try {
     client = await openCaller(signal);
   } catch (err) {

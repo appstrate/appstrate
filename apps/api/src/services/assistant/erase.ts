@@ -20,6 +20,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   chatSessions,
   fileLinks,
@@ -31,12 +32,12 @@ import {
 } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
-import { activeRunStatusValues, type RunStatus } from "@appstrate/core/run-status";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
 import type { Tx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { chunks, inIds } from "../../lib/sql-lists.ts";
-import { forgetLaunchers, releaseRunFiles } from "../chat-messages/delete.ts";
+import { forgetLaunchers, lockConversations, releaseRunFiles } from "../chat-messages/delete.ts";
 import { detachOrDeleteContainedFiles, protectingLink } from "../files.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import { packageStorageDeletionJobs } from "../package-storage-deletion.ts";
@@ -44,7 +45,6 @@ import { cancelRun } from "../run-cancel.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { enqueueStorageDeletion } from "../storage-deletion.ts";
 
-const ACTIVE: readonly RunStatus[] = activeRunStatusValues;
 const OWNER_LEFT = "Cancelled: the person it ran for left the organization";
 const REASON = "assistant_erased";
 
@@ -114,24 +114,15 @@ const isMessageOf = (tx: Tx, orgId: string, userId: string) =>
  * message's writers (`docs/architecture/ASSISTANT.md` § "Lock order"): the admission of runs, the
  * assistant's package, the organization's row.
  *
- * @throws 409 `space_has_active_runs` when a message was claimed between the two: its row comes
- *   before the conversation's, so nothing is waited for here.
+ * @throws 409 `space_has_active_runs` when a message was claimed between the two.
  */
 export async function lockConversationsOf(tx: Tx, orgId: string, userId: string): Promise<void> {
-  const messages = () =>
-    tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(isMessageOf(tx, orgId, userId))
-      .orderBy(asc(runs.id));
-  const held = new Set((await messages().for("update")).map(({ id }) => id));
-  await tx
-    .select({ id: chatSessions.id })
-    .from(chatSessions)
-    .where(ofPerson(orgId, userId))
-    .orderBy(asc(chatSessions.id))
-    .for("update");
-  if ((await messages()).some(({ id }) => !held.has(id))) throw stillRunning();
+  const { crossed } = await lockConversations(
+    tx,
+    isMessageOf(tx, orgId, userId),
+    ofPerson(orgId, userId),
+  );
+  if (crossed) throw stillRunning();
 }
 
 const stillRunning = () =>
@@ -176,7 +167,7 @@ export interface ErasedAssistant {
 export async function eraseAssistant(tx: Tx, departed: Departed): Promise<ErasedAssistant> {
   const { orgId, userId, spaceId } = departed;
   const erased = await runsToErase(tx, departed);
-  if (erased.some((run) => ACTIVE.includes(run.status))) throw stillRunning();
+  if (erased.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) throw stillRunning();
   const runIds = erased.map((run) => run.id);
   await eraseRuns(tx, orgId, runIds);
 

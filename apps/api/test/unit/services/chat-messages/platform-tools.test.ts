@@ -24,10 +24,9 @@ import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
-import { MESSAGE, requestOf } from "./turn-fixture.ts";
+import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -139,7 +138,7 @@ function buildTurn(
   extra?: Pick<Parameters<typeof buildPlatformMcpTools>[0], "inlineRunModel">,
 ) {
   return buildPlatformMcpTools({
-    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+    largeResults: messageLargeResults(),
     ...extra,
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
@@ -223,7 +222,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
       expect(result.content[1]!.text).toStartWith(`${START_RUN_CHAT_RESUME}\n[turn budget]`);
       expect(result.content.slice(1).map(isTurnBudgetNoteBlock)).toEqual([true]);
       // The thread still reads the run off the result, as one still going.
-      const response = chatToolResponse("start_run", result, false).response;
+      const response = chatToolResponse(result, false).response;
       expect(unwrapToolResult(response)).toEqual(payload);
       expect(toolResultFailed(response)).toBe(false);
       expect(transport.seen.some((h) => h.url.startsWith(`/api/runs/${RUN_ID}`))).toBe(false);

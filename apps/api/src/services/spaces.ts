@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { and, asc, eq, inArray, isNotNull, lt } from "drizzle-orm";
-import type { InferSelectModel } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import {
@@ -43,9 +42,8 @@ import { applyDefaultTransition } from "./space-integration-defaults-service.ts"
 import { adminPinsInForce } from "./admin-pins-in-force.ts";
 import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
+import type { SpaceRow } from "./space-lookup.ts";
 import { eraseAssistant, lockConversationsOf, type ErasedAssistant } from "./assistant/erase.ts";
-
-type SpaceRow = InferSelectModel<typeof spaces>;
 
 // `.strictObject`, not `.object`: `settings` is written as a TOTAL replacement
 // (`updateSpace` below), so a stripped unknown key is not ignored — it erases
@@ -440,8 +438,22 @@ export function assertSpaceAdminAct(
   caller: { userId: string | null; orgRole: OrgRole },
   act: SpaceAdminAct,
 ): void {
+  const isOwner = caller.userId !== null && space.ownerUserId === caller.userId;
+  const administersOrg = hasFullAccess(caller.orgRole);
+  if (space.ownerUserId !== null && !isOwner && !(space.orphanedAt !== null && administersOrg)) {
+    throw notFound(`Space '${space.id}' not found in this organization`);
+  }
+
+  if (act !== "delete") assertOrphanedPersonal(space, act);
+  else if (space.ownerUserId !== null) throw personalSpaceNotDeletable();
+}
+
+/** Refuses a team space, then one whose owner is still a member: it is their private workspace. */
+function assertOrphanedPersonal<S extends Pick<SpaceRow, "ownerUserId" | "orphanedAt">>(
+  space: S,
+  act: Exclude<SpaceAdminAct, "delete">,
+): asserts space is S & { ownerUserId: string; orphanedAt: Date } {
   if (space.ownerUserId === null) {
-    if (act === "delete") return;
     throw conflict(
       "space_not_personal",
       act === "convert-to-team"
@@ -449,18 +461,7 @@ export function assertSpaceAdminAct(
         : "Only a personal space is swept; this is a team space.",
     );
   }
-
-  const isOwner = caller.userId !== null && space.ownerUserId === caller.userId;
-  const administersOrg = hasFullAccess(caller.orgRole);
-  if (!isOwner && !(space.orphanedAt !== null && administersOrg)) {
-    throw notFound(`Space '${space.id}' not found in this organization`);
-  }
-
-  if (act === "delete") throw personalSpaceNotDeletable();
   if (space.orphanedAt === null) {
-    // Its owner is still a member of the organization, so this is their live
-    // private workspace. Only reachable for the owner themselves — anybody
-    // else got the 404 above.
     throw conflict(
       "personal_space_not_orphaned",
       "This personal space still has an owner in the organization.",
@@ -531,15 +532,7 @@ export async function convertPersonalSpaceToTeam(
       .limit(1)
       .for("no key update");
     if (!current) throw notFound("Space not found");
-    if (current.ownerUserId === null) {
-      throw conflict("space_not_personal", "This space is already a team space.");
-    }
-    if (current.orphanedAt === null) {
-      throw conflict(
-        "personal_space_not_orphaned",
-        "This personal space still has an owner in the organization.",
-      );
-    }
+    assertOrphanedPersonal(current, "convert-to-team");
 
     await assertNoRunInProgress(tx, orgId, spaceId);
     const erased = await eraseAssistant(tx, { orgId, spaceId, userId: current.ownerUserId });
@@ -689,15 +682,7 @@ export async function emptyAndDeletePersonalSpace(
     await lockOrganizationRow(tx, orgId);
     if (owned?.ownerUserId) await lockConversationsOf(tx, orgId, owned.ownerUserId);
     const current = await lockSpaceForDeletion(tx, orgId, spaceId);
-    if (current.ownerUserId === null) {
-      throw conflict("space_not_personal", "Only a personal space is swept; this is a team space.");
-    }
-    if (current.orphanedAt === null) {
-      throw conflict(
-        "personal_space_not_orphaned",
-        "This personal space still has an owner in the organization.",
-      );
-    }
+    assertOrphanedPersonal(current, "sweep");
     if (orphanedBefore && current.orphanedAt >= orphanedBefore) {
       throw conflict(
         "personal_space_not_orphaned",

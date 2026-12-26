@@ -349,7 +349,7 @@ function childDoor(
     payerUserId: parent.hosted.payerUserId,
     apiKeyId: parent.apiKeyId ?? undefined,
     runTree,
-    launchedFrom: { kind: "run", ceiling: parent.platformCeiling },
+    launchedFrom: { byLoop: true, ceiling: parent.platformCeiling },
     audit: (events) => recordAudit(events.map((event) => ({ ...by, ...event }))),
     signal,
   };

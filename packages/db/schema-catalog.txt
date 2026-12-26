@@ -23,19 +23,14 @@ column api_keys.org_id uuid not null
 column api_keys.revoked_at timestamp with time zone
 column api_keys.scopes text[] not null default '{}'::text[]
 column api_keys.space_id text not null
-column assistant_proposals.bases jsonb not null
 column assistant_proposals.changes jsonb not null
-column assistant_proposals.chat_session_id text not null
 column assistant_proposals.created_at timestamp with time zone not null default now()
 column assistant_proposals.decided_at timestamp with time zone
 column assistant_proposals.id text not null
 column assistant_proposals.org_id uuid not null
-column assistant_proposals.outcome jsonb
-column assistant_proposals.package_id text not null
-column assistant_proposals.reason text
+column assistant_proposals.reason text not null
 column assistant_proposals.run_id text not null
 column assistant_proposals.status text not null default 'open'::text
-column assistant_proposals.user_id text not null
 column audit_events.action text not null
 column audit_events.actor_id text
 column audit_events.actor_type text not null
@@ -866,13 +861,11 @@ constraint api_keys api_keys_created_by_user_id_fk FOREIGN KEY (created_by) REFE
 constraint api_keys api_keys_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
 constraint api_keys api_keys_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
-constraint assistant_proposals assistant_proposals_chat_session_org_fk FOREIGN KEY (chat_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
 constraint assistant_proposals assistant_proposals_decided_iff_answered CHECK (((status = 'open'::text) = (decided_at IS NULL)))
 constraint assistant_proposals assistant_proposals_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint assistant_proposals assistant_proposals_pkey PRIMARY KEY (id)
 constraint assistant_proposals assistant_proposals_run_org_fk FOREIGN KEY (run_id, org_id) REFERENCES runs(id, org_id) ON DELETE CASCADE
 constraint assistant_proposals assistant_proposals_status_valid CHECK ((status = ANY (ARRAY['open'::text, 'applied'::text, 'refused'::text, 'out_of_date'::text])))
-constraint assistant_proposals assistant_proposals_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint audit_events audit_events_pkey PRIMARY KEY (id)
 constraint chat_messages chat_messages_pkey PRIMARY KEY (seq)
 constraint chat_messages chat_messages_session_id_chat_sessions_id_fk FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
@@ -1266,10 +1259,8 @@ index CREATE INDEX account_user_id_idx ON public.account USING btree (user_id)
 index CREATE INDEX idx_api_keys_created_by ON public.api_keys USING btree (created_by)
 index CREATE INDEX idx_api_keys_org_id ON public.api_keys USING btree (org_id)
 index CREATE INDEX idx_api_keys_space_id ON public.api_keys USING btree (space_id)
-index CREATE INDEX idx_assistant_proposals_chat_session ON public.assistant_proposals USING btree (chat_session_id, created_at)
 index CREATE INDEX idx_assistant_proposals_org ON public.assistant_proposals USING btree (org_id)
 index CREATE INDEX idx_assistant_proposals_run ON public.assistant_proposals USING btree (run_id)
-index CREATE INDEX idx_assistant_proposals_user ON public.assistant_proposals USING btree (user_id)
 index CREATE INDEX idx_audit_events_actor ON public.audit_events USING btree (actor_type, actor_id)
 index CREATE INDEX idx_audit_events_org_created ON public.audit_events USING btree (org_id, created_at)
 index CREATE INDEX idx_audit_events_resource ON public.audit_events USING btree (resource_type, resource_id)

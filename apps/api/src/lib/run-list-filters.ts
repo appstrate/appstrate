@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import type { AppEnv } from "../types/index.ts";
@@ -18,7 +19,6 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import { likeContains } from "./like-pattern.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;

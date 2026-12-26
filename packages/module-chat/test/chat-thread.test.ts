@@ -5,7 +5,6 @@ import {
   chatSourceOf,
   convertChatMessage,
   createChatThread,
-  refusedTurnIdOf,
   replyItems,
   startedUnwritten,
   turnEndOf,
@@ -131,8 +130,12 @@ describe("createChatThread", () => {
       ],
     });
     expect(messages.map(({ id }) => id)).toEqual(["1", "reply:1", "l1", "reply:l1"]);
-    expect(messages.map((message) => refusedTurnIdOf(message))).toEqual([null, null, null, "l1"]);
-    expect(refusedTurnIdOf(convertChatMessage(messages[3]!))).toBeNull();
+    expect(messages.map(({ refused }) => refused?.localId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "l1",
+    ]);
   });
 
   it("draws the reply in flight running, its live message after what it stored", () => {

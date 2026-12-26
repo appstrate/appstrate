@@ -40,8 +40,10 @@ it("reads the lists of messages again once a conversation changed", async () => 
     testSpace("spc_a", ["chat:read", "chat:write", "mcp:read", "runs:read"], "A"),
   ]);
   try {
-    const [family, org] = paginatedRunsKeys.inOrg("org_1");
-    const lists = [true, false].map((messages) => [family, org, "spc_a", { messages }]);
+    const lists = ["org_1", "org_2"].map((org) => [
+      ...paginatedRunsKeys.inSpace(org, "spc_a"),
+      { messages: true },
+    ]);
     for (const key of lists) queryClient.setQueryData(key, { data: [] });
     const stale = () => lists.map((key) => queryClient.getQueryState(key)!.isInvalidated);
     for (let tries = 0; tries < 30 && !stale()[0]; tries++) await act(() => Bun.sleep(100));

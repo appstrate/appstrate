@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { likeContains, likePrefix } from "../../src/lib/like-pattern.ts";
+import { likeContains, likePrefix } from "../src/like-pattern.ts";
 
 describe("likeContains", () => {
   it("wraps the text in wildcards and escapes the caller's own", () => {

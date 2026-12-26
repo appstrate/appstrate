@@ -15,7 +15,7 @@ import {
   type AppstrateRequestExtra,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../../../src/lib/operation-index.ts";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { INLINE_MANIFEST_RULE } from "@appstrate/core/start-run-client";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
@@ -44,7 +44,6 @@ import {
   START_RUN_MAX_WAIT_SECONDS,
 } from "../../../../src/services/start-run-tool.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
-import { loopCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
 import { instructionsFor, toolsFor } from "./helpers.ts";
 
 // Both `buildMcpTools` (what this caller is shown) and the appended operation
@@ -171,7 +170,7 @@ function makeStartRun(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
-    ...(opts.chat ? { loopCaller: loopCallerKey("run_chat") } : {}),
+    ...(opts.chat ? { audience: "chat" as const } : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],

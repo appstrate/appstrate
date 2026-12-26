@@ -6,7 +6,12 @@ import { isRasterImageMime } from "@appstrate/core/mime";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
 import type { Message } from "./pi-sdk.ts";
-import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES, type FileKind } from "./file-input.ts";
+import {
+  FILES_PER_KIND_PER_MESSAGE,
+  TURN_PDF_MAX_BYTES,
+  type FileDelivery,
+  type FileKind,
+} from "./file-input.ts";
 
 type UserContent = Extract<Message, { role: "user" }>["content"];
 export type PiImageContent = Extract<Exclude<UserContent, string>[number], { type: "image" }>;
@@ -39,14 +44,19 @@ export interface AttachmentContent {
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 type FilePart = Extract<UserEntry["parts"][number], { type: "file" }>;
 
-/** Rebuild recent image inputs from their files, newest turn first. */
+/**
+ * Rebuild recent image inputs from their files, newest turn first; none for a model that is sent
+ * no image.
+ */
 export async function loadAttachmentImages(
-  messages: readonly Pick<UserEntry, "id" | "parts" | "kind" | "role">[],
-  read: (uri: string, maxBytes: number) => Promise<AttachmentContent | null>,
+  messages: readonly Pick<UserEntry, "id" | "parts">[],
+  delivery: Pick<FileDelivery, "image">,
+  read: ReadAttachment,
   signal: AbortSignal,
   log: FileInputHost["log"],
 ): Promise<AttachmentImages> {
   const result = new Map<string, Map<string, PiImageContent>>();
+  if (!delivery.image) return result;
   let remaining = ATTACHMENT_IMAGE_BUDGET_BYTES;
   let turns = 0;
   for (
@@ -55,7 +65,6 @@ export async function loadAttachmentImages(
     index--
   ) {
     const message = messages[index]!;
-    if (message.role !== "user") continue;
     turns++;
     const uris = new Set(
       message.parts.flatMap((part) =>
@@ -68,7 +77,7 @@ export async function loadAttachmentImages(
       const maxBytes = Math.min(RESOURCE_BLOB_MAX_BYTES, Math.floor(remaining / 4) * 3);
       if (!maxBytes) break;
       try {
-        const file = await read(uri, maxBytes);
+        const file = await read(uri, { kind: "image", maxBytes, signal });
         if (!file || !isRasterImageMime(file.mime)) continue;
         const data = Buffer.from(file.bytes).toString("base64");
         remaining -= data.length;
@@ -98,7 +107,7 @@ export type ReadAttachment = (
 export async function readPromptPdfs(
   parts: readonly UserEntry["parts"][number][],
   pdfInput: TurnPdfInput,
-  read: ReadAttachment | undefined,
+  read: ReadAttachment,
   signal: AbortSignal,
   { hint, log }: FileInputHost,
 ): Promise<Map<string, string>> {
@@ -115,7 +124,7 @@ export async function readPromptPdfs(
       note = pdfInput.unsupported;
     } else if (receipts.size >= FILES_PER_KIND_PER_MESSAGE) {
       note = `PDF omitted: at most ${FILES_PER_KIND_PER_MESSAGE} per message. ${hint}`;
-    } else if (read) {
+    } else {
       try {
         const file = await read(part.uri, {
           kind: "pdf",

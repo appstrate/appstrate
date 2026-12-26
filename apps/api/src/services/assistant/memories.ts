@@ -2,6 +2,7 @@
 
 /** What a person's assistant remembers of them, as they read, correct and erase it. */
 
+import { MAX_MEMORY_CONTENT } from "@appstrate/core/assistant-limits";
 import { listResponse } from "@appstrate/core/list-query";
 import { invalidRequest, notFound } from "../../lib/errors.ts";
 import {
@@ -9,7 +10,6 @@ import {
   deleteNote,
   listNotes,
   MAX_MEMORIES_PER_SCOPE,
-  MAX_MEMORY_CONTENT,
   replaceNote,
   type MemoryOf,
 } from "../state/package-persistence.ts";

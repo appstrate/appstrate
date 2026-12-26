@@ -46,8 +46,8 @@ export interface DispatchContext {
   dispatch: Dispatch;
   /**
    * Set when the request authenticated with the bearer of a loop of this process (a chat turn, a
-   * run): the caller its large calls are counted for (`loopCallerKey`). Its results are bounded by
-   * the loops' limits (`result-bounds.ts`). Absent, an external client.
+   * run): its id, which its large calls are counted for. Its results are bounded by the loops'
+   * limits (`result-bounds.ts`). Absent, an external client.
    */
   loopCaller?: string;
 }

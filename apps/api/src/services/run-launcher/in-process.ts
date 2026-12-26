@@ -345,18 +345,7 @@ async function bindModel(
     // credential `modelRequests` gives it, which shapes it too (an Anthropic subscription is
     // recognised by its token). The first is resolved on the first request.
     const binding = createPiOAuthModelBinding(
-      {
-        modelId: llmConfig.modelId,
-        apiShape: llmConfig.apiShape,
-        baseUrl: llmConfig.baseUrl,
-        cost: llmConfig.cost ?? null,
-        contextWindow: llmConfig.contextWindow ?? null,
-        maxTokens: llmConfig.maxTokens ?? null,
-        reasoning: llmConfig.reasoning ?? false,
-        input: llmConfig.input ?? null,
-        credentialId,
-        accessToken: "subscription",
-      },
+      { ...llmConfig, accessToken: "subscription" },
       listed,
     );
     return { model: binding.model, apiKey: binding.runtimeApiKey, extensions: [], modelRequests };

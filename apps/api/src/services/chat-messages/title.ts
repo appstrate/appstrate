@@ -14,11 +14,12 @@
  * (tools and reasoning included), and not every provider caches. Any failure keeps the cut title.
  */
 
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { getErrorMessage } from "@appstrate/core/errors";
 import { completeText } from "@appstrate/runner-pi";
-import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import { logger } from "../../lib/logger.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./conversation.ts";
-import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { recordChatUsage } from "./model-access.ts";
 import {
   inlineUsageRecord,
   type ResolvedPiChatModelBinding,
@@ -88,8 +89,8 @@ export interface FirstTurnTitleInput {
   binding: ResolvedPiChatModelBinding;
   /** Appstrate preset id, for the usage row of an inline-metered call. */
   presetId: string;
-  /** Usage of an inline-metered call (a subscription); llm-proxy meters its own. */
-  recordUsage: (record: Omit<ChatUsageRecord, "credentialId">) => void;
+  /** The subscription an inline-metered call spends; llm-proxy meters its own. */
+  credentialId: string | null;
 }
 
 /** Seams for tests; production takes the defaults. */
@@ -98,6 +99,7 @@ export interface FirstTurnTitleDeps {
   readTitle?: typeof readSessionTitle;
   applyTitle?: typeof applyGeneratedTitle;
   notify?: typeof notifySessionUpdate;
+  recordUsage?: typeof recordChatUsage;
   timeoutMs?: number;
 }
 
@@ -113,8 +115,10 @@ export async function titleFirstTurn(
     readTitle = readSessionTitle,
     applyTitle = applyGeneratedTitle,
     notify = notifySessionUpdate,
+    recordUsage = recordChatUsage,
     timeoutMs = TITLE_TIMEOUT_MS,
   } = deps;
+  const signal = () => notify(input.sessionId, input.orgId, input.userId);
   const log = { sessionId: input.sessionId, orgId: input.orgId };
   try {
     const assistantText = input.answerText.trim();
@@ -149,22 +153,27 @@ export async function titleFirstTurn(
       [result.usage],
       Date.now() - startedAt,
     );
-    if (usage) input.recordUsage(usage);
+    if (usage) {
+      void recordUsage({ ...usage, credentialId: input.credentialId }).then(
+        signal,
+        (err: unknown) =>
+          logger.warn("chat title metering failed", { ...log, error: getErrorMessage(err) }),
+      );
+    }
 
     const title = cleanGeneratedTitle(result.text);
     if (title === null) {
       logger.info("chat title generation returned no title", log);
       return "empty";
     }
-    const owner = await applyTitle(input.sessionId, input.derived, title);
-    if (!owner) return "kept";
-    notify(input.sessionId, owner.orgId, owner.userId);
+    if (!(await applyTitle(input.sessionId, input.derived, title))) return "kept";
+    signal();
     logger.info("chat title generated", { ...log, durationMs: Date.now() - startedAt });
     return "titled";
   } catch (err) {
     logger.warn("chat title generation failed", {
       ...log,
-      error: err instanceof Error ? err.message : String(err),
+      error: getErrorMessage(err),
     });
     return "failed";
   }

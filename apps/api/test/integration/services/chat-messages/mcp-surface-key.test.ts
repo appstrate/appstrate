@@ -20,7 +20,6 @@ import { db } from "@appstrate/db/client";
 import { spaces } from "@appstrate/db/schema";
 import { openConversationBearer } from "../../../../src/lib/run-bearer.ts";
 import { authorNow } from "../../../../src/services/chat-messages/author.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
 import {
   connectPlatformMcp,
@@ -34,7 +33,7 @@ import { truncateAll } from "../../../helpers/db.ts";
 import { ensurePersonalSpaceFor } from "../../../helpers/personal-space.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { seedSpace } from "../../../helpers/seed.ts";
-import { MESSAGE } from "../../../unit/services/chat-messages/turn-fixture.ts";
+import { MESSAGE, messageLargeResults } from "../../../unit/services/chat-messages/turn-fixture.ts";
 
 await registerTestPlatformApp();
 
@@ -86,7 +85,7 @@ async function handshake(caller: Caller) {
   const { reach, access } = await connectionOf(caller);
   const built = await buildPlatformMcpTools({
     ...access,
-    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+    largeResults: messageLargeResults(),
     organization: turnSpacesOf(
       {
         orgId: caller.ctx.orgId,

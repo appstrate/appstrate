@@ -24,23 +24,22 @@ const launch = (over: Partial<Launch> = {}): Launch => ({
   agentHomeSpace: { id: "spc_mine", ownerUserId: "user_1" },
   launchSpaceId: "spc_mine",
   actor: { type: "user", id: "user_1" },
-  launchedFrom: { kind: "dashboard" },
+  launchedFrom: { byLoop: false, ceiling: UNLIMITED },
   ...over,
 });
 
 describe("platformCeilingFor", () => {
-  const given: [string, LaunchedFrom, RunPlatformCeiling | null][] = [
-    ["the dashboard: no limit but the person's rights", { kind: "dashboard" }, UNLIMITED],
-    ["the chat: its conversation's", { kind: "chat", ceiling: CHAT }, CHAT],
-    ["a run that holds them: that run's, unchanged", { kind: "run", ceiling: CHAT }, CHAT],
-    ["a run that does not: none", { kind: "run", ceiling: null }, null],
-    ["anything else: none", { kind: "other" }, null],
+  const given: LaunchedFrom[] = [
+    { byLoop: false, ceiling: UNLIMITED },
+    { byLoop: true, ceiling: CHAT },
+    { byLoop: true, ceiling: null },
+    { byLoop: false, ceiling: null },
   ];
-  for (const [name, launchedFrom, ceiling] of given) {
-    it(`launched from ${name}`, () => {
-      expect(platformCeilingFor(launch({ launchedFrom }))).toEqual(ceiling);
-    });
-  }
+  it("hands on the ceiling of what launched it, unchanged", () => {
+    for (const launchedFrom of given) {
+      expect(platformCeilingFor(launch({ launchedFrom }))).toEqual(launchedFrom.ceiling);
+    }
+  });
 
   const refused: [string, Partial<Launch>][] = [
     ["an inline run", { savedAgent: false }],
@@ -54,7 +53,7 @@ describe("platformCeilingFor", () => {
   ];
   for (const [name, over] of refused) {
     it(`never ${name}, whatever launched it`, () => {
-      for (const [, launchedFrom] of given) {
+      for (const launchedFrom of given) {
         expect(platformCeilingFor(launch({ ...over, launchedFrom }))).toBeNull();
       }
     });

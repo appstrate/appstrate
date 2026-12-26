@@ -423,6 +423,21 @@ describe("GET, POST and PATCH My assistant", () => {
     expect(await detail("@acme/missing")).toBe(hidden);
   });
 
+  it("adds no skill that is switched off where the person has it, and keeps one it already has", async () => {
+    await publishedSkill("@acme/tone");
+    await publishedSkill("@acme/style");
+    expect((await change(ctx, { skills: ["@acme/style"] })).status).toBe(200);
+    await db
+      .update(spacePackages)
+      .set({ enabled: false })
+      .where(eq(spacePackages.spaceId, ctx.defaultSpaceId));
+    const refused = await change(ctx, { skills: ["@acme/style", "@acme/tone"] });
+    expect(((await refused.json()) as { detail: string }).detail).toBe(
+      "No skill '@acme/tone' is within the person's reach",
+    );
+    expect((await change(ctx, { skills: ["@acme/style"] })).status).toBe(200);
+  });
+
   it("keeps the integrations of the assistant when its skills change", async () => {
     await publishedSkill("@acme/tone");
     const assistant = await assistantOf(ctx);

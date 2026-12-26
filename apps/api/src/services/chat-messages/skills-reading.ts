@@ -21,14 +21,9 @@ import { flattenName } from "@appstrate/core/mcp-spaces";
 import type { AppstrateMcpClient, ListedSkillEntry } from "@appstrate/mcp-transport";
 import type { SkillContent } from "@appstrate/shared-types/chat/skills";
 import { logger } from "../../lib/logger.ts";
-import { withCallerClient } from "./platform-connection.ts";
+import { withCallerClient, type OpenCaller } from "./platform-connection.ts";
 import type { ContextSpace } from "./space-acts.ts";
-import {
-  readSpaceDetails,
-  type DetailSpace,
-  type SpaceDetail,
-  type SpaceDetailsClient,
-} from "./space-details.ts";
+import { readSpaceDetails, type DetailSpace, type SpaceDetail } from "./space-details.ts";
 
 // How to load a listed skill, told once, ahead of the listing it applies to. A skill is listed only
 // when the turn `readsSkills`, which implies the transport, so `read_resource` and `read` are
@@ -137,16 +132,6 @@ export function skillBlock(
 }
 
 /**
- * What the chat reads a turn's skills through: a platform MCP connection
- * with the caller's own permissions and no injected-skills claim, closed once
- * they are read.
- */
-type ChatSkillsClient = Pick<AppstrateMcpClient, "listSkills" | "readResource" | "close">;
-
-/** The caller's connection the preamble reads through: the turn's skills and its spaces' details. */
-type ChatCallerClient = ChatSkillsClient & SpaceDetailsClient;
-
-/**
  * The entries of a `skills/list` by package. The server lists one per package, the copy of the
  * first space that serves it, among the spaces the turn's bearer reaches.
  */
@@ -174,7 +159,7 @@ interface ChatSkillsRead {
  * ONE connection for both, opened only when there is something to read.
  */
 export async function readPreamble(
-  openCaller: (signal: AbortSignal) => Promise<ChatCallerClient>,
+  openCaller: OpenCaller,
   opts: SkillsReadOptions,
   details: readonly DetailSpace[],
 ): Promise<ChatSkillsRead & { details: SpaceDetail[] }> {
@@ -213,7 +198,7 @@ interface SkillsReadOptions {
 
 /** The skills half of {@link readPreamble}, over a connection the caller owns and closes. */
 export async function readSkillsOver(
-  client: ChatSkillsClient,
+  client: AppstrateMcpClient,
   signal: AbortSignal,
   opts: SkillsReadOptions,
 ): Promise<ChatSkillsRead> {

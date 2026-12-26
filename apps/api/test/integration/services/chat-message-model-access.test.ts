@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * `resolveChatModel` — the chat-module seam that routes an
- * oauth-subscription model to the in-process Pi chat engine.
- *
- * Focus here: the aliased fail-close. Alias creation AND update reject
- * `aliased` for oauth2 providers, and the run launcher fail-closes on such a
- * row too (`assertOauthRunNotAliased`) — chat must not be the one path that
- * quietly executes the real hidden binding. A legacy/hand-written aliased
- * oauth row therefore resolves to `{ subscription: false }`, falling to the
- * LLM gateway (which rejects oauth-subscription models with an alias-safe
- * message).
- */
+/** What serves a message on a model, and the usage row of the conversation's title. */
 
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { chatSessions, llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
-import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
+import type { ChatUsageRecord } from "@appstrate/runner-pi/model-binding";
 import { encryptCredentials } from "@appstrate/connect";
 import { truncateAll, db } from "../../helpers/db.ts";
 import {
@@ -26,7 +15,6 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
-  corruptCredentialBlob,
   seedModelConfigFor,
   seedOrgModel,
   seedOrgModelProviderKey,
@@ -35,11 +23,11 @@ import {
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
-import { listOrgModels } from "../../../src/services/org-models.ts";
+import { listOrgModels, loadModel, requireBoundModel } from "../../../src/services/org-models.ts";
 import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import {
   recordChatUsage,
-  resolveChatModel,
+  resolveServedModel,
 } from "../../../src/services/chat-messages/model-access.ts";
 import {
   LLM_FIRST_RESPONSE_TIMEOUT_MS,
@@ -47,10 +35,10 @@ import {
 } from "../../../src/services/llm-proxy/helpers.ts";
 import { logger } from "../../../src/lib/logger.ts";
 
-// `resolveChatModel` reads the system model registry; the HTTP harness initializes it at boot.
+// `loadModel` reads the system model registry; the HTTP harness initializes it at boot.
 initSystemModelProviderKeys();
 
-describe("resolveChatModel", () => {
+describe("resolveServedModel", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -60,6 +48,19 @@ describe("resolveChatModel", () => {
     seedTestModelProviders();
     ctx = await createTestContext();
   });
+
+  /** What serves `userId` on a model that some credential serves. */
+  async function serve(presetId: string, userId = ctx.user.id) {
+    const model = await loadModel(ctx.orgId, presetId, userId);
+    return resolveServedModel(ctx.orgId, requireBoundModel(model!, userId));
+  }
+
+  /** {@link serve}, by a subscription. */
+  async function subscriptionOf(presetId: string, userId?: string) {
+    const served = await serve(presetId, userId);
+    if (!served?.subscription) throw new Error("expected a subscription");
+    return served.subscription;
+  }
 
   /** The test user's own subscription: a personal credential. */
   async function seedOauthCredential(): Promise<string> {
@@ -99,7 +100,7 @@ describe("resolveChatModel", () => {
     return row!.flagged;
   }
 
-  it("refuses an aliased subscription row (invalid legacy state) — falls to the gateway path", async () => {
+  it("never serves an alias of a subscription, even the author's own", async () => {
     // The member's own subscription is present: it must not serve an aliased row either.
     await seedOauthCredential();
     // An alias is always bound (`org_models_alias_bound`): here to an organization subscription.
@@ -122,26 +123,20 @@ describe("resolveChatModel", () => {
       enabled: true,
     });
 
-    const resolution = await resolveChatModel(ctx.orgId, row.id, ctx.user.id);
-    expect(resolution).toEqual({ subscription: false });
+    await expect(serve(row.id)).rejects.toMatchObject({ code: "model_credential_required" });
   });
 
   it("resolves an unbound subscription model through the payer's own subscription, on the Pi chat engine binding", async () => {
     const credentialId = await seedOauthCredential();
     const presetId = await createSubscriptionModel("Subscribed");
 
-    const resolution = await resolveChatModel(ctx.orgId, presetId, ctx.user.id);
-    expect(resolution.subscription).toBe(true);
-    if (resolution.subscription && "model" in resolution) {
-      expect(resolution.model.modelId).toBe(TEST_OAUTH_MODEL_ID);
-      expect(resolution.model.credentialId).toBe(credentialId);
-      expect(resolution.model.accessToken).toBe("test-access");
-      // The binding reads the row's Pi key from the listing, not its Appstrate id.
-      const row = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === presetId);
-      expect(row?.pi_provider).toBe("openai");
-    } else {
-      throw new Error(`expected a model resolution, got ${JSON.stringify(resolution)}`);
-    }
+    expect(await serve(presetId)).toMatchObject({
+      connectionLabel: "Test OAuth",
+      subscription: { credentialId, accessToken: "test-access" },
+    });
+    // The binding reads the row's Pi key from the listing, not its Appstrate id.
+    const row = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === presetId);
+    expect(row?.pi_provider).toBe("openai");
   });
 
   describe("a subscription whose access token expired", () => {
@@ -174,20 +169,9 @@ describe("resolveChatModel", () => {
         Response.json({ error: "invalid_grant" }, { status: 400 }),
       );
 
-      expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-        subscription: true,
-        needsReconnection: true,
-      });
+      expect(await serve(presetId)).toBeNull();
       // The flag is stored on the member's personal credential.
       expect(await storedNeedsReconnection(credentialId)).toBe(true);
-      // The next turn asks for a reconnect without a refresh.
-      globalThis.fetch = (async () => {
-        throw new Error("the token endpoint must not be called again");
-      }) as unknown as typeof fetch;
-      expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-        subscription: true,
-        needsReconnection: true,
-      });
     });
 
     it("hands the turn requests that read, renew and declare dead the stored credential", async () => {
@@ -197,11 +181,7 @@ describe("resolveChatModel", () => {
           ? Response.json({ error: "invalid_grant" }, { status: 400 })
           : Response.json({ access_token: "renewed", refresh_token: "r2", expires_in: 3_600 }),
       );
-      const resolution = await resolveChatModel(ctx.orgId, presetId, ctx.user.id);
-      if (!resolution.subscription || !("requests" in resolution)) {
-        throw new Error("expected a subscription binding");
-      }
-      const { auth, bounds } = resolution.requests;
+      const { auth, bounds } = (await subscriptionOf(presetId)).requests;
       expect(await auth.current()).toBe("renewed");
       expect(bounds).toEqual({
         firstResponseMs: LLM_FIRST_RESPONSE_TIMEOUT_MS,
@@ -220,7 +200,7 @@ describe("resolveChatModel", () => {
         () => new Response("down", { status: 503 }),
       );
 
-      await expect(resolveChatModel(ctx.orgId, presetId, ctx.user.id)).rejects.toThrow();
+      await expect(serve(presetId)).rejects.toThrow();
       expect(await storedNeedsReconnection(credentialId)).toBe(false);
     });
   });
@@ -235,10 +215,7 @@ describe("resolveChatModel", () => {
       createdBy: ctx.user.id,
     });
     const presetId = await createSubscriptionModel("Subscribed");
-    const turn = await resolveChatModel(ctx.orgId, presetId, ctx.user.id);
-    if (!turn.subscription || !("requests" in turn)) {
-      throw new Error("expected a subscription binding");
-    }
+    const { requests } = await subscriptionOf(presetId);
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async () =>
       Response.json(
@@ -246,52 +223,15 @@ describe("resolveChatModel", () => {
         { status: 429 },
       )) as unknown as typeof fetch;
     try {
-      const refused = await turn.requests.fetch("https://provider.test/responses", {
-        headers: { authorization: `Bearer ${await turn.requests.auth.current()}` },
+      const refused = await requests.fetch("https://provider.test/responses", {
+        headers: { authorization: `Bearer ${await requests.auth.current()}` },
       });
       expect(refused.status).toBe(429);
     } finally {
       globalThis.fetch = realFetch;
     }
 
-    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-      subscription: false,
-      connectionLabel: "My key",
-    });
-  });
-
-  it("asks to reconnect when the payer's only subscription is dead", async () => {
-    await seedOrgModelProviderOAuth({
-      orgId: ctx.orgId,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      ownerUserId: ctx.user.id,
-      createdBy: ctx.user.id,
-      needsReconnection: true,
-    });
-    const presetId = await createSubscriptionModel("Dead subscription");
-
-    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-      subscription: true,
-      needsReconnection: true,
-    });
-  });
-
-  it("never answers a subscription reconnect for a dead personal API key", async () => {
-    const configId = await seedModelConfigFor(ctx.orgId, "openai");
-    const key = await seedOrgModelProviderKey({
-      orgId: ctx.orgId,
-      providerId: "openai",
-      configId,
-      ownerUserId: ctx.user.id,
-      createdBy: ctx.user.id,
-    });
-    await corruptCredentialBlob(key.id);
-    const presetId = await createOrgModel(ctx.orgId, "Keyed", "gpt-5.5", ctx.user.id, configId);
-
-    // The turn goes to the gateway, which names the dead key: a reconnect would not serve it.
-    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-      subscription: false,
-    });
+    expect(await serve(presetId)).toEqual({ connectionLabel: "My key" });
   });
 
   it("serves a member-held model from that member's own subscription, never another's", async () => {
@@ -322,15 +262,10 @@ describe("resolveChatModel", () => {
       enabled: true,
     });
 
-    // Nothing serves the caller: the turn falls to the API-key branch, which
-    // refuses it; the other member's token is never handed out.
-    expect(await resolveChatModel(ctx.orgId, model.id, ctx.user.id)).toEqual({
-      subscription: false,
+    expect(await loadModel(ctx.orgId, model.id, ctx.user.id)).toMatchObject({
+      credentialSource: null,
     });
-    expect(await resolveChatModel(ctx.orgId, model.id, other.id)).toMatchObject({
-      subscription: true,
-      model: { accessToken: "other-token" },
-    });
+    expect(await subscriptionOf(model.id, other.id)).toMatchObject({ accessToken: "other-token" });
   });
 
   it("serves a model bound to an organization subscription to a member who owns none", async () => {
@@ -350,11 +285,23 @@ describe("resolveChatModel", () => {
     );
     const member = await memberContext(ctx, "member");
 
-    expect(await resolveChatModel(ctx.orgId, presetId, member.user.id)).toMatchObject({
-      subscription: true,
-      model: { credentialId: orgSubscription.id, accessToken: "org-token" },
+    expect(await serve(presetId, member.user.id)).toMatchObject({
       connectionLabel: "Organization subscription",
+      subscription: { credentialId: orgSubscription.id, accessToken: "org-token" },
     });
+  });
+
+  it("names no connection of an alias", async () => {
+    const { configId } = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+    const row = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId: configId!,
+      label: "House model",
+      modelId: "gpt-5.5",
+      aliased: true,
+      enabled: true,
+    });
+    expect(await serve(row.id)).toEqual({});
   });
 
   it("names the API key that serves a gateway turn", async () => {
@@ -365,15 +312,7 @@ describe("resolveChatModel", () => {
     });
     const presetId = await createOrgModel(ctx.orgId, "GPT", "gpt-5.5", ctx.user.id, key.configId!);
 
-    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
-      subscription: false,
-      connectionLabel: "Organization key",
-    });
-  });
-
-  it("returns { subscription: false } for an unknown preset", async () => {
-    const resolution = await resolveChatModel(ctx.orgId, "no-such-preset", ctx.user.id);
-    expect(resolution).toEqual({ subscription: false });
+    expect(await serve(presetId)).toEqual({ connectionLabel: "Organization key" });
   });
 });
 
@@ -398,11 +337,12 @@ describe("recordChatUsage — pricing provenance", () => {
     return id;
   }
 
-  function record(overrides: Partial<ChatUsageRecord> = {}): ChatUsageRecord {
+  function record(
+    overrides: Partial<ChatUsageRecord> & Pick<ChatUsageRecord, "chatSessionId">,
+  ): ChatUsageRecord {
     return {
       orgId: ctx.orgId,
       userId: ctx.user.id,
-      chatSessionId: null,
       presetId: "preset-chat",
       modelId: "claude-sonnet-4-6",
       apiShape: "anthropic-messages",

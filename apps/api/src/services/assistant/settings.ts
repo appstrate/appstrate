@@ -31,7 +31,7 @@ import { mutatePackageDraftFiles } from "../package-files.ts";
 import { placementRowJoin } from "../package-activation.ts";
 import { withPackageDraftLock } from "../package-locks.ts";
 import { recordSettingsChanges } from "../package-settings-audit.ts";
-import { updateSpacePackage } from "../space-packages.ts";
+import { isPackageActiveHere, updateSpacePackage } from "../space-packages.ts";
 import type { Assistant } from "./assistant.ts";
 import type { AgentWriter } from "./lock.ts";
 
@@ -67,13 +67,11 @@ export async function readAssistantState(
   return { ...row, manifest: asRecord(row.manifest), instructions: row.instructions ?? "" };
 }
 
-export const fingerprint = (value: unknown): string =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
-
 /** The state's version for `ETag` / `If-Match`: its draft's, and its settings, which have none. */
 export function assistantVersion(state: AssistantState): string {
   const { lockVersion, modelId, generation, memoryEnabled } = state;
-  return `${lockVersion}-${fingerprint([modelId, generation, memoryEnabled]).slice(0, 16)}`;
+  const settings = JSON.stringify([modelId, generation, memoryEnabled]);
+  return `${lockVersion}-${createHash("sha256").update(settings).digest("hex").slice(0, 16)}`;
 }
 
 /** What a write changes; an absent field is left as it is. */
@@ -100,35 +98,31 @@ export async function choosableModel(
 }
 
 /**
- * `write` as the ordinary services take it, or their refusal: the manifest through the gate every
- * agent passes, the settings fitted to the model. Reads outside any transaction and writes nothing.
+ * The model the owner chooses, and the generation settings to write, fitted to the model they will
+ * run on; a refusal of these names `param`.
  */
+export async function fitModel(
+  { scope, packageId, userId }: Assistant,
+  { modelId, generation }: Pick<AssistantWrite, "modelId" | "generation">,
+  param: string,
+): Promise<{ model: OrgModelInfo | null; generation: AssistantWrite["generation"] }> {
+  const model = modelId ? await choosableModel(scope.orgId, userId, modelId, "model_id") : null;
+  const patch = { modelId, generation };
+  const fitted = await spaceGenerationForModelPatch(scope, packageId, patch, param);
+  return { model, generation: fitted.generation };
+}
+
+/** `write`, its manifest through the gate every agent passes. */
 export async function judgeAssistantWrite(
   c: Context<AppEnv>,
-  assistant: Assistant,
-  state: AssistantState,
+  { manifest: previous }: AssistantState,
   write: AssistantWrite,
 ): Promise<AssistantWrite> {
-  if (write.modelId) {
-    await choosableModel(assistant.scope.orgId, assistant.userId, write.modelId, "model_id");
-  }
-  const { generation } = await spaceGenerationForModelPatch(
-    assistant.scope,
-    assistant.packageId,
-    { modelId: write.modelId, generation: write.generation },
-    "generation",
-  );
-  return {
-    ...write,
-    generation,
-    ...(write.manifest
-      ? {
-          manifest: await validateManifestForRoute(write.manifest, "agent", c, "author", {
-            previous: state.manifest,
-          }),
-        }
-      : {}),
-  };
+  if (!write.manifest) return write;
+  const manifest = await validateManifestForRoute(write.manifest, "agent", c, "author", {
+    previous,
+  });
+  return { ...write, manifest };
 }
 
 function assistantChanged(): ApiError {
@@ -266,19 +260,22 @@ export async function readSkillFacts(
   );
 }
 
-/** `manifest` declaring exactly the skills `ids`: one it already has keeps its range. */
+/**
+ * `manifest` declaring exactly the skills `ids`: one it already has keeps its range. One it adds is
+ * active in the person's own space, which holds what their teams give them: there, a message and a
+ * run both load it.
+ */
 export async function withSkills(
-  orgId: string,
+  { scope }: Assistant,
   manifest: Record<string, unknown>,
   ids: readonly string[],
-  /** Whether the person reaches the skill: judged first, or its version would say that it exists. */
-  reaches: (id: string) => Promise<boolean>,
 ): Promise<Record<string, unknown>> {
   const declared = new Map(parseManifestSkills(manifest).map((entry) => [entry.id, entry]));
   const added = ids.filter((id) => !declared.has(id));
-  const facts = await readSkillFacts(orgId, added);
+  const facts = await readSkillFacts(scope.orgId, added);
   for (const id of added) {
-    if (!facts.has(id) || !(await reaches(id))) {
+    // Before its version, which would say that it exists.
+    if (!facts.has(id) || !(await isPackageActiveHere(scope, id))) {
       throw invalidRequest(`No skill '${id}' is within the person's reach`, "skills");
     }
   }

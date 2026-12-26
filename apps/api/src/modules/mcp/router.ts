@@ -63,7 +63,7 @@ import {
   type AppstrateResourceProvider,
   type McpPost,
 } from "@appstrate/mcp-transport";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../lib/operation-index.ts";
 import { requireModulePermission } from "@appstrate/core/permissions";
 import {
   ApiError,
@@ -122,7 +122,6 @@ import {
 import { buildRunTaskStore } from "./run-tasks.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
-import { loopCallerKey } from "./result-bounds.ts";
 import { servedSkillsContext } from "../../services/served-skills.ts";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { SPACE_LIST_INLINE_MAX } from "@appstrate/core/mcp-spaces";
@@ -132,6 +131,7 @@ import {
   requestedSpaceId,
   spaceDispatcher,
   NO_FALLBACK_HINT,
+  type McpAudience,
   type McpSpace,
   type OrgWideSpaces,
 } from "./spaces.ts";
@@ -181,12 +181,6 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 // bounding cheap abuse of search/describe, which touch no rate-limited route.
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
-/**
- * Who reads the instructions: a client that draws the connect offers and run cards itself (`chat`),
- * an agent in the middle of a run, whom nobody answers (`run`), or any other MCP client.
- */
-export type InstructionsAudience = "chat" | "run" | "client";
-
 /** What the rest of the instructions assumes that a run does not have. */
 const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. The space your context designates is the one this run takes place in.
 
@@ -208,7 +202,7 @@ export function buildServerInstructions(
   permissions: ReadonlySet<string>,
   ceiling: ReadonlySet<string> | undefined,
   surface: McpSurface,
-  audience: InstructionsAudience = "client",
+  audience: McpAudience = "client",
   orgSpaces?: OrgWideSpaces,
   readOnlyToken = false,
 ): string {
@@ -307,8 +301,10 @@ export function buildServerInstructions(
     ? `<the error's auth_key, or when it carries none an \`auth_key\` of the \`auths\` that \`getIntegration\` returns${orgSpaces ? " in the run's space" : ""}>`
     : "<the error's auth_key>";
   const teamLaunches = inlineSpaces?.filter((space) => !space.personal);
-  const missingConnectionChoice = (orgSpaces?.toldApart ? launchesInline : teamLaunches?.length)
-    ? ` For an inline run in the personal space, on \`not_connected\`, with or without a \`connect_url\`, first check \`get_me\` in ${orgSpaces?.toldApart ? "the team spaces whose `can` holds `inline_runs`" : `these team spaces with launch permission: ${teamLaunches!.map((space) => space.id).join(", ")}`}. In the personal space you have what your teams use and you read there (integrations, skills, agents) and their OAuth clients, never their connections. If a connection is usable there, name that space alongside connecting one's own and wait for the user's choice.`
+  const missingConnectionChoice = (
+    orgSpaces && rendersCards ? launchesInline : teamLaunches?.length
+  )
+    ? ` For an inline run in the personal space, on \`not_connected\`, with or without a \`connect_url\`, first check \`get_me\` in ${rendersCards ? "the team spaces whose `can` holds `inline_runs`" : `these team spaces with launch permission: ${teamLaunches!.map((space) => space.id).join(", ")}`}. In the personal space you have what your teams use and you read there (integrations, skills, agents) and their OAuth clients, never their connections. If a connection is usable there, name that space alongside connecting one's own and wait for the user's choice.`
     : "";
   // A refusal's connection serves the run's space: a client of another space may not reach it.
   const runSpace = orgSpaces ? ", `space_id`: <the run's space>" : "";
@@ -356,7 +352,7 @@ export function buildServerInstructions(
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
 
 ## Org & space context
-${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration) : pinnedSpaceContext}
+${orgSpaces ? orgWideSpaceContext(orgSpaces, !rendersCards, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration) : pinnedSpaceContext}
 
 ## Beyond the per-operation schemas
 ${runBullets}${
@@ -379,7 +375,7 @@ ${heavyListBullet}${concurrencyBullet}${
   }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice) or one active here that is usable without a connection (get_me's \`unauthenticated_integrations\`), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
 
 ${OPERATION_INDEX_HEADING}
-${orgSpaces ? buildOrgWideOperationIndex(orgSpaces, ceiling) : buildOperationIndex(permissions, ceiling)}`;
+${orgSpaces ? buildOrgWideOperationIndex(orgSpaces.reachable, ceiling, !rendersCards) : buildOperationIndex(permissions, ceiling)}`;
 }
 
 const ORG_BOUNDARY =
@@ -395,6 +391,7 @@ const pinnedSpaceContext = `This MCP server is scoped to ONE organization — th
  */
 function orgWideSpaceContext(
   spaces: OrgWideSpaces,
+  names: boolean,
   inlineSpaces: readonly McpSpace[],
   creates: boolean,
   connects: boolean,
@@ -434,14 +431,14 @@ function orgWideSpaceContext(
   3. ${personalStep}
   4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about${personalFallback}. A space is not designated because the request would work there.
   5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
-- When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (${spaces.toldApart ? "your context gives your role and what it allows in each" : "the `space_id` schema gives your role in each"}; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are${spaces.toldApart ? " those whose `can` holds `inline_runs`" : `: ${inlineSpaces.map((space) => space.id).join(", ")}`}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
+- When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (${names ? "the `space_id` schema gives your role in each" : "your context gives your role and what it allows in each"}; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are${names ? `: ${inlineSpaces.map((space) => space.id).join(", ")}` : " those whose `can` holds `inline_runs`"}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
   (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; in your personal space you have what your teams use, so it is on there when a team where you may run agents and read it has it active, and a team space asks the role it asks); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every team space (\`all_team_spaces\`) that has no row of its own, and so, derived, in the personal space of whoever may run agents and read it in one: a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.
-  (b) The connection needed is missing or not reachable there (a colleague's connection shared with team spaces only never reaches a personal space). Options, both to state: using it in a named team space that allows the requested action (verify the connection there with \`get_me\` or \`search\`); connecting one's own.${proxySpaces.length ? ` For a direct call, when the personal search returns the integration in \`not_ready\` with \`not_connected\`, even with a link, search for its tool before replying in ${spaces.toldApart ? "the team spaces whose `can` holds `call_integration_tools`" : `these team spaces allowing \`call_integration_tool\`: ${proxyTeams.map((space) => space.id).join(", ") || "none"}`}. Name a team whose search returns the tool alongside connecting one's own; call the tool only after the user chooses.` : ""} Never suggest sharing a member's account for a need that is only the caller's own.
+  (b) The connection needed is missing or not reachable there (a colleague's connection shared with team spaces only never reaches a personal space). Options, both to state: using it in a named team space that allows the requested action (verify the connection there with \`get_me\` or \`search\`); connecting one's own.${proxySpaces.length ? ` For a direct call, when the personal search returns the integration in \`not_ready\` with \`not_connected\`, even with a link, search for its tool before replying in ${names ? `these team spaces allowing \`call_integration_tool\`: ${proxyTeams.map((space) => space.id).join(", ") || "none"}` : "the team spaces whose `can` holds `call_integration_tools`"}. Name a team whose search returns the tool alongside connecting one's own; call the tool only after the user chooses.` : ""} Never suggest sharing a member's account for a need that is only the caller's own.
   (c) Your role there does not allow the act (\`not_granted\`, 403 \`inline_run_not_allowed_in_space\`): ${NO_FALLBACK_HINT}
   To launch an existing agent, use a space where it is active (\`agent_not_active_in_space\`, \`active_in_spaces\`). Activating an agent, or sharing it into a team space so that it lands ON, refuses nothing: the response's \`warnings[]\` names each declared integration inactive in that space, and a \`required: true\` one will refuse its launch there — offer to activate it, with the user's agreement.
 - When the request or its context designates a space, pass that \`space_id\` to \`search\` too. For “list available agents” in a conversation opened in a space, list only that space. An empty result is the answer: report it and wait for the user to request a wider search. Omit \`space_id\` to search every space only when the space is unknown or the user explicitly requests a cross-space search. \`searched_spaces\` lists only the spaces that supplied entries shown in the result; each item’s \`granted_in\` names the spaces where you reach it.
 - A personal space takes no API key, end-user or space-level OIDC client (409 \`personal_space_takes_no_keys\`, \`personal_space_takes_no_end_users\`, \`personal_space_takes_no_oauth_clients\`); an organization-level OIDC client (dashboard SSO) has no space to pick. For the other three, the team space the request names, else the one your context designates, where your role allows it; with none, offer the team spaces where your role allows it and let the user pick.
-- Space names are not unique: every machine field — \`space_id\`, \`granted_in\`${spaces.toldApart ? "" : ", the index's `[…]`"} — names a space by id.`;
+- Space names are not unique: every machine field — \`space_id\`, \`granted_in\`${names ? ", the index's `[…]`" : ""} — names a space by id.`;
 }
 
 function forwardAuthHeaders(src: Headers): Headers {
@@ -747,11 +744,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // A delegated credential's scopes; ceiling guards refuse what they omit.
     const ceiling = c.get("scopeCeiling");
     const authHeaders = forwardAuthHeaders(c.req.raw.headers);
-    const entered = c.get("mcpOrgSpaces");
-    const orgSpaces: OrgWideSpaces | undefined = entered && {
-      ...entered,
-      ...(rendersCards ? { toldApart: true } : {}),
-    };
+    const orgSpaces = c.get("mcpOrgSpaces");
     // Set by the space-entry middleware above, which runs on this exact path
     // and cannot have been skipped: the org guard just proved `orgId` is set,
     // and that is the middleware's only early return.
@@ -780,6 +773,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // A conversation's message is served as its screen's own client; any other run launches with its
     // own `start_run` (`@appstrate/platform`), whose runs join its tree.
     const agentRun = run !== null && run.message === undefined;
+    const audience: McpAudience = agentRun ? "run" : rendersCards ? "chat" : "client";
 
     // Audit + telemetry sink. The tool layer emits plain data; here we decide
     // what to do with it: structured telemetry for every tool call, and a
@@ -879,16 +873,16 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       actor,
       scope,
       fileAccess: () => requestFileAccess(c),
+      audience,
       orgSpaces: orgSpaces && {
         ...orgSpaces,
-        ...(agentRun ? { listedOnce: true } : {}),
         dispatchIn: spaceDispatcher(orgSpaces, send, !spansSpaces),
       },
       // `search`, `describe` and `read` reach skills through the Skills extension's own reader.
       skills,
       // The authenticated method, a bearer only this process mints; never `renders_cards`, which
       // any client may send.
-      ...(run ? { loopCaller: loopCallerKey(run.id) } : {}),
+      ...(run ? { loopCaller: run.id } : {}),
     };
     const held = orgSpaces
       ? unionSurface(orgSpaces.reachable)
@@ -923,7 +917,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             permissions,
             ceiling,
             surface,
-            agentRun ? "run" : rendersCards ? "chat" : "client",
+            audience,
             orgSpaces,
             readOnlyToken,
           ),

@@ -46,7 +46,7 @@ function givenBackExtension(
   };
 }
 
-/** The tokens of `summary` as sent, and those left between what it leaves and the next summary. */
+/** The tokens left between what `summary` leaves and the next summary. */
 function roomAfterSummary(
   pi: Pick<PiCodingAgentSdk, "convertToLlm" | "estimateTokens">,
   summary: { text: string; tokensAfter: number },
@@ -54,14 +54,14 @@ function roomAfterSummary(
     baseTokens,
     sizing: { compaction, contextWindow },
   }: { baseTokens: number; sizing: ReturnType<typeof derivePiCompactionSettings> },
-): { summaryTokens: number; room: number } {
+): number {
   const { reserveTokens, keepRecentTokens } = compaction.enabled
     ? compaction
     : { reserveTokens: 0, keepRecentTokens: 0 };
   const summaryTokens = piSummaryTokens(pi, summary.text);
   // Pi counts no system prompt in a summary it makes before the session's first request.
   const carried = Math.max(summary.tokensAfter, baseTokens + summaryTokens + keepRecentTokens);
-  return { summaryTokens, room: contextWindow - reserveTokens - carried };
+  return contextWindow - reserveTokens - carried;
 }
 
 /** At most half of `room`: a summary always frees some for the conversation to go on. */
@@ -89,12 +89,10 @@ const LEAD_CUT = `${LEAD} Only their start fits here.`;
 export interface PromptReturn {
   extension: ExtensionFactory;
   /**
-   * The loop's newest summary is now `summary`. The tokens it occupies as sent, and the prompt
-   * beside it when no text of `kept`, the user messages left after it, ends on it.
+   * The loop's newest summary is now `summary`. The tokens of the prompt given back beside it:
+   * none when a text of `kept`, the user messages left after it, ends on it.
    */
   summarized(summary: { text: string; tokensAfter: number }, kept?: readonly string[]): number;
-  /** The tokens of the prompt as the newest summary has it given back. */
-  tokens(): number;
 }
 
 /** Gives an agent's `prompt` back after each summary, unless a user message left ends on it. */
@@ -117,8 +115,7 @@ export function createPromptReturn(
         : given,
     ),
     summarized(summary, kept = []) {
-      const { summaryTokens, room } = roomAfterSummary(pi, summary, context);
-      const budget = givenBackBudget(room);
+      const budget = givenBackBudget(roomAfterSummary(pi, summary, context));
       const fits = (text: string) => tokensOf(text) <= budget;
       const whole = `${LEAD}\n\n${prompt}`;
       const start = fits(whole)
@@ -126,9 +123,8 @@ export function createPromptReturn(
         : startThatFits(prompt, (head) => fits(`${LEAD_CUT}\n\n${head}`));
       const text = fits(whole) ? whole : start && `${LEAD_CUT}\n\n${start}`;
       given = text ? { text, tokens: tokensOf(text) } : undefined;
-      return summaryTokens + (heldBy(kept) ? 0 : (given?.tokens ?? 0));
+      return heldBy(kept) ? 0 : (given?.tokens ?? 0);
     },
-    tokens: () => given?.tokens ?? 0,
   };
 }
 
@@ -161,20 +157,13 @@ export function createConversationReturn(
   giveBack: GiveBack,
   pi: Pick<PiCodingAgentSdk, "convertToLlm" | "estimateTokens">,
   context: Parameters<typeof roomAfterSummary>[2],
-  /** The tokens another return takes beside the same summary. */
-  taken: () => number,
 ): ConversationReturn {
   let given: Promise<GivenBack | undefined> = Promise.resolve(undefined);
   const newest = (): GivenBack | undefined => {
     const checkpoint = resolveSummaryCheckpoint(entries);
     if (!checkpoint) return undefined;
-    const { room } = roomAfterSummary(pi, checkpoint, context);
-    return giveBack({
-      entries,
-      checkpoint,
-      room: room - taken(),
-      estimateTokens: pi.estimateTokens,
-    });
+    const room = roomAfterSummary(pi, checkpoint, context);
+    return giveBack({ entries, checkpoint, room, estimateTokens: pi.estimateTokens });
   };
   return {
     extension: givenBackExtension(() => given),

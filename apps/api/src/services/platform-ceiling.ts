@@ -38,15 +38,17 @@ export function readPlatformCeiling(stored: unknown): RunPlatformCeiling | null 
   return platformCeilingSchema.safeParse(stored).data ?? null;
 }
 
-/**
- * What launched a run. `other`: an API key, a token, an MCP client, a schedule, an application of
- * the Responses API; also a launch that says nothing.
- */
-export type LaunchedFrom =
-  | { kind: "dashboard" }
-  | { kind: "chat"; ceiling: RunPlatformCeiling | null }
-  | { kind: "run"; ceiling: RunPlatformCeiling | null }
-  | { kind: "other" };
+/** What launched a run. */
+export interface LaunchedFrom {
+  /** A run or a conversation, as opposed to a person, a schedule or an application. */
+  byLoop: boolean;
+  /**
+   * The ceiling the launch may hand on: a loop's own, none but the person's rights from the
+   * dashboard. `null` for anything else (an API key, a token, an MCP client, a schedule, an
+   * application of the Responses API): it hands the tools to nobody.
+   */
+  ceiling: RunPlatformCeiling | null;
+}
 
 /**
  * A run or a message is known by its own bearer, or by the origin this process hands a request it
@@ -56,9 +58,14 @@ export type LaunchedFrom =
  */
 export function requestLaunchedFrom(c: Context<AppEnv>): LaunchedFrom {
   const run = issuingRun(c);
-  if (run) return { kind: run.message ? "chat" : "run", ceiling: run.ceiling };
-  if (dispatchOrigin(c)) return { kind: "run", ceiling: null };
-  return { kind: isDashboardSession(c) ? "dashboard" : "other" };
+  if (run) return { byLoop: true, ceiling: run.ceiling };
+  if (dispatchOrigin(c)) return { byLoop: true, ceiling: null };
+  return {
+    byLoop: false,
+    ceiling: isDashboardSession(c)
+      ? { permissions: null, spaceIds: null, chatSessionId: null }
+      : null,
+  };
 }
 
 /** The ceiling the run holds the Appstrate tools under; `null`: it does not hold them. */
@@ -81,16 +88,7 @@ export function platformCeilingFor(launch: {
     agentHomeSpace !== null &&
     agentHomeSpace.ownerUserId === actor.id &&
     agentHomeSpace.id === launchSpaceId;
-  if (!ownAgentAtHome) return null;
-  switch (launchedFrom.kind) {
-    case "dashboard":
-      return { permissions: null, spaceIds: null, chatSessionId: null };
-    case "chat":
-    case "run":
-      return launchedFrom.ceiling;
-    case "other":
-      return null;
-  }
+  return ownAgentAtHome ? launchedFrom.ceiling : null;
 }
 
 /** The Appstrate tools `specs` select by name and the space does not block: `"*"` selects none. */

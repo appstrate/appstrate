@@ -10,7 +10,7 @@
  * and where it is judged.
  */
 
-import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
 import { packages, spaces } from "@appstrate/db/schema";
@@ -46,8 +46,7 @@ export async function assistantOwner(
   const [row] = await executor
     .select({ ownerUserId: spaces.ownerUserId })
     .from(spaces)
-    .where(and(eq(spaces.assistantPackageId, packageId), isNotNull(spaces.ownerUserId)))
-    .limit(1);
+    .where(eq(spaces.assistantPackageId, packageId));
   return row?.ownerUserId ?? null;
 }
 

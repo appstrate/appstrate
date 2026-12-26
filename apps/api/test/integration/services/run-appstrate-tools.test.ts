@@ -604,7 +604,12 @@ describe("Appstrate's tools in a run", () => {
       const root = await launch(await seedAssistant("alice"));
       await runEnded(root);
       const launched = await childOf(root);
-      expect(launched).toMatchObject({ packageId: bob, rootRunId: null, spaceId: personal });
+      expect(launched).toMatchObject({
+        packageId: bob,
+        rootRunId: null,
+        spaceId: personal,
+        originToolCallId: expect.any(String),
+      });
       await expectGiven(launched.id, "bob");
     });
   });

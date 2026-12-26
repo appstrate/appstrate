@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { client, type components } from "../api/client";
+import { client, type components, type paths } from "../api/client";
 import { ApiError, nullOn404 } from "../api/errors";
 import {
   agentsKeys,
@@ -33,12 +33,8 @@ type Schemas = components["schemas"];
 export type Assistant = Schemas["Assistant"] & { etag: string | null };
 export type AssistantMemory = Schemas["AssistantMemory"];
 export type AssistantProposal = Schemas["AssistantProposal"];
-export type AssistantUpdate = Partial<
-  Pick<Assistant, "instructions" | "model_id" | "generation" | "memory_enabled"> & {
-    /** The whole list. */
-    skills: string[];
-  }
->;
+export type AssistantUpdate =
+  paths["/api/orgs/{orgId}/assistant"]["patch"]["requestBody"]["content"]["application/json"];
 
 const ASSISTANT = "/api/orgs/{orgId}/assistant";
 const MEMORIES = "/api/orgs/{orgId}/assistant/memories";
@@ -97,10 +93,7 @@ export function useOpenAssistant() {
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async () => withEtag(await client.POST(ASSISTANT, pathOf(orgId))),
-    onSuccess: (assistant) => {
-      qc.setQueryData(assistantKey(orgId), assistant);
-      staleAgentPages(qc);
-    },
+    onSuccess: (assistant) => storeAssistant(qc, orgId, assistant),
   });
 }
 
@@ -127,6 +120,11 @@ function staleAgentPages(qc: QueryClient) {
   invalidatePackageFiles(qc);
 }
 
+function storeAssistant(qc: QueryClient, orgId: string | null, assistant: Assistant) {
+  qc.setQueryData(assistantKey(orgId), assistant);
+  staleAgentPages(qc);
+}
+
 /** One write at a time, each over the version the one before it left. */
 export function useUpdateAssistant() {
   const qc = useQueryClient();
@@ -146,10 +144,7 @@ export function useUpdateAssistant() {
           body,
         }),
       ),
-    onSuccess: (assistant) => {
-      qc.setQueryData(key, assistant);
-      staleAgentPages(qc);
-    },
+    onSuccess: (assistant) => storeAssistant(qc, orgId, assistant),
     onError: (error) => {
       if (isStatus(error, 412)) toast.error(t("assistant.changedMeanwhile"));
       // Deleted elsewhere: My assistant says it.
@@ -174,7 +169,8 @@ export function useDeleteAssistant() {
     onSuccess: () => {
       navigate(chat());
       qc.removeQueries({ queryKey: assistantMemoriesKey(orgId) });
-      void qc.invalidateQueries({ queryKey: assistantKey(orgId) });
+      // Not refetched: My assistant is still mounted, and would make another.
+      void qc.invalidateQueries({ queryKey: assistantKey(orgId), refetchType: "none" });
       invalidateAfterDelete(qc, "agent");
       invalidateSchedules(qc);
       toast.success(t("assistant.deleted"));
@@ -188,12 +184,12 @@ export function useDeleteAssistant() {
 }
 
 /** Read again each time the list opens: the assistant writes to it from the chat. */
-export function useAssistantMemories(enabled: boolean) {
+export function useAssistantMemories() {
   const orgId = useCurrentOrgId();
   return useQuery({
     queryKey: assistantMemoriesKey(orgId),
     queryFn: async () => (await client.GET(MEMORIES, pathOf(orgId))).data!,
-    enabled: enabled && !!orgId,
+    enabled: !!orgId,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });

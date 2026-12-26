@@ -39,11 +39,6 @@ const LOOP_LARGE_CALLS_PER_CALLER = 4;
 /** Each caller with a large call held or waiting: its slots, and how many calls use them. */
 const loopCallers = new Map<string, { gate: ReturnType<typeof largeBodyGate>; calls: number }>();
 
-/** The caller a loop's request counts its large calls for: the run that issued it. */
-export function loopCallerKey(runId: string): string {
-  return `run:${runId}`;
-}
-
 /** How many callers have a large call held or waiting. */
 export function loopCallersWithLargeCalls(): number {
   return loopCallers.size;

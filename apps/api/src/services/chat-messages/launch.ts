@@ -31,6 +31,7 @@ import { parseManifestSkills } from "@appstrate/core/dependencies";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ModelChoice } from "@appstrate/core/model-generation";
 import type { UsageRejection } from "@appstrate/core/module";
+import type { SubmittedChatMessage } from "@appstrate/core/chat-message";
 import type { QuestionReply } from "@appstrate/core/question";
 import {
   fitTranscriptEntry,
@@ -100,7 +101,7 @@ import {
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
-import { userEntryOf, type SubmittedMessage, type UserEntryBody } from "./user-entry.ts";
+import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
 
 /** The entry a message opens on, without what the platform says before it. */
 type OpeningEntry = UserEntryBody | Extract<TranscriptEntryBody, { kind: "step" }>;
@@ -114,7 +115,7 @@ interface Opening {
 
 /** What a person sends: a message, or an answer, on the head or in place of an earlier message. */
 export interface PersonOpening {
-  message?: SubmittedMessage | undefined;
+  message?: SubmittedChatMessage | undefined;
   answer?: QuestionReply | undefined;
   /** The message it is another version of; it says the same again when nothing else is given. */
   replaces?: string | undefined;
@@ -392,7 +393,11 @@ async function prepareAndStart(
       opened.entry,
       platformPart({ now, timeZone: choices.timeZone }, sections, events, sectionsTold(history)),
     );
-    const position = await storeOpening({ ...conversationRef, runId }, entry, picked.choose);
+    const position = await storeOpening(
+      { ...conversationRef, runId, userId: user.id },
+      entry,
+      picked.choose,
+    );
     // What `scripts/bench/chat` reads the time before the model from.
     logger.info("chat preamble", {
       chatSessionId,
@@ -622,7 +627,7 @@ const ownSkills = ({ manifest }: AssistantState): string[] =>
   parseManifestSkills(manifest).flatMap(({ id, on_demand }) => (on_demand ? [] : [id]));
 
 async function messageOpening(
-  message: SubmittedMessage,
+  message: SubmittedChatMessage,
   launch: Parameters<typeof userEntryOf>[1],
   resolve: Parameters<typeof userEntryOf>[2],
 ): Promise<Opening> {
@@ -649,7 +654,7 @@ const typedTexts = (entries: readonly TranscriptEntryBody[]): string[] =>
       : [],
   );
 
-const sentTexts = (message: SubmittedMessage | undefined): string[] =>
+const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
   (message?.parts ?? []).flatMap((part) =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );

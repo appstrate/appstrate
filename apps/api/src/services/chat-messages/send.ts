@@ -8,11 +8,9 @@
  */
 
 import type { Context } from "hono";
-import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import type { RunMessageChoices } from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
 import type { ChatSendBody } from "@appstrate/core/chat-contract";
-import { getErrorMessage } from "@appstrate/core/errors";
 import type {
   ChatQuestionAnswered,
   ChatTurnAccepted,
@@ -22,18 +20,11 @@ import {
   readableSpaceIds,
 } from "@appstrate/shared-types/chat/conversation-spaces";
 import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
-import { logger } from "../../lib/logger.ts";
 import { ianaTimeZone } from "../../lib/time-zone.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { authorOfRequest } from "./author.ts";
 import { ensureSession, titleFromText } from "./conversation.ts";
-import {
-  launchMessage,
-  type MessageRequest,
-  type PersonOpening,
-  type StartedMessage,
-} from "./launch.ts";
-import { recordChatUsage } from "./model-access.ts";
+import { launchMessage, type MessageRequest, type StartedMessage } from "./launch.ts";
 import { normalizeChatLocale } from "./prompt.ts";
 import { titleFirstTurn } from "./title.ts";
 import { messageEnded } from "./wake.ts";
@@ -83,7 +74,7 @@ export async function sendMessage(
     },
     requestId: c.get("requestId"),
     opening: {
-      message: body.message as PersonOpening["message"],
+      message: body.message,
       answer: body.answer,
       replaces: body.replaces_turn_id,
       headRunId: body.head_turn_id,
@@ -126,11 +117,6 @@ async function titleConversation(
     answerText: outcome.answerText,
     binding: titleModel.titleBinding,
     presetId: titleModel.presetId,
-    recordUsage: (record) => {
-      void recordChatUsage({ ...record, credentialId: titleModel.subscriptionCredentialId }).then(
-        () => notifySessionUpdate(sessionId, orgId, userId),
-        (err: unknown) => logger.warn("chat title metering failed", { err: getErrorMessage(err) }),
-      );
-    },
+    credentialId: titleModel.subscriptionCredentialId,
   });
 }

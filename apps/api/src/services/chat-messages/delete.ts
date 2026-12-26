@@ -2,7 +2,7 @@
 
 /** A conversation deleted with its messages: a message goes with its conversation, and only with it. */
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
@@ -68,6 +68,25 @@ export async function deleteMessageRuns(
 }
 
 /**
+ * The messages `ofThem`, then their conversations `which`, locked until `tx` ends. `crossed`: a
+ * message was claimed between the two. Its run comes before its conversation in the lock order, so
+ * it is not waited for here.
+ */
+export async function lockConversations(tx: Tx, ofThem: SQL, which: SQL) {
+  const messages = () => tx.select({ id: runs.id }).from(runs).where(ofThem).orderBy(asc(runs.id));
+  const messageIds = (await messages().for("update")).map(({ id }) => id);
+  const conversations = await tx
+    .select({ userId: chatSessions.userId, headRunId: chatSessions.headRunId })
+    .from(chatSessions)
+    .where(which)
+    .orderBy(asc(chatSessions.id))
+    .for("update");
+  const held = new Set(messageIds);
+  const crossed = (await messages()).some(({ id }) => !held.has(id));
+  return { messageIds, conversations, crossed };
+}
+
+/**
  * Delete the conversation, what it holds and its messages. A message still answering is stopped
  * first and has nothing left to write to. The lock order: `docs/architecture/ASSISTANT.md` § "Lock
  * order".
@@ -76,30 +95,21 @@ export async function deleteConversation(orgId: string, chatSessionId: string): 
   while (!(await deleteUnlessAnswering(orgId, chatSessionId)));
 }
 
-/**
- * False when a message was claimed before the conversation was held. Its run comes before the
- * conversation in the lock order, so nothing is waited for here: the whole starts again.
- */
+/** False when a message was claimed before the conversation was held: the whole starts again. */
 async function deleteUnlessAnswering(orgId: string, chatSessionId: string): Promise<boolean> {
   const conversation = await db.transaction(async (tx) => {
     await lockOrganizationRow(tx, orgId);
-    const messages = () =>
-      tx
-        .select({ id: runs.id })
-        .from(runs)
-        .where(and(eq(runs.messageSessionId, chatSessionId), eq(runs.orgId, orgId)))
-        .orderBy(asc(runs.id));
-    const held = (await messages().for("update")).map(({ id }) => id);
-    const [row] = await tx
-      .select({ userId: chatSessions.userId, headRunId: chatSessions.headRunId })
-      .from(chatSessions)
-      .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId)))
-      .for("update");
+    const { messageIds, conversations, crossed } = await lockConversations(
+      tx,
+      and(eq(runs.messageSessionId, chatSessionId), eq(runs.orgId, orgId))!,
+      and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId))!,
+    );
+    const [row] = conversations;
     if (!row) return null;
     if (row.headRunId) abortRun(row.headRunId);
-    if ((await messages()).some(({ id }) => !held.includes(id))) return "again" as const;
+    if (crossed) return "again" as const;
     await detachOrDeleteContainedFiles({ chatSessionId, orgId }, tx);
-    await deleteMessageRuns(tx, orgId, held);
+    await deleteMessageRuns(tx, orgId, messageIds);
     await tx.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
     return row;
   });

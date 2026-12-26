@@ -167,7 +167,7 @@ describe("its memory", () => {
 describe("the deletion of the assistant", () => {
   const mine = { id: "@acme/mine", spaceId: "spc_me" };
 
-  it("leads back to the chat, which reads that there is none and creates none", async () => {
+  it("leads back to the chat, which reads it again and creates none", async () => {
     const { current, settle, address, queryClient } = await use(useDeleteAssistant);
     queryClient.setQueryData(assistantMemoriesKey("org_1"), []);
     exists = false;
@@ -176,7 +176,11 @@ describe("the deletion of the assistant", () => {
     expect(sent.map(([method]) => method)).toEqual(["DELETE"]);
     expect(address()).toBe("/o/acme/s/all/chat");
     expect(queryClient.getQueryData(assistantMemoriesKey("org_1"))).toBeUndefined();
-    expect(queryClient.getQueryData(assistantKey("org_1"))).toBeNull();
+    // Left as it was for My assistant, which is still mounted.
+    expect(queryClient.getQueryState(assistantKey("org_1"))).toMatchObject({
+      isInvalidated: true,
+      data: mine,
+    });
     expect(said).not.toHaveBeenCalled();
   });
 

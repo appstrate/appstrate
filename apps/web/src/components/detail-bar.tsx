@@ -27,7 +27,7 @@ import {
 } from "@/components/shell-header-slots";
 import { SHELL_TITLE_CLASS } from "@/components/shell-page-heading";
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
-import { libraryRow, useCatalogueLibrary } from "@/hooks/use-library";
+import { useIsAssistant } from "@/hooks/use-library";
 import { useSheetOpens } from "@/hooks/use-sheet-opens";
 import { useSheetPath } from "@/hooks/use-scope";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
@@ -88,7 +88,7 @@ const ID_GIVES_WAY_FIRST = "shrink-[1000]";
 export function DetailBarId({ id }: { id: string }) {
   const { t } = useTranslation(["common", "agents"]);
   const { opens } = useSheetOpens();
-  const assistant = libraryRow(useCatalogueLibrary().data, id)?.is_assistant;
+  const assistant = useIsAssistant(id);
   const to = useSheetPath()(id);
   return (
     <>

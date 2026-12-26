@@ -32,7 +32,7 @@ export interface IntegrationAccess {
   accounts: { id: string; label: string; account_id: string }[];
 }
 
-const READ_METHODS: readonly string[] = ["GET", "HEAD"];
+const READ_METHODS: NonNullable<ApiAccess["methods"]> = ["GET", "HEAD"];
 const WRITE_METHODS = API_METHODS.filter((method) => !READ_METHODS.includes(method));
 
 /** `current` narrowed to reads, or given back its writes; the addresses it is limited to stay. */
@@ -41,7 +41,7 @@ export function apiAccessFor(
   current: ApiAccess | undefined,
 ): ApiAccess | undefined {
   const uris = current?.uris ? { uris: current.uris } : undefined;
-  return access === "read" ? { methods: ["GET", "HEAD"], ...uris } : uris;
+  return access === "read" ? { methods: READ_METHODS, ...uris } : uris;
 }
 
 /**

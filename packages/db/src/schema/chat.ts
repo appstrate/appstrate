@@ -90,8 +90,7 @@ export const chatSessions = pgTable(
       .$type<Partial<Record<string, ChatSkillStatusEntry>>>()
       .notNull()
       .default({}),
-    // What the last message a person sent chose for its turn, which a turn woken by an ended run
-    // runs with. Null until a send stores one.
+    // What the last message a person sent chose for its turn.
     turnChoices: jsonb("turn_choices").$type<ChatTurnChoices>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

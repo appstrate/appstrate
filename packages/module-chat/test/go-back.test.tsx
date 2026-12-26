@@ -6,33 +6,20 @@
  * a scripted server.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import {
-  AssistantRuntimeProvider,
-  ThreadPrimitive,
-  useAui,
-  useAuiState,
-  type CompleteAttachment,
-} from "@assistant-ui/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThreadPrimitive, useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
+import { QueryClient } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { EMPTY_TRANSCRIPT } from "@appstrate/ui/transcript/state";
 import {
   chatSourceOf,
   type AssistantThreadMessage,
   type UserThreadMessage,
 } from "../src/ui/chat-thread.ts";
-import { ConversationPathProvider, useConversationPath } from "../src/ui/conversation-path.ts";
-import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
-import { ChatHostProvider } from "../src/ui/runtime-context.ts";
+import type { ChatHost } from "../src/ui/runtime-context.ts";
 import { sessionQueryKey } from "../src/ui/sessions.ts";
-import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
 import { useMessageEdit } from "../src/ui/use-message-edit.ts";
-import { installPlainDocument } from "../../ui/test/plain-document.ts";
-import { transportOver } from "./fake-request.ts";
-import { conversationScope, testHost } from "./test-host.ts";
+import { CHAT, SESSION, conversationHarness, type Page } from "./conversation-fixture.tsx";
 import {
   answerEntry,
   assistantEntry,
@@ -42,9 +29,7 @@ import {
   userEntry,
 } from "./thread-fixture.tsx";
 
-const container = installPlainDocument();
-const SESSION = `chs_${"b".repeat(32)}`;
-const CHAT = "/api/orgs/org_1/chat";
+const openConversation = conversationHarness();
 const HEAD = `${CHAT}/sessions/${SESSION}/head`;
 
 const FILE_PART = {
@@ -99,22 +84,14 @@ const accepted =
   () =>
     Response.json({ turn_id: "trn_new", user_entry_id: entry, uploads: [] }, { status: 202 });
 
-type Aui = ReturnType<typeof useAui>;
-type Page = ReturnType<typeof useConversationRuntime> & { aui: Aui };
 interface OpenEditor {
   open: () => void;
-  composer: () => ReturnType<Aui["composer"]>;
+  composer: () => ReturnType<Page["aui"]["composer"]>;
 }
-
-let root: Root | undefined;
-afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = undefined;
-});
 
 /** The conversation open on `entries`; `answers` are the server's to its sends and switches, in order. */
 async function openAs(
-  host: Parameters<typeof testHost>[0],
+  host: Partial<ChatHost>,
   entries: PublicTranscriptEntry[],
   ...answers: (() => Response | Promise<Response>)[]
 ) {
@@ -124,22 +101,14 @@ async function openAs(
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = sessionQueryKey("org_1", SESSION);
   queryClient.setQueryData(key, { id: SESSION, head_turn_id: "trn_read", versions: [] });
-  const transport = transportOver(async (path, init) => {
-    if (path !== CHAT && path !== HEAD)
-      return Response.json({ object: "list", data: [], hasMore: false });
+  const answer = (path: string, init: RequestInit | undefined) => {
     requests.push({
       method: init?.method ?? "GET",
       path,
       body: JSON.parse(String(init?.body)) as Record<string, unknown>,
     });
     return (answers.shift() ?? accepted())();
-  });
-  const page = {} as Page;
-  function Read() {
-    page.aui = useAui();
-    page.path = useConversationPath();
-    return null;
-  }
+  };
   /** The person's messages as the thread edits them, by the message each one opens. */
   const editors = new Map<string | null, OpenEditor>();
   function OwnMessage() {
@@ -149,70 +118,26 @@ async function openAs(
     editors.set(source.turnId, { open: openEdit, composer: () => aui.composer() });
     return null;
   }
-  function Conversation() {
-    const runtime = useConversationRuntime({
-      id: SESSION,
-      transport,
-      isPersisted: true,
-      uploadFile: async () => {
-        throw new Error("not uploaded here");
-      },
-      serverGenerating: undefined,
-      versions: [],
-      onCreated: () => {},
-      turnSkills: { takeForTurn: () => undefined },
-      choiceForTurn: () => ({}),
-      getCreation: () => undefined,
-      transcript: {
-        ...EMPTY_TRANSCRIPT,
-        entries,
-        status: "ready",
-        error: null,
-        retrying: false,
-        retry: () => {},
-        reload: () => {
-          reloads.push(1);
-          return new Promise((resolve) => (endReload = resolve));
-        },
-      },
-    });
-    Object.assign(page, runtime);
-    return (
-      <ConversationPathProvider value={runtime.path}>
-        <AssistantRuntimeProvider runtime={runtime.runtime}>
-          <Read />
-          <ThreadPrimitive.Messages
-            components={{ UserMessage: OwnMessage, AssistantMessage: () => null }}
-          />
-        </AssistantRuntimeProvider>
-      </ConversationPathProvider>
-    );
-  }
-  root = createRoot(container());
-  const render = () =>
-    act(async () => {
-      root!.render(
-        <QueryClientProvider client={queryClient}>
-          <ChatHostProvider value={testHost(host)}>
-            <ConversationScopeProvider value={conversationScope()}>
-              <Conversation />
-            </ConversationScopeProvider>
-          </ChatHostProvider>
-        </QueryClientProvider>,
-      );
-      await Bun.sleep(5);
-    });
-  await render();
-  const sources = () =>
-    page.aui
-      .thread()
-      .getState()
-      .messages.map((message) => chatSourceOf(message)!);
+  const conversation = await openConversation({
+    entries,
+    answer,
+    host,
+    queryClient,
+    reload: () => {
+      reloads.push(1);
+      return new Promise((resolve) => (endReload = resolve));
+    },
+    children: () => (
+      <ThreadPrimitive.Messages
+        components={{ UserMessage: OwnMessage, AssistantMessage: () => null }}
+      />
+    ),
+  });
+  const { sources } = conversation;
   return {
-    page,
+    ...conversation,
     requests,
     reloads,
-    sources,
     editor: (turnId: string) => {
       const { open, composer } = editors.get(turnId)!;
       const { isEditing, text, attachments } = composer().getState();
@@ -223,22 +148,10 @@ async function openAs(
     question: () =>
       sources().find((m): m is AssistantThreadMessage => m.role === "assistant" && !!m.question)
         ?.question,
-    running: () => page.aui.thread().getState().isRunning,
-    act: (run: () => void, wait = 5) =>
-      act(async () => {
-        run();
-        await Bun.sleep(wait);
-      }),
-    /** The transcript as it now is, another path or a longer one. */
-    show: async (next: PublicTranscriptEntry[]) => {
-      entries = next;
-      await render();
-    },
     /** The reading it asked for ends, on `next` or, failed, on what was held. */
-    reread: async (next?: PublicTranscriptEntry[]) => {
-      if (next) entries = next;
-      await render();
-      await act(async () => endReload(entries));
+    reread: async (next: PublicTranscriptEntry[] = entries) => {
+      await conversation.show(next);
+      await act(async () => endReload(next));
     },
     /** What the versions on screen are read from is to be read again. */
     versionsStale: () => queryClient.getQueryState(key)!.isInvalidated,
@@ -385,6 +298,24 @@ describe("editing a message", () => {
   });
 });
 
+describe("the draft of a message that left the thread", () => {
+  it("is kept whole when what took its place holds another file", async () => {
+    const c = await open(first);
+    await c.act(() => c.page.path.keepDraft({ text: "lis-le", attachments: [picked] }));
+    const { text, attachments } = c.page.runtime.thread.composer.getState();
+    expect(text).toBe("lis-le");
+    expect(attachments.map(({ name }) => name)).toEqual(["devis.pdf"]);
+  });
+
+  it("is dropped when this very text and file took its place", async () => {
+    const c = await open(first);
+    const same = { ...picked, name: "contrat.pdf" };
+    await c.act(() => c.page.path.keepDraft({ text: "lis-le", attachments: [same] }));
+    expect(c.page.runtime.thread.composer.getState().text).toBe("");
+    expect(c.page.path.draftKept).toBe(false);
+  });
+});
+
 describe("the form of an edited message", () => {
   const cut = () => {
     throw new TypeError("network error");
@@ -485,7 +416,7 @@ describe("trying a message again", () => {
   it("refused, is sent again as it was", async () => {
     const c = await open(second, refuse(429, "chat_capacity"));
     await c.act(() => c.page.path.tryAgain("trn_2"));
-    await c.act(() => c.page.resend(c.users()[0]!.refused!.localId));
+    await c.act(() => c.page.path.resend(c.users()[0]!.refused!.localId));
     expect(c.requests[1]).toEqual(c.requests[0]!);
     expect(c.users()[0]!.refused).toBeUndefined();
   });

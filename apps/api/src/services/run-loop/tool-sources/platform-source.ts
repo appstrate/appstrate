@@ -14,19 +14,38 @@ import { buildRunTools, TOOL_CALL_ID_META, type RunToolsRun } from "../../run-to
 import { requireAttributableRun } from "../../state/runs.ts";
 import { exposeSpecTools, upstreamTool, type SpecExposure } from "./exposure.ts";
 
-/** Calls `tool` for the hosted `run`, which must be in flight, as on every run door. */
-export async function callRunTool(
-  run: RunToolsRun,
-  tool: AppstrateToolDefinition,
-  args: Record<string, unknown>,
-  call: { signal: AbortSignal; toolCallId?: string },
-) {
-  await requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId });
-  return tool.handler(args, {
-    signal: call.signal,
-    sendNotification: async () => {},
-    ...(call.toolCallId ? { _meta: { [TOOL_CALL_ID_META]: call.toolCallId } } : {}),
-  });
+/** Tools of `buildRunTools` as a source of the hosted `run`'s loop. */
+export function runToolSource(
+  input: Pick<ToolSource, "integrationId" | "announced" | "required"> &
+    Pick<ToolSourceHostOptions, "finishResult"> & {
+      run: RunToolsRun;
+      /** The tool announced as `name`. */
+      toolOf: (name: string) => AppstrateToolDefinition | undefined;
+      signal: AbortSignal;
+    },
+): ToolSource {
+  const { integrationId, run, announced, required } = input;
+  return {
+    integrationId,
+    required,
+    announced,
+    ready: Promise.resolve(announced),
+    finishResult: async (result, call) => ({
+      ...(await input.finishResult(result, call)),
+      ...memoryChangeOf(result),
+    }),
+    call: async (name, args, signal, toolCallId) => {
+      const tool = input.toolOf(name);
+      if (!tool) throw new Error(`Tool '${name}' is not served by this run`);
+      // A run no longer in flight calls nothing, as on every run door.
+      await requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId });
+      return tool.handler(args, {
+        signal: signal ? AbortSignal.any([signal, input.signal]) : input.signal,
+        sendNotification: async () => {},
+        ...(toolCallId ? { _meta: { [TOOL_CALL_ID_META]: toolCallId } } : {}),
+      });
+    },
+  };
 }
 
 export function platformToolSource(input: {
@@ -50,22 +69,12 @@ export function platformToolSource(input: {
     { from: "server" },
   );
   return {
-    integrationId: input.spec.integrationId,
-    required: input.required,
-    announced: exposure.definitions,
-    ready: Promise.resolve(exposure.definitions),
-    exposure,
-    finishResult: async (result, call) => ({
-      ...(await input.finishResult(result, call)),
-      ...memoryChangeOf(result),
+    ...runToolSource({
+      ...input,
+      integrationId: input.spec.integrationId,
+      announced: exposure.definitions,
+      toolOf: (name) => tools.get(exposure.upstreamNames.get(name) ?? ""),
     }),
-    call: async (name, args, signal, toolCallId) => {
-      const tool = tools.get(exposure.upstreamNames.get(name) ?? "");
-      if (!tool) throw new Error(`Tool '${name}' is not served by this run`);
-      return callRunTool(input.run, tool, args, {
-        signal: signal ? AbortSignal.any([signal, input.signal]) : input.signal,
-        ...(toolCallId ? { toolCallId } : {}),
-      });
-    },
+    exposure,
   };
 }

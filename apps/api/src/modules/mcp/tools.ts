@@ -183,6 +183,7 @@ import {
   recordOperationSpaces,
   spaceRef,
   NO_FALLBACK_HINT,
+  type McpAudience,
   type McpSpace,
   type OrgWideSpaces,
   type OrgWideToolSpaces,
@@ -287,6 +288,8 @@ export interface McpToolContext {
   dispatch: Dispatch;
   /** Sink for audit and telemetry events from this request. */
   observe: McpObserver;
+  /** Who the connection serves; `client` when absent. */
+  audience?: McpAudience;
   /** Org-wide connection only: its spaces; `permissions` and `scope` are the entered one's. */
   orgSpaces?: OrgWideToolSpaces;
   /** The skills the connection reaches, through the Skills extension's reader (`./skills.ts`). */
@@ -1936,7 +1939,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
   const descriptor: Tool = {
     name: "start_run",
     ...startRunTool({
-      audience: ctx.loopCaller === undefined ? "client" : "chat",
+      audience: ctx.audience === "chat" ? "chat" : "client",
       inline,
       namesSpace: ctx.orgSpaces !== undefined,
     }),
@@ -2809,8 +2812,8 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
   const { orgSpaces } = ctx;
   const pinned = orgSpaces === undefined;
   return presentTools(
-    (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces)) : tools).map((tool) =>
-      refuseUndeclaredArguments(tool, pinned),
+    (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces, ctx.audience)) : tools).map(
+      (tool) => refuseUndeclaredArguments(tool, pinned),
     ),
     ctx.requestId,
   );
@@ -2823,12 +2826,14 @@ const ORGANIZATION_LEVEL_SPACE_ID =
 /** `space_id`, listing the spaces itself: clients truncate server instructions. */
 function spaceIdProperty(
   spaces: OrgWideSpaces,
+  audience: McpAudience,
   kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
 ): { type: "string"; enum?: string[]; description: string } {
-  const reached = spaces.toldApart
-    ? "one of the spaces your context lists"
-    : describeSpaceList(spaces.reachable);
+  const reached =
+    audience === "chat"
+      ? "one of the spaces your context lists"
+      : describeSpaceList(spaces.reachable);
   let description: string;
   if (kind === "search")
     description =
@@ -2844,13 +2849,13 @@ function spaceIdProperty(
     description =
       `The space this call acts in, by id: ${reached}. Choose it in the order given in the ` +
       "server instructions." +
-      (spaces.listedOnce ? " A space you create during the run is accepted too." : "") +
+      (audience === "run" ? " A space you create during the run is accepted too." : "") +
       (perOperation ? ORGANIZATION_LEVEL_SPACE_ID : "");
-  // Above the cap, or to a caller that lists once or is told apart, the schema does not close the
-  // list: a space the call names is checked server-side, and the refusal lists the ids it accepts.
+  // Closed for a plain client under the cap alone; a space the call names is checked server-side
+  // whatever the schema says, and the refusal lists the ids it accepts.
   return {
     type: "string",
-    ...(!spaces.listedOnce && !spaces.toldApart && spaces.reachable.length <= SPACE_LIST_INLINE_MAX
+    ...(audience === "client" && spaces.reachable.length <= SPACE_LIST_INLINE_MAX
       ? { enum: spaces.reachable.map((s) => s.id) }
       : {}),
     description,
@@ -2893,6 +2898,7 @@ function spaceActRefusal(
 function withSpaceArgument(
   tool: AppstrateToolDefinition,
   spaces: OrgWideSpaces,
+  audience: McpAudience = "client",
 ): AppstrateToolDefinition {
   const name = tool.descriptor.name as McpToolName;
   const declared = TOOL_SPACE_RULES[name];
@@ -2903,7 +2909,7 @@ function withSpaceArgument(
   const act = declared.grant;
   const holds = (need: keyof McpSurface | null) => (space: McpSpace) =>
     need === null || space.surface[need];
-  const granted = spaces.toldApart ? undefined : grantedSpaces(spaces, holds(act));
+  const granted = audience === "chat" ? undefined : grantedSpaces(spaces, holds(act));
   const schema = tool.descriptor.inputSchema;
   const descriptor: AppstrateTool = {
     ...tool.descriptor,
@@ -2915,7 +2921,7 @@ function withSpaceArgument(
       ...schema,
       properties: {
         ...schema.properties,
-        space_id: spaceIdProperty(spaces, declared.kind, perOperation),
+        space_id: spaceIdProperty(spaces, audience, declared.kind, perOperation),
       },
     },
   };

@@ -20,14 +20,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { OrgModelOption } from "./models-data.ts";
 import { errorStatus, type ChatTransport } from "./runtime-context.ts";
 import { sessionAnswered } from "./session-creation.ts";
-import {
-  orgSessionsQueryKey,
-  patchSessionsCache,
-  sessionQueryKey,
-  setSessionModel,
-  type SessionHistory,
-  type SessionsCache,
-} from "./sessions.ts";
+import { patchSession, setSessionModel } from "./sessions.ts";
 import { useLatest } from "./use-latest.ts";
 
 const merged = (changes: readonly ModelChoiceChange[]) =>
@@ -87,17 +80,8 @@ export function useConversationModel({
         keep(change);
       }
     },
-    onSuccess: (_done, change) => {
-      queryClient.setQueryData<SessionHistory | null>(
-        sessionQueryKey(orgId, id),
-        (row) => row && { ...row, ...change },
-      );
-      queryClient.setQueriesData<SessionsCache>({ queryKey: orgSessionsQueryKey(orgId) }, (prev) =>
-        patchSessionsCache(prev, (rows) =>
-          rows.map((row) => (row.id === id ? { ...row, ...change } : row)),
-        ),
-      );
-    },
+    onSuccess: (_done, change) =>
+      patchSession(queryClient, orgId, id, (row) => ({ ...row, ...change })),
   });
 
   // By field: the row changes on every signal of the conversation, its model rarely.
@@ -115,12 +99,13 @@ export function useConversationModel({
     [models, conversation, assistant],
   );
 
+  const listed = stored !== undefined;
   const change = useCallback(
     (next: ModelChoiceChange) => {
-      if (stored) mutate(next);
+      if (listed) mutate(next);
       else keep(next);
     },
-    [stored, mutate, keep],
+    [listed, mutate, keep],
   );
   const pick = useCallback(
     (modelId: string) => change(pickChange(models ?? [], conversation, modelId)),

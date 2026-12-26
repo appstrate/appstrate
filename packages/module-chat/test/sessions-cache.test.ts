@@ -11,6 +11,7 @@ import {
   startTurnRow,
   sessionsSearchQueryKey,
   flattenSessions,
+  patchSession,
   patchSessionsCache,
   type SessionHistory,
   type SessionsCache,
@@ -54,6 +55,29 @@ describe("session-list cache", () => {
     );
     expect(next!.pages.map((p) => p.data.map((s) => s.id))).toEqual([["a", "b"], []]);
     expect(next!.pageParams).toEqual([undefined, "b"]);
+  });
+
+  it("writes a conversation read in its detail and in every list, whatever the filter", () => {
+    const client = new QueryClient();
+    const unread = (id: string) => ({ ...row(id), unread: true });
+    const lists = [
+      sessionsQueryKey("org_1", null),
+      sessionsQueryKey("org_1", "spc_a"),
+      sessionsSearchQueryKey("org_1", null, "x"),
+    ];
+    for (const key of lists)
+      client.setQueryData<SessionsCache>(key, {
+        pages: [{ data: [unread("a"), unread("b")], hasMore: false }],
+        pageParams: [undefined],
+      });
+    client.setQueryData(sessionQueryKey("org_1", "a"), unread("a"));
+    patchSession(client, "org_1", "a", (session) => ({ ...session, unread: false }));
+    for (const key of lists)
+      expect(
+        flattenSessions(client.getQueryData<SessionsCache>(key)!).map((s) => s.unread),
+      ).toEqual([false, true]);
+    expect(client.getQueryData<SessionSummary>(sessionQueryKey("org_1", "a"))!.unread).toBe(false);
+    client.clear();
   });
 
   it("leaves an absent cache absent unless seeded", () => {

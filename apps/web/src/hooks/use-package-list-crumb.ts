@@ -5,7 +5,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { packageListRest } from "../lib/addresses";
 import { useCanReach } from "./use-can-reach";
-import { libraryRow, useCatalogueLibrary } from "./use-library";
+import { useIsAssistant } from "./use-library";
 import { useStudioPath } from "./use-scope";
 
 /** The first crumb of the assistant's agent page and package page: My assistant, which lists it. */
@@ -21,8 +21,7 @@ export function usePackageListCrumb(type: PackageType, packageId?: string): Brea
   const { t } = useTranslation(["agents", "settings"]);
   const studio = useStudioPath();
   const assistantCrumb = useAssistantCrumb();
-  const { data: library } = useCatalogueLibrary({ enabled: type === "agent" && !!packageId });
-  if (packageId && libraryRow(library, packageId)?.is_assistant) return assistantCrumb;
+  if (useIsAssistant(type === "agent" ? packageId : undefined)) return assistantCrumb;
   return {
     label:
       type === "agent" ? t("detail.breadcrumb") : t(`packages.type.${type}s`, { ns: "settings" }),

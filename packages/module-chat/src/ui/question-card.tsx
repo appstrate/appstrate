@@ -41,41 +41,32 @@ import { DoneStaysNote, OwnMessageActions } from "./own-message-actions.tsx";
 import { useChatHost, type ChatTranslate } from "./runtime-context.ts";
 import { LoadingLine } from "./thinking-status.tsx";
 import { CARD_ACTION_BAR_CLASS, CARD_ACTION_ROW_CLASS } from "./touch-targets.ts";
-import { useResendTurn } from "./turn-retry.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { useLatest } from "./use-latest.ts";
 import { PlaceContext, turnAnchor } from "./version-place.ts";
 
-/** What is filled in for one question. */
-interface Draft {
-  choices: readonly string[];
-  text: string;
-}
-
-const EMPTY: Draft = { choices: [], text: "" };
-const says = ({ choices, text }: Draft) => choices.length > 0 || text.trim() !== "";
+const EMPTY: QuestionAnswer = {};
+const says = ({ choices = [], text = "" }: QuestionAnswer) =>
+  choices.length > 0 || text.trim() !== "";
 
 /** The answers `drafts` give, one per question; `null` while they say nothing. */
-function answersOf(questions: readonly AskedQuestion[], drafts: readonly Draft[]) {
+function answersOf(questions: readonly AskedQuestion[], drafts: readonly QuestionAnswer[]) {
   if (!drafts.some(says)) return null;
   return questions.map((_, index): QuestionAnswer => {
-    const { choices, text } = drafts[index] ?? EMPTY;
+    const { choices = [], text = "" } = drafts[index] ?? EMPTY;
     return {
-      ...(choices.length > 0 ? { choices: [...choices] } : {}),
+      ...(choices.length > 0 ? { choices } : {}),
       ...(text.trim() ? { text: text.trim() } : {}),
     };
   });
 }
 
-function draftsOf(outcome: QuestionOutcome | undefined): Draft[] {
-  return outcome && "answers" in outcome
-    ? outcome.answers.map(({ choices = [], text = "" }) => ({ choices, text }))
-    : [];
-}
+const draftsOf = (outcome: QuestionOutcome | undefined) =>
+  outcome && "answers" in outcome ? outcome.answers : [];
 
 /** The person's own words in `drafts`; `null` for none. */
-function wordsOf(drafts: readonly Draft[]) {
-  const text = drafts.flatMap(({ text }) => text.trim() || []).join("\n\n");
+function wordsOf(drafts: readonly QuestionAnswer[]) {
+  const text = drafts.flatMap(({ text }) => text?.trim() || []).join("\n\n");
   return text ? { text, attachments: [] } : null;
 }
 
@@ -93,7 +84,9 @@ export function QuestionCard({ item }: { item: ToolCallItem }) {
       questions={questions}
       asking={asking}
       question={
-        question?.callId === item.callId ? question : { callId: item.callId, phase: "waiting" }
+        question?.callId === item.callId
+          ? question
+          : { callId: item.callId, count: questions.length, phase: "waiting" }
       }
     />
   );
@@ -110,12 +103,11 @@ function Card({
 }) {
   const { t } = useChatHost();
   const canWrite = useConversationTurnCan()("chat:write");
-  const { answer, dismiss, keepDraft } = useConversationPath();
-  const resend = useResendTurn();
+  const { answer, resend, dismiss, keepDraft } = useConversationPath();
   const titleId = React.useId();
   const card = React.useRef<HTMLElement>(null);
   const change = useFocusWhenDrawn<HTMLButtonElement>();
-  const [drafts, setDrafts] = React.useState<readonly Draft[]>([]);
+  const [drafts, setDrafts] = React.useState<readonly QuestionAnswer[]>([]);
   const { phase, outcome, answeredBy, refused } = question;
 
   // The answer being changed.
@@ -234,7 +226,7 @@ function Card({
         role="status"
         className={phase === "sending" ? "sr-only" : "text-muted-foreground empty:hidden"}
       >
-        {filling ? null : statusOf(question, questions.length, elsewhere, t)}
+        {filling ? null : statusOf(question, elsewhere, t)}
       </p>
       {refused && (
         // The form sends again itself, with what it now holds.
@@ -248,8 +240,7 @@ function Card({
 }
 
 function statusOf(
-  { phase, outcome }: QuestionState,
-  count: number,
+  { phase, outcome, count }: QuestionState,
   elsewhere: boolean,
   t: ChatTranslate,
 ): string | null {
@@ -306,8 +297,8 @@ function QuestionForm({
   note,
 }: {
   questions: readonly AskedQuestion[];
-  drafts: readonly Draft[];
-  onDrafts: (drafts: readonly Draft[]) => void;
+  drafts: readonly QuestionAnswer[];
+  onDrafts: (drafts: readonly QuestionAnswer[]) => void;
   /** The message that asks still runs: nothing to press yet. */
   waiting: boolean;
   onAnswer: (answer: CardAnswer) => void;
@@ -318,15 +309,14 @@ function QuestionForm({
   const { t } = useChatHost();
   const disabled = useConversationPath().locked || waiting;
   const answers = answersOf(questions, drafts);
-  const fill = (index: number, draft: Partial<Draft>) =>
+  const fill = (index: number, draft: QuestionAnswer) =>
     questions.map((_, at) => {
       const held = drafts[at] ?? EMPTY;
       return at === index ? { ...held, ...draft } : held;
     });
   const [only] = questions;
   // A click on the one question's choice answers it, unless words of their own were typed too.
-  const oneClick =
-    questions.length === 1 && !only?.multiple && (drafts[0] ?? EMPTY).text.trim() === "";
+  const oneClick = questions.length === 1 && !only?.multiple && !drafts[0]?.text?.trim();
   return (
     <form
       className="flex min-w-0 flex-col gap-4"
@@ -386,9 +376,9 @@ function QuestionField({
   onTake,
 }: {
   asked: AskedQuestion;
-  draft: Draft;
+  draft: QuestionAnswer;
   disabled: boolean;
-  onDraft: (draft: Partial<Draft>) => void;
+  onDraft: (draft: QuestionAnswer) => void;
   /** A click on a choice answers with it. */
   onTake?: (label: string) => void;
 }) {
@@ -408,13 +398,13 @@ function QuestionField({
       <Field orientation="horizontal" data-disabled={disabled || undefined}>
         {multiple ? (
           <Checkbox
-            checked={draft.choices.includes(label)}
+            checked={draft.choices?.includes(label) ?? false}
             disabled={disabled}
             onCheckedChange={(checked) =>
               onDraft({
                 choices: (choices ?? [])
                   .map((choice) => choice.label)
-                  .filter((other) => (other === label ? checked : draft.choices.includes(other))),
+                  .filter((other) => (other === label ? checked : draft.choices?.includes(other))),
               })
             }
           />
@@ -443,7 +433,7 @@ function QuestionField({
           <RadioGroup
             aria-labelledby={legendId}
             className="gap-0"
-            value={draft.choices[0] ?? null}
+            value={draft.choices?.[0] ?? null}
             disabled={disabled}
             onValueChange={(label) => onDraft({ choices: [String(label)] })}
           >
@@ -458,7 +448,7 @@ function QuestionField({
           className={cn("field-sizing-content", tiles ? OWN_WORDS_CLASS : "min-h-16")}
           maxLength={ANSWER_TEXT_MAX_CHARS}
           disabled={disabled}
-          value={draft.text}
+          value={draft.text ?? ""}
           onChange={(event) => onDraft({ text: event.target.value })}
         />
       </div>

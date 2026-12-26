@@ -138,4 +138,15 @@ describe("createLargeResultStore", () => {
     expect(store.read(run, record.uri)).toBeNull();
     expect(store.bytesUsed()).toBe(0);
   });
+
+  it("keeps nothing of a result that comes after dispose, through a scope still held", () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+    const held = store.open(run);
+    store.dispose(run);
+    const late = spillTextIfOverBudget("q".repeat(INLINE_CAP_TOKENS * 4), held, {
+      mimeType: "text/plain",
+    });
+    expect(late?.type).toBe("text");
+    expect(store.bytesUsed()).toBe(0);
+  });
 });

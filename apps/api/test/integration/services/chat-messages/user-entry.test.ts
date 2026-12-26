@@ -15,6 +15,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, uploads, chatSessions } from "@appstrate/db/schema";
 import { uploadStream } from "@appstrate/db/storage";
+import type { SubmittedChatMessage } from "@appstrate/core/chat-message";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { getTestApp } from "../../../helpers/app.ts";
 import { truncateAll } from "../../../helpers/db.ts";
@@ -26,10 +27,7 @@ import {
 } from "../../../helpers/auth.ts";
 import { createUpload } from "../../../../src/services/uploads.ts";
 import { readChatAttachment, resolveChatAttachment } from "../../../../src/services/files.ts";
-import {
-  userEntryOf,
-  type SubmittedMessage,
-} from "../../../../src/services/chat-messages/user-entry.ts";
+import { userEntryOf } from "../../../../src/services/chat-messages/user-entry.ts";
 import { userModelText } from "../../../../src/services/chat-messages/history.ts";
 import { ensurePersonalSpaceFor } from "../../../helpers/personal-space.ts";
 
@@ -70,7 +68,12 @@ async function createSession(orgId: string, spaceId: string, userId: string): Pr
 }
 
 /** A submitted message carrying a file attachment URI. */
-function fileMessage(id: string, uri: string, name: string, mime = "text/plain"): SubmittedMessage {
+function fileMessage(
+  id: string,
+  uri: string,
+  name: string,
+  mime = "text/plain",
+): SubmittedChatMessage {
   return {
     id,
     role: "user",
@@ -78,12 +81,12 @@ function fileMessage(id: string, uri: string, name: string, mime = "text/plain")
       { type: "text", text: "Résume ce document" },
       { type: "file", url: uri, mediaType: mime, filename: name },
     ],
-  } as SubmittedMessage;
+  } as SubmittedChatMessage;
 }
 
 /** The `appfile://` the message's file part was stored as, in its user entry. */
 async function storedFileUri(
-  message: SubmittedMessage,
+  message: SubmittedChatMessage,
   resolve: (uri: string) => ReturnType<typeof resolveChatAttachment>,
 ): Promise<string> {
   const { entry } = await userEntryOf(message, null, resolve);
@@ -278,7 +281,7 @@ describe("chat attachments", () => {
       orgId: ctx.orgId,
       userId: over.userId ?? ctx.user.id,
       uri,
-      chatSessionId: null,
+      chatSessionId: "chs_other",
       spaces: [{ id: scope.spaceId, permissions: new Set(over.permissions ?? ["files:read"]) }],
       personalSpaceId: null,
       kind: "image" as const,

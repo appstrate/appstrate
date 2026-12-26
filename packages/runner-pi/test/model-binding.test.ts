@@ -4,10 +4,6 @@ import { describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  SubscriptionChatModel,
-  SubscriptionModelRequests,
-} from "@appstrate/core/chat-contract";
 import { loadPiCodingAgentSdk, type ExtensionAPI } from "../src/index.ts";
 import { PLATFORM_MODEL_COMPAT } from "../src/model-compat.ts";
 import { getPiModel, piModelDialect } from "../src/pi-model.ts";
@@ -16,7 +12,7 @@ import {
   createPiProxyAuthExtension,
   createPiProxyModelBinding,
   piChatModelRuntimeOptions,
-  resolvePiChatModelBinding,
+  type SubscriptionChatModel,
 } from "../src/model-binding.ts";
 
 const ORIGIN = "http://127.0.0.1:3400";
@@ -62,7 +58,6 @@ function oauthModel(overrides: Partial<SubscriptionChatModel> = {}): Subscriptio
     apiShape: "anthropic-messages",
     baseUrl: "https://api.anthropic.com",
     accessToken: "oauth-secret-in-memory",
-    credentialId: "cred-test",
     input: ["text", "image"],
     contextWindow: 200_000,
     maxTokens: 16_384,
@@ -259,35 +254,6 @@ describe("Pi chat model binding", () => {
     ).toBe(true);
   });
 
-  it("resolves auth mode before the engine branch", () => {
-    const proxy = resolvePiChatModelBinding({
-      model: orgModel(),
-      subscription: { subscription: false },
-      origin: ORIGIN,
-      dispatch: fetch,
-    });
-    const oauth = resolvePiChatModelBinding({
-      model: orgModel({ apiShape: "anthropic-messages", pi_provider: "anthropic" }),
-      subscription: {
-        subscription: true,
-        model: oauthModel(),
-        requests: {} as SubscriptionModelRequests,
-      },
-      origin: ORIGIN,
-      dispatch: fetch,
-    });
-    const reconnect = resolvePiChatModelBinding({
-      model: orgModel({ apiShape: "anthropic-messages" }),
-      subscription: { subscription: true, needsReconnection: true },
-      origin: ORIGIN,
-      dispatch: fetch,
-    });
-
-    expect(proxy.status === "ready" ? proxy.binding.authMode : proxy.status).toBe("proxy");
-    expect(oauth.status === "ready" ? oauth.binding.authMode : oauth.status).toBe("oauth2");
-    expect(reconnect).toEqual({ status: "needs-reconnection" });
-  });
-
   it("mints a fresh bearer for every provider request", () => {
     let minted = 0;
     let handler: ((event: { headers: Record<string, string | null> }) => void) | undefined;
@@ -327,30 +293,10 @@ describe("Pi chat model binding", () => {
    * credential modes must refuse it.
    */
   it("refuses long cache retention on both credential modes", () => {
-    const proxy = resolvePiChatModelBinding({
-      model: orgModel(),
-      subscription: { subscription: false },
-      origin: ORIGIN,
-      dispatch: fetch,
-    });
-    const oauth = resolvePiChatModelBinding({
-      model: orgModel({ apiShape: "anthropic-messages", pi_provider: "anthropic" }),
-      subscription: {
-        subscription: true,
-        model: oauthModel(),
-        requests: {} as SubscriptionModelRequests,
-      },
-      origin: ORIGIN,
-      dispatch: fetch,
-    });
-
-    expect(proxy.status).toBe("ready");
-    expect(oauth.status).toBe("ready");
-    expect(proxy.status === "ready" && proxy.binding.model.compat).toMatchObject({
-      supportsLongCacheRetention: false,
-    });
-    expect(oauth.status === "ready" && oauth.binding.model.compat).toMatchObject({
-      supportsLongCacheRetention: false,
-    });
+    const compat = { supportsLongCacheRetention: false };
+    expect(proxyBinding(orgModel(), "openai")?.model.compat).toMatchObject(compat);
+    expect(createPiOAuthModelBinding(oauthModel(), listed("anthropic")).model.compat).toMatchObject(
+      compat,
+    );
   });
 });

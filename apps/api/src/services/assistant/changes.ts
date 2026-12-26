@@ -26,18 +26,12 @@ import {
   readPackageSettingLayers,
   resolvePackageSettings,
   emptySettingLevels,
-  type PackageSettingsInForce,
 } from "../package-settings.ts";
-import {
-  listOrgModels,
-  requireBoundModel,
-  resolveModelCascade,
-  spaceGenerationForModelPatch,
-} from "../org-models.ts";
-import { isPackageActiveHere } from "../space-packages.ts";
+import { listOrgModels, requireBoundModel, resolveModelCascade } from "../org-models.ts";
 import {
   assertFirable,
   type createScheduleSchema,
+  type FiringAgent,
   type updateScheduleSchema,
 } from "../schedule-writes.ts";
 import { loadSchedule } from "../scheduler.ts";
@@ -51,7 +45,7 @@ import type { Assistant } from "./assistant.ts";
 import { touchedThing, type ChangeRequest, type RequestOf } from "./change-requests.ts";
 import { REQUEST_FIELD } from "./request-field.ts";
 import {
-  choosableModel,
+  fitModel,
   readAssistantState,
   readSkillFacts,
   withSkills,
@@ -120,7 +114,7 @@ export interface ChangePlan {
   state: AssistantState;
   write: AssistantWrite;
   /** The assistant as it will be, which its schedules are judged on. */
-  firing: { agent: LoadedPackage; packageSettings: PackageSettingsInForce };
+  firing: FiringAgent;
   accounts: { integrationId: string; connectionId: string }[];
   schedules: ScheduleWrite[];
   shown: ShownChange[];
@@ -158,7 +152,8 @@ export async function planChanges(
     shown.set(change, await planModel(assistant, state, change, write));
   }
   const skills = await planSkills(assistant, state.manifest, of(requests, "skill"), shown);
-  const integrations = await planIntegrations(assistant, skills, of(requests, "integration"));
+  const integrationChanges = of(requests, "integration");
+  const integrations = await planIntegrations(assistant, skills, integrationChanges);
   if (integrations.manifest !== state.manifest) write.manifest = integrations.manifest;
 
   const agentWith = (manifest: Record<string, unknown>, prompt: string): LoadedPackage => ({
@@ -187,12 +182,12 @@ export async function planChanges(
     shown: [],
   };
 
-  if (integrations.changes.length > 0) {
+  if (integrationChanges.length > 0) {
     const [before, after] = await Promise.all([
       readAccess(assistant, agentWith(state.manifest, state.instructions), null),
       readAccess(assistant, agent, overridesOf(plan.accounts)),
     ]);
-    for (const change of integrations.changes) {
+    for (const change of integrationChanges) {
       if (change.action === "set") assertToolsUsable(change, after);
       shown.set(change, {
         kind: "integration",
@@ -222,31 +217,28 @@ async function planModel(
   change: RequestOf<"model">,
   write: AssistantWrite,
 ): Promise<ShownChange> {
-  const { orgId } = assistant.scope;
-  const chosen = change.model_id
-    ? await choosableModel(orgId, assistant.userId, change.model_id, "model_id")
-    : null;
   const asked =
     change.reasoning_level === undefined
       ? undefined
       : { ...state.generation, reasoning_level: change.reasoning_level };
-  const { generation } = await spaceGenerationForModelPatch(
-    assistant.scope,
-    assistant.packageId,
+  const { model, generation } = await fitModel(
+    assistant,
     { modelId: change.model_id, generation: asked },
     "reasoning_level",
   );
   write.modelId = change.model_id;
   write.generation = generation;
   const current = state.modelId
-    ? (await listOrgModels(orgId, assistant.userId)).find(({ id }) => id === state.modelId)
+    ? (await listOrgModels(assistant.scope.orgId, assistant.userId)).find(
+        ({ id }) => id === state.modelId,
+      )
     : undefined;
   return {
     kind: "model",
     before: { id: state.modelId, label: current?.label ?? null, generation: state.generation },
     after: {
       id: change.model_id,
-      label: chosen?.label ?? null,
+      label: model?.label ?? null,
       generation: generation === undefined ? state.generation : generation,
     },
   };
@@ -280,10 +272,7 @@ async function planSkills(
       display_name: facts.get(change.id)?.display_name ?? change.id,
     });
   }
-  // Reached: active in the person's own space, which holds what their teams give them.
-  return withSkills(assistant.scope.orgId, manifest, [...ids], (id) =>
-    isPackageActiveHere(assistant.scope, id),
-  );
+  return withSkills(assistant, manifest, [...ids]);
 }
 
 async function planIntegrations(
@@ -292,7 +281,7 @@ async function planIntegrations(
   changes: RequestOf<"integration">[],
 ) {
   const accounts: ChangePlan["accounts"] = [];
-  if (changes.length === 0) return { manifest, accounts, changes };
+  if (changes.length === 0) return { manifest, accounts };
   const { orgId, spaceId } = assistant.scope;
   const ids = changes.map(({ id }) => id);
   const [published, active, reachable] = await Promise.all([
@@ -347,7 +336,7 @@ async function planIntegrations(
   }
   const next = structuredClone(manifest);
   writeManifestIntegrations(next, [...entries.values()]);
-  return { manifest: next, accounts, changes };
+  return { manifest: next, accounts };
 }
 
 /** Each tool named exists and may be used; under `read`, none can change anything. */

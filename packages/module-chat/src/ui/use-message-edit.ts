@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import type { PendingTurn } from "./chat-thread.ts";
+import { textOfMessage } from "./message-queue.ts";
 
 type Aui = ReturnType<typeof useAui>;
 
@@ -17,8 +18,7 @@ function openEdit(aui: Aui, refused?: PendingTurn) {
   // (`directive-send.ts`). The files are put in again, as `getState()` does not list them yet.
   void composer.clearAttachments();
   for (const file of files) void composer.addAttachment(file);
-  if (!sent) return;
-  composer.setText(sent.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n"));
+  if (sent) composer.setText(textOfMessage(sent));
 }
 
 export function useMessageEdit(refused: PendingTurn | undefined) {

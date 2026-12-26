@@ -256,6 +256,12 @@ export function libraryRow(
     : undefined;
 }
 
+/** Whether `packageId` is the reader's own assistant; not until the library answers. */
+export function useIsAssistant(packageId: string | undefined): boolean {
+  const { data: library } = useCatalogueLibrary({ enabled: !!packageId });
+  return !!packageId && !!libraryRow(library, packageId)?.is_assistant;
+}
+
 /**
  * The working space's « Activer »: whether its library row lets the reader switch it on, and the
  * act. A package whose audience is asked first (`audienceAsked`) is activated from its sheet's

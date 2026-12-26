@@ -42,7 +42,7 @@ export function AssistantAway({ assistant }: { assistant: Assistant }) {
   const schedules = grants(assistant.spaceId, "schedules:read");
   if (!integrations && !schedules) return null;
   return (
-    <SettingsGroup title={t("assistant.away")} description={t("assistant.awayHint")}>
+    <SettingsGroup as="h2" title={t("assistant.away")} description={t("assistant.awayHint")}>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {integrations && <AwayIntegrations assistant={assistant} />}
         {schedules && <AwaySchedules assistant={assistant} />}
@@ -64,6 +64,7 @@ function AwayIntegrations({ assistant: { id, spaceId } }: { assistant: Assistant
   );
   return (
     <DetailSectionCard
+      as="h3"
       title={t("assistant.integrations")}
       icon={Boxes}
       bodyClassName="p-0"
@@ -138,6 +139,7 @@ function AwaySchedules({ assistant: { id, spaceId } }: { assistant: Assistant })
   const page = packagePage("agent", id, spaceId);
   return (
     <DetailSectionCard
+      as="h3"
       title={t("assistant.schedules")}
       icon={Calendar}
       bodyClassName="p-0"

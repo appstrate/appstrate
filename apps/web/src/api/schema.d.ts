@@ -4922,7 +4922,7 @@ export interface paths {
         put?: never;
         /**
          * Apply a change the caller's assistant proposed
-         * @description Applies every change of the card or none, with the rights the caller holds now: an integration takes `agents:write` in their personal space (`integrations:connect` too when it names an account), a schedule `schedules:write` (`schedules:delete` to remove one). A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
          */
         post: operations["acceptAssistantProposal"];
         delete?: never;
@@ -9167,14 +9167,11 @@ export interface components {
                 before: boolean;
                 after: boolean;
             })[];
+            /** @description What accepting it takes in the person's personal space, as `<resource>:<action>`. */
+            required_permissions: string[];
             chat_session_id: string;
             /** @description The run that proposed it. */
             runId: string;
-            /** @description Of an applied proposal. */
-            outcome: {
-                /** @description The schedules it created, in the order of `changes`. */
-                schedule_ids: string[];
-            } | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -32508,7 +32505,7 @@ export interface operations {
             content: {
                 "application/json": {
                     instructions?: string;
-                    /** @description The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version. */
+                    /** @description The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version, and to be active in the caller's personal space, where what their teams give them is active too. */
                     skills?: string[];
                     /** @description A model the caller may choose in the chat; `null` for the organization's default. */
                     model_id?: string | null;
@@ -32658,7 +32655,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The new text. A memory without `key` holds at most 2,000 characters. */
+                    /** @description The new text. A memory without `key` holds at most 2000 characters. */
                     content: string;
                 };
             };
@@ -33303,6 +33300,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description `chat_head_moved`: the conversation goes on from another message than `head_turn_id`. Or `chat_turn_in_flight`: a message is being answered. RFC 9457 problem+json. */

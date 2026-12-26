@@ -12,7 +12,6 @@
  * What it asserts is what only a real session can show:
  *   - the transcript entries a turn hands its sink, and the `turn_end` step closing it,
  *   - what the message used, every provider request counted, handed with its end,
- *   - the concurrency slot released once the turn ends.
  *
  * It is NOT a second copy of the driver's unit tests, and it does not assert
  * pi-ai's own request shape — that is the SDK's contract, not ours.
@@ -29,7 +28,6 @@ import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
 } from "@appstrate/runner-pi/model-binding";
-import { acquirePiChatSlot } from "../../../../src/services/chat-messages/seats.ts";
 import {
   runMessageLoop,
   type MessageEnding,
@@ -43,7 +41,6 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large-result";
 import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
@@ -58,7 +55,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
-import { requestOf } from "./turn-fixture.ts";
+import { messageLargeResults, requestOf } from "./turn-fixture.ts";
 import { holdTimers } from "../../../../../../packages/runner-pi/test/helpers.ts";
 import { wireResponse } from "../../../../../../packages/runner-pi/test/wire-answers.ts";
 import {
@@ -596,17 +593,6 @@ async function runTurn(
       origin: ORIGIN,
       dispatch: fetch,
     })!;
-  const slot = acquirePiChatSlot();
-  expect(slot).not.toBeNull();
-  // Counted: `release()` is idempotent and the capacity counter is shared with every other
-  // suite in this process, so "a slot is available" proves nothing about THIS turn's release.
-  let released = 0;
-  const countedSlot = {
-    release: () => {
-      released += 1;
-      slot!.release();
-    },
-  };
 
   /** What the message used, once it ended: one ending at most. */
   const endings: MessageEnding[] = [];
@@ -631,56 +617,46 @@ async function runTurn(
     stored.push({ ...entry, id: String(id) } as TranscriptEntry);
     return id;
   };
-  // The slot lives in module-global state SHARED with every other test file in
-  // this process. A throw between acquire and the turn's end would leave `active`
-  // permanently incremented and silently skew the capacity suites, so the
-  // release is structural rather than trusted to the happy path.
-  try {
-    const outcome = await runMessageLoop({
-      slot: countedSlot,
-      modelBinding: binding,
-      presetId: "preset_live",
-      modelLabel: LIVE_MODEL_LABEL,
-      orgId: "org_live",
-      userId: "user_live",
-      chatSessionId: "chs_live",
-      runId: "run_live",
-      modelName: turn.modelName ?? "live-model",
-      ...(turn.aliased ? { aliased: true } : {}),
-      ...(turn.requestId ? { requestId: turn.requestId } : {}),
-      history,
-      prompt,
-      sink: (turn.sink ?? ((base) => base))({
-        append: async (entry) => store(entry),
-        end: async (ending) => {
-          store(ending.step);
-          endings.push(ending);
-        },
-      }),
-      readAttachment: turn.readAttachment,
-      createSession: turn.createSession,
-      ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
-      ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
-      ...(turn.deadlineMs !== undefined ? { deadlineMs: turn.deadlineMs } : {}),
-      system: "You are a helpful assistant.",
-      shownSkills: new Set(turn.systemSkills),
-      readsSkills: turn.readsSkills ?? true,
-      generation: turn.generation ?? {},
-      platformMcp: {
-        url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
-        headers: {},
-        organization: turn.organization ?? LIVE_ORGANIZATION,
-        fetch: turn.fetch ?? fetch,
-        ...(turn.surfaceKey ? { surfaceKey: turn.surfaceKey } : {}),
-        ...(turn.inlineRunModel ? { inlineRunModel: turn.inlineRunModel } : {}),
+  const outcome = await runMessageLoop({
+    modelBinding: binding,
+    presetId: "preset_live",
+    modelLabel: LIVE_MODEL_LABEL,
+    orgId: "org_live",
+    userId: "user_live",
+    chatSessionId: "chs_live",
+    runId: "run_live",
+    modelName: turn.modelName ?? "live-model",
+    ...(turn.aliased ? { aliased: true } : {}),
+    ...(turn.requestId ? { requestId: turn.requestId } : {}),
+    history,
+    prompt,
+    sink: (turn.sink ?? ((base) => base))({
+      append: async (entry) => store(entry),
+      end: async (ending) => {
+        store(ending.step);
+        endings.push(ending);
       },
-      abortSignal: turn.abortSignal ?? new AbortController().signal,
-    });
-    return { outcome, entries, stored, prompt, endings, released: () => released };
-  } finally {
-    // Idempotent: the engine released it on the nominal path.
-    slot!.release();
-  }
+    }),
+    readAttachment: turn.readAttachment ?? (async () => null),
+    createSession: turn.createSession,
+    ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
+    ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
+    ...(turn.deadlineMs !== undefined ? { deadlineMs: turn.deadlineMs } : {}),
+    system: "You are a helpful assistant.",
+    shownSkills: new Set(turn.systemSkills),
+    readsSkills: turn.readsSkills ?? true,
+    generation: turn.generation ?? {},
+    platformMcp: {
+      url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
+      headers: {},
+      organization: turn.organization ?? LIVE_ORGANIZATION,
+      fetch: turn.fetch ?? fetch,
+      ...(turn.surfaceKey ? { surfaceKey: turn.surfaceKey } : {}),
+      ...(turn.inlineRunModel ? { inlineRunModel: turn.inlineRunModel } : {}),
+    },
+    abortSignal: turn.abortSignal ?? new AbortController().signal,
+  });
+  return { outcome, entries, stored, prompt, endings };
 }
 
 /** `value` as the store's `json` column gives it back. */
@@ -838,9 +814,9 @@ function runPlatform({
 }
 
 describe("runMessageLoop against a stub provider", () => {
-  it("records a full turn, leaves metering to the proxy, frees the slot", async () => {
+  it("records a full turn, leaves metering to the proxy", async () => {
     capture.bodies.length = 0;
-    const { outcome, entries, endings, released } = await runTurn();
+    const { outcome, entries, endings } = await runTurn();
 
     // (1) The transcript contract: the answer, then the closing step, no error step.
     expect(outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
@@ -861,9 +837,6 @@ describe("runMessageLoop against a stub provider", () => {
     // The transcript names the model, not the preset the request addressed.
     expect(assistant[0]).toMatchObject({ model: "live-model" });
     expect(capture.bodies[0]).not.toContain("upstream-model-must-stay-behind-proxy");
-
-    // (3) The slot was released when the turn ended.
-    expect(released()).toBeGreaterThan(0);
   }, 30_000);
 
   const pdfBytes = new TextEncoder().encode("%PDF-1.7\nA native document");
@@ -969,7 +942,6 @@ describe("runMessageLoop against a stub provider", () => {
           apiShape: "anthropic-messages",
           baseUrl: ORIGIN,
           accessToken: "test-inline",
-          credentialId: "test",
           input: ["text"],
           contextWindow: window,
           maxTokens: 8_192,
@@ -1784,7 +1756,6 @@ describe("runMessageLoop against a stub provider", () => {
             apiShape: "openai-codex-responses",
             baseUrl: codex.url.origin,
             accessToken: `test.${claims}.test`,
-            credentialId: "test",
             cost: null,
             contextWindow: 128000,
             maxTokens: 4096,
@@ -2627,7 +2598,6 @@ describe("runMessageLoop against a stub provider", () => {
           apiShape: "openai-completions",
           baseUrl: `${server.url.origin}/v1`,
           accessToken: "tok",
-          credentialId: "crd_live",
           cost: null,
           contextWindow: 128_000,
           maxTokens: 4_096,
@@ -2689,7 +2659,7 @@ describe("runMessageLoop against a stub provider", () => {
     // front, one on a wedged MCP handshake — so neither ever reaches
     // `createAgentSession`, and `session.abort()` in the engine's catch
     // was asserted nowhere. Delete it and every one of those cases still
-    // passes: the turn closes, the slot is released, and the Pi loop keeps
+    // passes: the turn closes, and the Pi loop keeps
     // running against the provider until the turn deadline, billing tokens
     // nobody will ever read.
     //
@@ -2775,7 +2745,6 @@ describe("runMessageLoop against a stub provider", () => {
     });
     try {
       const turn = await runTurn({ deadlineMs: 50 });
-      expect(turn.released()).toBeGreaterThan(0);
       expect(turn.entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
         "deadline",
         "turn_end",
@@ -2788,7 +2757,7 @@ describe("runMessageLoop against a stub provider", () => {
     }
   }, 5_000);
 
-  it("releases the slot when a WEDGED platform-MCP handshake is stopped", async () => {
+  it("ends a turn stopped on a WEDGED platform-MCP handshake", async () => {
     // The turn's whole CONSTRUCTION phase must observe a stop: a platform MCP that never
     // answers `server/discover` (a DB pool exhausted by concurrent runs, a module hook that
     // never settles) would otherwise park the turn forever, hold its slot for the life of the
@@ -2810,7 +2779,6 @@ describe("runMessageLoop against a stub provider", () => {
       const turn = await runTurn({ abortSignal: stopped.signal });
       clearTimeout(stopTimer);
 
-      expect(turn.released()).toBeGreaterThan(0);
       // It closed as a whole turn, not as a bare truncation: a reader still gets its closing
       // step, and nothing about the stop is a failure.
       expect(turn.entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual(["turn_end"]);
@@ -2822,7 +2790,7 @@ describe("runMessageLoop against a stub provider", () => {
     }
   }, 5_000);
 
-  it("releases the slot when the MCP close never settles", async () => {
+  it("ends the turn when the MCP close never settles", async () => {
     // `await mcpTools?.close()` at the turn's end is the last unbounded await between the
     // producer and its return: a close that never settles would hold the turn open and the
     // slot with it. Unbounded, this test does not fail, it HANGS.
@@ -2840,15 +2808,14 @@ describe("runMessageLoop against a stub provider", () => {
     logger.warn = warnSpy as unknown as typeof logger.warn;
     const startedAt = Date.now();
     try {
-      const { released, entries, outcome } = await runTurn({
+      const { entries, outcome } = await runTurn({
         buildMcpTools,
         // The bound is under test, not its production length.
         windDownGraceMs: 100,
       });
 
-      // The turn returned and the slot went with it, within the grace plus the turn's own
-      // construction — far below the 20 s this test allows.
-      expect(released()).toBe(1);
+      // The turn returned within the grace plus its own construction — far below the 20 s this
+      // test allows.
       expect(Date.now() - startedAt).toBeLessThan(15_000);
       // Said so, in the same shape as the session-abort case.
       const warned = warnSpy.mock.calls.map((c) => (c as unknown[])[0]);
@@ -3141,10 +3108,7 @@ describe("runMessageLoop against a stub provider", () => {
         maxBytesPerOwner: 16 * 1024 * 1024,
         maxTotalBytes: 1024,
       });
-      const tinyTurn = openTurnLargeResults(
-        { orgId: "org_live", userId: "user_live" },
-        { store: tiny },
-      );
+      const tinyTurn = messageLargeResults({}, tiny);
 
       try {
         const { result } = await recordingWarnAndError(() =>
@@ -3159,13 +3123,13 @@ describe("runMessageLoop against a stub provider", () => {
         expect(capture.bodies[1]).not.toContain("kept at appstrate://tool-output/");
         expect(tiny.bytesUsed()).toBe(0);
       } finally {
-        tinyTurn.release();
+        tinyTurn.dispose();
       }
     }, 30_000);
 
-    it("refuses a link to a tool that finishes after its turn ended, and keeps nothing", async () => {
+    it("keeps nothing of a tool that finishes after its turn ended", async () => {
       // A result received before the stop, whose finish still awaits the record of the spaces it
-      // read when the turn ends: it links after the turn released its links, or not at all.
+      // read when the turn ends: it goes through the budget step after the turn dropped its links.
       capture.bodies.length = 0;
       mcpSurface = {
         tools: [
@@ -3234,9 +3198,7 @@ describe("runMessageLoop against a stub provider", () => {
       }
 
       expect(stop.signal.aborted).toBe(true);
-      const outcome = await late;
-      expect(outcome).toBeInstanceOf(Error);
-      expect(String(outcome)).toContain("This chat turn has ended");
+      expect(await late).toBe("finished");
       expect(largeResults.bytesUsed()).toBe(0);
     }, 30_000);
 

@@ -61,7 +61,7 @@ export async function readSurroundings(input: {
       readable.slice(0, MAX_DETAIL_SPACES),
     ),
     elsewhere
-      ? withCallerClient<Awaited<ReturnType<OpenCaller>>, Map<string, SkillContent | null>>(
+      ? withCallerClient<Map<string, SkillContent | null>>(
           openCaller(elsewhere),
           async (client, signal) =>
             (await readSkillsOver(client, signal, { catalogue: false, drafts, read: own }))

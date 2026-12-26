@@ -58,7 +58,7 @@ describe("chat session read state", () => {
       entries: [],
     });
     await storeOpening(
-      { orgId: ctx.orgId, sessionId, runId },
+      { orgId: ctx.orgId, sessionId, runId, userId: ctx.user.id },
       { kind: "message", role: "user", parts: [{ type: "text", content: text }] },
       {},
     );

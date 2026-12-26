@@ -76,7 +76,7 @@ const { $schema: _dialect, ...askUserParameters } = z.toJSONSchema(
   }),
 );
 
-export const ASK_USER_DESCRIPTION =
+const ASK_USER_DESCRIPTION =
   "Ask the user, and wait for them: your message ends on this call, and the next one opens on what " +
   "they answered. They get a card where they take one of the choices you give or write their own " +
   "answer, and may skip it.\n\n" +

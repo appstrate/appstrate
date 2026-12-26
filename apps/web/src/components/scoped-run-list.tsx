@@ -38,7 +38,7 @@ export function ScopedRunList({
   banner?: ReactNode;
   /** The panel's empty state when nothing is filtered. */
   emptyState: ReactNode;
-  /** The agent may answer in the reader's chat: the list offers those messages. */
+  /** The agent answers in the reader's chat: the list offers those messages. */
   withMessages?: boolean;
 }) {
   const { t } = useTranslation(["agents", "common"]);

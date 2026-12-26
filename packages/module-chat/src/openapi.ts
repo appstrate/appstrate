@@ -30,6 +30,13 @@ const forbidden = {
     "`dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission.",
 } as const;
 
+const sessionIdPath = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+} as const;
+
 /** The person's new message: the composer's parts, resolved by the server into the user entry. */
 const submittedMessage = {
   type: "object",
@@ -526,10 +533,7 @@ export const chatPaths = {
       summary: "Get a chat session",
       description:
         "One conversation, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "200": {
           description:
@@ -580,10 +584,7 @@ export const chatPaths = {
       summary: "Rename a chat session, choose its model or change its limit",
       description:
         "`title` renames the conversation.\n\n`model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.\n\n`restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded.\n\nChanging the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       requestBody: {
         required: true,
         content: {
@@ -642,10 +643,7 @@ export const chatPaths = {
       summary: "Delete a chat session",
       description:
         "Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "204": { description: "Session deleted, with its messages and transcript" },
         "403": forbidden,
@@ -662,10 +660,7 @@ export const chatPaths = {
       summary: "List the integrations a chat session reached",
       description:
         "Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched and of every run of their trees (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "200": {
           description: "The integrations reached",
@@ -704,10 +699,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Set a chat session's pinned skills or skill discovery",
       description: `\`pins\` replaces the whole set of pinned skills (deduplicated and sorted; any number, held to the content budget in each message); a new pin has no status until a message evaluates it. \`skill_discovery\` sets the discovery switch. The single-pin form sets or clears one pin atomically on the latest selection. Supply at least one field, and choose either the full set or a single pin. Allowed while a message is being answered: that message keeps the skills it started with, and the next one reads these. Never reorders the conversation list.`,
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       requestBody: {
         required: true,
         content: {
@@ -758,10 +750,7 @@ export const chatPaths = {
       summary: "Mark a chat session read",
       description:
         "Records that the caller has seen the conversation up to now (clears `unread`). Idempotent. Does not affect the session's `updatedAt` ordering.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "204": { description: "Session marked read" },
         "403": forbidden,
@@ -778,13 +767,11 @@ export const chatPaths = {
       operationId: "showChatMessageVersion",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Chat"],
+      security: dashboardSession,
       summary: "Show another version of a message",
       description:
         "Goes back to another version of a message (`versions` of `getChatSession`), and to what followed it: the most recent message under it becomes the conversation's last. The next message goes on from there. Nothing is deleted nor undone. A message already on the current path changes nothing.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       requestBody: {
         required: true,
         content: {
@@ -812,7 +799,7 @@ export const chatPaths = {
           content: { "application/json": { schema: chatPath } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": forbidden,
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
@@ -837,7 +824,7 @@ export const chatPaths = {
         'One page of the conversation\'s transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). A conversation that replies to a run (`reply_to_run_id`) opens on that run\'s own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider\'s signature.\n\nLong values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call\'s arguments or a step\'s value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.\n\nPass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
+        sessionIdPath,
         {
           name: "after",
           in: "query",
@@ -1164,10 +1151,7 @@ export const chatPaths = {
       summary: "Stop an in-progress chat generation",
       description:
         "Stops the message being answered (distinct from a client disconnect, which never stops one). What it wrote stays, and it ends with `finish_reason: cancelled`; the runs it launched go on. No-op if no message is being answered.",
-      parameters: [
-        { $ref: "#/components/parameters/OrgIdPath" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "204": { description: "Stop signal accepted" },
         "403": forbidden,

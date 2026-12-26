@@ -58,10 +58,10 @@ export interface MessageClaim {
   userId: string;
   chatSessionId: string;
   read: ReadConversation;
-  /** The run it goes on from, for another version of an earlier message; the head read without. */
-  previousRunId?: string | null;
+  /** The run it goes on from: the head read, or what an earlier message it replaces went on from. */
+  previousRunId: string | null;
   /** What it opens on that nobody else may write: the answer to the question of the head. */
-  entries?: readonly TranscriptEntryBody[];
+  entries: readonly TranscriptEntryBody[];
   /** `null`: a preview by a person who has no assistant yet, which creates none. */
   packageId: string | null;
   agentScope: string | null;
@@ -179,7 +179,7 @@ export async function claimMessage(claim: MessageClaim): Promise<ClaimOutcome> {
 
 function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> {
   return db.transaction(async (tx): Promise<ClaimOutcome | "again"> => {
-    const { read, previousRunId = read.headRunId, entries = [] } = claim;
+    const { read, previousRunId, entries } = claim;
     // One send in all, in this order: each function sends its statements before it awaits any.
     const [stillTheirs, conversation] = await Promise.all([
       lockParents(tx, claim),

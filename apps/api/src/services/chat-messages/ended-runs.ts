@@ -17,8 +17,9 @@ import {
 import { platformPartOf, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { runNoticeSchema } from "@appstrate/shared-types/chat/run-notice";
 import { createAbortRace } from "@appstrate/runner-pi";
+import { platformFetch } from "../run-launcher/platform-fetch.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
 import type { OwedRun } from "./owed-runs.ts";
-import { platformFetch, PLATFORM_ORIGIN } from "./platform-connection.ts";
 
 /** Room the results take in the message: past it, a run is named and the model reads it itself. */
 const RESULTS_MAX_BYTES = 56 * 1024;
@@ -28,7 +29,7 @@ const RESULT_READS_TIMEOUT_MS = 10_000;
 
 /** What reads the runs, with a credential of the conversation's author. */
 export const runsClient = (orgId: string, authorization: string): StartRunClientOptions => ({
-  origin: PLATFORM_ORIGIN,
+  origin: IN_PROCESS_PLATFORM_ORIGIN,
   fetch: platformFetch,
   headers: { Authorization: authorization, "X-Org-Id": orgId },
 });

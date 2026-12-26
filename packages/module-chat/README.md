@@ -37,7 +37,7 @@ Il n'y a qu'un type de conversation. Elle appartient à l'organisation et à son
 
 La persistance est **autoritative côté serveur**. `POST /api/orgs/:orgId/chat` est la seule route qui écrit des messages : les routes `…/chat/sessions/*` font le CRUD des conversations et la lecture de l'historique. Le client n'envoie jamais l'historique : chaque message le relit depuis `transcript_entries`. Quitter la conversation en pleine génération ne perd rien.
 
-`src/persistence.ts` tient la conversation elle-même : `chat_sessions`, espaces touchés, positions de lecture. Le client frappe l'id (`mintSessionId`) et l'envoie avec le message ; la ligne est créée à la volée.
+`src/persistence.ts` tient la conversation elle-même : `chat_sessions` et espaces touchés. Le client frappe l'id (`mintSessionId`) et l'envoie avec le message ; la ligne est créée à la volée.
 
 ## Menu `/` et agents lancés
 

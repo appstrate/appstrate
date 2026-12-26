@@ -44,12 +44,14 @@ describe("taking a conversation's turn", () => {
     restricted: false,
     headRunId,
   });
-  const message = (over: Partial<MessageClaim> = {}): MessageClaim => ({
+  const message = ({ read = readAt(null), ...over }: Partial<MessageClaim> = {}): MessageClaim => ({
     runId: prefixedId("run"),
     scope: assistant.scope,
     userId: ctx.user.id,
     chatSessionId,
-    read: readAt(null),
+    read,
+    previousRunId: read.headRunId,
+    entries: [],
     packageId: assistant.packageId,
     agentScope: null,
     agentName: "My assistant",

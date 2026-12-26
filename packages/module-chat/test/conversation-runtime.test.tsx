@@ -7,29 +7,17 @@
  * retry launches is read off that same runtime.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { AssistantRuntimeProvider, useAui, type CompleteAttachment } from "@assistant-ui/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { EMPTY_TRANSCRIPT } from "@appstrate/ui/transcript/state";
+import { describe, expect, it } from "bun:test";
+import type { CompleteAttachment } from "@assistant-ui/react";
 import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { agentOfTurn } from "../src/ui/agent-prompt-part.ts";
 import { resumeMessage } from "../src/ui/auth-offer.ts";
-import { refusedTurnIdOf } from "../src/ui/chat-thread.ts";
-import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
-import { ChatHostProvider } from "../src/ui/runtime-context.ts";
-import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
 import { useQueueFlush } from "../src/ui/use-queue-flush.ts";
-import { installPlainDocument } from "../../ui/test/plain-document.ts";
-import { transportOver } from "./fake-request.ts";
-import { conversationScope, testHost } from "./test-host.ts";
+import { conversationHarness, type Page } from "./conversation-fixture.tsx";
 import { assistantEntry, stepEntry, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
-const container = installPlainDocument();
+const openConversation = conversationHarness();
 
-const SESSION = `chs_${"a".repeat(32)}`;
 const AGENT = serializeDirective({ type: AGENT_DIRECTIVE, label: "Rédacteur", id: "run-writer" });
 const FILE: CompleteAttachment = {
   id: "att_1",
@@ -52,30 +40,16 @@ class Refused extends Error {
 /** In place of a refusal's code: the send's answer never reaches the page. */
 const LOST = "";
 
-type Page = ReturnType<typeof useConversationRuntime> & { aui: ReturnType<typeof useAui> };
-
 function Flush({ page }: { page: Page }) {
-  page.aui = useAui();
   useQueueFlush(page.messageQueue);
   return null;
 }
 
-let root: Root | undefined;
-afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = undefined;
-});
-
-/** The open conversation, after one answered turn; `refusals` answer its first sends. */
-async function open(...refusals: string[]) {
+/** The open conversation, after one answered turn; `refusals` answer its first sends, `undefined` for one accepted. */
+async function open(...refusals: (string | undefined)[]) {
   const sent: { text: string; files: unknown[]; metadata: unknown; agents: unknown[] }[] = [];
   const stops: string[] = [];
-  let entries: PublicTranscriptEntry[] = [
-    userEntry("1", "lance"),
-    assistantEntry("2", "lancé"),
-    turnEndEntry("3"),
-  ];
-  const transport = transportOver(async (path, init) => {
+  const answer = (path: string, init: RequestInit | undefined) => {
     if (path.endsWith("/stop")) {
       stops.push(path);
       return new Response(null, { status: 204 });
@@ -96,86 +70,23 @@ async function open(...refusals: string[]) {
     if (code === LOST) throw new TypeError("network error");
     if (code) throw new Refused(code);
     return Response.json({ user_entry_id: "100", uploads: [] }, { status: 202 });
-  });
-
-  const page = {} as Page;
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const props = {
-    id: SESSION,
-    transport,
-    isPersisted: true,
-    uploadFile: async () => {
-      throw new Error("not uploaded here");
-    },
-    serverGenerating: undefined,
-    versions: [],
-    onCreated: () => {},
-    turnSkills: { takeForTurn: () => undefined },
-    choiceForTurn: () => ({}),
-    getCreation: () => undefined,
   };
-  function Conversation() {
-    Object.assign(
-      page,
-      useConversationRuntime({
-        ...props,
-        transcript: {
-          ...EMPTY_TRANSCRIPT,
-          entries,
-          status: "ready",
-          error: null,
-          retrying: false,
-          retry: () => {},
-          reload: async () => entries,
-        },
-      }),
-    );
-    return (
-      <AssistantRuntimeProvider runtime={page.runtime}>
-        <Flush page={page} />
-      </AssistantRuntimeProvider>
-    );
-  }
-  root = createRoot(container());
-  const render = () =>
-    act(async () => {
-      root!.render(
-        <QueryClientProvider client={queryClient}>
-          <ChatHostProvider value={testHost()}>
-            <ConversationScopeProvider value={conversationScope()}>
-              <Conversation />
-            </ConversationScopeProvider>
-          </ChatHostProvider>
-        </QueryClientProvider>,
-      );
-      await Bun.sleep(5);
-    });
-  await render();
-  const messages = () => page.aui.thread().getState().messages;
+
+  const conversation = await openConversation({
+    entries: [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")],
+    answer,
+    children: (page) => <Flush page={page} />,
+  });
+  const { page, sources } = conversation;
   return {
-    page,
-    messages,
+    ...conversation,
     sent,
     stops,
     send: (message: Parameters<ReturnType<Page["aui"]["thread"]>["append"]>[0]) =>
-      act(async () => {
-        page.aui.thread().append(message);
-        await Bun.sleep(5);
-      }),
-    act: (run: () => void) =>
-      act(async () => {
-        run();
-        await Bun.sleep(5);
-      }),
-    /** The transcript as it now is. */
-    receive: (...more: PublicTranscriptEntry[]) => {
-      entries = [...entries, ...more];
-      return render();
-    },
+      conversation.act(() => page.aui.thread().append(message)),
     queued: () => page.messageQueue.getSnapshot().items.map((item) => item.text),
-    running: () => page.aui.thread().getState().isRunning,
-    userMessages: () => messages().filter((message) => message.role === "user").length,
-    showsRefusal: () => messages().some((message) => refusedTurnIdOf(message) !== null),
+    userMessages: () => sources().filter((message) => message.role === "user").length,
+    showsRefusal: () => sources().some((message) => message.refused),
   };
 }
 
@@ -273,7 +184,7 @@ describe("a send refused because a turn is in flight", () => {
 
 describe("sending a refused message again", () => {
   const resend = (c: Awaited<ReturnType<typeof open>>) =>
-    c.act(() => c.page.resend(refusedTurnIdOf(c.messages().at(-1))!));
+    c.act(() => c.page.path.resend(c.sources().at(-1)!.refused!.localId));
 
   it("sends it as it was, under the same message", async () => {
     const c = await open("chat_turn_scope_changed");
@@ -295,6 +206,21 @@ describe("sending a refused message again", () => {
     expect(c.sent).toHaveLength(2);
     expect(c.showsRefusal()).toBe(false);
     expect(c.running()).toBe(true);
+  });
+
+  it("sends a second resume again, which the stored one of the same words is not", async () => {
+    const c = await open(undefined, LOST);
+    const resume = resumeMessage({ packageId: "@acme/gmail" }, "Connecté, continue.");
+    await c.send(resume);
+    await c.send(resume);
+    expect(c.sent).toHaveLength(2);
+    const stored = [
+      { type: "text" as const, content: "Connecté, continue." },
+      { type: "integration_resumed" as const, packageId: "@acme/gmail" },
+    ];
+    await c.receive(userEntry("100", stored), turnEndEntry("102"));
+    await resend(c);
+    expect(c.sent).toHaveLength(3);
   });
 });
 

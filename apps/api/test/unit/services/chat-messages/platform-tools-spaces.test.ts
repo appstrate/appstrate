@@ -20,17 +20,17 @@ import {
 } from "@appstrate/runner-pi";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 
+import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { platformMcpUrl } from "../../../../src/services/chat-messages/platform-connection.ts";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { buildConversationHistory } from "./conversation-history.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
-import { MESSAGE, requestOf } from "./turn-fixture.ts";
+import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
 
 /** Nothing listens here: a hop that escapes the injected fetch throws. */
 const RUN_ID = "run_org_1";
@@ -255,7 +255,7 @@ async function tools(
   skillDrafts?: boolean,
 ) {
   const built = await buildPlatformMcpTools({
-    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+    largeResults: messageLargeResults(),
     url: platformMcpUrl("org_1"),
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
     organization: { ...organizationOf(transport, failingTouch), ...scope },
@@ -298,7 +298,10 @@ function recordedCall(
   const bodies: TranscriptEntryBody[] = [];
   createTranscriptDriver(
     { subscribe: (fn) => (listener = fn) },
-    { onEntry: (entry) => void bodies.push(entry), toolResponse: chatToolResponse },
+    {
+      onEntry: (entry) => void bodies.push(entry),
+      toolResponse: (_name, result, isError) => chatToolResponse(result, isError),
+    },
   );
   listener({
     type: "message_end",
@@ -736,10 +739,11 @@ describe("the conversation's forwarded tools and resources", () => {
     const transport = transcript();
     const { built, tool } = await tools(transport);
     try {
-      await tool("read_resource").execute("c1", {
+      const read = await tool("read_resource").execute("c1", {
         uri: "skill://spc_beta/acme/tone/tone/SKILL.md",
       });
       expect(transport.events).toEqual(["touch spc_beta", "resources/read"]);
+      expect(read.content.map(isTurnBudgetNoteBlock)).toEqual([false, true]);
 
       transport.events.length = 0;
       await tool("read_resource").execute("c2", { uri: "appfile://file_own00001" });

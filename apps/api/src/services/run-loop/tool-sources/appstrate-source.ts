@@ -7,7 +7,6 @@
  * endpoint is a module's: one that is absent, or whose listing fails, leaves the run without them.
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import { isAppstrateToolName } from "@appstrate/core/integration";
@@ -17,12 +16,9 @@ import { createMcpHttpClient, type AppstrateMcpClient, type Tool } from "@appstr
 import { untilAborted, type ToolSource } from "@appstrate/runner-pi";
 import { getMcpOrgResourceUri } from "../../../lib/audiences.ts";
 import { openRunBearer } from "../../../lib/run-bearer.ts";
-import { inProcessMcpFetch } from "../../credential-proxy/own-mcp-endpoint.ts";
+import { platformFetch, withLaunchOrigin } from "../../run-launcher/platform-fetch.ts";
 import { requireAttributableRun } from "../../state/runs.ts";
 import { exposeSpecTools, upstreamTool } from "./exposure.ts";
-
-/** The model's tool call a request is made for: the origin of a run it launches. */
-const callOfRequest = new AsyncLocalStorage<string | undefined>();
 
 interface AppstrateRun {
   id: string;
@@ -61,17 +57,12 @@ export async function openAppstrateToolSource(input: {
   };
   let listed: Tool[];
   try {
-    const href = new URL(getMcpOrgResourceUri(run.orgId)).href;
-    client = await createMcpHttpClient(href, {
+    client = await createMcpHttpClient(getMcpOrgResourceUri(run.orgId), {
       clientInfo: { name: "appstrate-run", version: "1.0" },
       era: "modern",
       extraHeaders: { Authorization: bearer.authorization },
       signal: opening,
-      fetch: ((request: Parameters<typeof fetch>[0], init?: RequestInit) =>
-        inProcessMcpFetch(href, { runId: run.id, toolCallId: callOfRequest.getStore() ?? null })(
-          request,
-          init,
-        )) as typeof fetch,
+      fetch: platformFetch,
     });
     ({ tools: listed } = await untilAborted(client.listTools({ signal: opening }), opening));
   } catch (err) {
@@ -104,7 +95,7 @@ export async function openAppstrateToolSource(input: {
         const signal = callSignal ? AbortSignal.any([callSignal, input.signal]) : input.signal;
         // A run no longer in flight calls nothing, as on every run door.
         await requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId });
-        const received = await callOfRequest.run(toolCallId, () =>
+        const received = await withLaunchOrigin(run.id, toolCallId, () =>
           mcp.callTool(
             { name: tool.name, arguments: args },
             // Asking for progress keeps a long call from its idle timeout.

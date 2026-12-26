@@ -27,12 +27,33 @@ import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
 import { appendTranscriptEntries, listConversationEntries } from "../state/transcript.ts";
 import { NOTICE_AFTER_KEY } from "./path.ts";
-import { awaitsAnswer } from "./question.ts";
 
 /** A conversation: every write below names its organization. */
 export interface ConversationRef {
   orgId: string;
   sessionId: string;
+}
+
+/**
+ * The conversation's row, locked until `tx` ends, and whether no message of it runs: read again once
+ * locked, since a claim the lock waited for has moved the head.
+ */
+export async function lockIdle(
+  tx: Tx,
+  { orgId, sessionId }: ConversationRef,
+): Promise<{ headRunId: string | null; userId: string; idle: boolean } | null> {
+  const mine = and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId));
+  const [row] = await tx
+    .select({ headRunId: chatSessions.headRunId, userId: chatSessions.userId })
+    .from(chatSessions)
+    .where(mine)
+    .for("update");
+  if (!row) return null;
+  const idle = await tx
+    .select({ id: chatSessions.id })
+    .from(chatSessions)
+    .where(and(mine, idleConversation));
+  return { ...row, idle: idle.length > 0 };
 }
 
 /**
@@ -254,14 +275,6 @@ async function touchSession(
   return session ?? null;
 }
 
-async function conversationOwner(sessionId: string): Promise<SessionOwner | null> {
-  const [owner] = await db
-    .select({ orgId: chatSessions.orgId, userId: chatSessions.userId })
-    .from(chatSessions)
-    .where(eq(chatSessions.id, sessionId));
-  return owner ?? null;
-}
-
 /** An answer is stored up to `position`: the conversation is unread until its owner looks. */
 export async function recordAnswer(sessionId: string, position: number): Promise<void> {
   const owner = await touchSession(db, sessionId, "answer", position);
@@ -327,19 +340,19 @@ export const openedByPerson = (entry: TranscriptEntryBody): boolean =>
  * ({@link touchSession}), or the platform's. Returns its position.
  */
 export async function storeOpening(
-  message: ConversationRef & { runId: string },
+  message: ConversationRef & { runId: string; userId: string },
   entry: TranscriptEntryBody,
   model: ConversationModel,
 ): Promise<number> {
   const position = await storeMessageEntry(message, entry, []);
-  const title =
-    entry.kind === "message" && entry.role === "user"
-      ? titleFromText(userEntryTitleText(entry.parts))
-      : null;
-  const owner = openedByPerson(entry)
-    ? await touchSession(db, message.sessionId, "user", position, { title, model })
-    : await conversationOwner(message.sessionId);
-  if (owner) notifySessionUpdate(message.sessionId, owner.orgId, owner.userId);
+  if (openedByPerson(entry)) {
+    const title =
+      entry.kind === "message" && entry.role === "user"
+        ? titleFromText(userEntryTitleText(entry.parts))
+        : null;
+    await touchSession(db, message.sessionId, "user", position, { title, model });
+  }
+  notifySessionUpdate(message.sessionId, message.orgId, message.userId);
   return position;
 }
 
@@ -388,17 +401,16 @@ function runNoticeTurnId(runId: string): string {
 
 /**
  * Append run notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
- * step carries it, on the path of its head `headRunId`. Returns the owner to signal, or null when
- * there is none to post.
+ * step carries it, on the path of its head `headRunId`.
  */
 export async function appendNotices(
   tx: Tx,
   conversation: ConversationRef,
   headRunId: string | null,
   notices: readonly RunNotice[],
-): Promise<SessionOwner | null> {
+): Promise<void> {
   const { orgId, sessionId } = conversation;
-  if (notices.length === 0) return null;
+  if (notices.length === 0) return;
   await markEndsTold(
     tx,
     conversation,
@@ -427,40 +439,7 @@ export async function appendNotices(
     );
     last = position!;
   }
-  return touchSession(tx, sessionId, "answer", last);
-}
-
-/**
- * Append the run notices `noticesOf` finds owed to a conversation no message holds and that waits
- * for no answer. Behind the conversation row's lock, which a starting message's claim contends on:
- * nobody else tells what it reads as owed before it commits. Returns how many.
- */
-export async function persistNotices(
-  conversation: ConversationRef,
-  noticesOf: (client: Pick<Tx, "select">) => Promise<readonly RunNotice[]>,
-): Promise<number> {
-  const { orgId, sessionId } = conversation;
-  const written = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .select({ id: chatSessions.id })
-      .from(chatSessions)
-      .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
-      .for("update");
-    // Read again once locked: a claim this lock waited for has moved the head since.
-    const [idle] = row
-      ? await tx
-          .select({ headRunId: chatSessions.headRunId })
-          .from(chatSessions)
-          .where(and(eq(chatSessions.id, sessionId), idleConversation))
-      : [];
-    const notices = idle ? await noticesOf(tx) : [];
-    if (!idle || notices.length === 0) return null;
-    if (await awaitsAnswer(orgId, idle.headRunId, tx)) return null;
-    const owner = await appendNotices(tx, conversation, idle.headRunId, notices);
-    return { posted: notices.length, owner };
-  });
-  if (written?.owner) notifySessionUpdate(sessionId, written.owner.orgId, written.owner.userId);
-  return written?.posted ?? 0;
+  await touchSession(tx, sessionId, "answer", last);
 }
 
 /** The session's current title; `undefined` when the row is gone. */
@@ -475,15 +454,14 @@ export async function readSessionTitle(sessionId: string): Promise<string | null
 /**
  * Replace the title a session took from its first message with a generated one, only while it
  * still reads `expected`: a rename made meanwhile, by the user or anyone, stays. `updatedAt` is
- * left alone, so the conversation keeps its place in the list. Returns the owner to signal, or
- * null when nothing was written.
+ * left alone, so the conversation keeps its place in the list. Whether it was written.
  */
 export async function applyGeneratedTitle(
   sessionId: string,
   expected: string | null,
   title: string,
-): Promise<SessionOwner | null> {
-  const [row] = await db
+): Promise<boolean> {
+  const written = await db
     .update(chatSessions)
     .set({ title })
     .where(
@@ -492,8 +470,8 @@ export async function applyGeneratedTitle(
         expected === null ? isNull(chatSessions.title) : eq(chatSessions.title, expected),
       ),
     )
-    .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
-  return row ?? null;
+    .returning({ id: chatSessions.id });
+  return written.length > 0;
 }
 
 const TITLE_HEAD = 57;

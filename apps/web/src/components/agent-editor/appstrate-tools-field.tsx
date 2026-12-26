@@ -12,7 +12,7 @@ import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
 import { useSpaces } from "../../hooks/use-spaces";
 import type { ToolCatalogEntry } from "../../lib/integration-tool-policy";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
-import { APPSTRATE_TOOL_KEYS, appstrateTools } from "./appstrate-tools";
+import { appstrateTools } from "./appstrate-tools";
 import { ToolChoice } from "./tool-choice";
 
 export function AppstrateToolsField({
@@ -61,11 +61,11 @@ export function AppstrateToolsField({
           tool={tool}
           label={
             <>
-              {t(APPSTRATE_TOOL_KEYS[tool.name].title)}{" "}
+              {t(`agentEditor.integrations.appstrateTools.tool.${tool.name}.title`)}{" "}
               <span className="text-muted-foreground font-mono font-normal">({tool.name})</span>
             </>
           }
-          description={t(APPSTRATE_TOOL_KEYS[tool.name].description)}
+          description={t(`agentEditor.integrations.appstrateTools.tool.${tool.name}.description`)}
           checked={selected.has(tool.name)}
           onToggle={() => onToggle(tool.name)}
           spaceName={spaceName}

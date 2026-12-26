@@ -159,8 +159,7 @@ export async function recordRunFinished(
 async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx): Promise<void> {
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
-  const { run } = target;
-  if (run.ephemeral || run.launchedByChat || run.childOfRun) return;
+  if (target.run.ephemeral || target.run.launchedByChat || target.run.childOfRun) return;
   const recorded = await executor
     .insert(runReads)
     .values(
@@ -174,7 +173,7 @@ async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx):
     )
     .onConflictDoNothing()
     .returning({ type: runReads.recipientType, id: runReads.recipientId });
-  await notifyRunFinished(scope, run, recorded, executor);
+  await notifyRunFinished(scope, target.run, recorded, executor);
 }
 
 /**

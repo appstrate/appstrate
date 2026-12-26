@@ -41,6 +41,7 @@ import { scopedNameRegex } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
 import { chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
+import { likeContains } from "@appstrate/db/like-pattern";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -98,15 +99,6 @@ type ChatPermission = "chat:read" | "chat:write";
 const SESSIONS_PAGE_SIZE = 100;
 
 const SESSIONS_SEARCH_MAX = 200;
-
-/**
- * `%`, `_` and `\` taken as typed (Postgres' default LIKE escape is the
- * backslash). Mirrors `apps/api/src/lib/like-pattern.ts`, which a module
- * package cannot import.
- */
-function likeContains(text: string): string {
-  return `%${text.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-}
 
 const pinnedSkillIdsSchema = z
   .array(z.string().regex(scopedNameRegex, { error: "Must be a package id in @scope/name form" }))

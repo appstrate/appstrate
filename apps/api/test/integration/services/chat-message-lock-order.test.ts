@@ -62,6 +62,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
       chatSessionId,
       read: { spaceId: ctx.defaultSpaceId, restricted: false, headRunId },
       previousRunId,
+      entries: [],
       packageId: assistant.packageId,
       agentScope: null,
       agentName: null,
@@ -137,12 +138,11 @@ describeRequiresPostgres("a message's writers and others at once", () => {
     expect(await db.select().from(files)).toEqual([]);
   });
 
-  it("a proposal stored as its conversation is deleted: neither waits in a circle", async () => {
-    // As the deletion takes them: the message, then the conversation.
+  it("a proposal stored as its message is deleted: neither waits in a circle", async () => {
+    // As the deletion of the organization takes them: its row, then the message.
     const deleting = await holding(
+      (tx) => tx.select().from(organizations).where(eq(organizations.id, ctx.orgId)).for("update"),
       (tx) => tx.select().from(runs).where(eq(runs.id, messageId)).for("update"),
-      (tx) =>
-        tx.select().from(chatSessions).where(eq(chatSessions.id, chatSessionId)).for("update"),
     );
     const propose = () =>
       createProposal(

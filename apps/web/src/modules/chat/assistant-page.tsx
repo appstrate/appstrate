@@ -5,9 +5,10 @@
  * are away. A page of the Studio, the same from every space.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, EyeOff, GitFork, MessageSquarePlus, Trash2, Wrench } from "lucide-react";
+import { MAX_INSTRUCTIONS, MAX_SKILLS } from "@appstrate/core/assistant-limits";
 import { reconcileModelGenerationSettings } from "@appstrate/core/model-generation";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
@@ -37,7 +38,6 @@ import { TableRowActions } from "../../components/table-row-actions";
 import {
   useAssistant,
   useAssistantAccess,
-  useDeleteAssistant,
   useOpenAssistant,
   useUpdateAssistant,
   type Assistant,
@@ -55,20 +55,13 @@ import { inheritOptionLabel } from "../../lib/setting-level";
 import { AssistantAway } from "./assistant-away";
 import { AssistantMemories } from "./assistant-memories";
 
-/** The server's own (`updateAssistantBody`). */
-const MAX_INSTRUCTIONS = 20_000;
-const MAX_SKILLS = 50;
-
 export function AssistantPage() {
   const access = useAssistantAccess();
   const { data, error, refetch } = useAssistant();
   const { mutate: create, error: refused, isPending: creating } = useOpenAssistant();
-  const deletion = useDeleteAssistant();
   const [shown, setShown] = useState<Assistant>();
   if (data && data !== shown) setShown(data);
-  // Deleted from here, it is not made again while the page leaves.
-  const missing =
-    access === "granted" && data === null && !deletion.isPending && !deletion.isSuccess;
+  const missing = access === "granted" && data === null;
   // Deleted elsewhere under the reader's eyes: what they wrote stays, and they ask for a new one.
   const gone = missing ? shown : undefined;
   const first = missing && !gone;
@@ -78,10 +71,7 @@ export function AssistantPage() {
   const assistant = data ?? undefined;
   return (
     <div>
-      <AssistantHeader
-        assistant={access === "granted" ? assistant : undefined}
-        deletion={deletion}
-      />
+      <AssistantHeader assistant={access === "granted" ? assistant : undefined} />
       <AssistantBody
         access={access}
         assistant={assistant ?? gone}
@@ -128,13 +118,7 @@ function AssistantBody({
   );
 }
 
-function AssistantHeader({
-  assistant,
-  deletion,
-}: {
-  assistant: Assistant | undefined;
-  deletion: ReturnType<typeof useDeleteAssistant>;
-}) {
+function AssistantHeader({ assistant }: { assistant: Assistant | undefined }) {
   const { t } = useTranslation(["chat", "common", "agents"]);
   const chat = useChatPath();
   const packagePage = usePackagePagePath();
@@ -144,14 +128,14 @@ function AssistantHeader({
   const fork = usePackageFork(
     assistant?.id ?? "",
     "agent",
-    assistant && { name: t("assistant.title"), spaceId: assistant.spaceId },
+    assistant && { name: t("common:nav.assistant"), spaceId: assistant.spaceId },
   );
   return (
     <>
       <PageHeader
         variant="collection"
-        title={t("assistant.title")}
-        breadcrumbs={[{ label: t("assistant.title") }]}
+        title={t("common:nav.assistant")}
+        breadcrumbs={[{ label: t("common:nav.assistant") }]}
         actions={
           assistant && (
             <PageActionsMenu
@@ -191,7 +175,6 @@ function AssistantHeader({
       {fork.modal}
       <DeleteAssistantModal
         assistant={assistant}
-        deletion={deletion}
         open={deleting}
         onClose={() => setDeleting(false)}
       />
@@ -340,7 +323,7 @@ type Skill = Assistant["skills"][number];
 
 /** Applied one by one, as soon as picked. */
 function AssistantSkills({ assistant }: { assistant: Assistant }) {
-  const { t } = useTranslation(["chat", "common"]);
+  const { t } = useTranslation(["chat", "common", "agents"]);
   const update = useUpdateAssistant();
   const [picking, setPicking] = useState(false);
   const { skills } = assistant;
@@ -372,7 +355,7 @@ function AssistantSkills({ assistant }: { assistant: Assistant }) {
     },
     rowActionsColumn<Skill>(({ id, display_name }) => (
       <TableRowActions
-        menuLabel={t("assistant.rowActions", { name: display_name })}
+        menuLabel={t("agents:editor.rowActions", { name: display_name })}
         actions={[
           {
             id: "remove",
@@ -387,27 +370,29 @@ function AssistantSkills({ assistant }: { assistant: Assistant }) {
     )),
   ];
   return (
-    <Section
+    <SettingsGroup
+      as="h2"
       title={t("assistant.skills")}
-      status={
-        <SaveFeedback
-          pending={update.isPending}
-          success={update.isSuccess}
-          error={update.isError}
-        />
+      aside={
+        <>
+          <SaveFeedback
+            pending={update.isPending}
+            success={update.isSuccess}
+            error={update.isError}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-auto max-sm:h-10"
+            disabled={update.isPending || skills.length >= MAX_SKILLS}
+            onClick={() => setPicking(true)}
+          >
+            {t("common:btn.add")}
+          </Button>
+        </>
       }
-      action={
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="max-sm:h-10"
-          disabled={update.isPending || skills.length >= MAX_SKILLS}
-          onClick={() => setPicking(true)}
-        >
-          {t("common:btn.add")}
-        </Button>
-      }
+      className="mb-10"
     >
       <DataTable
         tableId="assistant-skills"
@@ -423,11 +408,11 @@ function AssistantSkills({ assistant }: { assistant: Assistant }) {
           onClose={() => setPicking(false)}
           onAdd={(added) => {
             setPicking(false);
-            update.mutate({ skills: [...ids, ...added].slice(0, MAX_SKILLS) });
+            update.mutate({ skills: [...ids, ...added] });
           }}
         />
       )}
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -463,7 +448,7 @@ function MemorySection({ assistant }: { assistant: Assistant }) {
   const update = useUpdateAssistant();
   const enabled = assistant.memory_enabled;
   return (
-    <Section title={t("assistant.memory")}>
+    <SettingsGroup as="h2" title={t("assistant.memory")} className="mb-10">
       <SettingRow
         variant="toggle"
         label={t("assistant.memorySwitch")}
@@ -487,29 +472,6 @@ function MemorySection({ assistant }: { assistant: Assistant }) {
         )}
       </SettingRow>
       <AssistantMemories assistantId={assistant.id} spaceId={assistant.spaceId} enabled={enabled} />
-    </Section>
-  );
-}
-
-function Section({
-  title,
-  status,
-  action,
-  children,
-}: {
-  title: string;
-  status?: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section aria-label={title} className="mb-10">
-      <div className="mb-3 flex min-h-8 items-center gap-3">
-        <h2 className="text-base font-semibold">{title}</h2>
-        {status}
-        {action && <div className="ml-auto">{action}</div>}
-      </div>
-      {children}
-    </section>
+    </SettingsGroup>
   );
 }

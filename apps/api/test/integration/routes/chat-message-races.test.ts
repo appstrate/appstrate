@@ -232,6 +232,8 @@ describe("messages that race, stop or lose their process", () => {
           userId: ctx.user.id,
           chatSessionId: id,
           read: { spaceId: null, restricted: false, headRunId },
+          previousRunId: headRunId,
+          entries: [],
           packageId: assistant.packageId,
           agentScope: null,
           agentName: null,

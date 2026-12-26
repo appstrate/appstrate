@@ -233,10 +233,6 @@ export type UploadFile = (file: File, spaceId: string, signal?: AbortSignal) => 
  * verbatim, and may carry an explicit `<namespace>:` prefix — the host `t`
  * must resolve those against its loaded boot namespaces (`model-select.tsx`
  * passes `settings:models.generation.*`, shared with the web settings page).
- *
- * The migration is INCOMPLETE: roughly two dozen literal French strings remain
- * in `index.tsx`, `thread.tsx`, `thread-list.tsx` and `oauth-connect-card.tsx`. New user-facing text goes through `t`; the leftovers are a
- * known debt, not a design.
  */
 export type ChatTranslate = (key: string, params?: Record<string, string | number>) => string;
 

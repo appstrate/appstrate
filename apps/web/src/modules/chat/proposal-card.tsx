@@ -35,7 +35,6 @@ import {
   changedItems,
   changedLines,
   detailsAccess,
-  proposalNeeds,
   type ProposalChange,
   type TextLine,
 } from "../../lib/assistant-proposal";
@@ -109,9 +108,8 @@ function Proposal({ proposal }: { proposal: AssistantProposal }) {
   const [answeredBefore] = useState(status !== "open");
   const { spaceId } = useOwnPersonalSpaceId();
   const permissions = useSpaceGrant(spaceId)?.permissions;
-  const missing = permissions
-    ? proposalNeeds(proposal.changes).find((need) => !permissions.includes(need))
-    : undefined;
+  const missing =
+    permissions && proposal.required_permissions.find((need) => !permissions.includes(need));
 
   const give = (choice: "accept" | "refuse") =>
     // The buttons that held the focus leave with the answer.
@@ -222,7 +220,7 @@ function ChangeDetail({
   switch (change.kind) {
     case "instructions":
       return (
-        <Detail title={t("proposal.instructions")}>
+        <Detail title={t("assistant.instructions")}>
           <Lines lines={changedLines(change.before, change.after)} />
         </Detail>
       );
@@ -285,7 +283,7 @@ function Lines({ lines }: { lines: TextLine[] }) {
       role="group"
       // Scrolled from the keyboard.
       tabIndex={0}
-      aria-label={t("proposal.instructions")}
+      aria-label={t("assistant.instructions")}
       className="border-border focus-visible:ring-ring max-h-72 overflow-y-auto rounded-md border p-3 outline-none focus-visible:ring-2"
     >
       {lines.map((line, index) => (
@@ -336,9 +334,9 @@ function ModelDetail({ change: { before, after } }: { change: Change<"model"> })
   const was = setting(before.generation);
   const is = setting(after.generation);
   return (
-    <Detail title={t("proposal.model")}>
+    <Detail title={t("assistant.model")}>
       <Fields>
-        <Field label={t("proposal.model")} lines={replaced(model(before), model(after))} />
+        <Field label={t("assistant.model")} lines={replaced(model(before), model(after))} />
         <Field
           label={t("settings:models.generation.reasoning")}
           lines={replaced(was.reasoning, is.reasoning)}
@@ -413,7 +411,7 @@ function ScheduleDetail({
           />
         )}
         {run && (
-          <Field label={t("proposal.model")} lines={[{ state: "same", text: run.model.label }]} />
+          <Field label={t("assistant.model")} lines={[{ state: "same", text: run.model.label }]} />
         )}
       </Fields>
       {run && (

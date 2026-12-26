@@ -33,6 +33,7 @@ function user(id: string, ...uris: string[]): UserEntry {
 
 const HOST: FileInputHost = { hint: "Read it with a tool.", log: { warn() {} } };
 const signal = new AbortController().signal;
+const IMAGES = { image: true };
 const pixel = { mime: "image/png", bytes: new Uint8Array([1, 2, 3]) };
 
 describe("loadAttachmentImages", () => {
@@ -43,7 +44,8 @@ describe("loadAttachmentImages", () => {
     );
     const result = await loadAttachmentImages(
       messages,
-      async (uri, limit) => {
+      IMAGES,
+      async (uri, { maxBytes: limit }) => {
         reads.push(uri);
         expect(limit).toBe(RESOURCE_BLOB_MAX_BYTES);
         return pixel;
@@ -61,16 +63,18 @@ describe("loadAttachmentImages", () => {
 
   it("expires an image after three subsequent user messages even if all are text only", async () => {
     const image = user("image", "appfile://file_chart");
-    // An answer between them counts for nothing: only the person's messages age an image.
     const messages = [image, user("text1"), user("text2")];
     const reads: string[] = [];
     const read = async (uri: string) => {
       reads.push(uri);
       return pixel;
     };
-    expect((await loadAttachmentImages(messages, read, signal, HOST.log)).has(image.id)).toBe(true);
     expect(
-      (await loadAttachmentImages([...messages, user("text3")], read, signal, HOST.log)).size,
+      (await loadAttachmentImages(messages, IMAGES, read, signal, HOST.log)).has(image.id),
+    ).toBe(true);
+    expect(
+      (await loadAttachmentImages([...messages, user("text3")], IMAGES, read, signal, HOST.log))
+        .size,
     ).toBe(0);
     expect(reads).toEqual(["appfile://file_chart"]);
   });
@@ -81,6 +85,7 @@ describe("loadAttachmentImages", () => {
     );
     const small = await loadAttachmentImages(
       messages,
+      IMAGES,
       async () => ({ ...pixel, bytes: new Uint8Array(1024) }),
       signal,
       HOST.log,
@@ -88,7 +93,8 @@ describe("loadAttachmentImages", () => {
     expect(small.get("4")?.size).toBe(4);
     const result = await loadAttachmentImages(
       messages,
-      async (_uri, maxBytes) => ({ ...pixel, bytes: new Uint8Array(maxBytes) }),
+      IMAGES,
+      async (_uri, { maxBytes }) => ({ ...pixel, bytes: new Uint8Array(maxBytes) }),
       signal,
       HOST.log,
     );
@@ -110,9 +116,19 @@ describe("loadAttachmentImages", () => {
     expect(10 * 1024 * 1024 - REQUEST_BINARY_BUDGET_BYTES).toBeGreaterThanOrEqual(3 * 1024 * 1024);
   });
 
+  it("reads nothing for a model that is sent no image", async () => {
+    const read = async () => {
+      throw new Error("must not read");
+    };
+    const messages = [user("1", "appfile://file_chart")];
+    const result = await loadAttachmentImages(messages, { image: false }, read, signal, HOST.log);
+    expect(result.size).toBe(0);
+  });
+
   it("keeps working after an inaccessible or missing file", async () => {
     const result = await loadAttachmentImages(
       [user("1", "gone", "denied", "ok")],
+      IMAGES,
       async (uri) => {
         if (uri === "gone") throw new Error("storage unavailable");
         return uri === "denied" ? null : pixel;

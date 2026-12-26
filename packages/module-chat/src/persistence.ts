@@ -10,6 +10,7 @@ import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { touchedSpaces } from "@appstrate/db/conversation-spaces";
 import { chatSessions, chatSessionSpaces, chatSkillStatusValues } from "@appstrate/db/schema";
+import type { ReplyOrigin } from "@appstrate/core/module";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
 import type { PinnedSkill, SkillSettingsPatch } from "@appstrate/shared-types/chat/skills";
 
@@ -51,7 +52,7 @@ export async function createSession(
     spaceId: string | null;
     restricted: boolean;
   },
-  replyTo?: { headRunId: string; spaceIds: readonly string[] },
+  replyTo?: ReplyOrigin,
 ): Promise<typeof chatSessions.$inferSelect> {
   const { id: sessionId, orgId, spaceId: originSpaceId } = input;
   return writingOriginSpace(() =>

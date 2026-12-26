@@ -177,7 +177,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const from = requestLaunchedFrom(c);
   // An application is not the person at their screen, whatever it authenticates with.
   const launchedFrom: LaunchedFrom =
-    application && from.kind === "dashboard" ? { kind: "other" } : from;
+    application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
     input,
     replayed: replayed?.input,

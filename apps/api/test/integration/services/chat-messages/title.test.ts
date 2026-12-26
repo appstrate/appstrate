@@ -105,7 +105,7 @@ function input(overrides: Partial<FirstTurnTitleInput> = {}): FirstTurnTitleInpu
     answerText: "Bien sûr, voici le plan de la semaine.",
     binding: proxyBinding,
     presetId: "preset_1",
-    recordUsage: () => {},
+    credentialId: "cred_1",
     ...overrides,
   };
 }
@@ -116,9 +116,9 @@ describe("titleFirstTurn", () => {
   it("names the conversation through llm-proxy and signals it, metering nothing inline", async () => {
     const calls: CompleteTextInput[] = [];
     const recorded: unknown[] = [];
-    const notified: string[] = [];
+    const notified: unknown[] = [];
     const applied: unknown[] = [];
-    const outcome = await titleFirstTurn(input({ recordUsage: (r) => recorded.push(r) }), {
+    const outcome = await titleFirstTurn(input(), {
       readTitle: async () => "Salut tu peux m'aider",
       complete: async (call) => {
         calls.push(call);
@@ -126,9 +126,10 @@ describe("titleFirstTurn", () => {
       },
       applyTitle: async (...args) => {
         applied.push(args);
-        return { orgId: "org_1", userId: "usr_1" };
+        return true;
       },
-      notify: (sessionId) => notified.push(sessionId),
+      notify: (...args) => notified.push(args),
+      recordUsage: async (record) => void recorded.push(record),
     });
 
     expect(outcome).toBe("titled");
@@ -142,25 +143,27 @@ describe("titleFirstTurn", () => {
     expect(calls[0]!.maxTokens).toBe(TITLE_MAX_TOKENS);
     expect(TITLE_MAX_TOKENS).toBeGreaterThanOrEqual(1_000);
     expect(applied).toEqual([["chs_1", "Salut tu peux m'aider", "Planification de la semaine"]]);
-    expect(notified).toEqual(["chs_1"]);
+    expect(notified).toEqual([["chs_1", "org_1", "usr_1"]]);
     expect(recorded).toEqual([]);
   });
 
-  it("sends a subscription call with the token of the moment and meters it inline", async () => {
+  it("sends a subscription call with the token of the moment, meters it inline and signals the spend", async () => {
     const recorded: Record<string, unknown>[] = [];
     const calls: CompleteTextInput[] = [];
-    await titleFirstTurn(
-      input({ binding: oauthBinding, recordUsage: (r) => recorded.push(r as never) }),
-      {
-        readTitle: async () => "Salut tu peux m'aider",
-        complete: async (call) => {
-          calls.push(call);
-          return { text: "Plan", usage };
-        },
-        applyTitle: async () => ({ orgId: "org_1", userId: "usr_1" }),
-        notify: () => {},
+    let notified = 0;
+    const outcome = await titleFirstTurn(input({ binding: oauthBinding }), {
+      readTitle: async () => "Salut tu peux m'aider",
+      complete: async (call) => {
+        calls.push(call);
+        return { text: "Plan", usage };
       },
-    );
+      applyTitle: async () => false,
+      notify: () => void notified++,
+      recordUsage: async (record) => void recorded.push(record as never),
+    });
+    expect(outcome).toBe("kept");
+    // The conversation shows what the title cost, whatever became of the title.
+    expect(notified).toBe(1);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.headers).toBeUndefined();
     expect(calls[0]!.apiKey).toBe("sk-ant-oat-read-again");
@@ -169,6 +172,7 @@ describe("titleFirstTurn", () => {
     expect(recorded[0]).toMatchObject({
       chatSessionId: "chs_1",
       presetId: "preset_1",
+      credentialId: "cred_1",
       modelId: "claude-sonnet",
       apiShape: "anthropic-messages",
       inputTokens: 200,
@@ -194,7 +198,7 @@ describe("titleFirstTurn", () => {
     const outcome = await titleFirstTurn(input(), {
       readTitle: async () => "Salut tu peux m'aider",
       complete: async () => ({ text: "Plan", usage }),
-      applyTitle: async () => null,
+      applyTitle: async () => false,
       notify: () => {
         notified = true;
       },
@@ -209,7 +213,7 @@ describe("titleFirstTurn", () => {
       readTitle: async () => "Salut tu peux m'aider",
       applyTitle: async () => {
         applied = true;
-        return null;
+        return false;
       },
     };
     expect(
@@ -249,8 +253,7 @@ describe("applyGeneratedTitle", () => {
   it("replaces the title the first message gave, leaving updatedAt alone", async () => {
     const id = await session("Salut");
     const before = await titleOf(id);
-    const owner = await applyGeneratedTitle(id, "Salut", "Plan de la semaine");
-    expect(owner).toEqual({ orgId: ctx.orgId, userId: ctx.user.id });
+    expect(await applyGeneratedTitle(id, "Salut", "Plan de la semaine")).toBe(true);
     const after = await titleOf(id);
     expect(after.title).toBe("Plan de la semaine");
     expect(after.updatedAt).toEqual(before.updatedAt);
@@ -258,13 +261,13 @@ describe("applyGeneratedTitle", () => {
 
   it("writes nothing over a title changed meanwhile", async () => {
     const id = await session("Renommée");
-    expect(await applyGeneratedTitle(id, "Salut", "Plan")).toBeNull();
+    expect(await applyGeneratedTitle(id, "Salut", "Plan")).toBe(false);
     expect((await titleOf(id)).title).toBe("Renommée");
   });
 
   it("titles a session the first message left untitled", async () => {
     const id = await session(null);
-    expect(await applyGeneratedTitle(id, null, "Analyse du PDF")).not.toBeNull();
+    expect(await applyGeneratedTitle(id, null, "Analyse du PDF")).toBe(true);
     expect((await titleOf(id)).title).toBe("Analyse du PDF");
   });
 });

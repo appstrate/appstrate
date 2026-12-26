@@ -17,7 +17,7 @@ export const API_ACCESS_PROPERTIES = {
   },
 } as const;
 
-const GENERATION = {
+export const GENERATION = {
   oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
 } as const;
 
@@ -179,9 +179,9 @@ export const assistantSchemas = {
       "status",
       "reason",
       "changes",
+      "required_permissions",
       "chat_session_id",
       "runId",
-      "outcome",
       "createdAt",
       "decided_at",
     ],
@@ -234,20 +234,14 @@ export const assistantSchemas = {
           ],
         },
       },
+      required_permissions: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "What accepting it takes in the person's personal space, as `<resource>:<action>`.",
+      },
       chat_session_id: { type: "string" },
       runId: { type: "string", description: "The run that proposed it." },
-      outcome: {
-        type: ["object", "null"],
-        description: "Of an applied proposal.",
-        required: ["schedule_ids"],
-        properties: {
-          schedule_ids: {
-            type: "array",
-            items: { type: "string" },
-            description: "The schedules it created, in the order of `changes`.",
-          },
-        },
-      },
       createdAt: { type: "string", format: "date-time" },
       decided_at: { type: ["string", "null"], format: "date-time" },
     },

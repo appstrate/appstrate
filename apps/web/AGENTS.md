@@ -144,7 +144,8 @@ and their re-reads answered (`awaitOwnEcho`), bounded at 4 s.
   whatever the address;
 - patches the React Query cache directly on `run_update`, each in its own `data.spaceId`
   (`broadRunKeys(orgId, spaceId)`: that space's lists and the ones spanning spaces, never another
-  space's), and invalidates the chat sessions key on `chat_session_update`;
+  space's), and invalidates the chat sessions key and the organization's run lists, which may show
+  a conversation's messages, on `chat_session_update`;
 - runs in `WorkShell` (`shells/work-shell.tsx`), the one layout of both products (Studio and the chat),
   not in the Instance, Account or Organization shells: every launch leaves for the run's page in the
   Work shell (`useRunLauncher`).

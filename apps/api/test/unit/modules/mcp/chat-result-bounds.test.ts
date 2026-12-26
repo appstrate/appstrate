@@ -15,7 +15,6 @@ import {
   type DispatchContext,
 } from "../../../../src/modules/mcp/api-call-batch.ts";
 import {
-  loopCallerKey,
   loopCallersWithLargeCalls,
   resultBounds,
 } from "../../../../src/modules/mcp/result-bounds.ts";
@@ -55,8 +54,8 @@ function heldDispatch() {
 }
 
 /** The two callers of these tests: the messages of two conversations. */
-const A = loopCallerKey("run_a");
-const B = loopCallerKey("run_b");
+const A = "run_a";
+const B = "run_b";
 
 const chat = (dispatch: DispatchContext["dispatch"], caller = A): DispatchContext => ({
   origin: "https://test.local",

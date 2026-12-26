@@ -14,8 +14,7 @@ installSpaStorage({ __APP_CONFIG__: { features: { chat: true }, trustedOrigins: 
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { changedItems, changedLines, proposalNeeds } =
-  await import("../../lib/assistant-proposal.ts");
+const { changedItems, changedLines } = await import("../../lib/assistant-proposal.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { viewAsStore } = await import("../../stores/view-as-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
@@ -73,9 +72,9 @@ const proposal = (over: Partial<AssistantProposal> = {}): AssistantProposal => (
   status: "open",
   reason: "Pour vos matins",
   changes: EVERY_CHANGE.slice(5),
+  required_permissions: [],
   chat_session_id: "chs_1",
   runId: "run_1",
-  outcome: null,
   createdAt: "2026-12-26T08:00:00Z",
   decided_at: null,
   ...over,
@@ -254,7 +253,7 @@ describe("the card of a proposed change", () => {
   });
 
   it("lets a role that may not apply it refuse it, and says why", async () => {
-    stored = proposal({ changes: EVERY_CHANGE.slice(4, 5) });
+    stored = proposal({ required_permissions: ["agents:write", "schedules:write"] });
     const card = await mount([...CHAT, "agents:write"]);
     expect(card.names()).toEqual(["Refuser"]);
     expect(card.text()).toMatch(/Votre rôle|Indisponible/);
@@ -295,22 +294,6 @@ describe("the card of a proposed change", () => {
 });
 
 describe("what a card works out", () => {
-  it("asks the rights the server asks", () => {
-    expect(proposalNeeds(EVERY_CHANGE)).toEqual([
-      "agents:write",
-      "integrations:connect",
-      "schedules:write",
-    ]);
-    const [, , , integration, schedule, memory] = EVERY_CHANGE;
-    expect(proposalNeeds([{ ...integration, after: null } as Changes[number]])).toEqual([
-      "agents:write",
-    ]);
-    expect(proposalNeeds([{ ...schedule, after: null } as Changes[number]])).toEqual([
-      "schedules:delete",
-    ]);
-    expect(proposalNeeds([memory!])).toEqual([]);
-  });
-
   it("marks the lines between what both texts share", () => {
     const states = (before: string, after: string) =>
       changedLines(before, after).map(({ state, text }) => `${state[0]} ${text}`);

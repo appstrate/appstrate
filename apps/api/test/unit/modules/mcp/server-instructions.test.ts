@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../../../src/lib/operation-index.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
@@ -650,7 +650,11 @@ describe("MCP server instructions — org-wide space choice", () => {
         cards ? "do NOT paste the link" : "Give the caller that `connect_url`",
       );
       expect(text).toContain("with or without a `connect_url`");
-      expect(text).toContain("team spaces with launch permission: spc_team.");
+      expect(text).toContain(
+        cards
+          ? "the team spaces whose `can` holds `inline_runs`"
+          : "team spaces with launch permission: spc_team.",
+      );
       expect(text).toContain("name that space alongside connecting one's own");
     }
   });

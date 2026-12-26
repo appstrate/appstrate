@@ -6,9 +6,19 @@
  * (`resolveChatAttachment`): the user entry stores that reference, never the bytes.
  */
 
-import type { ResolvedChatAttachment } from "@appstrate/core/chat-contract";
 import { parseFileUri, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
 import type { QuestionOutcome } from "@appstrate/core/question";
+
+/** An attachment resolved to its file: what the message stores, and what the model is told. */
+export interface ResolvedChatAttachment {
+  /** `appfile://file_x` — the durable, stable URI, always in canonical form. */
+  uri: string;
+  name: string;
+  mime: string;
+  size: number;
+  /** The space the file belongs to: where it resolved. */
+  spaceId: string;
+}
 
 /** One sent `upload://` URI and the file it resolved to. */
 export interface UploadResolution {

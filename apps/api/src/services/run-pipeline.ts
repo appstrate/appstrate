@@ -146,7 +146,7 @@ export interface RunPipelineParams {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
-  /** What launched the run, for whether it holds Appstrate's own tools; absent: `other`. */
+  /** What launched the run, for whether it holds Appstrate's own tools; absent: it does not. */
   launchedFrom?: LaunchedFrom;
   /**
    * The run is a child its parent launched with `start_run` (`run-tree-launch.ts`): it joins the
@@ -586,7 +586,7 @@ export async function prepareAndExecuteRun(
           packageId: agent.id,
           actor,
           selected: appstrateTools,
-          launchedFrom: params.launchedFrom ?? { kind: "other" },
+          launchedFrom: params.launchedFrom ?? { byLoop: false, ceiling: null },
         })
       : null;
 

@@ -352,6 +352,23 @@ describe("a message of the chat", () => {
     });
   });
 
+  it("gives its seat back once answered", async () => {
+    script(() => "Bonjour.");
+    const seats = [acquirePiChatSlot()!];
+    try {
+      for (let seat = acquirePiChatSlot(); seat; seat = acquirePiChatSlot()) seats.push(seat);
+      seats.pop()!.release();
+      expect((await chat.say(chat.newId(), "Bonjour")).status).toBe("success");
+      await waitUntil("the seat of the message", () => {
+        const seat = acquirePiChatSlot();
+        seat?.release();
+        return seat !== null;
+      });
+    } finally {
+      for (const seat of seats) seat.release();
+    }
+  });
+
   it("keeps what was asked when the model fails, and leaves the conversation free", async () => {
     let failing = true;
     script(() =>

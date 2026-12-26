@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
 import { $api } from "../../../api/client.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -405,12 +406,23 @@ describe("IntegrationToolPicker — the tools acting in Appstrate", () => {
     expect(group).toContain("avec vos droits");
     expect(group).toContain("« Mon espace »");
     expect(group).toContain(
-      i18n.t("settings:agentEditor.integrations.appstrateTools.search.description").slice(0, 20),
+      i18n
+        .t("settings:agentEditor.integrations.appstrateTools.tool.search.description")
+        .slice(0, 20),
     );
     expect(group).not.toContain("The English text the model reads");
     // Only what the catalog serves.
     expect(boxTag(group!, "invoke_operation")).not.toBe("");
     expect(boxTag(group!, "get_me")).toBe("");
+  });
+
+  it("each have a title and a description", () => {
+    const keys = APPSTRATE_TOOL_NAMES.flatMap((name) =>
+      ["title", "description"].map(
+        (part) => `settings:agentEditor.integrations.appstrateTools.tool.${name}.${part}`,
+      ),
+    );
+    expect(keys.filter((key) => !i18n.exists(key))).toEqual([]);
   });
 
   it("say they have no effect outside the reader's personal space, and stay selectable", () => {

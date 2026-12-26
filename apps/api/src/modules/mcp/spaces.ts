@@ -48,6 +48,18 @@ export function mcpSpaceActs(surface: McpSurface): SpaceAct[] {
   });
 }
 
+/**
+ * Who a connection serves. It changes what the tools and the instructions say, never what they
+ * allow:
+ * - `chat`: a client that draws the connect offers and run cards itself, and is told its spaces, and
+ *   its acts in each, along the conversation. The tools and the instructions name none, so that a
+ *   space more leaves them byte-identical and the provider's prompt cache keeps serving them;
+ * - `run`: an agent in the middle of a run, whom nobody answers. It reads the tools once and may
+ *   create a space since, so they list none as exhaustive;
+ * - `client`: any other MCP client.
+ */
+export type McpAudience = "chat" | "run" | "client";
+
 /** The spaces of an org-wide connection, and the one this request entered. */
 export interface OrgWideSpaces {
   reachable: readonly McpSpace[];
@@ -57,14 +69,6 @@ export interface OrgWideSpaces {
   ceiling?: ReadonlySet<string>;
   orgPermissions?: ReadonlySet<string>;
   originSpaceId?: string;
-  /** The caller reads the tools once and may create a space since: they list none as exhaustive. */
-  listedOnce?: boolean;
-  /**
-   * The caller is told its spaces, and its acts in each, along the conversation (the chat): the
-   * tools and the instructions name none, so that a space more leaves them byte-identical and the
-   * provider's prompt cache keeps serving the conversation.
-   */
-  toldApart?: boolean;
   beforeAct?: (spaceId: string) => Promise<void>;
 }
 

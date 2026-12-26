@@ -13,8 +13,8 @@ import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runne
 import {
   loadAttachmentImages,
   readPromptPdfs,
-  type AttachmentContent,
   type AttachmentImages,
+  type ReadAttachment,
 } from "@appstrate/runner-pi/attachment-inputs";
 import { fileDelivery, type FileDelivery } from "@appstrate/runner-pi/file-input";
 import {
@@ -97,7 +97,7 @@ export async function loadRunAttachments(run: {
   const { runId, history, signal } = run;
   const { delivery, pdfInput, host } = run.input;
   const byPlace = new Map(run.files.map((file) => [file.workspaceName, file]));
-  const read = async (place: string, maxBytes: number): Promise<AttachmentContent | null> => {
+  const read: ReadAttachment = async (place, { maxBytes }) => {
     const file = byPlace.get(place);
     if (!file || file.size > maxBytes) return null;
     const stream = await downloadRunFileStream(runId, place);
@@ -107,25 +107,22 @@ export async function loadRunAttachments(run: {
 
   const own = run.files.filter((file) => !file.givenBack).map(filePart);
   const partsOf = (turn: string) => run.files.filter((file) => file.inputOf === turn).map(filePart);
-  const images: AttachmentImages = delivery.image
-    ? await loadAttachmentImages(
-        [
-          ...(history ? turnTasks(history) : []).map(({ id, turn_id }) => ({
-            id,
-            kind: "message" as const,
-            role: "user" as const,
-            parts: partsOf(turn_id),
-          })),
-          { id: OWN_TASK, kind: "message", role: "user", parts: own },
-        ],
-        read,
-        signal,
-        host.log,
-      )
-    : new Map();
+  const images = await loadAttachmentImages(
+    [
+      ...(history ? turnTasks(history) : []).map(({ id, turn_id }) => ({
+        id,
+        parts: partsOf(turn_id),
+      })),
+      { id: OWN_TASK, parts: own },
+    ],
+    delivery,
+    read,
+    signal,
+    host.log,
+  );
   // Without a way to send it, a PDF is what it is to every other tool of the run: a listed file.
   const receipts = delivery.pdf
-    ? await readPromptPdfs(own, pdfInput, (uri, { maxBytes }) => read(uri, maxBytes), signal, host)
+    ? await readPromptPdfs(own, pdfInput, read, signal, host)
     : new Map<string, string>();
 
   const sent = images.get(OWN_TASK);

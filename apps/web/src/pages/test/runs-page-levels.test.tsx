@@ -15,6 +15,7 @@ installSpaStorage({
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { AgentRunsTab } = await import("../../components/package-detail/agent-tabs.tsx");
 const { ScopedRunList } = await import("../../components/scoped-run-list.tsx");
+const { libraryItem } = await import("../../test/library-item.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { RunsPage } = await import("../runs-page.tsx");
@@ -22,6 +23,7 @@ const { RunsPage } = await import("../runs-page.tsx");
 await i18nReady;
 await i18n.changeLanguage("fr");
 
+const LIBRARY = ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }];
 const READS = ["agents:read", "runs:read", "runs:read-all", "schedules:read"];
 
 type Asked = {
@@ -50,6 +52,14 @@ function show(
       ...(spanning ? [{ ...testSpace("spc_b", READS), personal: true }] : []),
     ]);
     queryClient.setQueryData(["agents", "org_1", "spc_a"], []);
+    queryClient.setQueryData(LIBRARY, {
+      packages: {
+        agent: [
+          libraryItem({ id: "@acme/mine", type: "agent", is_assistant: true }),
+          libraryItem({ id: "@acme/reporter", type: "agent" }),
+        ],
+      },
+    });
     return queryClient;
   };
   const draw = (queryClient: QueryClient) =>
@@ -168,10 +178,13 @@ describe("the messages of the chat", () => {
     expect(reader.html).not.toContain("Messages du chat");
   });
 
-  it("are not offered in the tab of an agent that answers in no chat", () => {
-    const tab = <AgentRunsTab packageId="@acme/reporter" />;
-    const { html } = show(tab, "?agentRunMessages=shown", undefined, { writes: true });
-    expect(html).not.toContain("Messages du chat");
+  it("are offered in the tab of the reader's assistant, and of no other agent", () => {
+    const tab = (packageId: string) =>
+      show(<AgentRunsTab packageId={packageId} />, "?agentRunMessages=shown", undefined, {
+        writes: true,
+      }).html;
+    expect(tab("@acme/mine")).toContain("Messages du chat");
+    expect(tab("@acme/reporter")).not.toContain("Messages du chat");
   });
 });
 

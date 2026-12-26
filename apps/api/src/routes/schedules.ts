@@ -13,7 +13,7 @@ import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { packageIdFilter } from "../lib/list-query.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { requireRunsRead, runVisibilityFilter } from "../lib/run-visibility.ts";
-import { getSpaceScope } from "../lib/scope.ts";
+import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -23,7 +23,6 @@ import { recordAuditFromContext } from "../services/audit.ts";
 import {
   assertMayGovern,
   createScheduleSchema,
-  loadScheduleOr404,
   mayGovernScheduleActor,
   prepareScheduleCreate,
   prepareScheduleUpdate,
@@ -35,6 +34,7 @@ import {
 import {
   listSchedules,
   listPackageSchedules,
+  loadSchedule,
   createSchedule,
   updateSchedule,
   deleteSchedule,
@@ -87,6 +87,18 @@ export async function respondSchedule(c: Context<AppEnv>, orgId: string, grants:
   if (!schedule) throw notFound(`Schedule '${id}' not found`);
   setEtag(c, scheduleVersion(schedule));
   return c.json(schedule);
+}
+
+/**
+ * The bare schedule row for the two write routes (no per-caller counters), or the 404 every
+ * `/schedules/:id` route answers. Who may act on it is the route's `assertMayGovern`.
+ */
+async function loadScheduleOr404(id: string, scope: SpaceScope) {
+  const schedule = await loadSchedule(id, scope);
+  if (!schedule) {
+    throw notFound(`Schedule '${id}' not found`);
+  }
+  return schedule;
 }
 
 export function createSchedulesRouter() {

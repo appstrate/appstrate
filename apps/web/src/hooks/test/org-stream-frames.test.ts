@@ -7,20 +7,10 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
-import {
-  broadRunKeys,
-  createMessageListInvalidator,
-  handleSSEMessage,
-} from "../use-global-run-sync.ts";
-import {
-  ACROSS_SPACES,
-  paginatedRunsKeys,
-  runKeys,
-  runTreeKeys,
-  scheduleKeys,
-} from "../../lib/query-keys.ts";
+import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
+import { ACROSS_SPACES, runKeys, runTreeKeys, scheduleKeys } from "../../lib/query-keys.ts";
 import { followRunUpdates } from "../../lib/run-updates.ts";
 
 const ORG = "org_1";
@@ -142,38 +132,5 @@ describe("handleSSEMessage", () => {
     const { spaceId: _omitted, ...withoutSpace } = JSON.parse(frame({}));
     handleSSEMessage(qc, broad, ORG, JSON.stringify(withoutSpace));
     expect(scheduled).toHaveLength(0);
-  });
-});
-
-describe("the lists that show the reader's messages, moved by their conversations' frames", () => {
-  it("are read again once per window, in every space, and no other list is", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-    const reads: string[] = [];
-    const listed = (org: string, space: string, messages?: boolean) => {
-      const queryKey = paginatedRunsKeys.list(org, space, {
-        endpoint: "/runs",
-        limit: 25,
-        messages,
-      });
-      const queryFn = () => (reads.push(`${org} ${space} ${messages ?? false}`), null);
-      return new QueryObserver(qc, { queryKey, queryFn }).subscribe(() => {});
-    };
-    const leave = [
-      listed(ORG, "spc_me", true),
-      listed(ORG, ACROSS_SPACES, true),
-      listed(ORG, "spc_me"),
-      listed("org_2", "spc_me", true),
-    ];
-    await Bun.sleep(5);
-    reads.length = 0;
-
-    const lists = createMessageListInvalidator(() => qc, ORG, 20);
-    for (let i = 0; i < 5; i++) lists.schedule();
-    expect(reads).toEqual([]);
-    await Bun.sleep(60);
-    expect(reads).toEqual([`${ORG} spc_me true`, `${ORG} ${ACROSS_SPACES} true`]);
-
-    lists.dispose();
-    for (const unsubscribe of leave) unsubscribe();
   });
 });

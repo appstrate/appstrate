@@ -2,21 +2,21 @@
 
 /**
  * The changes an assistant proposes of its own settings, and the person's answer. A proposal is
- * stored whole: what was asked, what its card shows, and the fingerprint of each line of that card.
+ * stored whole: what was asked, and what its card shows.
  * Accepting works the card out again from the settings as they stand: the same card is applied, by
  * the ordinary services and in one transaction; any other is out of date, whole.
  */
 
 import type { Context } from "hono";
-import { and, asc, eq, gt, ne } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { isForeignKeyViolation } from "@appstrate/db/errors";
 import { prefixedId } from "@appstrate/db/ids";
 import { assistantProposals, packages, runs } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
-import { lockOrganizationRow, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
+import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../../lib/errors.ts";
-import { loadSpaceAccess } from "../../lib/space-lookup.ts";
-import { resolveSpaceRole, spacePermissions } from "../../lib/space-role.ts";
+import { personStanding } from "../../lib/person-standing.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
 import { pinsBindingActor } from "../admin-pins-in-force.ts";
 import {
@@ -26,12 +26,17 @@ import {
 } from "../audit.ts";
 import { headMoved, onCurrentPath, onPath, pathTo } from "../chat-messages/path.ts";
 import { pinAudit, pinAuditResourceId, upsertMemberPin } from "../integration-pins-service.ts";
-import { prepareScheduleCreate, prepareScheduleUpdate } from "../schedule-writes.ts";
+import {
+  prepareScheduleCreate,
+  prepareScheduleUpdate,
+  scheduleCreatedAudit,
+} from "../schedule-writes.ts";
 import {
   deleteScheduleRow,
   insertSchedule,
   removeScheduleJobs,
   syncScheduleJob,
+  toSchedule,
   writeSchedulePatch,
 } from "../scheduler.ts";
 import { findAssistant, type Assistant } from "./assistant.ts";
@@ -39,7 +44,6 @@ import { requiredPermissions, touchedThing, type ChangeRequest } from "./change-
 import { planChanges, type ChangePlan, type ShownChange } from "./changes.ts";
 import { agentWriter } from "./lock.ts";
 import {
-  fingerprint,
   judgeAssistantWrite,
   lockAssistantState,
   recordAssistantWrite,
@@ -54,34 +58,25 @@ interface StoredChange {
   shown: ShownChange;
 }
 
-/** `assistant_proposals.outcome` of an applied one. */
-interface AppliedOutcome {
-  /** Those the card created, in its order. */
-  schedule_ids: string[];
-}
-
 const storedChanges = (row: ProposalRow) => row.changes as StoredChange[];
+const requestsOf = (row: ProposalRow) => storedChanges(row).map(({ request }) => request);
+const shownOf = (row: ProposalRow) => storedChanges(row).map(({ shown }) => shown);
 
-const proposalWire = (row: ProposalRow) => ({
+const proposalWire = (row: ProposalRow & { chatSessionId: string }) => ({
   object: "assistant_proposal" as const,
   id: row.id,
   status: row.status,
   /** The assistant's own words. */
   reason: row.reason,
-  changes: storedChanges(row).map(({ shown }) => shown),
+  changes: shownOf(row),
+  required_permissions: requiredPermissions(requestsOf(row)),
   chat_session_id: row.chatSessionId,
   runId: row.runId,
-  outcome: row.outcome as AppliedOutcome | null,
   createdAt: row.createdAt.toISOString(),
   decided_at: row.decidedAt?.toISOString() ?? null,
 });
 
 export type ProposalWire = ReturnType<typeof proposalWire>;
-
-const basesOf = (requests: readonly ChangeRequest[], { shown }: ChangePlan) =>
-  Object.fromEntries(
-    requests.map((request, i) => [touchedThing(request, i), fingerprint(shown[i])]),
-  );
 
 /**
  * Store what `run`, a message of the person's assistant, proposes in `chatSessionId`. Refused when
@@ -92,8 +87,10 @@ export async function createProposal(
   message: { runId: string; chatSessionId: string },
   { changes: requests, reason }: { changes: ChangeRequest[]; reason: string },
 ): Promise<ProposalWire> {
-  const held = await personPermissions(assistant);
-  const missing = requiredPermissions(requests).filter((permission) => !held.has(permission));
+  const { orgId } = assistant.scope;
+  const standing = await personStanding(orgId, assistant.userId);
+  const held = standing?.spaces.find(({ personal }) => personal)?.permissions;
+  const missing = requiredPermissions(requests).filter((permission) => !held?.has(permission));
   if (missing.length > 0) {
     throw new ApiError({
       status: 403,
@@ -103,41 +100,21 @@ export async function createProposal(
     });
   }
   const plan = await planChanges(assistant, requests);
-  const { orgId } = assistant.scope;
-  return db.transaction(async (tx) => {
-    // What the insert references, in the order of `docs/architecture/ASSISTANT.md` § "Lock order":
-    // its foreign keys take the conversation before the message, which a deletion holds first.
-    await lockOrganizationRow(tx, orgId, "key share");
-    const [proposing] = await tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.id, message.runId), eq(runs.orgId, orgId)))
-      .for("key share");
-    if (!proposing) throw notFound("Chat session not found");
-    const [row] = await tx
-      .insert(assistantProposals)
-      .values({
-        id: prefixedId("prp"),
-        orgId,
-        userId: assistant.userId,
-        packageId: assistant.packageId,
-        chatSessionId: message.chatSessionId,
-        runId: message.runId,
-        changes: requests.map((request, i): StoredChange => ({ request, shown: plan.shown[i]! })),
-        bases: basesOf(requests, plan),
-        reason,
-      })
-      .returning();
-    return proposalWire(row!);
-  });
-}
-
-async function personPermissions({ scope, userId }: Assistant): Promise<ReadonlySet<string>> {
-  const access = await loadSpaceAccess(scope.spaceId, scope.orgId, userId);
-  if (!access?.orgRole) return new Set();
-  return spacePermissions(
-    resolveSpaceRole(access.orgRole, access.space, access.member, userId, access.personalDefault),
-  );
+  // Its foreign keys hold the organization, then the message: `ASSISTANT.md` § "Lock order".
+  const [row] = await db
+    .insert(assistantProposals)
+    .values({
+      id: prefixedId("prp"),
+      orgId,
+      runId: message.runId,
+      changes: requests.map((request, i): StoredChange => ({ request, shown: plan.shown[i]! })),
+      reason,
+    })
+    .returning()
+    .catch((err: unknown) => {
+      throw isForeignKeyViolation(err) ? notFound("Chat session not found") : err;
+    });
+  return proposalWire({ ...row!, chatSessionId: message.chatSessionId });
 }
 
 export interface ProposalOwner {
@@ -145,23 +122,30 @@ export interface ProposalOwner {
   userId: string;
 }
 
+/** The owner's proposals that `which` names, each with what the message proposing it says. */
+const proposalsOf = ({ orgId, userId }: ProposalOwner, which: SQL, executor: DbOrTx = db) =>
+  executor
+    .select({
+      ...getTableColumns(assistantProposals),
+      /** `null` once that assistant is deleted. */
+      packageId: runs.packageId,
+      chatSessionId: sql<string>`${runs.messageSessionId}`,
+    })
+    .from(assistantProposals)
+    .innerJoin(
+      runs,
+      and(eq(runs.id, assistantProposals.runId), eq(runs.orgId, assistantProposals.orgId)),
+    )
+    .where(and(eq(assistantProposals.orgId, orgId), eq(runs.userId, userId), which));
+
 async function loadProposal(
-  { orgId, userId }: ProposalOwner,
+  owner: ProposalOwner,
   id: string,
   executor: DbOrTx = db,
   { lock = false } = {},
-): Promise<ProposalRow> {
-  const query = executor
-    .select()
-    .from(assistantProposals)
-    .where(
-      and(
-        eq(assistantProposals.id, id),
-        eq(assistantProposals.orgId, orgId),
-        eq(assistantProposals.userId, userId),
-      ),
-    );
-  const [row] = lock ? await query.for("update") : await query;
+) {
+  const query = proposalsOf(owner, eq(assistantProposals.id, id), executor);
+  const [row] = lock ? await query.for("update", { of: assistantProposals }) : await query;
   if (!row) throw notFound(`Proposal '${id}' not found`);
   return row;
 }
@@ -176,6 +160,7 @@ async function settle(
   id: string,
   status: "refused" | "out_of_date",
 ): Promise<ProposalWire> {
+  await loadProposal(owner, id); // Theirs, or not found.
   await db
     .update(assistantProposals)
     .set({ status, decidedAt: new Date() })
@@ -183,7 +168,6 @@ async function settle(
       and(
         eq(assistantProposals.id, id),
         eq(assistantProposals.orgId, owner.orgId),
-        eq(assistantProposals.userId, owner.userId),
         eq(assistantProposals.status, "open"),
       ),
     );
@@ -223,7 +207,7 @@ export async function acceptProposal(
   await refuseOffPath();
   const assistant = await findAssistant(owner.orgId, owner.userId);
   if (assistant?.packageId !== proposal.packageId) return settle(owner, id, "out_of_date");
-  const requests = storedChanges(proposal).map(({ request }) => request);
+  const requests = requestsOf(proposal);
   for (const permission of requiredPermissions(requests)) {
     if (!c.get("permissions")?.has(permission)) throw permissionDenied(c, permission);
   }
@@ -236,13 +220,9 @@ export async function acceptProposal(
     if (isRefusal(err)) return settle(owner, id, "out_of_date");
     throw err;
   }
-  const bases = proposal.bases as Record<string, string>;
-  const now = basesOf(requests, plan);
-  if (Object.keys(now).some((thing) => now[thing] !== bases[thing])) {
-    return settle(owner, id, "out_of_date");
-  }
+  if (!Bun.deepEquals(plan.shown, shownOf(proposal))) return settle(owner, id, "out_of_date");
 
-  const judged = await judgePlan(c, assistant, plan);
+  const judged = await judgePlan(c, plan);
   let applied: Awaited<ReturnType<typeof applyPlan>> | null;
   try {
     applied = await db.transaction(async (tx) => {
@@ -259,10 +239,9 @@ export async function acceptProposal(
         throw conflict("conflict", "An account of the assistant was changed meanwhile");
       }
       const done = await applyPlan(c, tx, assistant, plan, judged);
-      const outcome: AppliedOutcome = { schedule_ids: done.created };
       await tx
         .update(assistantProposals)
-        .set({ status: "applied", decidedAt: new Date(), outcome })
+        .set({ status: "applied", decidedAt: new Date() })
         .where(eq(assistantProposals.id, id));
       return done;
     });
@@ -279,7 +258,7 @@ export async function acceptProposal(
       action: "assistant.proposal_accepted",
       resourceType: "assistant_proposal",
       resourceId: id,
-      after: { packageId: assistant.packageId, changes: Object.keys(now) },
+      after: { packageId: assistant.packageId, changes: requests.map(touchedThing) },
     });
   }
   return getProposal(owner, id);
@@ -291,9 +270,9 @@ const readPins = ({ scope, packageId, userId }: Assistant, executor: DbOrTx = db
 type JudgedPlan = Awaited<ReturnType<typeof judgePlan>>;
 
 /** `plan` through the checks its ordinary routes run, before any lock. */
-async function judgePlan(c: Context<AppEnv>, assistant: Assistant, plan: ChangePlan) {
+async function judgePlan(c: Context<AppEnv>, plan: ChangePlan) {
   const { firing } = plan;
-  const write = await judgeAssistantWrite(c, assistant, plan.state, plan.write);
+  const write = await judgeAssistantWrite(c, plan.state, plan.write);
   const schedules = await Promise.all(
     plan.schedules.map(async (change) => {
       if (change.action === "remove") return change;
@@ -324,7 +303,6 @@ async function applyPlan(
   const { packageId, scope, userId } = assistant;
   const writer = agentWriter(c);
   const armed: Parameters<typeof syncScheduleJob>[0][] = [];
-  const created: string[] = [];
   const removed: string[] = [];
   const audits: ContextAuditInput[] = [];
 
@@ -333,14 +311,8 @@ async function applyPlan(
   for (const change of judged.schedules) {
     if (change.action === "create") {
       const row = await insertSchedule(tx, writer, scope, packageId, change.actor, change.write);
-      created.push(row.id);
       armed.push(row);
-      audits.push({
-        action: "schedule.created",
-        resourceType: "schedule",
-        resourceId: row.id,
-        after: { packageId, name: row.name, cronExpression: row.cronExpression },
-      });
+      audits.push(scheduleCreatedAudit(packageId, change.actor, toSchedule(row)));
     } else if (change.action === "change") {
       armed.push(await writeSchedulePatch(tx, writer, scope, change.existing, change.write));
       if (change.audit) audits.push(change.audit);
@@ -369,7 +341,7 @@ async function applyPlan(
     });
   }
   await writeAssistant(tx, writer, assistant, plan.state, judged.write);
-  return { armed, created, removed, audits };
+  return { armed, removed, audits };
 }
 
 const OUTCOMES: Record<Exclude<ProposalRow["status"], "open">, string> = {
@@ -391,24 +363,17 @@ export async function describeProposalAnswers(
   lastRunId: string | null,
   after: Date,
 ): Promise<string | null> {
-  const rows = await db
-    .select()
-    .from(assistantProposals)
-    .where(
-      and(
-        eq(assistantProposals.orgId, owner.orgId),
-        eq(assistantProposals.userId, owner.userId),
-        eq(assistantProposals.chatSessionId, chatSessionId),
-        ne(assistantProposals.status, "open"),
-        gt(assistantProposals.decidedAt, after),
-        onPath(assistantProposals.runId, pathTo(owner.orgId, lastRunId)),
-      ),
-    )
-    .orderBy(asc(assistantProposals.decidedAt));
+  const answered = and(
+    eq(runs.messageSessionId, chatSessionId),
+    ne(assistantProposals.status, "open"),
+    gt(assistantProposals.decidedAt, after),
+    onPath(assistantProposals.runId, pathTo(owner.orgId, lastRunId)),
+  )!;
+  const rows = await proposalsOf(owner, answered).orderBy(asc(assistantProposals.decidedAt));
   if (rows.length === 0) return null;
   return rows
     .map((row) => {
-      const things = storedChanges(row).map(({ request }, i) => touchedThing(request, i));
+      const things = requestsOf(row).map(touchedThing);
       const answer = OUTCOMES[row.status as keyof typeof OUTCOMES];
       return `Your proposal ${row.id} (${things.join(", ")}): the person ${answer}.`;
     })

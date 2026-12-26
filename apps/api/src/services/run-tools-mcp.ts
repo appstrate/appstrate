@@ -31,9 +31,10 @@ import {
   type AppstrateToolName,
   type IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
+import { MAX_MEMORY_CONTENT } from "@appstrate/core/assistant-limits";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { ApiError, invalidRequest } from "../lib/errors.ts";
-import { isMemoryEnabled } from "./agent-memory.ts";
+import { isMemoryEnabled, MEMORY_TOOL_NAMES } from "./agent-memory.ts";
 import { logger } from "../lib/logger.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import {
@@ -51,7 +52,6 @@ import {
   MAX_MEMORIES_PER_SCOPE,
   replaceNote,
   CHECKPOINT_KEY,
-  MAX_MEMORY_CONTENT,
   MAX_PINNED_KEY_LENGTH,
   MAX_PINNED_PER_SCOPE,
   PINNED_KEY_PATTERN,
@@ -87,8 +87,11 @@ export type RunToolsRun = Pick<
   messageSessionId?: string | null;
 };
 
-/** What some tools are told by: where the run's children may run, and whose memory it keeps. */
-type ToldBy = Pick<ToolContext, "namedSpaces" | "ownMemoryOnly">;
+/**
+ * What some tools are told by: where the run's children may run, and whose memory it keeps. An
+ * assistant's is its owner's alone: no shared note, and no checkpoint of a run.
+ */
+type ToldBy = Pick<ToolContext, "namedSpaces"> & Pick<RunToolsRun, "ofAssistant">;
 
 interface ToolContext {
   run: RunToolsRun;
@@ -96,8 +99,6 @@ interface ToolContext {
   actorScope: PersistenceScope;
   scopeFor: (scope: "actor" | "shared" | undefined) => PersistenceScope;
   namedSpaces: boolean;
-  /** An assistant's memory is its owner's alone: no shared note, and no checkpoint of a run. */
-  ownMemoryOnly: boolean;
 }
 
 export interface RunToolsOptions {
@@ -170,8 +171,6 @@ function defineTool<S extends z.ZodObject>(
     output?: z.ZodObject;
     hostedOnly?: true;
     assistantOnly?: true;
-    /** It reads or writes the agent's memory: refused while that memory is off. */
-    memory?: true;
     run: (args: z.output<S>, ctx: ToolContext, call: ToolCall) => Promise<CallToolResult>;
   } & (
     | { description: string }
@@ -195,9 +194,8 @@ function defineTool<S extends z.ZodObject>(
       : {}),
     ...text(options),
   });
-  const descriptor = describe({ namedSpaces: false, ownMemoryOnly: false });
   const bind: RunTool["bind"] = (ctx) => ({
-    descriptor: ctx.namedSpaces || ctx.ownMemoryOnly ? describe(ctx) : descriptor,
+    descriptor: describe({ namedSpaces: ctx.namedSpaces, ofAssistant: ctx.run.ofAssistant }),
     handler: async (raw, extra) => {
       const parsed = spec.args.safeParse(raw ?? {});
       if (!parsed.success) {
@@ -207,7 +205,10 @@ function defineTool<S extends z.ZodObject>(
         return errorResult(`${spec.name}: invalid arguments — ${detail}`);
       }
       try {
-        if (spec.memory && !(await isMemoryEnabled(ctx.run, ctx.run.packageId))) {
+        if (
+          MEMORY_TOOL_NAMES.has(spec.name) &&
+          !(await isMemoryEnabled(ctx.run, ctx.run.packageId))
+        ) {
           return errorResult(
             `${spec.name}: this agent's memory is switched off; nothing was done.`,
           );
@@ -231,7 +232,7 @@ function defineTool<S extends z.ZodObject>(
     },
   });
   return {
-    descriptor,
+    descriptor: describe({ namedSpaces: false, ofAssistant: false }),
     hostedOnly: spec.hostedOnly === true,
     assistantOnly: spec.assistantOnly === true,
     bind,
@@ -317,10 +318,9 @@ const RUN_TOOLS: RunTool[] = [
   defineTool({
     name: "note",
     title: "Save a memory",
-    memory: true,
-    describe: ({ ownMemoryOnly }) => ({
+    describe: ({ ofAssistant }) => ({
       description:
-        (ownMemoryOnly
+        (ofAssistant
           ? "Save a fact worth keeping for the person this run acts for, who alone has these notes. A note is NOT in view later: " +
             "`recall_memory` finds it on demand. How they want every answer written goes in `pin`, not here, and a password, a key or " +
             "another secret goes in neither, even on request. "
@@ -332,7 +332,7 @@ const RUN_TOOLS: RunTool[] = [
             "so every actor can recall them. " +
             "Use for insights worth remembering (e.g. 'Gmail API paginates at 100 results', 'User prefers CSV format'). ") +
         "When a kept fact changed, replace its note with `edit_note` instead of adding a second one.",
-      inputSchema: inputSchemaOf(ownMemoryOnly ? noteArgs.omit({ scope: true }) : noteArgs),
+      inputSchema: inputSchemaOf(ofAssistant ? noteArgs.omit({ scope: true }) : noteArgs),
     }),
     args: noteArgs,
     run: async ({ content, scope }, { run, scopeFor, actorScope }) => {
@@ -359,15 +359,14 @@ const RUN_TOOLS: RunTool[] = [
   defineTool({
     name: "edit_note",
     title: "Change a memory",
-    memory: true,
-    describe: ({ ownMemoryOnly }) => ({
+    describe: ({ ofAssistant }) => ({
       description:
         "Replace or delete a note kept with `note`, by the `id` that `recall_memory` gives. Use it " +
         "when a kept fact changed or no longer holds, when the user asks to forget something, and " +
         "to make room when the memory is full: write the merged text into one note, delete the " +
         "others. Pass `content` to replace the whole text, or `delete: true`. To delete a pinned " +
         "slot, pass its `key` with `delete: true`; `pin` rewrites one." +
-        (ownMemoryOnly
+        (ofAssistant
           ? ""
           : " It changes the notes of the actor this run acts for: a note shared by every actor is " +
             "changed on the agent's page."),
@@ -404,21 +403,20 @@ const RUN_TOOLS: RunTool[] = [
   defineTool({
     name: "pin",
     title: "Pin a slot",
-    memory: true,
-    describe: ({ ownMemoryOnly }) => ({
+    describe: ({ ofAssistant }) => ({
       description:
-        (ownMemoryOnly
+        (ofAssistant
           ? 'Upsert a named slot kept in view in every message and every run. Last-write-wins per key. Each key (e.g. "preferences", "projects") is one pinned block, kept for the person this run acts for alone; '
           : "Upsert a named slot pinned into the system prompt on every run. Last-write-wins per (scope, key). " +
             'Use key="checkpoint" for the carry-over checkpoint; other keys (e.g. "persona", "goals") create additional pinned blocks, ') +
-        `${ownMemoryOnly ? `a memory that holds ${MAX_PINNED_PER_SCOPE} slots` : `a scope that holds ${MAX_PINNED_PER_SCOPE} keys (checkpoint excluded)`} refuses a new key and evicts nothing: reuse a stable key rather than deriving one from a date or an id. ` +
-        (ownMemoryOnly
+        `${ofAssistant ? `a memory that holds ${MAX_PINNED_PER_SCOPE} slots` : `a scope that holds ${MAX_PINNED_PER_SCOPE} keys (checkpoint excluded)`} refuses a new key and evicts nothing: reuse a stable key rather than deriving one from a date or an id. ` +
+        (ofAssistant
           ? "Keep there only what must always be in view; everything else is a `note`."
           : 'Scope defaults to "actor" — each person this agent runs for gets their own copy, the same launched by hand or by their schedule. ' +
             'Pass scope="shared" when the slot tracks a resource shared across actors (synced repo, shared inbox, shared DB), ' +
             "otherwise the agent will desynchronise from one person to the next."),
       inputSchema: inputSchemaOf(
-        ownMemoryOnly
+        ofAssistant
           ? pinArgs.omit({ scope: true }).extend({
               key: pinKey.describe("The slot: lowercase, digits and underscores only."),
               content: z
@@ -432,8 +430,8 @@ const RUN_TOOLS: RunTool[] = [
       ),
     }),
     args: pinArgs,
-    run: async ({ key, content, scope }, { run, scopeFor, ownMemoryOnly }) => {
-      if (ownMemoryOnly && key === CHECKPOINT_KEY) {
+    run: async ({ key, content, scope }, { run, scopeFor }) => {
+      if (run.ofAssistant && key === CHECKPOINT_KEY) {
         return errorResult(
           "pin: this agent keeps no checkpoint. Use another key, for what must always be in view.",
         );
@@ -461,7 +459,6 @@ const RUN_TOOLS: RunTool[] = [
   }),
   defineTool({
     name: "recall_memory",
-    memory: true,
     output: recallMemoryOutputSchema,
     title: "Recall memories",
     description:
@@ -773,7 +770,6 @@ export function buildRunTools(
       return { type: "shared" };
     },
     namedSpaces,
-    ownMemoryOnly: run.ofAssistant,
   };
   return RUN_TOOLS.filter(
     (tool) => (hosted || !tool.hostedOnly) && (run.ofAssistant || !tool.assistantOnly),

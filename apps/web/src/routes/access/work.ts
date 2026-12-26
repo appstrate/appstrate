@@ -175,7 +175,7 @@ export const CHAT_ROUTES = {
   // The reader's own, the same from every space.
   "/o/:org/s/:space/assistant": {
     feature: "chat",
-    spansSpaces: true,
+    readsAcrossSpaces: true,
     anyOf: ["chat:write"],
     operations: ["getAssistant"],
   },

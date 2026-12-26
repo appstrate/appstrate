@@ -19,9 +19,9 @@
  * variant for space-wide rows; non-shared scopes pass through unchanged.
  */
 
-import { likeContains } from "../../lib/like-pattern.ts";
 import { and, asc, count, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { packagePersistence, runs } from "@appstrate/db/schema";
 import type { PackagePersistenceRow } from "@appstrate/db/schema";
@@ -44,8 +44,7 @@ function assertValidContent(value: unknown, label: string): void {
   }
 }
 
-// Per-entry char cap and per-scope row cap of archive memories.
-export const MAX_MEMORY_CONTENT = 2000;
+// Per-scope row cap of archive memories.
 export const MAX_MEMORIES_PER_SCOPE = 100;
 
 /**
@@ -436,7 +435,7 @@ export async function recallMemories(
 /**
  * Append one archive memory (`pinned=false`) for a scope — the `note` tool's
  * write. Bounded at {@link MAX_MEMORIES_PER_SCOPE} per `(package, space,
- * scope)`. Returns `false`, writing nothing, when the scope is full. A
+ * scope)`. Returns the note's id, or `null`, writing nothing, when the scope is full. A
  * per-scope advisory lock serialises the count and the insert, so parallel
  * calls cannot pass the cap.
  */

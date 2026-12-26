@@ -42,6 +42,8 @@ import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 /** How far the assistant's question to the person is. */
 export interface QuestionState {
   callId: string;
+  /** How many questions its card asks. */
+  count: number;
   /**
    * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: that
    * message was stopped or failed, nobody can answer any more.
@@ -79,8 +81,8 @@ export interface AssistantThreadMessage {
   end: ChatTurnEnd | null;
   /** The reply is still being written. */
   running: boolean;
-  /** The send was refused before any turn started: the error it was refused with. */
-  refusal?: unknown;
+  /** The send the server refused: no turn started. */
+  refused?: PendingTurn;
 }
 
 export type ChatThreadMessage = UserThreadMessage | AssistantThreadMessage;
@@ -110,13 +112,6 @@ export interface ChatThreadInput {
   running: boolean;
 }
 
-const REFUSED_REPLY_PREFIX = "reply:";
-
-/** The id of the reply that carries the refusal of the pending turn `localId`. */
-function refusedReplyId(localId: string): string {
-  return `${REFUSED_REPLY_PREFIX}${localId}`;
-}
-
 function isTurnEnd(entry: PublicTranscriptEntry): entry is StepEntry {
   return entry.kind === "step" && entry.type === "turn_end";
 }
@@ -141,13 +136,16 @@ export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEn
 }
 
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
-function askedCall(entries: readonly PublicTranscriptEntry[]): string | undefined {
-  let asked: string | undefined;
+function askedCall(
+  entries: readonly PublicTranscriptEntry[],
+): Pick<QuestionState, "callId" | "count"> | undefined {
+  let asked: ReturnType<typeof askedCall>;
   for (const entry of entries) {
     if (entry.kind !== "message" || entry.role === "user") continue;
     for (const part of entry.parts) {
-      if (part.type === "tool_call" && part.question) asked = part.id;
-      if (part.type === "tool_call_response" && part.id === asked) asked = undefined;
+      if (part.type === "tool_call" && part.question)
+        asked = { callId: part.id, count: askedQuestions(part.arguments).length };
+      if (part.type === "tool_call_response" && part.id === asked?.callId) asked = undefined;
     }
   }
   return asked;
@@ -156,15 +154,8 @@ function askedCall(entries: readonly PublicTranscriptEntry[]): string | undefine
 /** How many questions the card nobody has answered yet asks; `0` without one. */
 export function questionsWaiting(messages: readonly ChatThreadMessage[]): number {
   for (const message of messages) {
-    if (message.role !== "assistant" || message.question?.phase !== "open") continue;
-    const { callId } = message.question;
-    for (const entry of message.entries) {
-      if (entry.kind !== "message" || entry.role === "user") continue;
-      for (const part of entry.parts) {
-        if (part.type === "tool_call" && part.id === callId)
-          return askedQuestions(part.arguments).length;
-      }
-    }
+    if (message.role === "assistant" && message.question?.phase === "open")
+      return message.question.count;
   }
   return 0;
 }
@@ -192,9 +183,9 @@ function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined
 }
 
 function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
-  if (a.id !== b.id || a.role !== b.role || a.turnId !== b.turnId) return false;
+  if (a.id !== b.id || a.turnId !== b.turnId || a.refused !== b.refused) return false;
   if (a.role === "user" || b.role === "user") {
-    return a.role === "user" && b.role === "user" && a.parts === b.parts && a.refused === b.refused;
+    return a.role === "user" && b.role === "user" && a.parts === b.parts;
   }
   return (
     sameQuestion(a.question, b.question) &&
@@ -203,8 +194,7 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
     a.live.length === b.live.length &&
     a.live.every((message, i) => message === b.live[i]) &&
     (a.end === null) === (b.end === null) &&
-    a.running === b.running &&
-    a.refusal === b.refusal
+    a.running === b.running
   );
 }
 
@@ -220,16 +210,14 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
   let previous = "start";
   const closeReply = () => {
     if (!reply) return;
-    const callId = askedCall(reply.entries);
+    const asked = askedCall(reply.entries);
     const asks = reply.end?.finishReason === "stop" || reply.end?.finishReason === "deadline";
     const message: AssistantThreadMessage = {
       ...reply,
       role: "assistant",
       live: [],
       running: false,
-      ...(callId === undefined
-        ? {}
-        : { question: { callId, phase: asks ? ("open" as const) : ("closed" as const) } }),
+      ...(asked && { question: { ...asked, phase: asks ? "open" : "closed" } }),
     };
     messages.push(message);
     // A notice posted since leaves the question open.
@@ -330,20 +318,20 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     messages.push({ id: turn.localId, role: "user", turnId: null, parts: turn.parts });
     if (refused) {
       messages.push({
-        id: refusedReplyId(turn.localId),
+        id: `reply:${turn.localId}`,
         role: "assistant",
         turnId: null,
         entries: [],
         live: [],
         end: null,
         running: false,
-        refusal: turn.refusal,
+        refused: turn,
       });
     }
   }
 
   const last = messages[messages.length - 1];
-  const open = last?.role === "assistant" && last.end === null && last.refusal === undefined;
+  const open = last?.role === "assistant" && last.end === null && !last.refused;
   if (input.running || input.live.length > 0) {
     if (open) {
       messages[messages.length - 1] = {
@@ -401,18 +389,6 @@ export function chatSourceOf(message: unknown): ChatThreadMessage | null {
   const [source] = getExternalStoreMessages<ChatThreadMessage>(message as never);
   if (source) return source;
   return "entries" in record || "parts" in record ? (record as unknown as ChatThreadMessage) : null;
-}
-
-/**
- * The `localId` of the pending turn whose refusal `message` carries (a send the server refused),
- * or `null` for any other message, a failed accepted turn included.
- */
-export function refusedTurnIdOf(message: unknown): string | null {
-  const source = chatSourceOf(message);
-  if (source?.role !== "assistant" || source.refusal === undefined) return null;
-  return source.id.startsWith(REFUSED_REPLY_PREFIX)
-    ? source.id.slice(REFUSED_REPLY_PREFIX.length)
-    : null;
 }
 
 /** How the turn behind `message` ended; `null` while it runs, or for a user message. */
@@ -506,8 +482,8 @@ function assistantContent(message: AssistantThreadMessage): LikePart[] {
 }
 
 function assistantStatus(message: AssistantThreadMessage): ThreadMessageLike["status"] {
-  if (message.refusal !== undefined) {
-    return { type: "incomplete", reason: "error", error: message.refusal as never };
+  if (message.refused) {
+    return { type: "incomplete", reason: "error", error: message.refused.refusal as never };
   }
   if (message.running) return { type: "running" };
   if (message.end?.finishReason === "cancelled") return { type: "incomplete", reason: "cancelled" };

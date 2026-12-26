@@ -6,9 +6,9 @@
  * End-users belong to a space and represent external users of the platform.
  */
 
-import { likeContains } from "../lib/like-pattern.ts";
 import { eq, and, or, ilike, desc } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { endUsers, notifications, runReads, uploads, organizations } from "@appstrate/db/schema";
 import type { EndUserInfo, ListEnvelope } from "@appstrate/shared-types";
 import { logger } from "../lib/logger.ts";

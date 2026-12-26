@@ -11,8 +11,12 @@ import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 
 /** The tools of {@link PLATFORM_INTEGRATION_ID} that read or write an agent's memory. */
-export const MEMORY_TOOL_NAMES = ["note", "pin", "recall_memory", "edit_note"] as const;
-const MEMORY_TOOLS: ReadonlySet<string> = new Set(MEMORY_TOOL_NAMES);
+export const MEMORY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "note",
+  "pin",
+  "recall_memory",
+  "edit_note",
+]);
 
 /** Whether the runs of `packageId` in this space read and write its memory; on without a setting. */
 export async function isMemoryEnabled(
@@ -32,7 +36,10 @@ export function withoutMemoryTools(specs: readonly IntegrationSpawnSpec[]): Inte
   return specs.map((spec) => {
     if (spec.integrationId !== PLATFORM_INTEGRATION_ID) return spec;
     return spec.toolAllowlist
-      ? { ...spec, toolAllowlist: spec.toolAllowlist.filter((name) => !MEMORY_TOOLS.has(name)) }
+      ? {
+          ...spec,
+          toolAllowlist: spec.toolAllowlist.filter((name) => !MEMORY_TOOL_NAMES.has(name)),
+        }
       : { ...spec, blockedTools: [...(spec.blockedTools ?? []), ...MEMORY_TOOL_NAMES] };
   });
 }

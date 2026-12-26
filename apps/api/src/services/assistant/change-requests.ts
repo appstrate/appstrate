@@ -3,13 +3,13 @@
 /** What an assistant may ask to change of its own settings: a closed list, as the model writes it. */
 
 import { z } from "zod";
+import { MAX_INSTRUCTIONS } from "@appstrate/core/assistant-limits";
 import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { Permission } from "../../lib/permissions.ts";
 
 /** Bounds of what one card holds. */
 const MAX_CHANGES = 10;
-export const MAX_INSTRUCTIONS = 20_000;
 const MAX_REQUEST = 4_000;
 
 const text = (max: number) => z.string().trim().min(1).max(max).overwrite(toPgSafe);

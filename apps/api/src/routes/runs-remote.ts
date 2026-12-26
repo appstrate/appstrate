@@ -310,11 +310,12 @@ export function createRunsRemoteRouter() {
       // placements stay ahead of every write this handler makes (the inline
       // branch's shadow package row is inserted after its own).
       if (src.kind === "registry") {
+        await assertNoRemoteAssistant(src.packageId, actor);
         // Server-resolved attribution. The runner names the package; we
         // load manifest+prompt from our own catalog. No fingerprint
         // reconciliation, no shadow row, no "Inline" badge.
-        await assertNoRemoteAssistant(src.packageId, actor);
-        // Before the draft-authority gate below: this is where the
+        //
+        // FIRST, and before the draft-authority gate below: this is where the
         // execution question is asked, and its `not_placed` answer is the same
         // 404 a nonexistent id gets. The platform run route gets that ordering
         // from its middleware (`requireAgent()` loads the agent before the

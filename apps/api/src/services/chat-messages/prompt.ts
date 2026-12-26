@@ -26,7 +26,7 @@ import {
   type SkillContent,
 } from "@appstrate/shared-types/chat/skills";
 import type { MessageAuthor } from "./author.ts";
-import { assistantRules } from "./rules.ts";
+import { assistantRules, INSTRUCTIONS_HEADING, NOTES_HEADING, SKILLS_HEADING } from "./rules.ts";
 import {
   listedSkillLines,
   skillBlock,
@@ -35,7 +35,6 @@ import {
 } from "./skills-reading.ts";
 import { formatSpaces, SPACES_HEADING } from "./space-acts.ts";
 import { SPACE_DETAILS_HEADING } from "./space-details.ts";
-import { INSTRUCTIONS_HEADING, NOTES_HEADING, SKILLS_HEADING } from "./prompt-headings.ts";
 
 // The message's bearer names every definition shown, so `resources/read` serves exactly its files,
 // whatever `skills:*`, but only over the transport.

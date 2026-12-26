@@ -12,7 +12,6 @@ import { computeIntegrity } from "@appstrate/core/integrity";
 import { createPackageDraft, mutatePackageDraftFiles } from "./package-files.ts";
 import { isValidVersion } from "@appstrate/core/semver";
 import type { PackageType } from "@appstrate/core/validation";
-import { assistantOwner } from "./assistant/lock.ts";
 
 /**
  * Replace an imported draft through the common writer, then retain the original
@@ -80,9 +79,6 @@ export async function postInstallPackage(params: {
           replace: files,
         },
       );
-
-  // An assistant is never published: the import replaces what it is, and cuts no version.
-  if (!params.create && (await assistantOwner(packageId)) !== null) return;
 
   // No try/catch: a genuine version-creation failure MUST propagate so the
   // caller (e.g. bundle import) aborts rather than committing a `packages`

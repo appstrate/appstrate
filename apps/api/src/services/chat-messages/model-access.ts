@@ -1,151 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a message's model needs of the platform: its credential ({@link resolveChatModel}), the
+ * What a message's model needs of the platform: its credential ({@link resolveServedModel}), the
  * admission of what it spends ({@link checkUsageAllowed}), and the ledger row of a call that belongs
  * to the conversation and to no message, its title's ({@link recordChatUsage}).
  */
 
-import type { ChatUsageRecord, ChatModelResolution } from "@appstrate/core/chat-contract";
 import type { UsageRejection } from "@appstrate/core/module";
 import { parseTokenUsage, type TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ModelPayer } from "@appstrate/core/model-payer";
+import type { SubscriptionModelRequests } from "@appstrate/runner-pi";
+import type { ChatUsageRecord } from "@appstrate/runner-pi/model-binding";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
 import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { cumulativeCostUsd } from "../token-cost.ts";
-import {
-  credentialPayer,
-  loadModel,
-  modelNeedsReconnection,
-  requireBoundModel,
-} from "../org-models.ts";
+import { credentialPayer, type BoundModel } from "../org-models.ts";
 import { loadCredentialBinding } from "../model-providers/credentials.ts";
-import { getModelProvider } from "../model-providers/registry.ts";
+import { isOAuthModelProvider } from "../model-providers/registry.ts";
 import { subscriptionModelRequests } from "../model-providers/subscription-requests.ts";
 import {
   forceRefreshOAuthModelProviderToken,
   resolveOAuthModelProviderToken,
 } from "../model-providers/token-resolver.ts";
-import { isOrgDeletionReserved, orgDeletingError } from "../state/runs.ts";
+import { refuseReservedForDeletion } from "../state/runs.ts";
 import { callHook, hasHook } from "../../lib/modules/module-loader.ts";
 import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { db } from "@appstrate/db/client";
 
-/**
- * Resolve the chosen model preset to its real upstream binding for one
- * message, for the session user `userId` (their own subscription serves a model
- * of a configuration provided by its members). Only oauth-subscription (authMode `oauth2`)
- * models call their provider directly; everything else returns
- * `{ subscription: false }` and goes through the llm-proxy.
- */
-export async function resolveChatModel(
-  orgId: string,
-  presetId: string,
-  userId: string,
-): Promise<ChatModelResolution> {
-  const resolved = await loadModel(orgId, presetId, userId);
-  if (!resolved) {
-    // A model that resolves to nothing because its stored credential is dead —
-    // oauth flagged needs-reconnection, or (either auth mode) a secret that no
-    // longer decrypts — surfaces as a reconnect prompt; anything else (unknown
-    // preset, disabled model) falls through to the API-key branch, which
-    // produces the appropriate "no such model" error. Reached only after `loadModel`
-    // already returned null, so nothing is resolvable and no spend can happen
-    // on either branch: this only decides which error the user is shown, and
-    // "reconnect that credential" is the actionable one.
-    if (await modelNeedsReconnection(orgId, presetId, userId)) {
-      return { subscription: true, needsReconnection: true };
-    }
-    return { subscription: false };
-  }
-
-  // Nothing serves the user and one of their subscriptions is dead: a reconnect would serve.
-  // Read off the resolution, before the provider: with no serving connection, `providerId` is
-  // the configuration's, whose auth mode says nothing of the dead subscription. A dead API key
-  // is no subscription: the turn goes to the gateway, which names it.
-  if (resolved.credentialSource === null && resolved.deadSubscription) {
-    return { subscription: true, needsReconnection: true };
-  }
-
-  // The connection that serves the turn, named for the transcript; an alias hides its backing.
-  const connectionLabel =
-    resolved.credentialId && !resolved.aliased
-      ? (await loadCredentialBinding(orgId, resolved.credentialId))?.label
-      : undefined;
-  const named = connectionLabel ? { connectionLabel } : {};
-
-  const provider = getModelProvider(resolved.providerId);
-  if (!provider || provider.authMode !== "oauth2") {
-    return { subscription: false, ...named };
-  }
-
-  // Fail-closed on an aliased oauth-subscription row. Such a row
-  // is an invalid state — alias creation AND update reject `aliased` for
-  // oauth2 providers, and the run launcher fail-closes on it too
-  // (`assertOauthRunNotAliased`) — but a legacy/hand-written row must not make
-  // chat quietly execute the real hidden binding while runs refuse it.
-  // Falling through to the API-key branch routes the turn to the LLM gateway,
-  // whose oauth-subscription rejection names the alias only.
-  if (resolved.aliased) {
-    logger.warn("chat: refusing aliased oauth-subscription model (invalid row)", {
-      orgId,
-      presetId,
-      providerId: resolved.providerId,
-    });
-    return { subscription: false };
-  }
-
-  const { credentialId } = requireBoundModel(resolved, userId);
-  if (!credentialId) {
-    return { subscription: true, needsReconnection: true };
-  }
-
-  let token: Awaited<ReturnType<typeof resolveOAuthModelProviderToken>>;
-  try {
-    token = await resolveOAuthModelProviderToken(credentialId, orgId);
-  } catch (err) {
-    // `gone()` (HTTP 410) is a refresh-time revocation — surface as reconnect.
-    if (err instanceof ApiError && err.status === 410) {
-      return { subscription: true, needsReconnection: true };
-    }
-    throw err;
-  }
-
-  return {
-    subscription: true,
-    model: {
-      modelId: resolved.modelId ?? presetId,
-      apiShape: resolved.apiShape,
-      baseUrl: resolved.baseUrl ?? provider.defaultBaseUrl,
-      cost: resolved.cost ?? null,
-      contextWindow: resolved.contextWindow ?? null,
-      maxTokens: resolved.maxTokens ?? null,
-      reasoning: resolved.reasoning ?? false,
-      input: resolved.input ?? null,
-      credentialId,
-      accessToken: token.accessToken,
-    },
-    requests: subscriptionModelRequests({ orgId, credentialId }, resolved.modelId, {
-      read: () => resolveOAuthModelProviderToken(credentialId, orgId),
-      refresh: () => forceRefreshOAuthModelProviderToken(credentialId, orgId),
-    }),
-    ...named,
+/** What serves a message: a subscription, called directly, or the llm-proxy. */
+interface ServedModel {
+  /** The connection that serves it, named for the transcript; absent for a built-in or an alias. */
+  connectionLabel?: string;
+  subscription?: {
+    credentialId: string;
+    accessToken: string;
+    requests: SubscriptionModelRequests;
   };
 }
 
 /**
- * Insert one `llm_usage` row for a conversation's title via the single ledger writer. DB errors
- * are logged and swallowed — same posture as `recordProxyUsage`.
- *
- * Only a subscription's call is recorded here: the llm-proxy meters its own.
- * The row's payer is derived here from the credential that served the turn, never
- * taken from the module: a member's own subscription stamps `credentialSource="user"`
- * with that member as `payerUserId`, an organization subscription `"org"` with no
- * payer. Cost is derived here from the token counts + the
- * model's catalog rates with Pi's `calculateCost`, like the proxy/runner rows.
- * Its tier bands (`record.tiers`) price each model call at its tier.
+ * What serves a message on `model`; `null` when its subscription must be reconnected. Only a
+ * subscription calls its provider directly: everything else goes through the llm-proxy.
+ */
+export async function resolveServedModel(
+  orgId: string,
+  model: BoundModel,
+): Promise<ServedModel | null> {
+  const { credentialId, aliased } = model;
+  // An alias hides its backing, and no subscription serves one.
+  if (!credentialId || aliased) return {};
+  const connectionLabel = (await loadCredentialBinding(orgId, credentialId))?.label;
+  if (!isOAuthModelProvider(model.providerId)) return { connectionLabel };
+
+  let accessToken: string;
+  try {
+    ({ accessToken } = await resolveOAuthModelProviderToken(credentialId, orgId));
+  } catch (err) {
+    // The refresh found the grant revoked.
+    if (err instanceof ApiError && err.status === 410) return null;
+    throw err;
+  }
+  const requests = subscriptionModelRequests({ orgId, credentialId }, model.modelId, {
+    read: () => resolveOAuthModelProviderToken(credentialId, orgId),
+    refresh: () => forceRefreshOAuthModelProviderToken(credentialId, orgId),
+  });
+  return { connectionLabel, subscription: { credentialId, accessToken, requests } };
+}
+
+/**
+ * Insert one `llm_usage` row for a conversation's title, written by a subscription: the llm-proxy
+ * meters its own calls. The payer is the credential that served it; the cost, its catalog rates,
+ * each model call at its tier (`record.tiers`). A database error is logged and swallowed, as in
+ * `recordProxyUsage`.
  *
  * `source: "proxy"`, which the call did not go through: the enum knows a second value alone,
  * `runner`, whose rows are settled when their run ends, and this row is settled at insert.
@@ -239,72 +167,26 @@ export async function recordChatUsage(record: ChatUsageRecord): Promise<void> {
 }
 
 /**
- * Chat admission gate — the chat-surface entry into the `beforeUsage` hook.
- *
- * Called before ANY message is taken — built-in, API-key, or oauth-subscription model. Who
- * pays (`loadModel` and `requireBoundModel` for the session user) is REPORTED as
- * the `credentialSource` fact, not used to pre-filter:
- *
- *   - every turn dispatches `beforeUsage` (chat context) with
- *     `credentialSource` + `executionPlane`; a rejection is answered as an RFC 9457
- *     problem response.
- *   - a turn on the org's own credential reports `credentialSource: "org"`. The
- *     hook still runs, the turn is not declared free: a chat turn always
- *     runs inside the platform's own process, so the platform funds its compute
- *     even when it funds no inference. A module that meters only
- *     platform-supplied inference quotes that turn at zero and admits it — same
- *     outcome as the old early return, but decided by the module.
- *   - a turn on the session user's own credential (key or subscription)
- *     reports `"user"`. A subscription turn dispatches like any other: it runs
- *     inline in the platform's process, so the platform funds its compute and
- *     a module gating on subscription status must be able to refuse it.
- *
- * A turn on an unbound model (no credential the session user can spend) is
- * refused with `model_credential_required` before dispatch. A model that
- * resolves to nothing reports nothing: no spend can happen, and the turn is
- * refused downstream.
- *
- * Returns null when no module provides the hook (OSS mode allows everything),
- * except for a reserved deletion, which refuses whatever the deployment loads.
+ * The refusal of a message's use by the module that provides `beforeUsage`, or `null`. Asked once
+ * per message, whoever pays: a message runs in the platform's own process, which funds its compute
+ * even when it funds no inference, and the module alone decides what that costs.
  */
-export async function checkUsageAllowed(args: {
+export async function checkUsageAllowed({
+  orgId,
+  sessionId,
+  credentialSource,
+}: {
   orgId: string;
-  presetId: string;
-  sessionId: string | null;
-  userId: string;
+  sessionId: string;
+  credentialSource: ModelPayer;
 }): Promise<UsageRejection | null> {
-  // Returned, not thrown: this seam renders a rejection as the problem response.
-  const err = (await isOrgDeletionReserved(db, args.orgId)) ? orgDeletingError() : null;
-  if (err) return { code: err.code, message: err.message, status: err.status };
-
-  // A platform rule, not an admission decision: it holds with or without a module.
-  // A model the organization leaves to each member, which the session user holds
-  // no credential for, is refused here.
-  const resolved = await loadModel(args.orgId, args.presetId, args.userId);
-  // Nothing resolves, so nothing can be spent: the turn is refused downstream
-  // (unknown model, or a credential to reconnect) and there is no payer to report.
-  if (resolved === null) return null;
-  let credentialSource: ModelPayer;
-  try {
-    credentialSource = requireBoundModel(resolved, args.userId).credentialSource;
-  } catch (err) {
-    if (err instanceof ApiError) {
-      return { code: err.code, message: err.message, status: err.status };
-    }
-    throw err;
-  }
-
+  await refuseReservedForDeletion(db, orgId);
   if (!hasHook("beforeUsage")) return null;
   const rejection = await callHook("beforeUsage", {
-    orgId: args.orgId,
+    orgId,
     context: "chat",
-    sessionId: args.sessionId,
-    // A chat turn resolves its model on the platform before admission, so the
-    // credential source is always determinable here (never `null`, unlike a
-    // remote-origin run).
+    sessionId,
     credentialSource,
-    // A turn executes in the platform's own process — never on a
-    // caller-supplied host. True of the chat too.
     executionPlane: "platform",
   });
   return rejection ?? null;

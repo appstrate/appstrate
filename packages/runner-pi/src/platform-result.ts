@@ -39,9 +39,9 @@ import {
   type AppstrateMcpClient,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
+import { headBoundary } from "./large-result/tool-output-spill.ts";
 import { mcpContentToPi } from "./mcp-forward.ts";
 import type { TurnPdfInput } from "./pdf-input.ts";
-import type { ExtensionAPI, ExtensionFactory } from "./pi-sdk.ts";
 import type { KeptToolResult } from "./read-resource-tool.ts";
 import type { ToolSourceFinishContext } from "./tool-source.ts";
 
@@ -347,9 +347,7 @@ function resultNoteOf(received: CallToolResult): string | undefined {
   const note = received._meta?.[RESULT_NOTE_META_KEY];
   if (typeof note !== "string" || note.trim() === "") return undefined;
   if (note.length <= RESULT_NOTE_MAX_CHARS) return note;
-  const cut = note.slice(0, RESULT_NOTE_MAX_CHARS);
-  // Never end on the high half of a surrogate pair.
-  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+  return `${note.slice(0, headBoundary(note, RESULT_NOTE_MAX_CHARS))}…`;
 }
 
 /**
@@ -475,32 +473,4 @@ export function withTurnBudgetNote<R extends PlatformToolResult>(
     // What is stored ends with the note too: the next turns send what the model read.
     ...(result.persistedContent && { persistedContent: [...result.persistedContent, note] }),
   };
-}
-
-/**
- * `factory` with every result of the tools it registers ending with the turn-budget note
- * ({@link withTurnBudgetNote}).
- */
-export function withTurnBudgetNotes(
-  factory: ExtensionFactory,
-  budget: LoopBudget,
-): ExtensionFactory {
-  type Registered = Parameters<ExtensionAPI["registerTool"]>[0];
-  return (pi) =>
-    factory(
-      Object.create(pi, {
-        registerTool: {
-          value: (tool: Registered) =>
-            pi.registerTool({
-              ...tool,
-              async execute(...call: Parameters<Registered["execute"]>) {
-                const result = (await tool.execute(...call)) as PlatformToolResult;
-                return withTurnBudgetNote(result, budget) as Awaited<
-                  ReturnType<Registered["execute"]>
-                >;
-              },
-            }),
-        },
-      }) as ExtensionAPI,
-    );
 }

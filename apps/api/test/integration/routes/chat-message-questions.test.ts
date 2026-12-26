@@ -17,7 +17,7 @@ import { refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { authorNow } from "../../../src/services/chat-messages/author.ts";
 import { openSession } from "../../../src/services/chat-messages/conversation.ts";
 import { launchMessage, type PersonOpening } from "../../../src/services/chat-messages/launch.ts";
-import { answerEntry, ASK_USER_DESCRIPTION } from "../../../src/services/chat-messages/question.ts";
+import { answerEntry, ASK_USER_TOOL } from "../../../src/services/chat-messages/question.ts";
 import { postOwedNotices } from "../../../src/services/chat-messages/owed-runs.ts";
 import {
   sweepOwedConversations,
@@ -178,7 +178,8 @@ describe("a question of the assistant", () => {
   it("is told to the model with its bounds, and when not to ask", async () => {
     const { requests } = await asked(COUNTRY);
     const tool = requests[0]!.tools!.find(({ function: { name } }) => name === "ask_user")!;
-    expect(tool.function.description).toBe(ASK_USER_DESCRIPTION);
+    const description = ASK_USER_TOOL.description ?? "";
+    expect(tool.function.description).toBe(description);
     expect(tool.function.parameters).toMatchObject({
       properties: {
         questions: {
@@ -202,10 +203,10 @@ describe("a question of the assistant", () => {
       },
     });
     for (const bound of ["1 to 4", "300", "2 to 6", "80", "200"]) {
-      expect(ASK_USER_DESCRIPTION).toContain(bound);
+      expect(description).toContain(bound);
     }
-    expect(ASK_USER_DESCRIPTION).toContain("Never ask for a password, a key or a code");
-    expect(ASK_USER_DESCRIPTION).toContain("missing connection");
+    expect(description).toContain("Never ask for a password, a key or a code");
+    expect(description).toContain("missing connection");
     expect(systemTextOf(requests[0]!)).toContain("`ask_user`");
   });
 
@@ -481,7 +482,7 @@ describe("a question of the assistant", () => {
       const run = await chat.say(id, "prépare la facture");
       expect(requests).toHaveLength(1);
       const [card] = await db.select().from(assistantProposals);
-      expect(card).toMatchObject({ status: "open", runId: run.id, chatSessionId: id });
+      expect(card).toMatchObject({ status: "open", runId: run.id });
       const responses = responsesIn(await entriesOf(run.id));
       expect(responses).toMatchObject([{ is_error: false }]);
       expect(JSON.stringify(responses)).toContain(card!.id);

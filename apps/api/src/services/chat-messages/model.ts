@@ -13,17 +13,17 @@ import {
   resolveModelGenerationSettings,
 } from "@appstrate/core/model-generation";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
-import type { ChatModelResolution } from "@appstrate/core/chat-contract";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
 import {
-  resolvePiChatModelBinding,
+  createPiOAuthModelBinding,
+  createPiProxyModelBinding,
   type ResolvedPiChatModelBinding,
 } from "@appstrate/runner-pi/model-binding";
 import { conflict, invalidRequest } from "../../lib/errors.ts";
 import { choosableModel } from "../assistant/settings.ts";
-import { loadModel, type ResolvedModel } from "../org-models.ts";
+import { loadModel, modelNeedsReconnection, requireBoundModel } from "../org-models.ts";
 import { inProcessLlmProxy } from "../llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../llm-proxy/types.ts";
 import { inferenceRouteOf } from "../run-launcher/subscription-run-policy.ts";
@@ -31,7 +31,7 @@ import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
 import { enforceSystemProxyAdmission } from "../system-proxy-admission.ts";
 import type { MessageClaim } from "./claim.ts";
 import type { ConversationModel } from "./conversation.ts";
-import { checkUsageAllowed, resolveChatModel } from "./model-access.ts";
+import { checkUsageAllowed, resolveServedModel } from "./model-access.ts";
 
 /** A row of the organization's list, its backing included. */
 type ListedModel = OrgModelInfo & Required<{ apiShape: string; modelId: string }>;
@@ -51,14 +51,12 @@ export function pickModel(models: readonly OrgModelInfo[], modelId?: string): Li
   // opaque error. The picker (`ui/`) renders those rows instead of hiding them.
   const pool = usable.filter(isModelSelectable);
   const chosen = modelId
-    ? pool.find((m) => m.id === modelId || m.modelId === modelId)
+    ? pool.find((m) => m.id === modelId)
     : (pool.find((m) => m.is_default) ?? pool[0]);
   if (chosen) return chosen;
   // A dead model is one the person HAS: neither "configure a model" nor "not an enabled model"
   // names the fix. Covers the pinned dead id and the case where every model is dead.
-  const dead = modelId
-    ? usable.some((m) => m.id === modelId || m.modelId === modelId)
-    : usable.length > 0;
+  const dead = modelId ? usable.some((m) => m.id === modelId) : usable.length > 0;
   if (dead) {
     throw invalidRequest(
       "The selected model can no longer serve inference: its credential must be reconnected (Settings › Me here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
@@ -163,19 +161,45 @@ export interface MessageModel {
 
 export type MessageModelOutcome = { rejection: UsageRejection } | { model: MessageModel };
 
+const needsReconnection = () =>
+  conflict(
+    "needs_reconnection",
+    "The selected model's subscription credential expired or was revoked.",
+  );
+
 /** What calls the picked model for the message `runId`, once its use is admitted. */
 export async function bindMessageModel(
   { model: listed, generation }: PickedModel,
   message: { orgId: string; userId: string; chatSessionId: string; runId: string },
 ): Promise<MessageModelOutcome> {
   const { orgId, userId, chatSessionId, runId } = message;
-  const [resolved, subscription, rejection] = await Promise.all([
-    loadModel(orgId, listed.id, userId),
-    resolveChatModel(orgId, listed.id, userId),
-    checkUsageAllowed({ orgId, presetId: listed.id, sessionId: chatSessionId, userId }),
+  const resolved = await loadModel(orgId, listed.id, userId);
+  if (!resolved) {
+    if (await modelNeedsReconnection(orgId, listed.id, userId)) throw needsReconnection();
+    // The list offered it a moment ago: it was switched off or deleted since.
+    throw invalidRequest("The selected model is no longer available.", "modelId");
+  }
+  const model = requireBoundModel(resolved, userId);
+  const { credentialSource, aliased } = model;
+  const [rejection, served] = await Promise.all([
+    checkUsageAllowed({ orgId, sessionId: chatSessionId, credentialSource }),
+    resolveServedModel(orgId, model),
   ]);
   if (rejection) return { rejection };
-  const columns = modelColumns(resolved, subscription, generation);
+  if (!served) throw needsReconnection();
+  const { subscription, connectionLabel } = served;
+  const columns: MessageClaim["model"] = {
+    modelLabel: model.label,
+    modelSource: credentialSource,
+    modelId: model.aliasId,
+    inferenceRoute: inferenceRouteOf(model),
+    modelCost: model.cost ?? null,
+    // An alias hides its backing, its connection included.
+    modelCredentialId: aliased ? null : (model.credentialId ?? null),
+    modelConnectionLabel: connectionLabel ?? null,
+    payerUserId: model.payerUserId ?? null,
+    generationConfig: generation,
+  };
   const proxied = (
     spender: Pick<Parameters<typeof inProcessLlmProxy>[0], "principal" | "runId" | "chatSessionId">,
   ) =>
@@ -185,30 +209,24 @@ export async function bindMessageModel(
       runCredentialId: columns.modelCredentialId ?? null,
       presetId: listed.id,
       // Admitted above, once for the message whatever its number of calls.
-      beforeUpstream: (bound) =>
+      beforeUpstream: (called) =>
         enforceSystemProxyAdmission({
           orgId,
-          resolved: bound,
-          usageContext: { context: "chat", sessionId: chatSessionId },
+          resolved: called,
+          usageContext: { context: "chat" },
         }),
     });
-  const bind = (dispatch: typeof fetch) => {
-    const resolution = resolvePiChatModelBinding({
-      model: listed,
-      subscription,
-      origin: IN_PROCESS_PLATFORM_ORIGIN,
-      dispatch,
-    });
-    if (resolution.status === "needs-reconnection") {
-      throw conflict(
-        "needs_reconnection",
-        "The selected model's subscription credential expired or was revoked.",
-      );
+  const bind = (dispatch: typeof fetch): ResolvedPiChatModelBinding => {
+    if (subscription) {
+      const { accessToken, requests } = subscription;
+      return { ...createPiOAuthModelBinding({ ...model, accessToken }, listed), requests };
     }
-    if (resolution.status !== "ready") {
+    const origin = IN_PROCESS_PLATFORM_ORIGIN;
+    const binding = createPiProxyModelBinding({ model: listed, origin, dispatch });
+    if (!binding) {
       throw invalidRequest(`Model family "${listed.apiShape}" is not supported by the chat.`);
     }
-    return resolution.binding;
+    return binding;
   };
   return {
     model: {
@@ -221,33 +239,7 @@ export async function bindMessageModel(
           chatSessionId,
         }),
       ),
-      subscriptionCredentialId:
-        subscription.subscription && "model" in subscription
-          ? subscription.model.credentialId
-          : null,
+      subscriptionCredentialId: subscription?.credentialId ?? null,
     },
-  };
-}
-
-function modelColumns(
-  resolved: ResolvedModel | null,
-  subscription: ChatModelResolution,
-  generation: ModelGenerationSettings,
-): MessageClaim["model"] {
-  // The list offered it a moment ago: it was switched off or deleted since.
-  if (!resolved) throw invalidRequest("The selected model is no longer available.", "modelId");
-  const { credentialSource, aliased } = resolved;
-  return {
-    modelLabel: resolved.label,
-    modelSource: credentialSource,
-    modelId: resolved.aliasId,
-    inferenceRoute: inferenceRouteOf(resolved),
-    modelCost: resolved.cost ?? null,
-    // An alias hides its backing, its connection included.
-    modelCredentialId: aliased ? null : (resolved.credentialId ?? null),
-    modelConnectionLabel:
-      ("connectionLabel" in subscription ? subscription.connectionLabel : undefined) ?? null,
-    payerUserId: resolved.payerUserId ?? null,
-    generationConfig: generation,
   };
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SubscriptionModelRequests } from "@appstrate/core/chat-contract";
+import type { SubscriptionModelRequests } from "@appstrate/runner-pi";
 
 /** A subscription's requests over a token that never changes, on the global `fetch`. */
 export function subscriptionRequests(

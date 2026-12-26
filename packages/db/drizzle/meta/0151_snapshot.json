@@ -12774,24 +12774,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "package_id": {
-          "name": "package_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "chat_session_id": {
-          "name": "chat_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "run_id": {
           "name": "run_id",
           "type": "text",
@@ -12804,17 +12786,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "bases": {
-          "name": "bases",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
         "reason": {
           "name": "reason",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "status": {
           "name": "status",
@@ -12822,12 +12798,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'open'"
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -12844,27 +12814,6 @@
         }
       },
       "indexes": {
-        "idx_assistant_proposals_chat_session": {
-          "name": "idx_assistant_proposals_chat_session",
-          "columns": [
-            {
-              "expression": "chat_session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_assistant_proposals_run": {
           "name": "idx_assistant_proposals_run",
           "columns": [
@@ -12894,21 +12843,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "idx_assistant_proposals_user": {
-          "name": "idx_assistant_proposals_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -12918,24 +12852,6 @@
           "tableTo": "organizations",
           "columnsFrom": ["org_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_proposals_user_id_user_id_fk": {
-          "name": "assistant_proposals_user_id_user_id_fk",
-          "tableFrom": "assistant_proposals",
-          "tableTo": "user",
-          "columnsFrom": ["user_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_proposals_chat_session_org_fk": {
-          "name": "assistant_proposals_chat_session_org_fk",
-          "tableFrom": "assistant_proposals",
-          "tableTo": "chat_sessions",
-          "columnsFrom": ["chat_session_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },

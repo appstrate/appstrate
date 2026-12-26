@@ -169,7 +169,7 @@ function messageCall({ ctx, runId }: Harness): Promise<Response> {
       enforceSystemProxyAdmission({
         orgId: ctx.orgId,
         resolved,
-        usageContext: { context: "chat", sessionId: "chs_1" },
+        usageContext: { context: "chat" },
       }),
   });
   return proxy("http://platform/api/llm-proxy/openai-completions/v1/chat/completions", {

@@ -22,13 +22,12 @@ import {
   RESOURCE_TEXT_MAX_BYTES,
 } from "@appstrate/mcp-transport";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
 import { toolOutputOf } from "@appstrate/ui/transcript/tool-result";
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { MESSAGE, requestOf } from "./turn-fixture.ts";
+import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
 
 const ORIGIN = "http://127.0.0.1:1";
 const MCP_URL = `${ORIGIN}/api/mcp/o/org_1?renders_cards=true`;
@@ -55,7 +54,10 @@ function recordedResponse(
   const entries: TranscriptEntryBody[] = [];
   createTranscriptDriver(
     { subscribe: (fn) => (listener = fn) },
-    { onEntry: (entry) => void entries.push(entry), toolResponse: chatToolResponse },
+    {
+      onEntry: (entry) => void entries.push(entry),
+      toolResponse: (_name, result, isError) => chatToolResponse(result, isError),
+    },
   );
   listener({ type: "tool_execution_end", toolName, toolCallId, result, isError });
   const entry = entries[0];
@@ -234,7 +236,7 @@ function buildTurn(
   fileDelivery: FileDelivery = { image: true, pdf: true },
 ) {
   return buildPlatformMcpTools({
-    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+    largeResults: messageLargeResults(),
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-surface": surface },
     // Every file named here is the conversation's own: it names no space.

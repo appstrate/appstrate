@@ -13,7 +13,7 @@ import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
-import { DeleteOwnAssistantModal } from "../delete-assistant-modal";
+import { DeleteAssistantModal } from "../delete-assistant-modal";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
@@ -207,7 +207,7 @@ export function usePackageActions({
       {forkable && fork.modal}
       {useInAgent.step}
       {assistant ? (
-        <DeleteOwnAssistantModal
+        <DeleteAssistantModal
           assistant={assistant}
           open={confirmOpen}
           onClose={() => setConfirmOpen(false)}

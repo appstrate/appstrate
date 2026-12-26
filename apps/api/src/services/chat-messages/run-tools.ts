@@ -23,7 +23,7 @@ import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
-import { withMessageToolCall } from "./launch-origin.ts";
+import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
 import type { AgentRun, InlineComposition } from "./owed-runs.ts";
@@ -420,7 +420,7 @@ function runToolExtension(
           headers: { ...ctx.headers, "x-space-id": space.id },
           // The launch records this call as the run's origin.
           fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-            withMessageToolCall(turnBudget.runId, toolCallId, () =>
+            withLaunchOrigin(turnBudget.runId, toolCallId, () =>
               ctx.fetch(input, init),
             )) as typeof fetch,
           signal,

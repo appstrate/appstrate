@@ -521,7 +521,8 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 - One row per setting: `SettingRow` (`components/settings/setting-row.tsx`), `variant` `field`
   (label, description, control under it), `toggle` (switch beside the label) or `action` (button
   opposite its explanation). Groups: `SettingsGroup` (same file); headings: `SettingsHeading`
-  (`components/settings/settings-heading.tsx`, `level` `page` or `group`).
+  (`components/settings/settings-heading.tsx`, `level` `page` or `group`; `aside` holds the
+  group's own feedback and button, `as` its rank where only the page's title stands above it).
 - **One rule decides whether a change waits for Save.** Text, and values that only make sense
   together, are a draft with Save / Cancel; a single choice (a select, a switch, a radio, a file or
   an emoji picked) and a named action apply at once. Typing, leaving a field, waiting, hiding the

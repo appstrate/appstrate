@@ -134,7 +134,6 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     }
     const access = platformMcpAccess(orgId, bearer.authorization);
     return await input.runLoop({
-      slot,
       modelBinding: model.binding,
       presetId: picked.model.id,
       modelLabel: picked.model.label ?? picked.model.modelId,

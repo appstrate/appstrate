@@ -1600,11 +1600,11 @@ function AssistantFieldBlocks({ control, hints = 0 }: { control: string; hints?:
   );
 }
 
-/** A titled section of My assistant. */
-function AssistantSectionBlocks({ children }: { children: ReactNode }) {
+/** A titled section of My assistant; `action`: its title has the height of a button beside it. */
+function AssistantSectionBlocks({ action, children }: { action?: boolean; children: ReactNode }) {
   return (
     <div className="mb-10">
-      <div className="mb-3 flex min-h-8 items-center">
+      <div className={cn("mb-4 flex items-center", action && "min-h-8")}>
         <SkeletonLine className="w-32 text-base" />
       </div>
       {children}
@@ -1623,7 +1623,7 @@ export function AssistantBodySkeleton() {
       <AssistantFieldBlocks control="h-10" />
       <AssistantFieldBlocks control="h-10" hints={1} />
       <AssistantFieldBlocks control="h-10" hints={2} />
-      <AssistantSectionBlocks>
+      <AssistantSectionBlocks action>
         <TableBlocks framed />
       </AssistantSectionBlocks>
       <AssistantSectionBlocks>

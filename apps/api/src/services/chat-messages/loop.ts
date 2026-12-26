@@ -25,7 +25,7 @@ import {
   CHAT_TOOL_STEP_BUDGET,
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
-import { applyOperationIndexPolicy } from "@appstrate/core/chat-contract";
+import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import {
@@ -42,10 +42,10 @@ import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-bind
 import {
   loadAttachmentImages,
   readPromptPdfs,
-  type AttachmentImages,
   type ReadAttachment,
 } from "@appstrate/runner-pi/attachment-inputs";
 import { fileDelivery } from "@appstrate/runner-pi/file-input";
+import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { logger } from "../../lib/logger.ts";
 import {
@@ -55,12 +55,10 @@ import {
 } from "@appstrate/shared-types/chat/turn-error";
 import { buildPlatformMcpTools } from "./platform-tools.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
-import type { PiChatSlot } from "./seats.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
 import { conversationHost, userModelText } from "./history.ts";
-import { openTurnLargeResults } from "./large-results.ts";
 import { afterSummary } from "./after-summary.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
@@ -96,8 +94,6 @@ export interface MessageSink {
 }
 
 export interface MessageLoopInput {
-  /** Capacity reserved before the message was taken; released when it ends. */
-  slot: PiChatSlot;
   /** Resolved Pi model, authentication transport and metering ownership. */
   modelBinding: ResolvedPiChatModelBinding;
   /** Appstrate preset id (org model row id). */
@@ -121,7 +117,7 @@ export interface MessageLoopInput {
   prompt: TurnPrompt;
   sink: MessageSink;
   /** Read an explicitly attached file under this turn's file permissions and byte cap. */
-  readAttachment?: ReadAttachment;
+  readAttachment: ReadAttachment;
   /** The system prompt (`systemPrompt`); the manual of the platform's tools is appended here. */
   system: string;
   /** The packages whose `SKILL.md` the system prompt or the platform's sections show. */
@@ -208,7 +204,13 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
   const { modelBinding, platformMcp, abortSignal, sink, prompt, chatSessionId } = input;
   const model = modelBinding.model;
-  const largeResults = openTurnLargeResults({ orgId: input.orgId, userId: input.userId });
+  const owner: LargeResultOwner = {
+    kind: "chat",
+    orgId: input.orgId,
+    userId: input.userId,
+    id: input.runId,
+  };
+  const budget = largeResults.open(owner);
   const timings: TurnConstructionTimings = {
     mcpHandshakeMs: null,
     sdkLoadMs: null,
@@ -308,8 +310,8 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   /** Every entry handed is stored before the message ends: its end frees the conversation. */
   const endMessage = async (data: Record<string, unknown>): Promise<void> => {
     await append.settled();
-    // The message's links go with it, and a tool still finishing past this point is refused one.
-    largeResults.release();
+    // The message's links go with it, and a tool still finishing past this point keeps none.
+    largeResults.dispose(owner);
     clearTimeout(deadline);
     abortSignal.removeEventListener("abort", forwardAbort);
     // A subscription's usage is the run's own row, settled as the run ends: a request a stop cut
@@ -424,7 +426,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
           ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
-          largeResults,
+          largeResults: { budget, read: async (uri) => largeResults.read(owner, uri) },
           signal,
           turnBudget: {
             deadlineAt,
@@ -466,19 +468,17 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     );
     const kept = input.history.slice(checkpoint?.startIndex ?? 0);
     const read = input.readAttachment;
-    const images: AttachmentImages =
-      delivery.image && read
-        ? await abortRace.race(
-            loadAttachmentImages(
-              [...kept, prompt].filter(
-                (entry): entry is UserEntry => entry.kind === "message" && entry.role === "user",
-              ),
-              (uri, maxBytes) => read(uri, { kind: "image", maxBytes, signal }),
-              signal,
-              logger,
-            ),
-          )
-        : new Map();
+    const images = await abortRace.race(
+      loadAttachmentImages(
+        [...kept, prompt].filter(
+          (entry): entry is UserEntry => entry.kind === "message" && entry.role === "user",
+        ),
+        delivery,
+        read,
+        signal,
+        logger,
+      ),
+    );
     const pdfReceipts = await abortRace.race(
       readPromptPdfs(prompt.kind === "message" ? prompt.parts : [], pdfInput, read, signal, FILES),
     );
@@ -527,7 +527,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       sessionId: piSessionId(input.orgId, chatSessionId),
       extensionFactories: [...tools.extensionFactories, countCalls],
       wireExtensionFactories: [pdfInput.extension],
-      toolBudget: largeResults.tokenBudget,
+      toolBudget: budget.tokenBudget,
       ...(thinkingLevel ? { thinkingLevel } : {}),
       ...(temperature != null ? { temperature } : {}),
       ...(modelBinding.windowAssumed ? { contextWindowAssumed: true as const } : {}),
@@ -553,9 +553,9 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         sink.live?.delta(delta);
       },
       toolCallStamp: (toolName) => (tools.lookupTools.has(toolName) ? { lookup: true } : undefined),
-      toolResponse: (toolName, result, isError, toolCallId) => {
+      toolResponse: (_toolName, result, isError, toolCallId) => {
         tools.callPresentations.ended(toolCallId);
-        const { endedRunId, shownAnswer, ...record } = chatToolResponse(toolName, result, isError);
+        const { endedRunId, shownAnswer, ...record } = chatToolResponse(result, isError);
         // Some models reuse a call's id: each response replaces what the previous one told.
         if (endedRunId) endedRuns.set(toolCallId, endedRunId);
         else endedRuns.delete(toolCallId);
@@ -626,7 +626,6 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       graceMs: windDownGraceMs,
     });
   }
-  input.slot.release();
   return {
     finishReason: ending?.finishReason ?? "error",
     answerText: answerText || [...shownAnswers.values()].join("\n\n"),

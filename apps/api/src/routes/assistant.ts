@@ -8,6 +8,7 @@
 
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
+import { MAX_INSTRUCTIONS, MAX_SKILLS } from "@appstrate/core/assistant-limits";
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -15,7 +16,6 @@ import { db } from "@appstrate/db/client";
 import type { AppEnv } from "../types/index.ts";
 import { assertIfMatch, setEtag } from "../lib/conditional-request.ts";
 import { invalidRequest, notFound } from "../lib/errors.ts";
-import { resolvePackageHome } from "../lib/package-access.ts";
 import { callerReachableSpaces } from "../lib/reachable-spaces.ts";
 import { requireOrgPathMembership } from "../middleware/org-path-context.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -23,7 +23,6 @@ import { requireDashboardSession } from "../middleware/require-dashboard-session
 import { permissionDenied } from "../middleware/require-permission.ts";
 import { enterSpaceById } from "../middleware/space-context.ts";
 import { findAssistant, openAssistant, type Assistant } from "../services/assistant/assistant.ts";
-import { MAX_INSTRUCTIONS } from "../services/assistant/change-requests.ts";
 import { agentWriter, assertOwnDashboard } from "../services/assistant/lock.ts";
 import {
   clearAssistantMemories,
@@ -35,6 +34,7 @@ import { acceptProposal, getProposal, refuseProposal } from "../services/assista
 import {
   assistantVersion,
   assistantWire,
+  fitModel,
   judgeAssistantWrite,
   readAssistantState,
   recordAssistantWrite,
@@ -42,9 +42,6 @@ import {
   writeAssistant,
 } from "../services/assistant/settings.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
-
-/** The most skills one assistant always loads. */
-const MAX_SKILLS = 50;
 
 export const patchAssistantSchema = z
   .strictObject({
@@ -125,17 +122,18 @@ export function createAssistantRouter() {
     const body = await readJsonBody(c, patchAssistantSchema);
     const state = await readAssistantState(assistant);
     assertIfMatch(c, assistantVersion(state), { required: true });
-    const reaches = async (id: string) => (await resolvePackageHome(c, id)) !== null;
-    const write = await judgeAssistantWrite(c, assistant, state, {
+    const { model_id: modelId, skills } = body;
+    const { generation } = await fitModel(
+      assistant,
+      { modelId, generation: body.generation },
+      "generation",
+    );
+    const write = await judgeAssistantWrite(c, state, {
       instructions: body.instructions,
-      modelId: body.model_id,
-      generation: body.generation,
+      modelId,
+      generation,
       memoryEnabled: body.memory_enabled,
-      ...(body.skills
-        ? {
-            manifest: await withSkills(assistant.scope.orgId, state.manifest, body.skills, reaches),
-          }
-        : {}),
+      ...(skills ? { manifest: await withSkills(assistant, state.manifest, skills) } : {}),
     });
     await db.transaction((tx) => writeAssistant(tx, agentWriter(c), assistant, state, write));
     await recordAssistantWrite(c, assistant, state, write);

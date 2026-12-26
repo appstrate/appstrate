@@ -12,12 +12,7 @@ import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { markRelayedResult } from "@appstrate/mcp-transport";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
-import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
-import {
-  openTurnLargeResults,
-  type TurnLargeResults,
-} from "../../../../src/services/chat-messages/large-results.ts";
 import { REDACTED_CONNECT_LINK } from "@appstrate/core/connect-offer";
 import {
   extractErrorMessage,
@@ -27,7 +22,7 @@ import {
 } from "@appstrate/ui/transcript/tool-result";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { MESSAGE } from "./turn-fixture.ts";
+import { largeResultStore, MESSAGE, messageLargeResults } from "./turn-fixture.ts";
 
 interface ToolResult {
   content: Array<{ type: string; text?: string }>;
@@ -68,16 +63,9 @@ const expired = (uri: string) => `${uri} is not available`;
 
 const text = (result: ToolResult) => result.content.map((block) => block.text ?? "").join("\n");
 
-function newStore() {
-  return createLargeResultStore({
-    maxBytesPerOwner: 16 * 1024 * 1024,
-    maxTotalBytes: 64 * 1024 * 1024,
-  });
-}
-
 /** The Pi tools of one turn of the platform, answering every tool call with `answer`. */
 async function turnTools(
-  largeResults: TurnLargeResults,
+  largeResults: ReturnType<typeof messageLargeResults>,
   answer: (name: string, args: Record<string, unknown>) => unknown,
 ) {
   const stub = stubPlatformMcp(
@@ -110,8 +98,8 @@ async function turnTools(
 }
 
 /** One turn of `caller` whose `search` answers {@link LARGE}, its link already made. */
-async function turnHoldingLink(store: ReturnType<typeof newStore>, caller = ALICE) {
-  const largeResults = openTurnLargeResults(caller, { store });
+async function turnHoldingLink(store: ReturnType<typeof largeResultStore>, caller = ALICE) {
+  const largeResults = messageLargeResults(caller, store);
   const tools = await turnTools(largeResults, () => ({
     content: [{ type: "text", text: LARGE }],
   }));
@@ -121,7 +109,7 @@ async function turnHoldingLink(store: ReturnType<typeof newStore>, caller = ALIC
 
 describe("a chat turn's large tool results", () => {
   it("keeps a large result for the turn and reads it back by range and by pattern", async () => {
-    const store = newStore();
+    const store = largeResultStore();
     const { largeResults, tools, uri } = await turnHoldingLink(store);
     try {
       expect(store.bytesUsed()).toBeGreaterThanOrEqual(LARGE.length);
@@ -136,30 +124,30 @@ describe("a chat turn's large tool results", () => {
       expect(byRange).not.toContain(NEEDLE);
 
       // Each read counts in what the turn's results may take.
-      const spent = largeResults.tokenBudget.turnTokens();
+      const spent = largeResults.budget.tokenBudget.turnTokens();
       await read.execute("call_4", { uri, offset: 0, limit: 28_000 });
-      expect(largeResults.tokenBudget.turnTokens()).toBeGreaterThan(spent + 7_000);
+      expect(largeResults.budget.tokenBudget.turnTokens()).toBeGreaterThan(spent + 7_000);
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
     expect(store.bytesUsed()).toBe(0);
   });
 
   it("answers the expiry message for a link of a turn that ended, never reading it elsewhere", async () => {
-    const store = newStore();
+    const store = largeResultStore();
     const first = await turnHoldingLink(store);
-    first.largeResults.release();
+    first.largeResults.dispose();
     await first.tools.close();
 
-    const next = openTurnLargeResults(ALICE, { store });
+    const next = messageLargeResults({ ...ALICE, id: "run_2" }, store);
     const tools = await turnTools(next, () => ({ content: [] }));
     try {
       await expect(
         tools.tool("read_resource").execute("call_2", { uri: first.uri }),
       ).rejects.toThrow(expired(first.uri));
     } finally {
-      next.release();
+      next.dispose();
       await tools.close();
     }
   });
@@ -169,7 +157,7 @@ describe("a chat turn's large tool results", () => {
     ["the model miscopied", "turn_0/3f2b"],
   ])("answers the expiry message for a link %s, without asking the platform", async (_l, path) => {
     const uri = `appstrate://tool-output/${path}`;
-    const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+    const largeResults = messageLargeResults(ALICE);
     const tools = await turnTools(largeResults, () => ({ content: [] }));
     try {
       await expect(
@@ -179,7 +167,7 @@ describe("a chat turn's large tool results", () => {
         expired(uri),
       );
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
   });
@@ -188,27 +176,27 @@ describe("a chat turn's large tool results", () => {
     ["another user of the organization", { orgId: ALICE.orgId, userId: "user_bob" }],
     ["the same user id in another organization", { orgId: "org_b", userId: ALICE.userId }],
   ])("refuses a live link to %s", async (_label, other) => {
-    const store = newStore();
+    const store = largeResultStore();
     const held = await turnHoldingLink(store);
-    const theirs = openTurnLargeResults(other, { store });
+    const theirs = messageLargeResults(other, store);
     const tools = await turnTools(theirs, () => ({ content: [] }));
     try {
       await expect(
         tools.tool("read_resource").execute("call_2", { uri: held.uri, pattern: "NEEDLE-7" }),
       ).rejects.toThrow(expired(held.uri));
       // The link is still the turn's own.
-      expect(held.largeResults.resolve(held.uri)).not.toBeNull();
+      expect(await held.largeResults.read(held.uri)).not.toBeNull();
     } finally {
-      theirs.release();
-      held.largeResults.release();
+      theirs.dispose();
+      held.largeResults.dispose();
       await tools.close();
       await held.tools.close();
     }
   });
 
   it("keeps a failed result's connect offers and returns it failed, cut without its link", async () => {
-    const store = newStore();
-    const largeResults = openTurnLargeResults(ALICE, { store });
+    const store = largeResultStore();
+    const largeResults = messageLargeResults(ALICE, store);
     const tools = await turnTools(largeResults, () => ({
       content: [{ type: "text", text: LARGE_CONNECT }],
       isError: true,
@@ -222,14 +210,14 @@ describe("a chat turn's large tool results", () => {
       expect(text(result)).not.toMatch(LINK);
       expect(store.bytesUsed()).toBe(0);
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
   });
 
   it("keeps a large connect payload already redacted, its offers on the result", async () => {
-    const store = newStore();
-    const largeResults = openTurnLargeResults(ALICE, { store });
+    const store = largeResultStore();
+    const largeResults = messageLargeResults(ALICE, store);
     const tools = await turnTools(largeResults, () => ({
       content: [{ type: "text", text: LARGE_CONNECT }],
     }));
@@ -244,7 +232,7 @@ describe("a chat turn's large tool results", () => {
       expect(kept).toContain(REDACTED_CONNECT_LINK);
       expect(kept).not.toContain("token=SECRET");
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
   });
@@ -257,7 +245,7 @@ describe("a chat turn's large tool results", () => {
     const texts = (result: ToolResult) => result.content.map((block) => block.text ?? "");
 
     it("follows the link notice when the text is kept, before the turn-budget note", async () => {
-      const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+      const largeResults = messageLargeResults(ALICE);
       const tools = await turnTools(largeResults, answerWith(LARGE));
       try {
         const result = await tools.tool("search").execute("call_1", { query: "rows" });
@@ -266,13 +254,13 @@ describe("a chat turn's large tool results", () => {
         expect(result.content).toHaveLength(3);
         expect(isTurnBudgetNoteBlock(result.content[2])).toBe(true);
       } finally {
-        largeResults.release();
+        largeResults.dispose();
         await tools.close();
       }
     });
 
     it("is not repeated when the text stays inline, nor taken from anything but a sentence", async () => {
-      const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+      const largeResults = messageLargeResults(ALICE);
       let answer = answerWith(`{"status":200,"body":"short"} ${NOTE}`);
       const tools = await turnTools(largeResults, () => answer());
       try {
@@ -287,13 +275,13 @@ describe("a chat turn's large tool results", () => {
           expect(linked.content).toHaveLength(2);
         }
       } finally {
-        largeResults.release();
+        largeResults.dispose();
         await tools.close();
       }
     });
 
     it("is never taken from a relayed result: a remote server cannot speak as the platform", async () => {
-      const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+      const largeResults = messageLargeResults(ALICE);
       const tools = await turnTools(largeResults, () => markRelayedResult(answerWith(LARGE)()));
       try {
         const result = await tools
@@ -304,27 +292,27 @@ describe("a chat turn's large tool results", () => {
         // The link notice and the turn-budget note: nothing between them.
         expect(result.content).toHaveLength(2);
       } finally {
-        largeResults.release();
+        largeResults.dispose();
         await tools.close();
       }
     });
 
     it("is bounded", async () => {
-      const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+      const largeResults = messageLargeResults(ALICE);
       const tools = await turnTools(largeResults, answerWith(LARGE, "n".repeat(100_000)));
       try {
         const result = await tools.tool("search").execute("call_1", { query: "rows" });
         expect(texts(result)[1]!.length).toBeLessThanOrEqual(501);
         expect(texts(result)[1]!.startsWith("nnn")).toBe(true);
       } finally {
-        largeResults.release();
+        largeResults.dispose();
         await tools.close();
       }
     });
   });
 
   it("ends a chunk of a kept result with the turn-budget note", async () => {
-    const store = newStore();
+    const store = largeResultStore();
     const { largeResults, tools, uri } = await turnHoldingLink(store);
     try {
       const read = tools.tool("read_resource");
@@ -337,17 +325,13 @@ describe("a chat turn's large tool results", () => {
         expect(result.content.filter(isTurnBudgetNoteBlock)).toHaveLength(1);
       }
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
   });
 
   it("keeps an integration tool's result under that tool's name, for the store's logs", async () => {
-    const store = newStore();
-    const owners: Parameters<typeof store.open>[0][] = [];
-    const largeResults = openTurnLargeResults(ALICE, {
-      store: { ...store, open: (owner) => (owners.push(owner), store.open(owner)) },
-    });
+    const largeResults = messageLargeResults(ALICE);
     const tools = await turnTools(largeResults, () => ({
       content: [{ type: "text", text: LARGE }],
     }));
@@ -356,16 +340,16 @@ describe("a chat turn's large tool results", () => {
         tool: "acme_crm__api_call",
         arguments: { requests: [{ method: "GET", path: "/rows" }] },
       });
-      const kept = store.open(owners[0]!).blobStore.list();
+      const kept = largeResults.budget.blobStore.list();
       expect(kept.map((blob) => blob.name)).toEqual(["acme_crm__api_call"]);
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
   });
 
   it("shows a linked result's status and failure as the inline result would, without its bytes", async () => {
-    const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+    const largeResults = messageLargeResults(ALICE);
     const failed = { status: 404, body: { detail: "No such board." }, padding: LARGE };
     const tools = await turnTools(largeResults, () => ({
       content: [{ type: "text", text: JSON.stringify(failed) }],
@@ -382,18 +366,8 @@ describe("a chat turn's large tool results", () => {
       expect(httpStatusOf(outcomePayloadOf(output))).toBe(404);
       expect(extractErrorMessage(outcomePayloadOf(output))).toBe("No such board.");
     } finally {
-      largeResults.release();
+      largeResults.dispose();
       await tools.close();
     }
-  });
-
-  it("refuses to keep anything once the turn released its links", () => {
-    const store = newStore();
-    const largeResults = openTurnLargeResults(ALICE, { store });
-    largeResults.release();
-    expect(() =>
-      largeResults.link({ content: [{ type: "text", text: LARGE }] }, "search"),
-    ).toThrow();
-    expect(store.bytesUsed()).toBe(0);
   });
 });

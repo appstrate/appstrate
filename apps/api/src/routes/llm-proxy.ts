@@ -18,8 +18,8 @@
  * (`@appstrate/runner-pi`), the one table that also builds the base URL chat
  * and the CLI point their vendor clients at — the three used to spell the
  * convention out separately and drift silently. Adding a family is a table row
- * plus an adapter in the `ADAPTERS` map (`services/llm-proxy/call.ts`); the mount loop needs no edit, and
- * no route is hand-mounted beside it.
+ * plus an adapter in the `ADAPTERS` map (`services/llm-proxy/call.ts`); the mount
+ * loop needs no edit, and no route is hand-mounted beside it.
  *
  * Subscription shapes are NOT served here:
  *   - OAuth-subscription models (`claude-code`, `codex`) never flow through this

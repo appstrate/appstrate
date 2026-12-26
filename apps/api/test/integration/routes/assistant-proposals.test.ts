@@ -49,7 +49,7 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedMessage } from "../../helpers/message-fixtures.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import {
   apiIntegrationManifest,
   remoteIntegrationManifest,
@@ -127,10 +127,14 @@ beforeEach(async () => {
 
 afterEach(() => uninstall());
 
-const propose = (changes: ChangeRequest[], of = assistant): Promise<ProposalWire> =>
+const propose = (
+  changes: ChangeRequest[],
+  of = assistant,
+  message = { runId, chatSessionId: SESSION },
+): Promise<ProposalWire> =>
   createProposal(
     of,
-    { runId, chatSessionId: SESSION },
+    message,
     // As the tool reads the model's call.
     proposeSettingsSchema.parse({ changes, reason: "They asked for it" }),
   );
@@ -183,7 +187,7 @@ describe("the card", () => {
       { kind: "memory", enabled: false },
       { kind: "skill", action: "add", id: SKILL },
     ]);
-    expect(card).toMatchObject({ status: "open", runId, chat_session_id: SESSION, outcome: null });
+    expect(card).toMatchObject({ status: "open", runId, chat_session_id: SESSION });
     expect(card.changes).toEqual([
       { kind: "instructions", before: before!, after: "Be brief." },
       { kind: "memory", before: true, after: false },
@@ -212,6 +216,18 @@ describe("the card", () => {
     expect(write).toMatchObject({
       after: { tools: [{ name: "api_call", writes: true }], api_access: null },
     });
+  });
+
+  it("says what accepting it takes: the accounts only when it names one", async () => {
+    const needs = async (...changes: ChangeRequest[]) =>
+      (await propose(changes)).required_permissions;
+    expect(await needs(crmChange())).toEqual(["agents:write"]);
+    expect(await needs(crmChange({ connection_id: connectionId }), DAILY)).toEqual([
+      "agents:write",
+      "integrations:connect",
+      "schedules:write",
+    ]);
+    expect(await needs({ kind: "memory", enabled: false })).toEqual([]);
   });
 
   it("says what a scheduled run gets: its model and its integrations as they will be", async () => {
@@ -314,7 +330,7 @@ describe("the click", () => {
     ]);
     const done = await decided(card.id, "accept");
     const [schedule] = await db.select().from(schedules);
-    expect(done).toMatchObject({ status: "applied", outcome: { schedule_ids: [schedule!.id] } });
+    expect(done.status).toBe("applied");
 
     const agent = await saved();
     const manifest = agent.draftManifest as Record<string, unknown>;
@@ -341,10 +357,19 @@ describe("the click", () => {
     });
     expect(schedule!.nextRunAt).not.toBeNull();
 
-    const actions = (await db.select().from(auditEvents)).map(({ action }) => action);
+    const events = await db.select().from(auditEvents);
+    expect(events.find(({ action }) => action === "schedule.created")).toMatchObject({
+      resourceId: schedule!.id,
+      after: {
+        timezone: "America/Toronto",
+        input: { message: "Sum up the new leads" },
+        connectionOverrides: { [CRM]: [connectionId] },
+        actorId: ctx.user.id,
+      },
+    });
+    const actions = events.map(({ action }) => action);
     for (const action of [
       "package.updated",
-      "schedule.created",
       "integration.member_pin.upserted",
       "assistant.proposal_accepted",
     ]) {
@@ -475,7 +500,12 @@ describe("the click", () => {
     const member = await memberContext(ctx, "member");
     const theirs = await assistantOf(member);
     await seedSpacePackage(theirs.scope.spaceId, CRM);
-    const card = await propose([{ kind: "memory", enabled: false }, crmChange()], theirs);
+    const chatSessionId = await seedConversation(member);
+    const { id } = await seedMessage(member, theirs.packageId, chatSessionId, theirs.scope);
+    const card = await propose([{ kind: "memory", enabled: false }, crmChange()], theirs, {
+      runId: id,
+      chatSessionId,
+    });
     await personalRole("operator");
     const refused = await decide(card.id, "accept", member);
     expect(refused.status).toBe(403);

@@ -12,11 +12,12 @@ import {
   type AssistantRuntime,
 } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";
 import { recordUploadResolutions } from "./upload.ts";
-import { createMessageQueue, queuedAgain } from "./message-queue.ts";
+import { createMessageQueue, queuedAgain, textOfMessage } from "./message-queue.ts";
 import { useChatHost } from "./runtime-context.ts";
 import type { ChatTransport, SelectConversation, UploadFile } from "./runtime-context.ts";
 import {
@@ -108,8 +109,8 @@ async function afterTurnInFlight<T>(send: () => Promise<T>): Promise<T> {
   }
 }
 
-const textOfAppend = ({ content }: AppendMessage) =>
-  content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+const namesOf = (parts: readonly UserPart[]) =>
+  JSON.stringify(parts.flatMap((part) => (part.type === "file" ? [part.name] : [])));
 
 export interface ConversationRuntimeProps {
   id: string;
@@ -337,7 +338,10 @@ export function useConversationRuntime({
             current,
             turnBody({
               id,
-              content: turn.content,
+              content: {
+                ...turn.content,
+                ...(turn.replaces ? { replaces_turn_id: turn.replaces } : {}),
+              },
               headTurnId: headTurnId(),
               model: choiceForTurn(),
               inlineRunsUseChatModel: getInlineRunModelEnabled(),
@@ -465,8 +469,13 @@ export function useConversationRuntime({
         name,
       }));
       const parts = [{ type: "text" as const, content: text }, ...files];
-      // The thread left the message because this very text took its place.
-      if (!composer || storedEntryOfTurn(getEntries(), parts, new Set()) !== null) return;
+      // The thread left the message because this very text took its place, with these very files.
+      const names = namesOf(parts);
+      const same = getEntries().filter(
+        (entry) =>
+          entry.kind === "message" && entry.role === "user" && namesOf(entry.parts) === names,
+      );
+      if (!composer || storedEntryOfTurn(same, parts, new Set()) !== null) return;
       // Beside what the composer already holds.
       composer.setText([composer.getState().text, text].filter((part) => part.trim()).join("\n\n"));
       for (const attachment of attachments) void composer.addAttachment(attachment).catch(() => {});
@@ -480,14 +489,12 @@ export function useConversationRuntime({
       const edited = getMessages().find((message) => message.id === append.sourceId);
       if (edited?.role !== "user" || edited.turnId === null) {
         // Its files were on their way when the thread left it.
-        keepDraft({ text: textOfAppend(append), attachments: append.attachments ?? [] });
+        keepDraft({ text: textOfMessage(append), attachments: append.attachments ?? [] });
         return;
       }
       const localId = crypto.randomUUID();
       const { message, parts } = submittedTurnOf(append, localId);
-      const replaces = edited.turnId;
-      const content = { message, replaces_turn_id: replaces };
-      await send({ localId, parts, replaces, content, append });
+      await send({ localId, parts, replaces: edited.turnId, content: { message }, append });
     },
     [getMessages, send, keepDraft],
   );
@@ -496,8 +503,7 @@ export function useConversationRuntime({
     (turnId: string) => {
       const said = saidBy(turnId);
       if (!said) return;
-      const content = { replaces_turn_id: turnId };
-      void send({ ...said, localId: crypto.randomUUID(), replaces: turnId, content });
+      void send({ ...said, localId: crypto.randomUUID(), replaces: turnId, content: {} });
     },
     [saidBy, send],
   );
@@ -513,10 +519,7 @@ export function useConversationRuntime({
         localId: crypto.randomUUID(),
         parts: [],
         answer: { turnId, callId, outcome },
-        content: {
-          answer: { turn_id: turnId, call_id: callId, ...outcome },
-          ...(answeredBy ? { replaces_turn_id: answeredBy } : {}),
-        },
+        content: { answer: { turn_id: turnId, call_id: callId, ...outcome } },
         ...(answeredBy ? { replaces: answeredBy } : {}),
       });
     },
@@ -637,6 +640,7 @@ export function useConversationRuntime({
       show: (turnId) => void show(turnId),
       tryAgain,
       answer,
+      resend,
       dismiss,
       keepDraft,
       draftKept,
@@ -652,6 +656,7 @@ export function useConversationRuntime({
       show,
       tryAgain,
       answer,
+      resend,
       dismiss,
       keepDraft,
       draftKept,
@@ -659,5 +664,5 @@ export function useConversationRuntime({
       didSince,
     ],
   );
-  return { runtime, messageQueue, resend, path };
+  return { runtime, messageQueue, path };
 }

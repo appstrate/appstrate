@@ -67,6 +67,7 @@ async function mount(
   await render();
   return {
     render,
+    current: () => result.current,
     shown: () => result.current.selected.id,
     turn: () => result.current.choiceForTurn(),
     pick: (id: string) => act(async () => result.current.pick(id)),
@@ -108,6 +109,13 @@ describe("a conversation the server holds", () => {
     await page.pick("other");
     await settle();
     expect(page.shown()).toBe("mine");
+  });
+
+  it("keeps `pick` when the row changes and its model does not", async () => {
+    const page = await mount(row("mine"));
+    const { pick } = page.current();
+    await page.render({ stored: row("mine") });
+    expect(page.current().pick).toBe(pick);
   });
 
   it("sends a message to the model shown when the chosen one is served no more", async () => {

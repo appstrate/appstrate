@@ -262,7 +262,7 @@ describe("`propose_settings`", () => {
     const answer = await call(run, "propose_settings", change);
     expect(answer.failed, answer.text).toBe(false);
     const [stored] = await db.select().from(assistantProposals);
-    expect(stored).toMatchObject({ status: "open", runId: run.id, chatSessionId: "chs_tools" });
+    expect(stored).toMatchObject({ status: "open", runId: run.id });
     expect(JSON.parse(answer.text)).toMatchObject({ proposal_id: stored!.id, status: "open" });
     const [row] = await db
       .select()

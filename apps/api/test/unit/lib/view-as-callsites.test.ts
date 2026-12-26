@@ -92,10 +92,6 @@ describe("persona-sensitive call sites", () => {
           "a run keeps no role preview: its child is judged on the live role of the run's actor, or of the creator of its API key under the key's scopes",
         ],
         [
-          "apps/api/src/services/assistant/proposals.ts",
-          "what the person may do, for a card their assistant proposes: a preview talks to no assistant, and the click asks the caller's own permissions again",
-        ],
-        [
           "apps/api/src/services/space-members.ts",
           "reads the TARGET member's row inside the write transaction, not the caller's — " +
             "including the one a removal reports `access_after` from (#1439)",

@@ -303,8 +303,9 @@ export interface PiRunnerOptions {
    */
   agentPrompt?: string;
   /**
-   * What the host gives back beside a summary, besides {@link agentPrompt}: asked when the session
-   * opens on one, then after each summary the loop makes, before the next request.
+   * What the host gives back beside a summary: asked when the session opens on one, then after
+   * each summary the loop makes, before the next request. Never set with {@link agentPrompt}: each
+   * is sized on the whole room the summary leaves.
    */
   giveBack?: GiveBack;
   /** Working directory for the Pi session. Defaults to `process.cwd()`. */
@@ -620,7 +621,7 @@ function timeoutError(timeoutSeconds: number, driver: TranscriptDriver | undefin
 }
 
 /** What `run` reads of an open loop besides its driver, however it ends. */
-export interface LoopParts {
+interface LoopParts {
   limit?: CallLimit;
   gauge?: ContextGauge;
   files?: Pick<ReturnType<typeof createFileRefusal>, "withheldKinds" | "originalError">;
@@ -923,13 +924,7 @@ export class PiRunner {
       if (giveBack) conversation.push({ ...entry, id, turn_id: context.runId });
     };
     const conversationReturn = giveBack
-      ? createConversationReturn(
-          conversation,
-          giveBack,
-          sdk,
-          { baseTokens, sizing: budget },
-          () => promptReturn?.tokens() ?? 0,
-        )
+      ? createConversationReturn(conversation, giveBack, sdk, { baseTokens, sizing: budget })
       : undefined;
     const opening = openingHistory(history, sessionModel, {
       sdk,
@@ -1671,8 +1666,8 @@ function openingHistory(
             checkpoint: {
               ...found,
               summaryTokens:
-                (promptReturn?.summarized(found, kept) ?? piSummaryTokens(sdk, found.text)) +
-                (conversationReturn?.opened() ?? 0),
+                piSummaryTokens(sdk, found.text) +
+                (promptReturn?.summarized(found, kept) ?? conversationReturn?.opened() ?? 0),
             },
           }
         : {}),

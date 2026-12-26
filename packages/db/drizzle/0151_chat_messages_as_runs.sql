@@ -21,15 +21,10 @@
 CREATE TABLE "assistant_proposals" (
 	"id" text PRIMARY KEY NOT NULL,
 	"org_id" uuid NOT NULL,
-	"user_id" text NOT NULL,
-	"package_id" text NOT NULL,
-	"chat_session_id" text NOT NULL,
 	"run_id" text NOT NULL,
 	"changes" jsonb NOT NULL,
-	"bases" jsonb NOT NULL,
-	"reason" text,
+	"reason" text NOT NULL,
 	"status" text DEFAULT 'open' NOT NULL,
-	"outcome" jsonb,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"decided_at" timestamp with time zone,
 	CONSTRAINT "assistant_proposals_status_valid" CHECK (status IN ('open', 'applied', 'refused', 'out_of_date')),
@@ -59,13 +54,9 @@ ALTER TABLE "spaces" ADD CONSTRAINT "spaces_assistant_package_id_packages_id_fk"
 ALTER TABLE "runs" ADD CONSTRAINT "runs_message_session_id_org_id_fk" FOREIGN KEY ("message_session_id","org_id") REFERENCES "public"."chat_sessions"("id","org_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_sessions" ADD CONSTRAINT "chat_sessions_head_run_id_org_id_fk" FOREIGN KEY ("head_run_id","org_id") REFERENCES "public"."runs"("id","org_id") ON DELETE SET NULL ("head_run_id") ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "assistant_proposals" ADD CONSTRAINT "assistant_proposals_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "assistant_proposals" ADD CONSTRAINT "assistant_proposals_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "assistant_proposals" ADD CONSTRAINT "assistant_proposals_chat_session_org_fk" FOREIGN KEY ("chat_session_id","org_id") REFERENCES "public"."chat_sessions"("id","org_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "assistant_proposals" ADD CONSTRAINT "assistant_proposals_run_org_fk" FOREIGN KEY ("run_id","org_id") REFERENCES "public"."runs"("id","org_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "idx_assistant_proposals_chat_session" ON "assistant_proposals" USING btree ("chat_session_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_assistant_proposals_run" ON "assistant_proposals" USING btree ("run_id");--> statement-breakpoint
 CREATE INDEX "idx_assistant_proposals_org" ON "assistant_proposals" USING btree ("org_id");--> statement-breakpoint
-CREATE INDEX "idx_assistant_proposals_user" ON "assistant_proposals" USING btree ("user_id");--> statement-breakpoint
 DROP INDEX "idx_runs_space_started";--> statement-breakpoint
 CREATE INDEX "idx_runs_space_started" ON "runs" USING btree ("space_id","started_at") WHERE "runs"."message_session_id" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_runs_message_session_started" ON "runs" USING btree ("message_session_id","started_at") WHERE "runs"."message_session_id" IS NOT NULL;--> statement-breakpoint

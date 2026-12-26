@@ -56,7 +56,11 @@ export { completeText, type CompleteTextInput } from "./one-shot.ts";
 
 export { prepareBundleForPi } from "./bundle-extensions.ts";
 
-export { PLATFORM_MODEL_TRANSPORT, tokenRequestAuth } from "./model-requests.ts";
+export {
+  PLATFORM_MODEL_TRANSPORT,
+  tokenRequestAuth,
+  type SubscriptionModelRequests,
+} from "./model-requests.ts";
 
 export { buildApiCallExtensionFactory } from "./api-call-bridge.ts";
 

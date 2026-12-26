@@ -8,7 +8,8 @@ import { RotateCcwIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { agentOfTurn, retryContent } from "./agent-prompt-part.ts";
-import { refusedTurnIdOf } from "./chat-thread.ts";
+import { chatSourceOf } from "./chat-thread.ts";
+import { useConversationPath } from "./conversation-path.ts";
 import { useModelPicker } from "./model-picker.ts";
 import { useChatHost } from "./runtime-context.ts";
 import {
@@ -18,7 +19,6 @@ import {
   type TurnErrorState,
 } from "./turn-error-state.ts";
 import { turnModelId } from "./turn-model.ts";
-import { useResendTurn } from "./turn-retry.ts";
 
 /** Whether each member provides the connection of the model `id`. */
 function useMembersProvide(id: string | null | undefined): boolean | undefined {
@@ -99,16 +99,16 @@ export function MessageError() {
     [message, t, can, orgHref, membersProvide],
   );
   const aui = useAui();
-  const resend = useResendTurn();
+  const { resend } = useConversationPath();
   if (!state) return null;
   return (
     <ErrorAlert
       state={state}
       onRetry={() => {
         // A send the server refused was never stored: it is sent again as it was.
-        const refused = refusedTurnIdOf(message);
-        if (refused !== null) {
-          resend(refused);
+        const refused = chatSourceOf(message)?.refused;
+        if (refused) {
+          resend(refused.localId);
           return;
         }
         // The retry names the agent the failed turn launched, or the launch is lost.

@@ -46,10 +46,6 @@ function statusFromError(error: unknown): number | undefined {
   return undefined;
 }
 
-function clientTurnErrorForCategory(category: ChatTurnErrorCategory): ClientTurnError {
-  return { category, retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category] };
-}
-
 /**
  * Classify a thrown/streamed turn failure for the CLIENT.
  *
@@ -114,7 +110,7 @@ export function turnRefusalOf(error: unknown): TurnRefusal | undefined {
 /** A refused send's 429 (route rate limit, chat capacity), whatever its code: retryable. */
 export function clientTurnErrorFromRateLimit(value: unknown): ClientTurnError | undefined {
   return turnRefusalOf(value)?.status === 429
-    ? clientTurnErrorForCategory("rate_limited")
+    ? { category: "rate_limited", retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY.rate_limited }
     : undefined;
 }
 

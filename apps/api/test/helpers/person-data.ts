@@ -150,12 +150,8 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   await db.insert(assistantProposals).values({
     id: `prp_${person}`,
     orgId,
-    userId,
-    packageId: assistantId,
-    chatSessionId: conversation,
     runId: message.id,
     changes: [],
-    bases: [],
     reason: erase,
   });
 

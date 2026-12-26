@@ -69,7 +69,7 @@ export function MessageEdit({
   const blocked = locked || limitPending || severalAgents || empty;
   const issueId = React.useId();
 
-  // Sent or cancelled: anything else that takes the field away is the thread leaving the message.
+  // Sent: anything else that takes the field away with its message is the thread leaving it.
   const left = React.useRef(false);
   const root = React.useRef<HTMLFormElement>(null);
   const getHeld = useLatest({ text, attachments: attachments.filter(isComplete) });
@@ -92,7 +92,6 @@ export function MessageEdit({
     composer.send();
   };
   const cancel = () => {
-    left.current = true;
     if (refused) dismiss(refused.localId);
     aui.composer().cancel();
     onClosed();

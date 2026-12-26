@@ -42,6 +42,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
 import {
   files,
@@ -78,7 +79,6 @@ import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import { likeContains } from "../lib/like-pattern.ts";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import {
   conflict,
@@ -89,12 +89,7 @@ import {
   fileCountExceeded,
 } from "../lib/errors.ts";
 import { normalizeMime, resolveAgentOutputMime } from "./mime-policy.ts";
-import type {
-  ChatAttachmentRequest,
-  ChatAttachmentRead,
-  ChatAttachmentContent,
-  ResolvedChatAttachment,
-} from "@appstrate/core/chat-contract";
+import type { ResolvedChatAttachment } from "@appstrate/shared-types/chat/attachments";
 import { consumeUploadStream, peekUploads, parseUploadUri } from "./uploads.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import {
@@ -1324,6 +1319,37 @@ export async function loadFileForPreview(orgId: string, fileId: string): Promise
   return (row as FileRow) ?? null;
 }
 
+/** An attachment of a conversation's message: a file the composer sent, or a stored one. */
+interface ChatAttachmentRequest {
+  orgId: string;
+  /** The author of the conversation. */
+  userId: string;
+  /** The conversation an uploaded file is anchored to. */
+  chatSessionId: string;
+  /** `upload://upl_x` (materialize) or `appfile://file_x` (validate access). */
+  uri: string;
+  /**
+   * The spaces of the message, each with the caller's effective permission set there. A stored file
+   * resolves in the space it belongs to, which must be one of these unless the conversation already
+   * holds it in `personalSpaceId`. A permission set decides how wide a container ACL reads there:
+   * with `runs:read-all` a file anchored to a colleague's run resolves, as the file gallery shows
+   * it; without it only the author's own runs.
+   */
+  spaces: readonly { id: string; permissions: ReadonlySet<string> }[];
+  /**
+   * The caller's personal space when the caller reaches it (none under a role preview): where an
+   * upload is staged, and where the files this conversation holds are read, under `files:read`
+   * alone, whether or not the message acts there.
+   */
+  personalSpaceId: string | null;
+  /**
+   * Called with the space the attachment belongs to, once it is one of `spaces` and BEFORE
+   * anything is read in it: a rejection refuses the attachment. The conversation records the
+   * space as touched here. A file the conversation holds in `personalSpaceId` touches none.
+   */
+  beforeResolve: (spaceId: string) => Promise<void>;
+}
+
 /**
  * Resolve a chat composer file attachment to a durable `appfile://` URI + its
  * metadata:
@@ -1481,18 +1507,12 @@ export async function resolveFileAcrossSpaces(
 
 /** A stored file of a chat turn: in one of the turn's spaces, or held by its conversation. */
 async function resolveStoredChatFile(
-  request: Pick<ChatAttachmentRequest, "orgId" | "userId" | "spaces" | "personalSpaceId"> & {
-    chatSessionId: string | null;
-  },
+  request: Omit<ChatAttachmentRequest, "uri">,
   fileId: string,
 ): Promise<ResolvedFile | null> {
-  const conversationId =
-    request.chatSessionId !== null && request.personalSpaceId !== null
-      ? request.chatSessionId
-      : undefined;
   return resolveFileAcrossSpaces(request.orgId, { type: "user", id: request.userId }, fileId, {
     grants: request.spaces.map((space) => ({ spaceId: space.id, permissions: space.permissions })),
-    ...(conversationId ? { conversationId } : {}),
+    ...(request.personalSpaceId !== null ? { conversationId: request.chatSessionId } : {}),
     // A conversation's door, like its author's screen: what its turn reaches bounds it.
     messageReader: async () => ({
       orgId: request.orgId,
@@ -1510,22 +1530,24 @@ async function resolveStoredChatFile(
  * {@link resolveFilesAcrossSpaces} reads it. Held in any other space, it touches that space.
  */
 async function touchFileSpace(
-  request: Pick<ChatAttachmentRequest, "beforeResolve" | "personalSpaceId"> & {
-    chatSessionId: string | null;
-  },
+  request: Pick<ChatAttachmentRequest, "beforeResolve" | "personalSpaceId" | "chatSessionId">,
   file: Pick<FileRow, "spaceId" | "chatSessionId">,
 ): Promise<void> {
   const heldInPersonalSpace =
-    request.chatSessionId !== null &&
-    file.chatSessionId === request.chatSessionId &&
-    file.spaceId === request.personalSpaceId;
+    file.chatSessionId === request.chatSessionId && file.spaceId === request.personalSpaceId;
   if (heldInPersonalSpace) return;
   await request.beforeResolve(file.spaceId);
 }
 
+/** The bytes of an attachment for one model input, under the file ACL of the message. */
 export async function readChatAttachment(
-  request: ChatAttachmentRead,
-): Promise<ChatAttachmentContent | null> {
+  request: ChatAttachmentRequest & {
+    kind: "image" | "pdf";
+    signal?: AbortSignal;
+    /** Reject a larger file before reading or allocating its bytes. */
+    maxBytes: number;
+  },
+): Promise<{ mime: string; bytes: Uint8Array } | null> {
   const fileId = parseFileUri(request.uri);
   if (!fileId || !Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0) return null;
   request.signal?.throwIfAborted();

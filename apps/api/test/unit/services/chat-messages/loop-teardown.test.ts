@@ -3,14 +3,12 @@
 /**
  * The Pi chat turn's teardown, asserted by DRIVING it.
  *
- * Four things must be released when a turn ends, on every exit: the Pi event
- * subscription (the driver subscribes once; `dispose()` drops every listener of the session), the platform MCP
- * client, the deadline timer, and the concurrency slot.
- *
- * The failure that actually happened: `await session.abort()` on a session
- * whose abort never settles wedged the turn, so the slot was never released and
- * six such turns exhausted `CHAT_PI_MAX_CONCURRENCY` until the process
- * restarted. Reading `loop.ts` for string literals could only ever catch a
+ * Three things must be released when a turn ends, on every exit: the Pi event
+ * subscription (the driver subscribes once; `dispose()` drops every listener of the
+ * session), the platform MCP client, and the deadline timer. And the turn must END:
+ * its caller frees the concurrency slot then (`answerMessage`), so six turns wedged on
+ * a `session.abort()` that never settles would exhaust `CHAT_PI_MAX_CONCURRENCY` until
+ * the process restarts. Reading `loop.ts` for string literals could only ever catch a
  * rename, so the session is injected instead (`MessageLoopInput.createSession`) and
  * made to misbehave the way a real one cannot be asked to. Everything else runs
  * for real: the MCP handshake over an in-process transport, the Pi SDK,
@@ -153,7 +151,6 @@ async function runStubbedTurn(abortSettles: boolean) {
     dispatch: fetch,
   })!;
 
-  let released = 0;
   const entries: TranscriptEntryBody[] = [];
   const stop = new AbortController();
 
@@ -162,11 +159,7 @@ async function runStubbedTurn(abortSettles: boolean) {
   };
 
   const turn = runMessageLoop({
-    slot: {
-      release() {
-        released += 1;
-      },
-    },
+    readAttachment: async () => null,
     modelBinding: binding,
     presetId: "preset_teardown",
     modelLabel: "Teardown preset",
@@ -214,7 +207,7 @@ async function runStubbedTurn(abortSettles: boolean) {
   stop.abort(new Error("stopped by user"));
 
   const outcome = await turn;
-  return { outcome, entries, released: () => released, stub, mcpClosed: transport.closed };
+  return { outcome, entries, stub, mcpClosed: transport.closed };
 }
 
 describe("message loop teardown", () => {
@@ -224,7 +217,7 @@ describe("message loop teardown", () => {
       // The regression: with an unbounded `await session.abort()`, this
       // `runMessageLoop` never resolves and the test times out instead of failing —
       // the producer is wedged, so nothing below it runs.
-      const { released, stub, mcpClosed } = await runStubbedTurn(false);
+      const { stub, mcpClosed } = await runStubbedTurn(false);
 
       expect(stub.aborted()).toBe(true);
       // (1) The subscription was taken AND released (session disposed), exactly once.
@@ -232,25 +225,21 @@ describe("message loop teardown", () => {
       expect(stub.disposeCount()).toBe(1);
       // (2) The MCP client was closed, down to its transport.
       expect(mcpClosed()).toBe(true);
-      // (3) The concurrency slot was released when the turn ended. Without it,
-      // `CHAT_PI_MAX_CONCURRENCY` turns like this one 429 every later chat.
-      expect(released()).toBe(1);
     },
     TURN_TIMEOUT_MS,
   );
 
   it(
-    "releases the same four things on a wind-down that does settle",
+    "releases the same things on a wind-down that does settle",
     async () => {
       // Control: identical turn, cooperative session. Passes before and after —
       // a failure here means the bound displaced the normal path rather than
       // adding a floor under it.
-      const { released, stub, mcpClosed } = await runStubbedTurn(true);
+      const { stub, mcpClosed } = await runStubbedTurn(true);
 
       expect(stub.aborted()).toBe(true);
       expect(stub.disposeCount()).toBe(1);
       expect(mcpClosed()).toBe(true);
-      expect(released()).toBe(1);
     },
     TURN_TIMEOUT_MS,
   );
@@ -314,7 +303,7 @@ describe("message loop teardown", () => {
       } satisfies StubPiSession;
 
       const turn = runMessageLoop({
-        slot: { release() {} },
+        readAttachment: async () => null,
         modelBinding: createPiProxyModelBinding({
           model: orgModel(),
           origin: ORIGIN,

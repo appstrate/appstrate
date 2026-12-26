@@ -123,6 +123,22 @@ export function patchSessionsCache(
   return { ...prev, pages: prev.pages.map((p, i) => ({ ...p, data: fn(p.data, i === 0) })) };
 }
 
+/** Writes what changed in conversation `id` on its own reading and on its row in every cached list. */
+export function patchSession(
+  queryClient: QueryClient,
+  orgId: string | undefined,
+  id: string,
+  update: <T extends SessionSummary>(row: T) => T,
+): void {
+  queryClient.setQueryData<SessionHistory | null>(
+    sessionQueryKey(orgId, id),
+    (row) => row && update(row),
+  );
+  queryClient.setQueriesData<SessionsCache>({ queryKey: orgSessionsQueryKey(orgId) }, (prev) =>
+    patchSessionsCache(prev, (rows) => rows.map((row) => (row.id === id ? update(row) : row))),
+  );
+}
+
 /**
  * One filtered list as a turn of conversation `id` starts: its row marked generating and moved to
  * the head. A conversation created by this turn (`created`: its origin and limit) is not listed

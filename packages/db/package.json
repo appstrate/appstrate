@@ -22,6 +22,7 @@
     "./ids": "./src/ids.ts",
     "./provision-org": "./src/provision-org.ts",
     "./storage": "./src/storage.ts",
+    "./like-pattern": "./src/like-pattern.ts",
     "./notify": "./src/notify.ts",
     "./errors": "./src/errors.ts",
     "./pg-safe": "./src/pg-safe.ts",

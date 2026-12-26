@@ -18,9 +18,9 @@
  * server (a skill's files, by `skill://` URI) through `resources/read`.
  */
 
-import { withMessageToolCall } from "./launch-origin.ts";
+import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { connectPlatformMcp } from "./platform-connection.ts";
-import { callRunTool } from "../run-loop/tool-sources/platform-source.ts";
+import { runToolSource } from "../run-loop/tool-sources/platform-source.ts";
 import type { RunToolsRun } from "../run-tools-mcp.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
 import { isStartRunTerminalStatus, type InlineRunModel } from "@appstrate/core/start-run-client";
@@ -48,20 +48,20 @@ import {
   type ToolSource,
   type ToolSourceFinishContext,
 } from "@appstrate/runner-pi";
+import type { LargeResultStore } from "@appstrate/runner-pi/large-result";
 import {
+  linkLargeToolResult,
   READ_RESOURCE_TOOL,
   readResourceToolFactory,
+  type ReadResourceToolOptions,
 } from "@appstrate/runner-pi/read-resource-tool";
-import { stripMcpToolPrefix } from "./tool-response.ts";
 import { offerScopeOf, type OfferScope } from "@appstrate/core/connect-offer";
 import {
   finishPlatformResult,
   mcpResultToPi,
-  memoryChangeOf,
   readableResources,
   toPiToolResult,
   withTurnBudgetNote,
-  withTurnBudgetNotes,
 } from "@appstrate/runner-pi/platform-result";
 import { logger } from "../../lib/logger.ts";
 import { isFileUri } from "@appstrate/core/file-uri";
@@ -69,7 +69,6 @@ import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { TurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
-import type { TurnLargeResults } from "./large-results.ts";
 import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
 import type { PiToolResult, PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
@@ -122,9 +121,12 @@ type BuildPlatformMcpToolsOptions = {
   pdfInput?: TurnPdfInput;
   /**
    * Where a result too large for the model's context is kept for this turn, and what
-   * `read_resource` reads those links from. Owned by the caller, which releases it.
+   * `read_resource` reads those links from. Owned by the caller, which disposes of it.
    */
-  largeResults: TurnLargeResults;
+  largeResults: {
+    budget: ReturnType<LargeResultStore["open"]>;
+    read: ReadResourceToolOptions["resolve"];
+  };
 };
 
 /**
@@ -178,9 +180,7 @@ export async function buildPlatformMcpTools(
   const { organization } = opts;
   const forwarded = surface.tools.filter((tool) => tool.name !== START_RUN_TOOL);
   // One Pi tool per forwarded tool, in the order the source announces them.
-  const callPresentations = createCallPresentations(
-    new Set(forwarded.map((tool) => stripMcpToolPrefix(tool.name))),
-  );
+  const callPresentations = createCallPresentations(new Set(forwarded.map((tool) => tool.name)));
   const forwarders = platformToolFactories(forwarded, getClient, opts, callPresentations);
   // The server's order, the run tools in the place of its `start_run`. Whatever the conversation
   // holds: a list that changed between two turns would lose the provider's prompt cache.
@@ -218,29 +218,13 @@ export async function buildPlatformMcpTools(
     ...(surface.instructions ? { instructions: surface.instructions } : {}),
     // `read_resource` is the chat's own, and only reads.
     lookupTools: new Set([
-      ...surface.tools
-        .filter((tool) => isLookupTool(tool))
-        .map((tool) => stripMcpToolPrefix(tool.name)),
+      ...surface.tools.filter((tool) => isLookupTool(tool)).map((tool) => tool.name),
       READ_RESOURCE_TOOL,
     ]),
     callPresentations,
     surfaceCached: cached !== undefined,
     close,
   };
-}
-
-/**
- * Refuse a space a call names outside the turn's, or record it before the call is dispatched
- * there: the space is never defaulted.
- */
-async function enterNamedSpace(
-  organization: TurnSpaces,
-  spaceId: unknown,
-): Promise<Record<string, unknown> | undefined> {
-  const refusal = spaceIdRefusal(organization.spaces, spaceId);
-  if (refusal) return { ...refusal };
-  await organization.touch(spaceId as string);
-  return undefined;
 }
 
 /**
@@ -267,9 +251,9 @@ function refusalToolResult(
 }
 
 /**
- * The platform's meta-tools of one turn as one tool source, served by the platform MCP client
- * under their unprefixed names. What the turn announces is what its server serves: the cached
- * surface, or the one listed for this turn, so readiness waits on nothing and judges no drift.
+ * The platform's meta-tools of one turn as one tool source, served by the platform MCP client.
+ * What the turn announces is what its server serves: the cached surface, or the one listed for
+ * this turn, so readiness waits on nothing and judges no drift.
  *
  * `received` hands back each call's result as the server sent it, once, by the call's arguments
  * object (the one the wrapper hands back to `finishResult`). The wrapper finishes the result
@@ -277,7 +261,7 @@ function refusalToolResult(
  * audience-private block; what the turn records of a result (the spaces it read) is read from what
  * the server sent.
  */
-function platformToolSource(
+function forwardedToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
@@ -285,9 +269,8 @@ function platformToolSource(
   callPresentations: CallPresentations,
   skillDrafts: boolean,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
-  const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
-  const announced = [...upstream].map(([name, tool]) => ({
-    descriptor: { ...tool, name, description: tool.description ?? name },
+  const announced = tools.map((tool) => ({
+    descriptor: { ...tool, description: tool.description ?? tool.name },
     fingerprint: JSON.stringify(tool),
   }));
   const receivedByCall = new WeakMap<object, CallToolResult>();
@@ -301,9 +284,9 @@ function platformToolSource(
         const callSignal = signal ?? turnSignal;
         const client = await untilAborted(getClient(), callSignal);
         // A run the call launches records it as its origin.
-        const result = await withMessageToolCall(runId, toolCallId, () =>
+        const result = await withLaunchOrigin(runId, toolCallId, () =>
           client.callTool(
-            { name: upstream.get(name)!.name, arguments: args },
+            { name, arguments: args },
             {
               signal: callSignal,
               ...(skillDrafts && name === SEARCH_TOOL
@@ -345,7 +328,7 @@ function platformToolFactories(
   opts: BuildPlatformMcpToolsOptions,
   callPresentations: CallPresentations,
 ): ExtensionFactory[] {
-  const { source, received } = platformToolSource(
+  const { source, received } = forwardedToolSource(
     tools,
     getClient,
     opts.signal,
@@ -375,34 +358,30 @@ function platformToolFactories(
 function ownToolFactories(opts: BuildPlatformMcpToolsOptions): ExtensionFactory[] {
   const { own } = opts;
   if (!own || own.tools.length === 0) return [];
-  const tools = new Map(own.tools.map((tool) => [tool.descriptor.name, tool]));
-  const announced = own.tools.map(({ descriptor }) => ({
-    descriptor: { ...descriptor, description: descriptor.description ?? descriptor.name },
-    fingerprint: descriptor.name,
-  }));
-  const source: ToolSource = {
-    integrationId: PLATFORM_INTEGRATION_ID,
-    required: false,
-    announced,
-    ready: Promise.resolve(announced),
-    call: (name, args, signal, toolCallId) =>
-      callRunTool(own.run, tools.get(name)!, args, {
-        signal: signal ?? opts.signal,
-        ...(toolCallId ? { toolCallId } : {}),
-      }),
-  };
-  return toolSourceFactories<PiToolResult>([source], {
+  const host = {
     ...SERVED_AS_ANNOUNCED,
-    finishResult: async (result, call) => ({
-      ...(await finishPlatformResult(result, call, resultOptions(opts))),
-      ...memoryChangeOf(result),
-    }),
-  }).factories;
+    finishResult: (result: CallToolResult, call: ToolSourceFinishContext) =>
+      finishPlatformResult(result, call, resultOptions(opts)),
+  };
+  const source = runToolSource({
+    integrationId: PLATFORM_INTEGRATION_ID,
+    run: own.run,
+    announced: own.tools.map(({ descriptor }) => ({
+      descriptor: { ...descriptor, description: descriptor.description ?? descriptor.name },
+      fingerprint: descriptor.name,
+    })),
+    toolOf: (name) => own.tools.find(({ descriptor }) => descriptor.name === name),
+    required: false,
+    signal: opts.signal,
+    finishResult: host.finishResult,
+  });
+  return toolSourceFactories([source], host).factories;
 }
 
 /** How a platform result reaches this message's model and screen. */
 const resultOptions = (opts: BuildPlatformMcpToolsOptions) => ({
-  link: opts.largeResults.link,
+  link: (result: CallToolResult, source: string) =>
+    linkLargeToolResult(result, opts.largeResults.budget, source),
   images: opts.fileDelivery.image,
   ...(opts.pdfInput ? { pdfInput: opts.pdfInput } : {}),
   budget: opts.turnBudget,
@@ -495,21 +474,23 @@ function makeReadResourceExtension(
   opts: BuildPlatformMcpToolsOptions,
 ): ExtensionFactory {
   const { signal, turnBudget, organization, largeResults } = opts;
-  const readResource = readResourceToolFactory({
+  return readResourceToolFactory({
     description:
       "Read a resource of the Appstrate platform by its URI, such as a skill's SKILL.md or one of its files (`skill://…`). Returns bounded text, images or PDFs for the current model. Other formats return a description. A tool result too large to show inline (`appstrate://tool-output/…`) is read by range (`offset`, `limit`) or by literal `pattern`, during the turn that produced it.",
     uriDescription:
       "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
-    resolve: async (uri) => largeResults.resolve(uri),
-    toolBudget: largeResults.tokenBudget,
+    resolve: largeResults.read,
+    toolBudget: largeResults.budget.tokenBudget,
+    finish: (result) => withTurnBudgetNote(result as PiToolResult, turnBudget),
     async render(uri, toolCallId, execSignal) {
       const callSignal = execSignal ?? signal;
       const skillSpace = parseSkillUri(uri)?.spaceId;
       if (skillSpace) {
-        const refusal = await enterNamedSpace(organization, skillSpace);
+        const refusal = spaceIdRefusal(organization.spaces, skillSpace);
         if (refusal) {
           return toPiToolResult(refusal, offerScopeOf(READ_RESOURCE_TOOL, { arguments: { uri } }));
         }
+        await organization.touch(skillSpace);
       }
       // The file's space is read before the read: a file deleted in between would otherwise be
       // served with its space unrecorded. The platform reads it in its own space when the
@@ -531,5 +512,4 @@ function makeReadResourceExtension(
       };
     },
   });
-  return withTurnBudgetNotes(readResource, turnBudget);
 }

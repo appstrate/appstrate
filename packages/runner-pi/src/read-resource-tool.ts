@@ -5,9 +5,9 @@
  * `read_resource`, the one read tool of a loop with no file system, and the form
  * a large tool result takes in a loop outside its workspace: a link read with
  * `read_resource` when there is no workspace, a file of the workspace otherwise.
- * The caller plugs what a URI resolves to (`skill://`, an integration's docs, `appfile://`, a large-result
- * link); the tool serves the text by range or by pattern through the shared
- * reader (`./large-result/reader.ts`).
+ * The caller plugs what a URI resolves to (`skill://`, an integration's docs,
+ * `appfile://`, a large-result link); the tool serves the text by range or by
+ * pattern through the shared reader (`./large-result/reader.ts`).
  */
 
 import { estimateTokens } from "@appstrate/core/token-budget";
@@ -57,6 +57,8 @@ export type ReadResourceToolOptions = {
   resolve: ResourceResolver;
   /** The loop's budget: the text of every read is recorded on it. `null`: the loop has none. */
   toolBudget: TokenBudget | null;
+  /** The last step of every read, after its text is recorded. */
+  finish?: (result: ToolExecuteResult) => ToolExecuteResult;
 } & (
   | {
       /** Told on an unknown URI. */
@@ -81,11 +83,11 @@ const linkNotHeld = (uri: string): string =>
   "gives a new link.";
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
-  const recorded = (result: ToolExecuteResult): ToolExecuteResult => {
+  const finished = (result: ToolExecuteResult): ToolExecuteResult => {
     for (const block of result.content) {
       if (block.type === "text") options.toolBudget?.record(estimateTokens(block.text));
     }
-    return result;
+    return options.finish?.(result) ?? result;
   };
   return (pi: ExtensionAPI) => {
     pi.registerTool({
@@ -121,11 +123,11 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
                 `Call ${READ_RESOURCE_TOOL} again with its \`uri\` alone.`,
             );
           }
-          return recorded(await options.render(uri, toolCallId, signal));
+          return finished(await options.render(uri, toolCallId, signal));
         }
         const chunk = readChunk(source, request);
         const summary = chunkSummary(uri, chunk);
-        return recorded({
+        return finished({
           content: [
             { type: "text" as const, text: JSON.stringify(summary) },
             { type: "text" as const, text: chunk.text },
@@ -176,7 +178,7 @@ export function largeResultStep(
       const { result: linked, links } = linkLargeToolResult(result, budget, source);
       return { result: { ...linked, content: linked.content.map(textOfResource) }, links };
     }
-    const { value: budgeted, links } = keeping(budget, () =>
+    const { result: budgeted, links } = keeping(budget, () =>
       budgetMcpToolResult(result, budget, source),
     );
     const spilled = await spillResourcesToWorkspace(budgeted, {
@@ -219,10 +221,10 @@ export function largeResultFinisher(
 }
 
 /** What `keep` returned, and the links it added to the store. */
-function keeping<T>({ blobStore }: ToolOutputBudgetDeps, keep: () => T) {
+function keeping({ blobStore }: ToolOutputBudgetDeps, keep: () => CallToolResult): KeptToolResult {
   const held = new Set(blobStore.list().map((blob) => blob.uri));
-  const value = keep();
-  return { value, links: blobStore.list().flatMap(({ uri }) => (held.has(uri) ? [] : [uri])) };
+  const result = keep();
+  return { result, links: blobStore.list().flatMap(({ uri }) => (held.has(uri) ? [] : [uri])) };
 }
 
 /**
@@ -238,36 +240,31 @@ export function linkLargeToolResult(
   budget: ToolOutputBudgetDeps,
   source: string,
 ): KeptToolResult {
-  const { value, links } = keeping(budget, () => linkedResult(result, budget, source));
-  return { result: value, links };
-}
-
-function linkedResult(
-  result: CallToolResult,
-  budget: ToolOutputBudgetDeps,
-  source: string,
-): CallToolResult {
-  const budgeted = budgetMcpToolResult(
-    result.isError ? { ...result, content: result.content.map(textOfResource) } : result,
-    budget,
-    source,
-  );
-  const content = budgeted.content.map((block) => {
-    if (block.type === "resource" && "blob" in block.resource) return binaryNotice(block.resource);
-    if (
-      block.type === "resource" &&
-      "text" in block.resource &&
-      typeof block.resource.text === "string"
-    ) {
-      const replacement = spillTextIfOverBudget(block.resource.text, budget, {
-        mimeType: block.resource.mimeType ?? "text/plain",
-        source,
-      });
-      if (replacement) return linkNotice(replacement);
-    }
-    return linkNotice(block);
+  return keeping(budget, () => {
+    const budgeted = budgetMcpToolResult(
+      result.isError ? { ...result, content: result.content.map(textOfResource) } : result,
+      budget,
+      source,
+    );
+    const content = budgeted.content.map((block) => {
+      if (block.type === "resource" && "blob" in block.resource) {
+        return binaryNotice(block.resource);
+      }
+      if (
+        block.type === "resource" &&
+        "text" in block.resource &&
+        typeof block.resource.text === "string"
+      ) {
+        const replacement = spillTextIfOverBudget(block.resource.text, budget, {
+          mimeType: block.resource.mimeType ?? "text/plain",
+          source,
+        });
+        if (replacement) return linkNotice(replacement);
+      }
+      return linkNotice(block);
+    });
+    return { ...budgeted, content };
   });
-  return { ...budgeted, content };
 }
 
 type ContentBlock = CallToolResult["content"][number];

@@ -67,20 +67,10 @@ export { ChatTransportProvider, SelectConversationProvider } from "./runtime-con
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
 import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
-import {
-  markSessionRead,
-  mintSessionId,
-  patchSessionsCache,
-  sessionQuery,
-  sessionQueryKey,
-  sessionsQueryKey,
-  type SessionHistory,
-  type SessionsCache,
-} from "./sessions.ts";
+import { markSessionRead, mintSessionId, patchSession, sessionQuery } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";
-import { TurnResendProvider } from "./turn-retry.ts";
 import { ConversationPathProvider } from "./conversation-path.ts";
 import { ConversationReadBanner } from "./conversation-read-banner.tsx";
 import { useConversationLimit } from "./conversation-limit.ts";
@@ -297,7 +287,6 @@ export function ChatPage({
     models: modelsQuery.data,
   });
   // The list is read under the host's space filter, and so is its cache key (see `sessions.ts`).
-  const filterSpaceId = transport?.spaceId ?? null;
   const queryClient = useQueryClient();
   const visible = useSyncExternalStore(subscribeVisibility, getVisible, getVisible);
 
@@ -314,19 +303,9 @@ export function ChatPage({
   useEffect(() => {
     // Marking read is a write (`chat:write`); a read-only caller keeps the dot.
     if (!visible || !canWrite || !transport || !activeRow?.unread) return;
-    queryClient.setQueryData<SessionsCache>(
-      sessionsQueryKey(transport.orgId, filterSpaceId),
-      (prev) =>
-        patchSessionsCache(prev, (rows) =>
-          rows.map((s) => (s.id === activeId ? { ...s, unread: false } : s)),
-        ),
-    );
-    queryClient.setQueryData<SessionHistory | null>(
-      sessionQueryKey(transport.orgId, activeId),
-      (prev) => prev && { ...prev, unread: false },
-    );
+    patchSession(queryClient, transport.orgId, activeId, (row) => ({ ...row, unread: false }));
     void markSessionRead(transport, activeId).catch(() => {});
-  }, [activeRow?.unread, activeId, transport, filterSpaceId, queryClient, visible, canWrite]);
+  }, [activeRow?.unread, activeId, transport, queryClient, visible, canWrite]);
 
   // The host services, published as ONE value (see `runtime-context.ts`). Every
   // member is a stable host function, so this object is referentially stable
@@ -656,29 +635,27 @@ function ConversationInner({
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
-  const { runtime, messageQueue, resend, path } = useConversationRuntime(props);
+  const { runtime, messageQueue, path } = useConversationRuntime(props);
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ConversationPathProvider value={path}>
-        <TurnResendProvider value={resend}>
-          {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
-          <div className="flex min-h-0 flex-1 flex-col">
-            {transcript.status === "error" ? (
-              <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
-            ) : null}
-            <div className="min-h-0 flex-1">
-              <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
-                <Thread
-                  composerTools={composerTools}
-                  composerBand={composerBand}
-                  activeRuns={activeRuns}
-                  initialComposerDraft={initialComposerDraft}
-                  messageQueue={messageQueue}
-                />
-              </ReplyFilesProvider>
-            </div>
+        {/* The same tree with or without the banner: its slot is kept, so the thread never remounts. */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {transcript.status === "error" ? (
+            <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
+          ) : null}
+          <div className="min-h-0 flex-1">
+            <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
+              <Thread
+                composerTools={composerTools}
+                composerBand={composerBand}
+                activeRuns={activeRuns}
+                initialComposerDraft={initialComposerDraft}
+                messageQueue={messageQueue}
+              />
+            </ReplyFilesProvider>
           </div>
-        </TurnResendProvider>
+        </div>
       </ConversationPathProvider>
     </AssistantRuntimeProvider>
   );

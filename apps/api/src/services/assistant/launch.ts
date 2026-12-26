@@ -44,7 +44,7 @@ export async function assertAssistantLaunch(
   launchedFrom: LaunchedFrom | undefined,
 ): Promise<void> {
   if (!(await assertAssistantActor(packageId, actor))) return;
-  if (launchedFrom?.kind !== "run" && launchedFrom?.kind !== "chat") return;
+  if (!launchedFrom?.byLoop) return;
   throw notLaunchableHere(
     "The person's assistant is not launched by a run or a conversation. Do the work here, or " +
       "launch another agent.",

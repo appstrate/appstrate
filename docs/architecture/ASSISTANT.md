@@ -148,13 +148,14 @@ person does it on **My assistant**.
   integrations with their accounts and tools, and which tools can write. An integration is read only
   unless the change says `access: "write"`; a writing tool is refused otherwise.
 - **Accept** (`acceptProposal`) plans the stored request again as the person stands now: each right
-  asked again, for each change. The fingerprint of every line is compared with the one stored. The
-  same card is written by the ordinary services in one transaction, behind a lock on the proposal's
+  asked again, for each change. The card it makes is compared with the one stored. The same card is
+  written by the ordinary services in one transaction, behind a lock on the proposal's
   row; any difference makes the whole card `out_of_date` and writes nothing. A missing right answers
   403 and leaves the card open.
-- A proposal belongs to the message that made it: accepting it while the conversation is on another path
+- A proposal names the message that made it and nothing else: whose it is, its conversation and its
+  assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the conversation is on another path
   is refused (`chat_head_moved`), and it is open again on return (`CHAT.md`, "Paths").
-- A decided proposal answers its outcome to any later click, whichever it is.
+- A decided proposal gives its first answer to any later click, whichever it is.
 - `describeProposalAnswers` gives the next message what was decided on its path since the last one: ids, kinds and
   outcome, never the text of a card.
 
@@ -172,8 +173,8 @@ are their author's alone, and the author is no longer a member.
 
 | What                                                                                                     | Found by                                                                                 | Departure                                                         | Return                               | Conversion                                                  | Emptying                                                    |
 | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------- |
-| Conversations, whatever space they were opened in, with their transcript, proposals and touched spaces   | `chat_sessions`: `org_id`, `user_id`                                                     | kept, none resumes                                                | found again                          | erased                                                      | erased                                                      |
-| Messages, with their transcript                                                                          | `runs.message_session_id` names one of those conversations                               | the one in progress is cancelled                                  | found again                          | erased                                                      | erased                                                      |
+| Conversations, whatever space they were opened in, with their transcript and touched spaces              | `chat_sessions`: `org_id`, `user_id`                                                     | kept, none resumes                                                | found again                          | erased                                                      | erased                                                      |
+| Messages, with their transcript and proposals                                                            | `runs.message_session_id` names one of those conversations                               | the one in progress is cancelled                                  | found again                          | erased                                                      | erased                                                      |
 | Runs of their assistant that are no message (scheduled, launched by hand), an earlier assistant's too    | `runs.of_assistant`, `user_id`                                                           | those in progress are cancelled                                   | found again                          | erased                                                      | erased                                                      |
 | Every inline run of the personal space, whatever launched it, with its transcript and its shadow package | `@inline/` agent, `space_id`                                                             | those in progress are cancelled                                   | found again                          | erased: it may quote a conversation, even one deleted since | erased                                                      |
 | Runs of other agents launched from the above                                                             | `origin_chat_session_id` or `origin_run_id`, any other agent or space                    | those a conversation launched and still in progress are cancelled | found again                          | kept, without the link                                      | kept, without the link; those of the space go with it       |
@@ -225,13 +226,13 @@ reference. A writer skips the steps it does not need and takes none out of order
 | Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from) and 5 |
 | Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                   |
 | Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                          |
-| Telling the end of runs with no message (`persistNotices`)          | 5, 6, the advisory lock                                                                                                  |
+| Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                  |
 | Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                        |
 | Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                  |
 | Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                                            |
 | Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                       |
 | Storing or deleting a file                                          | 3, files                                                                                                                 |
-| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share"; 5 is its insert's                                             |
+| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                 |
 | Accepting a proposal                                                | 2 "for key share", the proposal, then what the ordinary services take                                                    |
 
 - **Locks may be sent together** (`sendTogether`), to wait for the network once: the transaction's

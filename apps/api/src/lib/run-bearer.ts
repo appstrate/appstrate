@@ -67,7 +67,8 @@ export interface RunBearer {
   close(): void;
 }
 
-function openBearer(entry: BearerEntry): RunBearer {
+/** The bearer of a conversation's message, or of what is read for one before it has a run. */
+export function openConversationBearer(entry: BearerEntry): RunBearer {
   const token = `${PREFIX}${randomBytes(32).toString("base64url")}`;
   open.set(token, entry);
   return { authorization: `Bearer ${token}`, close: () => void open.delete(token) };
@@ -86,12 +87,7 @@ export async function openRunBearer(input: {
     .where(eq(user.id, userId))
     .limit(1);
   if (!person) throw new Error(`The person of run '${run.id}' no longer exists`);
-  return openBearer({ run, ceiling: run.ceiling, orgId, spaceId, user: person });
-}
-
-/** The bearer of a conversation's message, or of what is read for one before it has a run. */
-export function openConversationBearer(input: BearerEntry): RunBearer {
-  return openBearer(input);
+  return openConversationBearer({ run, ceiling: run.ceiling, orgId, spaceId, user: person });
 }
 
 /** The spaces the person of a run may act in now under its ceiling, and what they hold in each. */

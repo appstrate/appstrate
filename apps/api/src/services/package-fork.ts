@@ -89,12 +89,11 @@ export async function forkPackage(
   const cfg = CONFIG_BY_TYPE[raw.type as PackageType];
   if (!cfg) return { code: "UNKNOWN_TYPE", type: raw.type };
 
-  const ownAssistant = owner !== null && raw.orgId === orgId;
-  if (ownAssistant && !customName) return { code: "NAME_REQUIRED" };
-  const source =
-    ownAssistant && customName
-      ? await draftSource({ id: raw.id, type: cfg.type, orgId }, customName)
-      : await publishedSource(sourcePackageId);
+  let source: ForkSource | null;
+  if (owner !== null && raw.orgId === orgId) {
+    if (!customName) return { code: "NAME_REQUIRED" };
+    source = await draftSource({ id: raw.id, type: cfg.type, orgId }, customName);
+  } else source = await publishedSource(sourcePackageId);
   if (!source) return { code: "NO_PUBLISHED_VERSION" };
 
   return copySource(
@@ -184,9 +183,7 @@ async function copySource(
   // drifted `type` (a `provider` row, or a snapshot whose
   // type no longer matches its `packages.type` row) sits in an immutable,
   // unrepairable artifact, so the fork is the one path allowed to normalize it.
-  // `createOrgItem` used to do this silently for every caller, which is how a
-  // manifest valid for one type became a stored manifest no schema accepts;
-  // it now REFUSES divergence, so the repair lives here.
+  // `createOrgItem` refuses divergence, so the repair lives here.
   if (updatedManifest.type !== cfg.type) {
     logger.warn("normalizing drifted manifest type on fork", {
       sourcePackageId,

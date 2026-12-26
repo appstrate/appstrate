@@ -1166,7 +1166,7 @@ export type BeforeUsageParams =
   | {
       orgId: string;
       context: "chat";
-      sessionId: string | null;
+      sessionId: string;
       /**
        * Whose credential is spent on the inference for this chat turn.
        *
@@ -1458,6 +1458,13 @@ export interface ReachedSpaces {
   orgPermissions: string[];
 }
 
+/** Where a conversation replying to a run starts. */
+export interface ReplyOrigin {
+  headRunId: string;
+  /** What the run read: its own space, and those it acted in. The conversation starts with them. */
+  spaceIds: string[];
+}
+
 export interface PlatformServices {
   /**
    * Structured JSON logger — the platform's OWN pino instance, so module output
@@ -1628,11 +1635,7 @@ export interface PlatformServices {
       choice: { modelId?: string | null; generation?: ModelGenerationSettings | null },
     ): Promise<void>;
     /** Where a conversation replying to the run `runId` starts, or the refusal of one. */
-    replyOrigin(
-      c: Context,
-      orgId: string,
-      runId: string,
-    ): Promise<{ headRunId: string; spaceIds: string[] }>;
+    replyOrigin(c: Context, orgId: string, runId: string): Promise<ReplyOrigin>;
     /** The status of a run changed: the conversation that launched it, if one did, is told. */
     runStatusChanged(
       change: Pick<RunStatusChangeParams, "orgId" | "runId" | "status" | "messageSessionId">,

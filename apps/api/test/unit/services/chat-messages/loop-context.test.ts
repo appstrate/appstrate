@@ -145,7 +145,6 @@ async function turn(
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.com",
       accessToken: "oauth-secret-in-memory",
-      credentialId: "cred-test",
       input: readAttachment ? ["text", "image"] : ["text"],
       contextWindow,
       maxTokens: 16_384,
@@ -164,7 +163,6 @@ async function turn(
     return position;
   };
   const outcome = await runMessageLoop({
-    slot: { release() {} },
     modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
     presetId: "preset_context",
     modelLabel: "Context preset",
@@ -187,7 +185,7 @@ async function turn(
     generation: {},
     platformMcp: { ...PLATFORM_MCP, headers: {}, organization: inertTurnSpaces() },
     abortSignal: new AbortController().signal,
-    ...(readAttachment ? { readAttachment } : {}),
+    readAttachment: readAttachment ?? (async () => null),
     createSession: async (options) => {
       onSession?.(options!.sessionManager as ReturnType<SessionManagerOf["inMemory"]>);
       return {

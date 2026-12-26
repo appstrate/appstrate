@@ -14,6 +14,7 @@ import type { QuestionOutcome } from "@appstrate/core/question";
 import type { ChatThreadInput, PendingTurn } from "../src/ui/chat-thread.ts";
 import {
   ConversationPathProvider,
+  INERT_PATH,
   didSomethingSince,
   type ConversationPathActions,
 } from "../src/ui/conversation-path.ts";
@@ -63,18 +64,8 @@ const answered = (outcome: QuestionOutcome, turn = "trn_a") =>
   );
 
 const path = (over: Partial<ConversationPathActions> = {}): ConversationPathActions => ({
-  versions: [],
+  ...INERT_PATH,
   locked: false,
-  switchingTo: null,
-  failedSwitch: null,
-  show: () => {},
-  tryAgain: () => {},
-  answer: () => {},
-  dismiss: () => {},
-  keepDraft: () => {},
-  draftKept: false,
-  asked: 0,
-  didSince: () => false,
   ...over,
 });
 

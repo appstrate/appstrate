@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A composer agent launch (`agent-prompt.ts`), resolved into its instructions by `prompts/get`.
+// A composer agent launch, resolved into its instructions by `prompts/get`.
 
 import {
   jsonRpcErrorOf,
@@ -8,7 +8,7 @@ import {
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
 import { badGateway, invalidRequest } from "@appstrate/core/api-errors";
-import { agentPromptOfParts } from "@appstrate/shared-types/chat/agent-prompt";
+import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
 import { withCallerClient } from "./platform-connection.ts";
 import { logger } from "../../lib/logger.ts";
@@ -36,11 +36,12 @@ export interface AgentLaunch {
  * rendered, request included), is a 400; a platform server that fails to answer is a 502.
  */
 export async function resolveAgentLaunch(
-  parts: readonly { type: string; text?: unknown }[],
+  parts: readonly { type: string; text?: unknown; data?: unknown }[],
   openCaller: (signal: AbortSignal) => Promise<AppstrateMcpClient>,
 ): Promise<AgentLaunch | null> {
-  const launch = agentPromptOfParts(parts);
-  if (!launch) return null;
+  const part = parts.find(({ type }) => type === AGENT_PROMPT_PART_TYPE);
+  const launch = agentPromptDataSchema.safeParse(part?.data);
+  if (!launch.success) return null;
   const { name, title } = launch.data;
   const instructions = await withCallerClient(
     openCaller,

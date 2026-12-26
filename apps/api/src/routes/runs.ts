@@ -178,11 +178,11 @@ const agentRunListQuery = scopedRunListQuery.extend({
   include_messages: includeMessagesFilter,
 });
 
-/** Agent and schedule histories read the same visible runs and expose the same pagination. */
 /** Whose messages a run list brings in: no one's unless it was asked for them. */
 const listedMessages = (c: Context<AppEnv>, orgId: string, asked: boolean) =>
   asked ? messageReader(c, orgId) : null;
 
+/** Agent and schedule histories read the same visible runs and expose the same pagination. */
 export async function respondScopedRunList(
   c: Context<AppEnv>,
   id: string,

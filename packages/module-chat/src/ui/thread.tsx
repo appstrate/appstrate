@@ -91,7 +91,6 @@ import {
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
 import { chatSourceOf } from "./chat-thread.ts";
-import { useResendTurn } from "./turn-retry.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -516,34 +515,28 @@ function QueuedMessages({
 }
 
 /**
- * The field's placeholder while it is empty. A question that waits: that a message answers it. Else
- * it names the model: a phone's line is narrow, so the
- * model's name alone, never a sentence cut before it; from `md` up, the sentence. CSS picks the
+ * The field's placeholder while it is empty. `short`: the model it names, which stands alone on a
+ * phone's narrow line, never a sentence cut before it; from `md` up, the sentence. CSS picks the
  * span, so the first render is already the right one.
  */
 function ComposerPlaceholder({
-  modelLabel,
-  answering,
+  placeholder,
+  short,
 }: {
-  modelLabel: string | null | undefined;
-  answering: boolean;
+  placeholder: string;
+  short: string | null | undefined;
 }) {
-  const { t } = useChatHost();
   const empty = useAuiState((s) => s.composer.text === "");
   if (!empty) return null;
   return (
     <div aria-hidden className={COMPOSER_PLACEHOLDER_CLASS}>
-      {answering ? (
-        t("composer.placeholderAnswer")
-      ) : modelLabel ? (
+      {short ? (
         <>
-          <span className="md:hidden">{modelLabel}</span>
-          <span className="max-md:hidden">
-            {t("composer.placeholderModel", { model: modelLabel })}
-          </span>
+          <span className="md:hidden">{short}</span>
+          <span className="max-md:hidden">{placeholder}</span>
         </>
       ) : (
-        t("composer.placeholder")
+        placeholder
       )}
     </div>
   );
@@ -572,6 +565,13 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   const issueId = React.useId();
   const { draftKept, asked } = useConversationPath();
   const answering = asked > 0;
+  // A question that waits: that a message answers it. Else the model it goes to.
+  const named = answering ? null : modelLabel;
+  const placeholder = answering
+    ? t("composer.placeholderAnswer")
+    : named
+      ? t("composer.placeholderModel", { model: named })
+      : t("composer.placeholder");
   // Said here: a card drawn with its question brings no region a screen reader already follows.
   const arrived = useChangeAnnouncement(
     answering ? t("question.title", { count: asked }) : "",
@@ -623,16 +623,10 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
             <div className={COMPOSER_ROW_CLASS}>
               <div className={COMPOSER_TOOLS_CLASS}>{tools}</div>
               <div className={cn("relative", COMPOSER_FIELD_CLASS)}>
-                <ComposerPlaceholder modelLabel={modelLabel} answering={answering} />
+                <ComposerPlaceholder placeholder={placeholder} short={named} />
                 <ComposerEditor
                   label={t("composer.placeholder")}
-                  placeholder={
-                    answering
-                      ? t("composer.placeholderAnswer")
-                      : modelLabel
-                        ? t("composer.placeholderModel", { model: modelLabel })
-                        : t("composer.placeholder")
-                  }
+                  placeholder={placeholder}
                   // A phone would open its keyboard on arrival, before anything was asked for.
                   autofocus={autofocus}
                   onEnter={enter}
@@ -720,7 +714,7 @@ export function UserMessage() {
   const { turnId, refused } = source?.role === "user" ? source : { turnId: null };
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
-  const resend = useResendTurn();
+  const { resend } = useConversationPath();
 
   if (resume) {
     return (

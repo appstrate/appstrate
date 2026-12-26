@@ -21,9 +21,8 @@
  * To catch the drift, the routed set must be DISCOVERED, never restated: a
  * hand-copied list of proxy families is a third source of truth that stays
  * green precisely when a row is added to the table alone. So we enumerate
- * every `ModelApiShape` and probe the binding resolver — the table made
- * observable: it reports `unsupported` for exactly the families it does not
- * route.
+ * every `ModelApiShape` and probe the proxy binding — the table made
+ * observable: it is `null` for exactly the families the table does not route.
  *
  * The enumeration comes from `PROVIDER_BY_API`, a `Record<ModelApiShape, …>`:
  * being keyed by the closed union, the compiler refuses it a missing member,
@@ -34,7 +33,7 @@ import { describe, expect, it } from "bun:test";
 import { PROVIDER_BY_API } from "@appstrate/runner-pi";
 import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
 import { pickModel } from "../../../../src/services/chat-messages/model.ts";
-import { resolvePiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 
 const ORIGIN = "http://127.0.0.1:3000";
 
@@ -51,26 +50,17 @@ function model(apiShape: string): ReturnType<typeof pickModel> {
   } as ReturnType<typeof pickModel>;
 }
 
-function bind(apiShape: string) {
-  return resolvePiChatModelBinding({
-    model: model(apiShape),
-    // An API-key row: the branch that must consult the proxy family table.
-    subscription: { subscription: false },
-    origin: ORIGIN,
-    dispatch: fetch,
-  });
-}
-
-/** The table routes it ⟺ the resolver returns a ready proxy binding. */
+/** The table routes it ⟺ it has a proxy binding. */
 function isProxyRouted(apiShape: string): boolean {
-  return bind(apiShape).status === "ready";
+  const binding = { model: model(apiShape), origin: ORIGIN, dispatch: fetch };
+  return createPiProxyModelBinding(binding) !== null;
 }
 
 const proxyRouted = ALL_API_SHAPES.filter(isProxyRouted);
 
 describe("chat family policy", () => {
   it("finds the proxy-routed families by probing, not by restating them", () => {
-    // Non-vacuity guard: if the resolver ever reported `unsupported` for every
+    // Non-vacuity guard: if the probe ever answered `null` for every
     // shape (a refactor breaking the probe), the superset test below would
     // pass over an empty set and assert nothing at all.
     expect(ALL_API_SHAPES.length).toBeGreaterThan(1);
@@ -98,6 +88,6 @@ describe("chat family policy", () => {
     // The reason the superset exists: usable by the chat (its oauth credential
     // reaches the provider natively), but it must never resolve a proxy route.
     expect(CHAT_USABLE_FAMILIES.has("openai-codex-responses")).toBe(true);
-    expect(bind("openai-codex-responses")).toEqual({ status: "unsupported" });
+    expect(isProxyRouted("openai-codex-responses")).toBe(false);
   });
 });

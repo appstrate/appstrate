@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
 import { useAssistantAccess } from "../hooks/use-assistant";
-import { libraryRow, useCatalogueLibrary } from "../hooks/use-library";
+import { useIsAssistant } from "../hooks/use-library";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { usePackageDetail } from "../hooks/use-packages";
@@ -98,9 +98,8 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     { spanning },
   );
 
-  const { data: library } = useCatalogueLibrary();
-  const answersInChat =
-    useAssistantAccess() === "granted" && !!libraryRow(library, packageId)?.is_assistant;
+  const assistant = useIsAssistant(packageId);
+  const answersInChat = useAssistantAccess() === "granted" && assistant;
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);

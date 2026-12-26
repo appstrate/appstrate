@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { BrainCircuit, Pencil, Trash2 } from "lucide-react";
+import { MAX_INSTRUCTIONS, MAX_MEMORY_CONTENT } from "@appstrate/core/assistant-limits";
 import { memoryTitle } from "@appstrate/module-chat/memory-title";
 import { Button } from "@appstrate/ui/components/button";
 import { Textarea } from "@appstrate/ui/components/textarea";
@@ -33,10 +34,6 @@ import { memoryText } from "../../lib/memory-items";
 import { errorMessage } from "../../lib/mutation-error";
 import { matchesSearch } from "../../lib/strings";
 
-/** The server's own (`package-persistence.ts`): characters of a note, or of a keyed one. */
-const MAX_NOTE = 2_000;
-const MAX_KEYED = 20_000;
-
 export function AssistantMemories({
   assistantId,
   spaceId,
@@ -47,8 +44,8 @@ export function AssistantMemories({
   /** Off: kept, and neither read nor written. */
   enabled: boolean;
 }) {
-  const { t } = useTranslation(["chat", "common"]);
-  const { data, isLoading, error } = useAssistantMemories(true);
+  const { t } = useTranslation(["chat", "common", "agents"]);
+  const { data, isLoading, error } = useAssistantMemories();
   const titleOf = ({ key }: AssistantMemory) => key && memoryTitle(key, t);
   const nameOf = (memory: AssistantMemory) => titleOf(memory) ?? memoryText(memory.content);
   const memories = data?.data;
@@ -103,7 +100,7 @@ export function AssistantMemories({
     },
     rowActionsColumn<AssistantMemory>((memory) => (
       <TableRowActions
-        menuLabel={t("assistant.rowActions", { name: nameOf(memory) })}
+        menuLabel={t("agents:editor.rowActions", { name: nameOf(memory) })}
         isPending={deletion.isPending && deletion.variables === memory.id}
         actions={[
           {
@@ -276,7 +273,7 @@ function CorrectMemory({
       <Textarea
         aria-label={t("assistant.memoryContent")}
         value={text}
-        maxLength={memory.key === null ? MAX_NOTE : MAX_KEYED}
+        maxLength={memory.key === null ? MAX_MEMORY_CONTENT : MAX_INSTRUCTIONS}
         rows={8}
         className="max-h-[50dvh]"
         onChange={(event) => setText(event.target.value)}

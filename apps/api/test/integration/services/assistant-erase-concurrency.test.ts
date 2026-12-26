@@ -231,6 +231,8 @@ describeRequiresPostgres("an erasure and another event at once", () => {
     userId: leaver.user.id,
     chatSessionId: theirs.conversations[0]!,
     read: { spaceId: theirs.spaceId, restricted: false, headRunId: theirs.erasedRuns[0]! },
+    previousRunId: theirs.erasedRuns[0]!,
+    entries: [],
     packageId: theirs.assistantId,
     agentScope: null,
     agentName: "My assistant",

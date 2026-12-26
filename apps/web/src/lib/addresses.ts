@@ -163,17 +163,13 @@ export function isSheetAddress(address: Address): boolean {
   return address.level === "organization" && address.rest.startsWith("packages/");
 }
 
-/** A page of the chat product. */
 export function isChatAddress(address: Address): address is Extract<Address, { level: "work" }> {
-  return address.level === "work" && /^chat(\/|$)/.test(address.rest);
+  return address.level === "work" && (address.rest === "chat" || address.rest.startsWith("chat/"));
 }
 
-/**
- * `null` for a new conversation and outside the conversations; a segment that does not decode is
- * kept as `useParams` hands it.
- */
+/** `null` for a new conversation; a segment that does not decode is kept as `useParams` hands it. */
 export function chatConversationOf(address: Address): string | null {
-  if (address.level !== "work" || !address.rest.startsWith("chat/")) return null;
+  if (!isChatAddress(address)) return null;
   const id = address.rest.slice("chat/".length);
   if (!id) return null;
   try {

@@ -46,7 +46,7 @@ type SystemProxyUsageContext =
        */
       runOrigin: "platform" | "remote";
     }
-  | { context: "chat"; sessionId: string | null }
+  | { context: "chat" }
   | { context: "run_inference" }
   | null;
 
@@ -71,8 +71,8 @@ export async function enforceSystemProxyAdmission(args: {
 
   if (!args.usageContext) {
     // A platform-paid raw proxy call must belong to a validated product surface:
-    // X-Run-Id for an agent, or the platform's own loop for the chat. Refusing an unattributed system call prevents a headless API key
-    // from bypassing the run/chat quota gates.
+    // X-Run-Id for an agent, or the platform's own loop for the chat. Refusing an unattributed
+    // system call prevents a headless API key from bypassing the run/chat quota gates.
     if (credentialSource === "system") {
       throw new ApiError({
         status: 400,

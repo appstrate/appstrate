@@ -291,18 +291,13 @@ export function buildOperationIndex(
  * {@link buildOperationIndex}: one grouping, whatever the spaces. An operation
  * granted in only some reachable spaces carries their IDs after its id
  * (`createAgent [spc_a, spc_b]`); one granted everywhere carries nothing, so the
- * index is the pinned one when the roles agree. To a caller `toldApart` of its
- * spaces, none carries any: `describe` and a refusal say where one is granted.
+ * index is the pinned one when the roles agree. With `names` off,
+ * none carries any: `describe` and a refusal say where one is granted.
  */
 export function buildOrgWideOperationIndex(
-  {
-    reachable: spaces,
-    toldApart,
-  }: {
-    reachable: ReadonlyArray<{ id: string; permissions: ReadonlySet<string> }>;
-    toldApart?: boolean;
-  },
+  spaces: ReadonlyArray<{ id: string; permissions: ReadonlySet<string> }>,
   ceiling: ReadonlySet<string> | undefined,
+  names = true,
 ): string {
   const { operations } = getCatalog();
   const where = new Map<string, string[]>();
@@ -314,7 +309,7 @@ export function buildOrgWideOperationIndex(
     [...operations.values()].filter((op) => where.has(op.operationId)),
     (id) => {
       const ids = where.get(id)!;
-      return toldApart || ids.length === spaces.length ? id : `${id} [${ids.join(", ")}]`;
+      return !names || ids.length === spaces.length ? id : `${id} [${ids.join(", ")}]`;
     },
   );
 }

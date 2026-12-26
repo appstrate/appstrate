@@ -111,9 +111,7 @@ test("the skills say why there are none to pick", async ({ authedPage: page, bro
       : route.fulfill({ json: { object: "list", data: [], hasMore: false } }),
   );
   await page.goto(assistantPage(browserCtx.org));
-  const add = page
-    .getByRole("region", { name: "Compétences toujours chargées" })
-    .getByRole("button", { name: "Ajouter" });
+  const add = page.getByRole("button", { name: "Ajouter", exact: true });
   await add.click();
   const dialog = page.getByRole("dialog");
   const none = dialog.getByText("Aucune compétence ne correspond à ces critères.");
@@ -211,9 +209,9 @@ test("a conversation offers to delete a memory just written and to apply a propo
       status: "open",
       reason: "Vous me le demandez souvent.",
       changes: [{ kind: "instructions", before: "Sois bref.", after: "Sois bref et cordial." }],
+      required_permissions: [],
       chat_session_id: id,
       runId: "run_1",
-      outcome: null,
       createdAt: "2026-12-20T08:00:00.000Z",
       decided_at: null,
     },

@@ -42,7 +42,7 @@ export interface LargeResultStore {
   open(owner: LargeResultOwner): ToolOutputBudgetDeps;
   /** The text behind `uri` when `owner` produced it, else `null`. */
   read(owner: LargeResultOwner, uri: string): ResourceText | null;
-  /** Drop the owner's blobs and budget. */
+  /** Drop the owner's blobs and budget; a scope still held refuses every later write. */
   dispose(owner: LargeResultOwner): void;
   /** Bytes held by every scope. */
   bytesUsed(): number;
@@ -81,7 +81,7 @@ export function createLargeResultStore(options: {
     },
     dispose(owner) {
       const key = keyOf(owner);
-      scopes.get(key)?.blobStore.clear();
+      scopes.get(key)?.blobStore.close();
       scopes.delete(key);
     },
     bytesUsed: () => pool.used,
@@ -111,6 +111,8 @@ export const largeResults: LargeResultStore = {
 
 /** A {@link BlobStore} whose bytes also count against a bound shared by every scope. */
 class PooledBlobStore extends BlobStore {
+  private closed = false;
+
   constructor(
     ownerId: string,
     private readonly maxOwnBytes: number,
@@ -120,6 +122,7 @@ class PooledBlobStore extends BlobStore {
   }
 
   override put(bytes: Uint8Array, options?: Parameters<BlobStore["put"]>[1]) {
+    if (this.closed) throw new Error("Large-result store: the loop of this scope has ended");
     const before = this.bytesUsed();
     // The store evicts its own blobs to stay under its bound, so this is the most a put can add.
     const growth = Math.max(0, Math.min(bytes.byteLength, this.maxOwnBytes - before));
@@ -134,8 +137,9 @@ class PooledBlobStore extends BlobStore {
     return record;
   }
 
-  override clear(): void {
+  close(): void {
+    this.closed = true;
     this.pool.used -= this.bytesUsed();
-    super.clear();
+    this.clear();
   }
 }

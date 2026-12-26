@@ -9,13 +9,13 @@
 import { createContext, useContext, useEffect } from "react";
 import { useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
-import type { QuestionAnswer } from "@appstrate/core/question";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { ChatThreadMessage } from "./chat-thread.ts";
 import { conversationTools } from "./conversation-tools.ts";
 import { useLatest } from "./use-latest.ts";
 
 /** What the person answers on a card. */
-export type CardAnswer = { answers: QuestionAnswer[] } | { skipped: true };
+export type CardAnswer = Exclude<QuestionOutcome, { in_message: true }>;
 
 /** What was typed in a message, and not sent. */
 export interface KeptDraft {
@@ -37,6 +37,8 @@ export interface ConversationPathActions {
   tryAgain: (turnId: string) => void;
   /** Answers the question the message `turnId` ends on, or changes the answer it has. */
   answer: (turnId: string, answer: CardAnswer) => void;
+  /** Sends the refused send `localId` again. */
+  resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */
   dismiss: (localId: string) => void;
   /** Hands a draft whose place in the thread is gone to the composer. */
@@ -49,7 +51,8 @@ export interface ConversationPathActions {
   didSince: (turnId: string) => boolean;
 }
 
-const PathContext = createContext<ConversationPathActions>({
+/** Outside a conversation. */
+export const INERT_PATH: ConversationPathActions = {
   versions: [],
   locked: true,
   switchingTo: null,
@@ -57,16 +60,18 @@ const PathContext = createContext<ConversationPathActions>({
   show: () => {},
   tryAgain: () => {},
   answer: () => {},
+  resend: () => {},
   dismiss: () => {},
   keepDraft: () => {},
   draftKept: false,
   asked: 0,
   didSince: () => false,
-});
+};
+
+const PathContext = createContext(INERT_PATH);
 
 export const ConversationPathProvider = PathContext.Provider;
 
-/** Inert outside a conversation. */
 export const useConversationPath = () => useContext(PathContext);
 
 /** Hands what `getDraft` gives, if anything, to the composer when the thread leaves the message it is in. */

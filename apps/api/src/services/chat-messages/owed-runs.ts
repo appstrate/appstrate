@@ -33,15 +33,17 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { chatSessions, files, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
-import { persistNotices, type ConversationRef } from "./conversation.ts";
+import { appendNotices, lockIdle, type ConversationRef } from "./conversation.ts";
 import { endsTold } from "./ended-runs.ts";
 import { entryOnPath, headOf, onPath, pathTo } from "./path.ts";
+import { awaitsAnswer } from "./question.ts";
 
 export interface OwedRun {
   id: string;
@@ -358,14 +360,26 @@ export async function runNotices(
 }
 
 /**
- * Post the notices of the runs an idle conversation is owed, with why no message could be opened
- * on them. Returns how many.
+ * Post the notices of the runs a conversation is owed, with why no message could be opened on them,
+ * unless a message holds it or it waits for an answer. Behind the lock of its row, which a starting
+ * message's claim contends on: nobody else tells what is read as owed before this commits. Returns
+ * how many.
  */
-export function postOwedNotices(
+export async function postOwedNotices(
   conversation: ConversationRef,
   { endedBefore, reason }: { endedBefore?: Date; reason?: RunNotice["reason"] } = {},
 ): Promise<number> {
-  return persistNotices(conversation, async (tx) =>
-    runNotices(conversation.orgId, await owedRuns(conversation, endedBefore, tx), tx, reason),
-  );
+  const { orgId, sessionId } = conversation;
+  const posted = await db.transaction(async (tx) => {
+    const locked = await lockIdle(tx, conversation);
+    if (!locked?.idle) return null;
+    const { headRunId, userId } = locked;
+    const owed = await owedRuns(conversation, endedBefore, tx);
+    if (owed.length === 0 || (await awaitsAnswer(orgId, headRunId, tx))) return null;
+    await appendNotices(tx, conversation, headRunId, await runNotices(orgId, owed, tx, reason));
+    return { count: owed.length, userId };
+  });
+  if (!posted) return 0;
+  notifySessionUpdate(sessionId, orgId, posted.userId);
+  return posted.count;
 }

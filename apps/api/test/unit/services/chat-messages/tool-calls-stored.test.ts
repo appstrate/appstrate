@@ -13,11 +13,10 @@ import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrat
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { buildConversationHistory } from "./conversation-history.ts";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { MESSAGE } from "./turn-fixture.ts";
+import { MESSAGE, messageLargeResults } from "./turn-fixture.ts";
 
 const GMAIL = { kind: "integration", id: "@appstrate/gmail", display_name: "Gmail" } as const;
 const GITHUB = { kind: "integration", id: "@acme/github", display_name: "GitHub" } as const;
@@ -57,7 +56,7 @@ function recordTurn(calls: PlannedCall[]): {
     { subscribe: (fn) => (listener = fn) },
     {
       onEntry: (entry) => void entries.push(entry),
-      toolResponse: chatToolResponse,
+      toolResponse: (_name, result, isError) => chatToolResponse(result, isError),
       now: () => clock,
     },
   );
@@ -313,7 +312,7 @@ describe("a call_integration_tool call's outcome", () => {
       (params) => OUTCOMES[String(params.arguments?.tool)]!.answer,
     );
     const built = await buildPlatformMcpTools({
-      largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+      largeResults: messageLargeResults(),
       ...mcp,
       headers: {},
       organization: inertTurnSpaces(),
@@ -379,7 +378,7 @@ describe("a tool result over the transcript's entry limit", () => {
       { subscribe: (fn) => (listener = fn) },
       {
         onEntry: (entry) => void entries.push(entry),
-        toolResponse: chatToolResponse,
+        toolResponse: (_name, result, isError) => chatToolResponse(result, isError),
         toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       },
     );

@@ -27,8 +27,7 @@ import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/pl
 import { authorNow } from "../../../../src/services/chat-messages/author.ts";
 import { reachOf } from "../../../../src/services/chat-messages/reach.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
-import { openTurnLargeResults } from "../../../../src/services/chat-messages/large-results.ts";
-import { MESSAGE } from "../../../unit/services/chat-messages/turn-fixture.ts";
+import { MESSAGE, messageLargeResults } from "../../../unit/services/chat-messages/turn-fixture.ts";
 
 await registerTestPlatformApp();
 
@@ -106,7 +105,7 @@ async function fileTools() {
     conversationSpaces: spaceIds,
   });
   const built = await buildPlatformMcpTools({
-    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
+    largeResults: messageLargeResults(),
     ...platformMcpAccess(caller.orgId, authorization),
     organization,
     fileDelivery: { image: false, pdf: false },

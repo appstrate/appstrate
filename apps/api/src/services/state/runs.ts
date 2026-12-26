@@ -675,10 +675,7 @@ async function enforceOrgConcurrencyCap(tx: DbTx, scope: SpaceScope): Promise<vo
  * Exact under the per-org admission lock; the proxy and chat seams read
  * unlocked and may admit one call that races the stamp.
  */
-export async function isOrgDeletionReserved(
-  executor: DbTx | typeof db,
-  orgId: string,
-): Promise<boolean> {
+async function isOrgDeletionReserved(executor: DbTx | typeof db, orgId: string): Promise<boolean> {
   const [org] = await executor
     .select({ deletingAt: organizations.deletingAt })
     .from(organizations)
@@ -688,7 +685,7 @@ export async function isOrgDeletionReserved(
 }
 
 /** The refusal every admission seam answers a reserved organization with. */
-export function orgDeletingError(): ApiError {
+function orgDeletingError(): ApiError {
   return new ApiError({
     status: 409,
     code: "org_deleting",
@@ -1821,6 +1818,13 @@ export async function listRecentForActor(
  * an agent reports must be the caller's own, not whatever a colleague fired. It leaves messages out.
  */
 export async function getLastRun(scope: SpaceScope, packageId: string, visibility: SQL) {
+  const conditions = [
+    eq(runs.packageId, packageId),
+    eq(runs.orgId, scope.orgId),
+    eq(runs.spaceId, scope.spaceId),
+    visibility,
+  ];
+
   const [row] = await db
     .select({
       id: runs.id,
@@ -1829,14 +1833,7 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
       duration: runs.duration,
     })
     .from(runs)
-    .where(
-      and(
-        eq(runs.packageId, packageId),
-        eq(runs.orgId, scope.orgId),
-        eq(runs.spaceId, scope.spaceId),
-        visibility,
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(desc(runs.startedAt))
     .limit(1);
   return row ?? null;

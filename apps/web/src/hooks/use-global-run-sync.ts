@@ -239,31 +239,6 @@ export function refreshEndedRun(qc: QueryClient, orgId: string, spaceId: string)
   void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
 }
 
-/**
- * The run lists that show the messages of the reader's conversations. This stream carries no
- * `run_update` of a message: their conversation's `chat_session_update` moves these lists instead.
- * Throttled as the frames of any other run ({@link createBroadInvalidator}). Exported for its test.
- */
-export function createMessageListInvalidator(
-  getQueryClient: () => QueryClient,
-  orgId: string,
-  delayMs = RUN_LIST_WINDOW_MS,
-): KeyedThrottle<void> {
-  const [family, org] = paginatedRunsKeys.inOrg(orgId);
-  return createKeyedThrottle(
-    () =>
-      void applyCacheEffects(getQueryClient(), [
-        {
-          refresh: ([keyFamily, keyOrg, , filters]) =>
-            keyFamily === family &&
-            keyOrg === org &&
-            (filters as { messages?: boolean } | undefined)?.messages === true,
-        },
-      ]),
-    { delayMs, leading: false },
-  );
-}
-
 /** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
 const ORG_WIDE_RUN_READS = [
   ["get", "/api/runs"],
@@ -435,7 +410,6 @@ function useOrgStream(channels: string | null) {
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
     const chatSessions = createChatSessionInvalidator(() => qcRef.current);
-    const messageLists = createMessageListInvalidator(() => qcRef.current, orgId);
 
     const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
@@ -450,7 +424,8 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
-          messageLists.schedule();
+          // The run lists that show the conversation's messages: no `run_update` carries one.
+          broad.schedule(paginatedRunsKeys.inOrg(orgId));
         }
       },
       // A refused persona also ends the preview the banner still claims.
@@ -462,7 +437,6 @@ function useOrgStream(channels: string | null) {
       controller.abort();
       broad.dispose();
       chatSessions.dispose();
-      messageLists.dispose();
     };
   }, [orgId, viewAs, channels]);
 }

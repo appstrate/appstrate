@@ -79,7 +79,7 @@ export async function assertAgentIntegrationScopesValid(
  * - `"stored"` — the manifest is already persisted (PATCH content-only
  *   carry-forward; publishing an existing draft). NO `type` gate: stored
  *   artifacts are tolerated on read, and gating here would make a
- *   legacy drifted draft permanently un-publishable. A retired `dependencies`
+ *   drifted draft permanently un-publishable. A retired `dependencies`
  *   key is tolerated so such a draft stays editable and publishable.
  *
  * `direction` is orthogonal to `opts.requireCallableTools`: it says where the

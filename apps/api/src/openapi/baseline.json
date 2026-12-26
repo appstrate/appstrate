@@ -20979,6 +20979,11 @@
     "/api/orgs/{orgId}/assistant": {
       "get": {
         "operationId": "getAssistant",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21025,6 +21030,11 @@
       },
       "post": {
         "operationId": "openAssistant",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21095,6 +21105,11 @@
       },
       "patch": {
         "operationId": "updateAssistant",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21128,7 +21143,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version."
+                    "description": "The whole list (`@scope/name`) of the skills loaded with every message. A skill added needs a published version, and to be active in the caller's personal space, where what their teams give them is active too."
                   },
                   "model_id": {
                     "type": ["string", "null"],
@@ -21221,6 +21236,11 @@
     "/api/orgs/{orgId}/assistant/memories": {
       "get": {
         "operationId": "listAssistantMemories",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21284,6 +21304,11 @@
       },
       "delete": {
         "operationId": "clearAssistantMemories",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21325,6 +21350,11 @@
     "/api/orgs/{orgId}/assistant/memories/{id}": {
       "patch": {
         "operationId": "updateAssistantMemory",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21359,7 +21389,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 20000,
-                    "description": "The new text. A memory without `key` holds at most 2,000 characters."
+                    "description": "The new text. A memory without `key` holds at most 2000 characters."
                   }
                 }
               }
@@ -21404,6 +21434,11 @@
       },
       "delete": {
         "operationId": "deleteAssistantMemory",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21458,6 +21493,11 @@
     "/api/orgs/{orgId}/assistant/proposals/{id}": {
       "get": {
         "operationId": "getAssistantProposal",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -21512,12 +21552,17 @@
     "/api/orgs/{orgId}/assistant/proposals/{id}/accept": {
       "post": {
         "operationId": "acceptAssistantProposal",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
         "tags": ["Organizations"],
         "summary": "Apply a change the caller's assistant proposed",
-        "description": "Applies every change of the card or none, with the rights the caller holds now: an integration takes `agents:write` in their personal space (`integrations:connect` too when it names an account), a schedule `schedules:write` (`schedules:delete` to remove one). A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "description": "Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
         "parameters": [
           {
             "$ref": "#/components/parameters/OrgIdPath"
@@ -21590,6 +21635,11 @@
     "/api/orgs/{orgId}/assistant/proposals/{id}/refuse": {
       "post": {
         "operationId": "refuseAssistantProposal",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -58907,9 +58957,9 @@
           "status",
           "reason",
           "changes",
+          "required_permissions",
           "chat_session_id",
           "runId",
-          "outcome",
           "createdAt",
           "decided_at"
         ],
@@ -59162,26 +59212,19 @@
               ]
             }
           },
+          "required_permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What accepting it takes in the person's personal space, as `<resource>:<action>`."
+          },
           "chat_session_id": {
             "type": "string"
           },
           "runId": {
             "type": "string",
             "description": "The run that proposed it."
-          },
-          "outcome": {
-            "type": ["object", "null"],
-            "description": "Of an applied proposal.",
-            "required": ["schedule_ids"],
-            "properties": {
-              "schedule_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The schedules it created, in the order of `changes`."
-              }
-            }
           },
           "createdAt": {
             "type": "string",

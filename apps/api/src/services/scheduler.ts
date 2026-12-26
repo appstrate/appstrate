@@ -69,7 +69,7 @@ interface ScheduleJobData {
  * fields (createdAt, *Id, userId) stay camelCase; domain-specific fields
  * use snake_case.
  */
-function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto {
+export function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto {
   return {
     id: row.id,
     packageId: row.packageId,

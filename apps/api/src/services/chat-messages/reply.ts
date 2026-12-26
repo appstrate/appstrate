@@ -10,6 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs, spaces } from "@appstrate/db/schema";
+import type { ReplyOrigin } from "@appstrate/core/module";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { readableSpaceIds } from "@appstrate/shared-types/chat/conversation-spaces";
 import { conflict, notFound, type ApiError } from "../../lib/errors.ts";
@@ -18,12 +19,6 @@ import { reachedSpaces } from "../../lib/reachable-spaces.ts";
 import { isDashboardSession } from "../../middleware/require-dashboard-session.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { isChatMessage } from "./is-chat-message.ts";
-
-export interface ReplyOrigin {
-  headRunId: string;
-  /** What the run read: its own space, and those it acted in. The conversation starts with them. */
-  spaceIds: string[];
-}
 
 /** What a reply to `runId` starts from, or the refusal of one. */
 async function judgeReply(
