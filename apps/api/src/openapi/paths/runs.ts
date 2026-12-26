@@ -563,6 +563,7 @@ const canonicalRunsPaths = {
             "The launch conflicts with the current state:\n" +
             "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
+            "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
@@ -1884,7 +1885,7 @@ const canonicalRunsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created.",
+            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created. `assistant_not_launchable_here`: a personal assistant runs on the platform alone.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },

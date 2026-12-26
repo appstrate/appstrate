@@ -4,6 +4,7 @@ import { packageTypeValues, RUN_SIZES } from "@appstrate/db/schema";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 import { APPEARANCE_COLORS, ICON_MAX_LENGTH } from "@appstrate/core/appearance";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
+import { ASSISTANT_DASHBOARD_ONLY } from "../responses.ts";
 import {
   CREDENTIAL_PROXY_OPEN_DESCRIPTION,
   EMOJI_ICON_WRITE_RULE,
@@ -594,7 +595,7 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
+            "The package has no published version to place (`package_has_no_version`), or is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -686,8 +687,7 @@ export const spacesPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           $ref: "#/components/responses/Forbidden",
-          description:
-            "The caller lacks the package type's `configure` grant in this space — for a skill, `skills:write`.",
+          description: `The caller lacks the package type's \`configure\` grant in this space — for a skill, \`skills:write\`. ${ASSISTANT_DASHBOARD_ONLY}`,
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },

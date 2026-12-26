@@ -90,13 +90,13 @@ const connectionCallSchema = {
     runId: {
       type: ["string", "null"],
       description:
-        "The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any.",
+        "The run that made the call, or that it declared (`X-Run-Id`), if any. A chat message is a run: " +
+        "it is named to the person who wrote it, and null for anyone else.",
     },
     chat_session_id: {
       type: ["string", "null"],
       description:
-        "The chat conversation that issued the call, if any. Null when the call declared a run " +
-        "(at most one of `runId` and `chat_session_id` is set).",
+        "The chat conversation whose message made the call, if any. `runId` is then that message.",
     },
     method: { type: "string", description: "The call's HTTP method." },
     host: {

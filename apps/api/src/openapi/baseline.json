@@ -2829,7 +2829,7 @@
             }
           },
           "409": {
-            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
+            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -5625,7 +5625,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created.",
+            "description": "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created. `assistant_not_launchable_here`: a personal assistant runs on the platform alone.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -8111,7 +8111,7 @@
         },
         "tags": ["Realtime"],
         "summary": "SSE: one run's or one conversation's transcript",
-        "description": "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\nEvents (data schemas: `x-sse-events` of the `200` response):\n- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (no part carries its provider's signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n- `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.\n- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n- `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.\n- `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame).\n- `path_changed` — a conversation's transcript only, with empty data: it goes on from another version of a message, and what the client holds is no longer its current path. The stream then closes: read the transcript again from its start, then reconnect.\n- `ping` — keep-alive with empty data, on connect and every 30s.\n\nOnce the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\nOnly a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\nPosition: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\nAccess, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.\n\nWithheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.\n\nA reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.\n\nAccess, for a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
+        "description": "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\nEvents (data schemas: `x-sse-events` of the `200` response):\n- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (no part carries its provider's signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n- `partial` — the assistant message being streamed, every piece up to `seq`, sent when the stream joins it midway, or when its first pieces were held until the message before it was stored. `message` keys it; `turn_id` is the run id, a chat message being a run.\n- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n- `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.\n- `end` — a run's transcript only, with empty data: the run is over and every entry was sent. The stream then closes; do not reconnect (an `EventSource` reconnects on its own: close it on this frame).\n- `path_changed` — a conversation's transcript only, with empty data: it goes on from another version of a message, and what the client holds is no longer its current path. The stream then closes: read the transcript again from its start, then reconnect.\n- `ping` — keep-alive with empty data, on connect and every 30s.\n\nOnce the run reaches a terminal status, the stream sends the entries stored since the last one sent, then `end`; for a run already over, the stored entries after the position, then `end`.\n\nOnly a run hosted by this platform streams `partial` and `delta`; a run executed elsewhere (`POST /api/runs/remote`) streams its entries only.\n\nPosition: the `Last-Event-ID` header wins; else `after`; neither starts at the first entry. A position that is not a non-negative integer is a 400.\n\nAccess, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.\n\nWithheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.\n\nA reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.\n\nAccess, for a conversation: the dashboard session cookie only (anything else is 401), with `orgId`; the conversation is served exactly when the chat module would open it to the caller, and 404 otherwise.",
         "parameters": [
           {
             "name": "runId",
@@ -8776,7 +8776,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions — including `forbidden` with `param: actor` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) names another member as `actor`, or when a caller who is neither an API key nor a holder of `api-keys:create` names an end user, and `draft_not_writable` when `version_override` is `draft` and the caller cannot WRITE the agent, or a `dependency_overrides` entry is `draft` on a dependency they cannot WRITE (the message names it). Authority is checked at this write; the scheduler does not re-check at fire time."
+            "description": "Insufficient permissions — including `forbidden` with `param: actor` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) names another member as `actor`, or when a caller who is neither an API key nor a holder of `api-keys:create` names an end user, and `draft_not_writable` when `version_override` is `draft` and the caller cannot WRITE the agent, or a `dependency_overrides` entry is `draft` on a dependency they cannot WRITE (the message names it). Authority is checked at this write; the scheduler does not re-check at fire time.\n\nOn a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NoPublishedVersion",
@@ -9081,7 +9081,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) patches a schedule running as another member (any field), or (with `param: actor`) changes `actor` to another member; a schedule running as an end user, and `actor` naming one, take an API key or `api-keys:create` instead; and `draft_not_writable` when the patch CHANGES `version_override` to `draft` and the caller cannot WRITE the agent, or changes a `dependency_overrides` entry to `draft` on a dependency they cannot WRITE. A value identical to the one already stored is an echo, not a decision, and is not judged."
+            "description": "Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) patches a schedule running as another member (any field), or (with `param: actor`) changes `actor` to another member; a schedule running as an end user, and `actor` naming one, take an API key or `api-keys:create` instead; and `draft_not_writable` when the patch CHANGES `version_override` to `draft` and the caller cannot WRITE the agent, or changes a `dependency_overrides` entry to `draft` on a dependency they cannot WRITE. A value identical to the one already stored is an echo, not a decision, and is not judged.\n\nOn a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NoPublishedVersion",
@@ -9161,7 +9161,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) deletes a schedule running as another member, or when a caller who is neither an API key nor a holder of `api-keys:create` deletes one running as an end user."
+            "description": "Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) deletes a schedule running as another member, or when a caller who is neither an API key nor a holder of `api-keys:create` deletes one running as an end user.\n\nOn a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -28174,7 +28174,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`)."
+            "description": "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
@@ -28260,7 +28260,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`)."
+            "description": "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -34020,7 +34020,7 @@
             "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
-            "description": "One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning).",
+            "description": "One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning). A package that is a personal assistant: `assistant_not_shareable`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -34158,7 +34158,7 @@
             "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
-            "description": "The import conflicts with an existing package. The problem's `code` says how:\n\n- `draft_overwrite`: the package has unpublished draft changes the import would overwrite. `active_version` is the version the draft declares; `version` is present when a published version of that number differs too.\n- `integrity_mismatch`: the published `version` exists with different content.\n- `skill_unchanged`: the skill already exists with identical content.\n- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n- `name_collision`: the id belongs to a system package or to another organization.\n\n`force=true` overwrites what `draft_overwrite` and `integrity_mismatch` name.",
+            "description": "The import conflicts with an existing package. The problem's `code` says how:\n\n- `draft_overwrite`: the package has unpublished draft changes the import would overwrite. `active_version` is the version the draft declares; `version` is present when a published version of that number differs too.\n- `integrity_mismatch`: the published `version` exists with different content.\n- `skill_unchanged`: the skill already exists with identical content.\n- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n- `name_collision`: the id belongs to a system package or to another organization.\n- `assistant_not_shareable`: the id is a personal assistant's.\n\n`force=true` overwrites what `draft_overwrite` and `integrity_mismatch` name.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -34303,7 +34303,7 @@
             "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
-            "description": "The import conflicts with an existing package. The problem's `code` says how:\n\n- `draft_overwrite`: the package has unpublished draft changes the import would overwrite. `active_version` is the version the draft declares; `version` is present when a published version of that number differs too.\n- `integrity_mismatch`: the published `version` exists with different content.\n- `skill_unchanged`: the skill already exists with identical content.\n- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n- `name_collision`: the id belongs to a system package or to another organization.\n\nThis operation has no option to force the import: publish or discard the draft changes, or raise the version in the source manifest, then import again.",
+            "description": "The import conflicts with an existing package. The problem's `code` says how:\n\n- `draft_overwrite`: the package has unpublished draft changes the import would overwrite. `active_version` is the version the draft declares; `version` is present when a published version of that number differs too.\n- `integrity_mismatch`: the published `version` exists with different content.\n- `skill_unchanged`: the skill already exists with identical content.\n- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n- `name_collision`: the id belongs to a system package or to another organization.\n- `assistant_not_shareable`: the id is a personal assistant's.\n\nThis operation has no option to force the import: publish or discard the draft changes, or raise the version in the source manifest, then import again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -36503,7 +36503,7 @@
             "$ref": "#/components/responses/SpaceNotFound"
           },
           "409": {
-            "description": "The draft is unchanged, or the version already exists (`no_changes`, `version_exists`).",
+            "description": "The draft is unchanged, or the version already exists (`no_changes`, `version_exists`), or the agent is a personal assistant (`assistant_not_shareable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37027,7 +37027,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json.",
+            "description": "The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). Or the package is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37161,7 +37161,7 @@
             "description": "No such package, or a `space_ids` entry that is not a space of the organization or that the caller cannot see."
           },
           "409": {
-            "description": "The package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json.",
+            "description": "The package has no published version to offer or place (`package_has_no_version` — publish one, then retry), or is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38918,7 +38918,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
+            "description": "The package has no published version to place (`package_has_no_version`), or is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39063,7 +39063,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The caller lacks the package type's `configure` grant in this space — for a skill, `skills:write`."
+            "description": "The caller lacks the package type's `configure` grant in this space — for a skill, `skills:write`. On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`)."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -45381,11 +45381,11 @@
                               },
                               "runId": {
                                 "type": ["string", "null"],
-                                "description": "The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any."
+                                "description": "The run that made the call, or that it declared (`X-Run-Id`), if any. A chat message is a run: it is named to the person who wrote it, and null for anyone else."
                               },
                               "chat_session_id": {
                                 "type": ["string", "null"],
-                                "description": "The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set)."
+                                "description": "The chat conversation whose message made the call, if any. `runId` is then that message."
                               },
                               "method": {
                                 "type": "string",
@@ -45744,11 +45744,11 @@
                               },
                               "runId": {
                                 "type": ["string", "null"],
-                                "description": "The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any."
+                                "description": "The run that made the call, or that it declared (`X-Run-Id`), if any. A chat message is a run: it is named to the person who wrote it, and null for anyone else."
                               },
                               "chat_session_id": {
                                 "type": ["string", "null"],
-                                "description": "The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set)."
+                                "description": "The chat conversation whose message made the call, if any. `runId` is then that message."
                               },
                               "method": {
                                 "type": "string",
@@ -46139,11 +46139,11 @@
                               },
                               "runId": {
                                 "type": ["string", "null"],
-                                "description": "The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any."
+                                "description": "The run that made the call, or that it declared (`X-Run-Id`), if any. A chat message is a run: it is named to the person who wrote it, and null for anyone else."
                               },
                               "chat_session_id": {
                                 "type": ["string", "null"],
-                                "description": "The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set)."
+                                "description": "The chat conversation whose message made the call, if any. `runId` is then that message."
                               },
                               "method": {
                                 "type": "string",
@@ -62361,7 +62361,7 @@
         }
       },
       "Forbidden": {
-        "description": "The caller lacks the permission this operation requires (`forbidden`), is not a member of the organization (`forbidden`), or has no role in the space of `X-Space-Id` (`not_a_space_member`).",
+        "description": "The caller lacks the permission this operation requires (`forbidden`), is not a member of the organization (`forbidden`), or has no role in the space of `X-Space-Id` (`not_a_space_member`). On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).",
         "content": {
           "application/problem+json": {
             "schema": {

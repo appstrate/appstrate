@@ -33,9 +33,8 @@ export const transcriptEntries = pgTable(
     runId: text("run_id"),
     chatSessionId: text("chat_session_id"),
     /**
-     * The turn the entry belongs to: the run id for a run's entries; in a conversation alone,
-     * `trn_<32 hex>` for a chat turn (one migrated from `chat_messages` by script 0074 hashes it
-     * from the conversation and message ids) and `run_notice_<run id>` for a run's notice.
+     * The turn the entry belongs to: the run id for a run's entries, a chat message's included;
+     * `run_notice_<run id>` for a run's notice, in a conversation alone.
      */
     turnId: text("turn_id").notNull(),
     kind: text("kind").notNull().$type<TranscriptEntryBody["kind"]>(),

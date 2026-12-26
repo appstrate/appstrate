@@ -34,7 +34,8 @@ const IMPORT_CONFLICT_CODES =
   "- `integrity_mismatch`: the published `version` exists with different content.\n" +
   "- `skill_unchanged`: the skill already exists with identical content.\n" +
   "- `version_not_higher`: the version is new but lower than the highest published one. Nothing forces it: raise the version in the manifest. It is checked before the two overwrites.\n" +
-  "- `name_collision`: the id belongs to a system package or to another organization.";
+  "- `name_collision`: the id belongs to a system package or to another organization.\n" +
+  "- `assistant_not_shareable`: the id is a personal assistant's.";
 
 /** The 409 both import routes answer: a problem naming what the import would overwrite. */
 const importConflictProblem = {
@@ -582,7 +583,7 @@ export const packagesPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning).",
+            "One or more embedded packages collide with existing ones (same identity + different integrity, or owned by another org): `bundle_conflict`. A root whose version is new but lower than the highest published one: `version_not_higher` (a dependency in that case is left as the org has it, with a warning). A package that is a personal assistant: `assistant_not_shareable`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2044,7 +2045,7 @@ export const packagesPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "The draft is unchanged, or the version already exists (`no_changes`, `version_exists`).",
+            "The draft is unchanged, or the version already exists (`no_changes`, `version_exists`), or the agent is a personal assistant (`assistant_not_shareable`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2390,7 +2391,7 @@ export const packagesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json.",
+            "The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). Or the package is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2507,7 +2508,7 @@ export const packagesPaths = {
         },
         "409": {
           description:
-            "The package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json.",
+            "The package has no published version to offer or place (`package_has_no_version` — publish one, then retry), or is a personal assistant (`assistant_not_shareable`). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

@@ -11,11 +11,10 @@
  * an entry it cannot read, so adding a step type or a field is a change older readers skip.
  *
  * Turns. A turn is one input from outside (a person's message; a run's launch by a person, a
- * schedule or an API caller) and everything the agent does until it settles. A chat turn's id is
- * minted by the platform when the person's message arrives (`trn_` + 32 hex): the `user` entry
- * and every entry answering it carry it. A notice the platform posts into a conversation outside
- * any turn (a run that finished after its turn) is a turn of its own, `run_notice_` + the run id.
- * A run has exactly one turn, whose id is the run id. A prompt the
+ * schedule or an API caller) and everything the agent does until it settles. A run has exactly one
+ * turn, whose id is the run id; a chat message is a run, so the `user` entry and every entry
+ * answering it carry that id. A notice the platform posts into a conversation outside any turn (a
+ * run that finished after its turn) is a turn of its own, `run_notice_` + the run id. A prompt the
  * platform injects into a loop (a run's output re-prompt or deadline nudge, the chat's final
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message. A
  * chat turn the platform starts because runs ended opens on one too ({@link RUNS_ENDED_REASON}).

@@ -161,6 +161,10 @@ export const mcpUntrustedOriginContent = jsonRpcErrorContent();
 /**
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.
  */
+/** Every write naming an agent, a skill or a schedule can answer it (`services/assistant/lock.ts`). */
+export const ASSISTANT_DASHBOARD_ONLY =
+  "On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).";
+
 export const responses = {
   ModelConfigNotResolved: {
     description:
@@ -223,7 +227,7 @@ export const responses = {
     description:
       "The caller lacks the permission this operation requires (`forbidden`), is not a member of " +
       "the organization (`forbidden`), or has no role in the space of `X-Space-Id` " +
-      "(`not_a_space_member`).",
+      `(\`not_a_space_member\`). ${ASSISTANT_DASHBOARD_ONLY}`,
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },
