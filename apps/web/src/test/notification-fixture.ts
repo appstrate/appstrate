@@ -23,6 +23,15 @@ const KINDS: { [K in Kind]: Pick<Of<K>, "subject" | "runId" | "payload"> } = {
     ...run,
     payload: { packageId: "@acme/worker", agent_name: "Stamped", status: "failed" },
   },
+  run_input_required: {
+    ...run,
+    payload: {
+      packageId: "@acme/worker",
+      agent_name: "Stamped",
+      question: "Quelle période ?",
+      questions_count: 1,
+    },
+  },
   agent_message: {
     ...run,
     payload: {

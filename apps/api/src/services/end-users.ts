@@ -318,6 +318,21 @@ export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promi
     }
     await enqueueStorageDeletion(tx, storageJobs);
 
+    // Cascade-owned rows are removed; runs survive with end_user_id set null.
+    const deleted = await tx
+      .delete(endUsers)
+      .where(
+        and(
+          eq(endUsers.id, endUserId),
+          eq(endUsers.orgId, scope.orgId),
+          eq(endUsers.spaceId, scope.spaceId),
+        ),
+      )
+      .returning({ id: endUsers.id });
+    if (deleted.length === 0) throw notFound("End-user not found");
+
+    // Last: whoever settles or ends a run holds it, then its notice, and the delete above waits for
+    // their runs.
     await tx
       .delete(notifications)
       .where(
@@ -338,19 +353,6 @@ export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promi
           eq(runReads.spaceId, scope.spaceId),
         ),
       );
-
-    // Cascade-owned rows are removed; runs survive with end_user_id set null.
-    const deleted = await tx
-      .delete(endUsers)
-      .where(
-        and(
-          eq(endUsers.id, endUserId),
-          eq(endUsers.orgId, scope.orgId),
-          eq(endUsers.spaceId, scope.spaceId),
-        ),
-      )
-      .returning({ id: endUsers.id });
-    if (deleted.length === 0) throw notFound("End-user not found");
   });
   await settleToolReviews({ orgId: scope.orgId });
 

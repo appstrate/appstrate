@@ -31,7 +31,7 @@ const READ_STATES = ["unread"] as const;
 
 /** The kinds the history filters on, and the wire types each one stands for. */
 const GROUPS = {
-  runs: { label: "notifications.group.runs", types: ["run_failed"] },
+  runs: { label: "notifications.group.runs", types: ["run_failed", "run_input_required"] },
   messages: { label: "notifications.group.messages", types: ["agent_message"] },
   connections: {
     label: "notifications.group.connections",

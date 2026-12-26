@@ -670,7 +670,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         // The run's read state (`run_reads`) and its bell entry commit WITH the
         // terminal status: the status change is what tells a client the run is
         // over, and a run-detail page marks the run read on that signal.
-        await recordRunFinished(scope, run.id, tx);
+        await recordRunFinished(scope, run.id, tx, asked?.questions);
       }
       // The run's last transcript entry commits with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.

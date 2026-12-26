@@ -274,16 +274,17 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 | `previous_response_id`    | The runs that [continue](/features/continuing-runs) that run directly (Preview).                                                                |
 | `in_conversation`         | `true` for the runs of a [conversation held with runs](/features/continuing-runs#following-the-conversation), `false` for the others (Preview). |
 | `conversation_id`         | The run that opened that conversation, and every run that continues it (Preview).                                                               |
+| `awaiting_answer=me`      | The runs that wait for [your answer](/features/continuing-runs#answer-a-run-that-asked) (Preview).                                              |
 
 `include_messages=true` adds the messages of your own [chat](/using-appstrate/chat) conversations, each of which is a run of your assistant (Preview): they are left out otherwise, and their `message_session_id` names the conversation. Nobody but you, signed in to the dashboard, can read them, whatever their permissions. In the web app, set the **Chat messages** filter to **Show**: each of these lines links to its conversation.
 
 Three other lists exist:
 
-- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `include_messages`, `in_conversation` and `conversation_id` (Preview for the last four).
+- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `include_messages`, `in_conversation`, `conversation_id` and `awaiting_answer` (Preview for the last five).
 - `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
 - `GET /api/orgs/{orgId}/runs/summary` takes those filters and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
 
-A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation` and `conversation_id` (Preview for the last two).
+A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation`, `conversation_id` and `awaiting_answer` (Preview for the last three).
 
 Every run list, a schedule's included, accepts `fold=conversation` (Preview): one row per conversation, its latest run among those the filters keep. A run in no conversation keeps its row. `total`, `hasMore` and `startingAfter` then count these rows. The summary does not take it. A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it: to export every run, list without `fold`.
 

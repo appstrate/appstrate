@@ -113,6 +113,14 @@ export const parameters = {
       "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
     schema: { type: "string" },
   },
+  RunAwaitingAnswer: {
+    name: "awaiting_answer",
+    in: "query" as const,
+    required: false,
+    description:
+      "`me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+    schema: { type: "string", enum: ["me"] },
+  },
   RunFold: {
     name: "fold",
     in: "query" as const,

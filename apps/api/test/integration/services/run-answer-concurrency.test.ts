@@ -7,25 +7,31 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { eq, sql } from "drizzle-orm";
-import { chatSessions, packages, runs } from "@appstrate/db/schema";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { chatSessions, notifications, packages, runs } from "@appstrate/db/schema";
 import { toRows } from "@appstrate/db/client";
 import type { ApiError } from "../../../src/lib/errors.ts";
+import type { Actor } from "../../../src/lib/actor.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
+import { removeMember } from "../../../src/services/organizations.ts";
 import { abandonRun } from "../../../src/services/run-abandon.ts";
 import { resolveRunContinuation } from "../../../src/services/run-continuation.ts";
+import { settleAskingRun } from "../../../src/services/run-answer.ts";
 import { initRunLimits } from "../../../src/services/run-limits.ts";
+import { deleteEndUser } from "../../../src/services/end-users.ts";
+import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
+import { deleteSpace } from "../../../src/services/spaces.ts";
 import { createRun, deletePackageRuns } from "../../../src/services/state/runs.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
+import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { PERIOD, seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { messageClaim, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
-import { seedAgent } from "../../helpers/seed.ts";
+import { seedAgent, seedEndUser, seedOrgModelProviderKey, seedSpace } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 
 initRunLimits();
@@ -47,15 +53,13 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
     asked = await ask();
   });
 
-  /** Another run of the agent that asks. */
-  const ask = async (overrides: Parameters<typeof seedAskingTurn>[2] = {}) =>
-    (
-      await seedAskingTurn(ctx, agent, {
-        spaceId: scope.spaceId,
-        versionRef: "draft",
-        ...overrides,
-      })
-    ).id;
+  /** Another run of the agent that asks, whose person is told if it waits for them. */
+  async function ask(overrides: Parameters<typeof seedAskingTurn>[2] = {}) {
+    const placed = { spaceId: scope.spaceId, versionRef: "draft", ...overrides };
+    const { id } = await seedAskingTurn(ctx, agent, placed);
+    await recordRunFinished(scope, id, db, [PERIOD]);
+    return id;
+  }
   const person = () => ({ type: "user" as const, id: ctx.user.id });
   const abandon = (runId = asked) => abandonRun(scope, runId, { actor: person(), runId: null });
 
@@ -132,6 +136,64 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
       "run_not_awaiting_answer",
     ]);
     expect([await statusOf(asked), await answersOf(asked)]).toEqual(["cancelled", 0]);
+  });
+
+  it("reads the notice of the question with what settles it, or not at all", async () => {
+    const unread = (runId: string) =>
+      db.$count(notifications, and(eq(notifications.runId, runId), isNull(notifications.readAt)));
+    expect(await unread(asked)).toBe(1);
+    const launch = await answering();
+    await expect(
+      db.transaction(async (tx) => {
+        await settleAskingRun(tx, scope, asked, { actor: person(), runId: null });
+        tx.rollback();
+      }),
+    ).rejects.toThrow();
+    expect(await unread(asked)).toBe(1);
+    expect(await atOnce(launch, abandon)).toEqual(["settled", "run_already_answered"]);
+    expect(await unread(asked)).toBe(0);
+  });
+
+  /** `actor` abandons `runId` while `remove` deletes them, or its space: neither holds what the other waits for. */
+  async function leaving(actor: Actor, runId: string, remove: () => Promise<unknown>) {
+    const held = await holding(lockRun(runId));
+    const abandoning = quiet(abandonRun(scope, runId, { actor, runId: null }));
+    await waitsOn(held.pid);
+    const removing = quiet(remove());
+    await waiting(2);
+    await held.release();
+    await abandoning;
+    await removing;
+    expect(await db.$count(notifications, eq(notifications.runId, runId))).toBe(0);
+    return statusOf(runId);
+  }
+
+  it("an abandon by an end-user being deleted: both end, no notice left", async () => {
+    const { id } = await seedEndUser(scope);
+    const runId = await ask({ userId: null, endUserId: id });
+    const status = await leaving({ type: "end_user", id }, runId, () => deleteEndUser(scope, id));
+    expect(status).toBe("cancelled");
+  });
+
+  it("an abandon by a member being removed, whose own model served the run: the same", async () => {
+    const { user } = await memberContext(ctx, "member", "operator");
+    const { orgId } = ctx;
+    const { id: modelCredentialId } = await seedOrgModelProviderKey({
+      orgId,
+      ownerUserId: user.id,
+    });
+    const runId = await ask({ userId: user.id, modelCredentialId });
+    const remover = { userId: ctx.user.id, firstPartySession: true };
+    const remove = () => removeMember(orgId, user.id, remover);
+    expect(await leaving({ type: "user", id: user.id }, runId, remove)).toBe("cancelled");
+  });
+
+  it("an abandon in a space being deleted: both end, the run gone", async () => {
+    const { id: spaceId } = await seedSpace({ orgId: ctx.orgId });
+    scope = { orgId: ctx.orgId, spaceId };
+    expect(await leaving(person(), await ask(), () => deleteSpace(ctx.orgId, spaceId))).toBe(
+      undefined,
+    );
   });
 
   it("two abandons: once", async () => {

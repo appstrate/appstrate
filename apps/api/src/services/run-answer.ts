@@ -10,15 +10,17 @@
  * prepared and once under the lock ({@link settleAskingRun}) in the transaction that settles it.
  */
 
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notExists, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
+import { actorFilter, actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
-import { isChatMessage } from "./chat-messages/is-chat-message.ts";
+import { isChatMessage, notChatMessage } from "./chat-messages/is-chat-message.ts";
+import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
  * Whom a run that asked waits for: the person or the end-user it acts for, the exchange of the run
@@ -143,6 +145,36 @@ export async function awaitedAnswerer(
   return answered > 0 || !reached.has(spaceId) ? null : expected;
 }
 
+const answering = alias(runs, "answering");
+
+/**
+ * {@link awaitedAnswerer} as a condition on `runs`: those of `spaceIds` that wait for `actor`, the
+ * person or the end-user they act for. `test/integration/services/awaiting-answer.test.ts` holds the
+ * two together.
+ */
+export async function awaitsAnswerOf(
+  actor: Actor | null,
+  orgId: string,
+  spaceIds: readonly string[],
+): Promise<SQL> {
+  const reached = actor && (await actorRunSpaces(actor, orgId, spaceIds));
+  if (!reached?.size) return sql`false`;
+  return and(
+    eq(runs.status, "input_required"),
+    inArray(runs.spaceId, [...reached]),
+    actorFilter(actor!, runs),
+    notChatMessage(),
+    isNull(runs.rootRunId),
+    isNull(runs.originChatSessionId),
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(answering)
+        .where(and(eq(answering.previousRunId, runs.id), eq(answering.orgId, runs.orgId))),
+    ),
+  )!;
+}
+
 export const notAwaitingAnswer = (run: Pick<AskingRow, "id" | "status">) =>
   conflict("run_not_awaiting_answer", `Run '${run.id}' waits for no answer (${run.status})`);
 
@@ -198,6 +230,7 @@ export async function answerRefusal(
  * Hold a run that asked until `tx` ends, which answers or abandons it, or refuse. Whoever comes
  * second waits here, then finds what the first one did. "No key update": the run that continues it
  * holds it "for key share" by its foreign key, and so does a claim that comes after this one.
+ * The notice of its question is read with it: every way to settle a run comes through here.
  *
  * Its place among the locks: `docs/architecture/ASSISTANT.md` § "Lock order".
  */
@@ -215,4 +248,5 @@ export async function settleAskingRun(
     .for("no key update");
   if (!run) throw notFound("Run not found");
   await assertAwaits(tx, scope.orgId, run, door);
+  await readQuestionNotice(tx, runId);
 }

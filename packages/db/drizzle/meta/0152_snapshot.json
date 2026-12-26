@@ -6177,7 +6177,7 @@
         },
         "notifications_type_valid": {
           "name": "notifications_type_valid",
-          "value": "type IN ('run_failed', 'agent_message', 'credential_needs_reconnection', 'integration_tools_review', 'connection_scopes_requested', 'connection_requested')"
+          "value": "type IN ('run_failed', 'run_input_required', 'agent_message', 'credential_needs_reconnection', 'integration_tools_review', 'connection_scopes_requested', 'connection_requested')"
         }
       },
       "isRLSEnabled": false

@@ -64,7 +64,7 @@ function notificationOf(kind: string, payload: Record<string, unknown>) {
 
 /**
  * The feed's entries: what needs the recipient's attention, decided when it is
- * written. A finished run is notified only when it failed or timed out; its
+ * written. A finished run is notified only when it failed, timed out or asked something; its
  * read state (`unread` on a run) is served with the runs.
  */
 const notificationObject = {
@@ -103,6 +103,31 @@ const notificationObject = {
           type: "string",
           format: "date-time",
           description: "When the first of those failures was notified.",
+        },
+      },
+    }),
+    notificationOf("run_input_required", {
+      required: ["packageId", "agent_name", "question", "questions_count"],
+      properties: {
+        packageId: {
+          type: ["string", "null"],
+          description: "The run's agent; null when the run no longer references its agent.",
+        },
+        agent_name: {
+          type: ["string", "null"],
+          description:
+            "The agent's name as stamped on the run, for display when the agent is not listed (an inline run, an agent switched off in the space or deleted).",
+        },
+        question: {
+          type: ["string", "null"],
+          maxLength: 300,
+          description:
+            "The first question the agent asks, cut to 300 characters; all of them, with their choices, are in the `question` of `runId`. Null when the run recorded none.",
+        },
+        questions_count: {
+          type: "integer",
+          minimum: 0,
+          description: "How many questions the agent asks.",
         },
       },
     }),
@@ -370,6 +395,10 @@ const notificationResponse = {
   "404": { $ref: "#/components/responses/NotFound" },
 };
 
+/** What both reads answer of the one kind they do not read. */
+const HELD_QUESTION =
+  "A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it.";
+
 /** The `id` path parameter of a notification. */
 const notificationIdParameter = {
   name: "id",
@@ -386,7 +415,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "List notifications",
       description:
-        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`. No role permission is asked; an API key or other delegated credential needs `runs:read`.',
+        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed, timed out or waits for an answer of the recipient (`run_input_required`); every unread run is `GET /api/runs?unread=true`. No role permission is asked; an API key or other delegated credential needs `runs:read`.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -475,7 +504,9 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "Mark a notification as read",
       description:
-        "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.",
+        "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.\n\n" +
+        HELD_QUESTION +
+        " The answer is `204` all the same, and `read_at` stays null.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -483,7 +514,8 @@ export const notificationsPaths = {
       ],
       responses: {
         "204": {
-          description: "Notification marked as read (idempotent — 204 even if it was already read)",
+          description:
+            "Notification marked as read (idempotent — 204 even if it was already read), or left unread while its run waits for an answer",
           headers: STD_RESPONSE_HEADERS,
         },
         "400": { $ref: "#/components/responses/ValidationError" },
@@ -499,7 +531,9 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "Mark all notifications as read",
       description:
-        "Marks every unread notification of the current recipient's feed read. It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
+        "Marks every unread notification of the current recipient's feed read, but the questions of runs that wait (`run_input_required`). It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.\n\n" +
+        HELD_QUESTION +
+        " `updated_count` does not count it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

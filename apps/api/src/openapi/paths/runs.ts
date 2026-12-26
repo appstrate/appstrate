@@ -177,6 +177,7 @@ const runFilterQueryParameters = [
   { $ref: "#/components/parameters/RunSearch" },
   { $ref: "#/components/parameters/RunInConversation" },
   { $ref: "#/components/parameters/RunConversationId" },
+  { $ref: "#/components/parameters/RunAwaitingAnswer" },
   {
     name: "unread",
     in: "query",
@@ -649,7 +650,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -673,6 +674,7 @@ const canonicalRunsPaths = {
         { $ref: "#/components/parameters/RunSearch" },
         { $ref: "#/components/parameters/RunInConversation" },
         { $ref: "#/components/parameters/RunConversationId" },
+        { $ref: "#/components/parameters/RunAwaitingAnswer" },
         { $ref: "#/components/parameters/RunFold" },
         { $ref: "#/components/parameters/RunFields" },
       ],
@@ -1249,7 +1251,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Mark every run read",
       description:
-        "Marks every unread run of the space read for the caller (read state is per recipient), and the failure notices (`run_failed`) the bell held for them; the messages agents sent stay unread. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
+        "Marks every unread run of the space read for the caller (read state is per recipient), and the failure notices (`run_failed`) the bell held for them; the messages agents sent stay unread, as do the questions of runs that wait (`run_input_required`). Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1285,7 +1287,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Mark a run read",
       description:
-        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

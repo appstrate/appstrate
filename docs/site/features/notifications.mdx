@@ -1,6 +1,6 @@
 ---
 title: Notifications
-description: The in-app inbox that tells people a run failed, an agent wrote to them, or a connection or an integration's tools wait for them, and the unread state of their runs.
+description: The in-app inbox that tells people a run failed or asks them something, an agent wrote to them, or a connection or an integration's tools wait for them, and the unread state of their runs.
 ---
 
 Notifications are the **in-app** inbox of a person or an [end-user](/features/end-users). They are not emails or push messages. To notify an external system, use [webhooks](/features/webhooks).
@@ -9,7 +9,8 @@ Each notification belongs to one **recipient** and one [space](/features/spaces)
 
 <Callout type="info" title="Preview">
   Opening what a notification is about in one click, the page that keeps every notification, the
-  counted failures and the tools named by a review notice are not yet in the latest release.
+  counted failures, the tools named by a review notice and the questions of a run are not yet in the
+  latest release.
 </Callout>
 
 ## What you are notified of
@@ -17,13 +18,14 @@ Each notification belongs to one **recipient** and one [space](/features/spaces)
 | Type                            | When                                                                                                                                           | Recipient                                                                                                          | A click opens                                               |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
 | `run_failed`                    | A run ends `failed` or `timeout`.                                                                                                              | The member or end-user who launched it. For a run with no actor, the organization's owners and admins.             | The run                                                     |
+| `run_input_required`            | A run [ends on a question](/features/continuing-runs#answer-a-run-that-asked), an inline one included.                                         | The one the run waits for, and nobody else: the member or end-user it was launched for.                            | The run                                                     |
 | `agent_message`                 | A running agent calls the `notify` [platform tool](/features/tools#platform-tools).                                                            | The run's recipients, as for `run_failed`, at most once per run.                                                   | The run, with the message at its top                        |
 | `credential_needs_reconnection` | The credential of an integration connection no longer works and cannot be renewed.                                                             | The connection's owner.                                                                                            | The connection, in **Account**                              |
 | `connection_scopes_requested`   | A server refuses a call and [names scopes](/integrations/connecting-accounts#when-a-server-asks-for-more-scopes) the connection does not hold. | The connection's owner.                                                                                            | The connection, in **Account**                              |
 | `connection_requested`          | Someone [asks you to connect](/integrations/connecting-accounts#connection-requests) an integration with a permission set.                     | The members asked.                                                                                                 | The integration's **Connections** tab, on the requested set |
 | `integration_tools_review`      | A remote server lists new or changed tools that [wait for approval](/integrations/remote-tool-approvals#review-the-tools).                     | The writers of the integration's home space, and the other people who decide on integrations for the organization. | The integration's sheet, on its **Tools** tab               |
 
-A scheduled run refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds, ends on a question (`input_required`) or is cancelled is not notified: it is only [unread](#unread-runs). Three kinds of run never raise a failure notice, because their result already reaches whoever launched them: the runs of an inline agent, the runs a chat conversation launched, and [child runs](/features/child-runs) (Preview).
+A scheduled run refused before it starts (a missing package, a connection that no longer resolves) is a `failed` run like any other, and is notified. A run that succeeds or is cancelled is not notified: it is only [unread](#unread-runs). Three kinds of run never raise a failure notice, because their result already reaches whoever launched them: the runs of an inline agent, the runs a chat conversation launched, and [child runs](/features/child-runs) (Preview). A question is notified only when a person or an end-user must answer it: not that of a child run, which the run that launched it answers, nor that of a run a chat launched, answered in the chat.
 
 An agent has `notify` only when its manifest selects it under `integrations_configuration["@appstrate/platform"].tools`; it is not one of the integration's default tools.
 
@@ -37,7 +39,7 @@ A review notice works the same way: a new listing refreshes the unread one with 
 
 The bell, at the top right of the page, counts your unread notifications in every space of the organization where you hold a role, whichever space you are working in. Its panel lists the 20 latest, with a switch between **All** and **Unread**, a **Mark all as read** button and a link to the full list.
 
-A row shows what the notification is about, what happened and its space. A click marks it read and opens what it is about, in a new tab too. When that page is closed to you, the click opens the notification's own page instead.
+A row shows what the notification is about, what happened and its space. A click marks it read, unless it is a [question that waits](#settled-without-you), and opens what it is about, in a new tab too. When that page is closed to you, the click opens the notification's own page instead.
 
 ## All your notifications
 
@@ -54,12 +56,15 @@ Some notifications are marked read when what they ask for is done, wherever it w
 | Type                            | Marked read when                                                                                                    |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `run_failed`                    | You open the run it names, or mark every run of the space read.                                                     |
+| `run_input_required`            | The run is answered, skipped, continued by an ordinary message or abandoned.                                        |
 | `credential_needs_reconnection` | The connection is reconnected or deleted.                                                                           |
 | `connection_scopes_requested`   | The connection holds the scopes that were asked for, or is deleted.                                                 |
 | `connection_requested`          | You connect with the requested permissions, or decline. Cancelling the request removes the notification.            |
 | `integration_tools_review`      | None of the integration's tools waits for the organization any more, whoever decided. It is then read for everyone. |
 
 Deleting an integration marks read every notification about it.
+
+A `run_input_required` notification stays unread until then: neither a click, nor **Mark all as read**, nor opening its run reads it. If you may no longer run agents in its space, you cannot answer, and it is read like any other.
 
 An `agent_message` is read when you open it from the notification, not when you open its run another way.
 
@@ -75,22 +80,23 @@ curl "https://your-instance/api/notifications?type=run_failed&unread=true&limit=
   -H "Authorization: Bearer apst_your_key"
 ```
 
-| Route                                              | Purpose                                                                              |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `GET /api/notifications`                           | The recipient's notifications in one space.                                          |
-| `GET /api/notifications/unread-count`              | `{ "count": n }`, in one space.                                                      |
-| `GET /api/notifications/{id}`                      | One notification. Reading it this way does not mark it read.                         |
-| `PUT /api/notifications/{id}/read`                 | Mark one read. `204`, idempotent, `404` when it is not yours.                        |
-| `PUT /api/notifications/read-all`                  | Mark every notification of the space read. Returns `{ "updated_count": n }`.         |
-| `GET /api/orgs/{orgId}/notifications`              | The same list over every space where you hold a role. An end-user is refused, `403`. |
-| `GET /api/orgs/{orgId}/notifications/unread-count` | The same count over those spaces.                                                    |
-| `GET /api/orgs/{orgId}/notifications/{id}`         | One notification, whichever of those spaces holds it.                                |
+| Route                                              | Purpose                                                                                                                 |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/notifications`                           | The recipient's notifications in one space.                                                                             |
+| `GET /api/notifications/unread-count`              | `{ "count": n }`, in one space.                                                                                         |
+| `GET /api/notifications/{id}`                      | One notification. Reading it this way does not mark it read.                                                            |
+| `PUT /api/notifications/{id}/read`                 | Mark one read. `204`, idempotent, `404` when it is not yours. A question that waits answers `204` and stays unread.     |
+| `PUT /api/notifications/read-all`                  | Mark every notification of the space read, but the questions that wait. Returns `{ "updated_count": n }`, without them. |
+| `GET /api/orgs/{orgId}/notifications`              | The same list over every space where you hold a role. An end-user is refused, `403`.                                    |
+| `GET /api/orgs/{orgId}/notifications/unread-count` | The same count over those spaces.                                                                                       |
+| `GET /api/orgs/{orgId}/notifications/{id}`         | One notification, whichever of those spaces holds it.                                                                   |
 
 Both lists take `unread=true`, `type` (Preview), one or several types separated by commas, and `limit` (1 to 100). Page with `startingAfter=<id>` and the `Link: rel="next"` header. A write acts in one space, that of the request.
 
 Each item has `id`, `spaceId`, `type`, `runId`, `payload`, `subject`, `read_at` and `createdAt`. `subject` (Preview) is the package the notification is about, with its current `display_name`, `icon` and `color`, or `null`. An agent that is in none of your spaces any more, or a package that was deleted, keeps the name written in the notification and has no `icon` or `color`. The `payload` depends on the type:
 
 - `run_failed`: `packageId`, `agent_name` and `status`, then `error`, `model_error`, `failures` and `first_failed_at` (Preview).
+- `run_input_required`: `packageId`, `agent_name`, `question` (the first one, cut to 300 characters, or `null`) and `questions_count` (Preview). `runId` is the run to answer. To list what waits for you, use `GET /api/runs?awaiting_answer=me`.
 - `agent_message`: `packageId`, `agent_name`, and the `title` and `message` the agent wrote. `runId` is the run that sent it.
 - `integration_tools_review`: `packageId`, then `tools`, at most 20 names, and `tools_count`, how many wait (Preview).
 

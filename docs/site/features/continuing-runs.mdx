@@ -93,6 +93,8 @@ Anyone else gets `403 run_answer_not_yours`, here and on every launch that names
 
 A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. `answered_by_run_id`, in the lists too, names the run that answered, when you may read it.
 
+**Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter.
+
 ## Continue an inline run
 
 An [inline run](/features/runs#inline-runs) continues another inline run. Send its `manifest` and `prompt` as usual, and the run to continue:

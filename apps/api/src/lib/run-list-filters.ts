@@ -129,6 +129,8 @@ export interface RunListFilters {
   inConversation?: boolean;
   /** Only the runs of this conversation, named by the run that opened it. */
   conversationId?: string;
+  /** Only the runs that wait for the actor's answer (`awaitsAnswerOf`, which each list asks). */
+  awaitingAnswer?: boolean;
 }
 
 export const runListFilterParams = {
@@ -137,6 +139,7 @@ export const runListFilterParams = {
   q: z.string().optional(),
   in_conversation: closedSet(["true", "false"]),
   conversation_id: z.string().optional(),
+  awaiting_answer: closedSet(["me"]),
 };
 
 /** `?fold=conversation`: one row per conversation, the latest run the filters keep of it. */
@@ -186,6 +189,7 @@ export function parseRunListFilters(
     search: query.q?.trim() || undefined,
     inConversation: query.in_conversation && query.in_conversation === "true",
     conversationId: query.conversation_id || undefined,
+    awaitingAnswer: query.awaiting_answer === "me" || undefined,
   };
 }
 

@@ -477,6 +477,9 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
 - **The answer** is what the run that continues it brings ("Continuing a run"), or a reply sent to
   the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`), launched under what the first one was
   launched with (`services/asked-run.ts`). `answered` is stored nowhere: a run continues it.
+- **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
+  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does.
+  `awaiting_answer=me` lists the same runs: `awaitsAnswerOf` is the rule in SQL, beside the rule.
 - **Who answers** is one rule, narrower than who may continue a run (`mayAnswer`,
   `services/run-answer.ts`): the person or the end-user the run acts for; for a child, the exchange of
   the run that launched it; for a run a conversation launched, that conversation. Every door that

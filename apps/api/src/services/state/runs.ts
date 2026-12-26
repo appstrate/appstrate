@@ -111,7 +111,7 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
-import { settleAskingRun } from "../run-answer.ts";
+import { awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   answerDoor,
   continuedRunId,
@@ -2279,20 +2279,23 @@ interface ScopedRunListOptions extends RunListFilters, RunListPageOptions {
   canReadAgentInput: boolean;
 }
 
-function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
+async function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
   const reach = and(
     eq(runs.orgId, scope.orgId),
     eq(runs.spaceId, scope.spaceId),
     options.visibility,
   )!;
-  const { previousRunId } = options;
+  const { previousRunId, awaitingAnswer, actor } = options;
   const continuing = previousRunId ? eq(runs.previousRunId, previousRunId) : undefined;
+  const awaiting = awaitingAnswer
+    ? await awaitsAnswerOf(actor, scope.orgId, [scope.spaceId])
+    : undefined;
   return listRunsWithFilter(
     scope.orgId,
     reach,
-    and(reach, target, continuing, ...runListConditions(options, reach))!,
+    and(reach, target, continuing, awaiting, ...runListConditions(options, reach))!,
     options,
-    options.actor,
+    actor,
     () => options.canReadAgentInput,
   );
 }
@@ -2343,13 +2346,13 @@ function readsAbove(orgId: string, grants: readonly SpaceGrant[], actor: Actor |
  * them all, its actor's own elsewhere, `runReadCondition`), and those of them `filters` keep. The
  * `kind` filter reads `packages`: a query over `filter` LEFT JOINs it.
  */
-function globalRunConditions(
+async function globalRunConditions(
   orgId: string,
   grants: readonly SpaceGrant[],
   filters: GlobalRunFilters,
   actor: Actor | null,
   messages: MessageReader | null,
-): { readable: SQL; filter: SQL } {
+): Promise<{ readable: SQL; filter: SQL }> {
   const {
     ids,
     kind,
@@ -2363,6 +2366,7 @@ function globalRunConditions(
     previousRunId,
     packageId,
     unread = false,
+    awaitingAnswer = false,
     ownOnly = false,
     spaceKind,
     spaceIds,
@@ -2373,6 +2377,10 @@ function globalRunConditions(
   if (ids) conditions.push(inArray(runs.id, ids));
   if (ownOnly) conditions.push(runReadCondition(grants, actor, { ownOnly, messages }));
   if (unread) conditions.push(unreadRunCondition(actor));
+  if (awaitingAnswer) {
+    const reached = grants.map((grant) => grant.spaceId);
+    conditions.push(await awaitsAnswerOf(actor, orgId, reached));
+  }
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
@@ -2434,7 +2442,7 @@ export async function listGlobalRuns(
   actor: Actor | null,
   messages: MessageReader | null = null,
 ): Promise<RunListPage> {
-  const { readable, filter } = globalRunConditions(orgId, grants, options, actor, messages);
+  const { readable, filter } = await globalRunConditions(orgId, grants, options, actor, messages);
   const agentInput = new Set(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
   );
@@ -2451,11 +2459,12 @@ export async function summarizeGlobalRuns(
   actor: Actor | null,
   messages: MessageReader | null = null,
 ): Promise<SubRunsSummary> {
+  const { filter } = await globalRunConditions(orgId, grants, filters, actor, messages);
   const kept = db
     .select(summedRunColumns)
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
-    .where(globalRunConditions(orgId, grants, filters, actor, messages).filter);
+    .where(filter);
   const [summary] = toRows<SubRunsSummary>(
     await db.execute(sql`SELECT ${runSums} FROM (${kept}) kept`),
   );
