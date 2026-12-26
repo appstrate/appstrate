@@ -11,10 +11,13 @@ import { Label } from "@appstrate/ui/components/label";
 import { FormField } from "../form-field";
 import { RowsEditor } from "../rows-editor";
 import { StringListInput } from "../app-ui/string-list-input";
+import { AUTH_TYPE_HTTP_PLACEMENTS, HTTP_DELIVERY_PLACEMENTS } from "@appstrate/core/integration";
 import {
+  changeAuthType,
   getAuths,
   setAuths,
   emptyAuth,
+  placeDelivery,
   AUTH_TYPES,
   type AuthState,
   type AuthType,
@@ -91,13 +94,7 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
             id={`auth-type-${idx}`}
             label={t("log.filterType")}
             value={auth.type}
-            onChange={(v) =>
-              updateAuth(idx, {
-                type: v as AuthType,
-                // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
-                ...(v === "mtls" ? { deliveryHeaderName: "" } : {}),
-              })
-            }
+            onChange={(v) => updateAuth(idx, changeAuthType(auth, v as AuthType))}
             enumValues={[...AUTH_TYPES]}
             enumLabel={(v) => t(`settings:integration.auth.type.${v}`)}
           />
@@ -129,39 +126,13 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
             data-testid={`auth-api-call-${auth.key}`}
           />
 
-          {/* Credential delivery (HTTP header injection) */}
+          {/* Credential delivery (HTTP injection) */}
           {auth.type === "mtls" ? (
             <p className="text-muted-foreground text-xs">
               {t("integrationEditor.auths.mtlsDelivery")}
             </p>
           ) : (
-            <div className="border-border flex flex-col gap-2 rounded border border-dashed p-2">
-              <Label className="mb-0 text-xs uppercase">
-                {t("integrationEditor.auths.delivery")}
-              </Label>
-              <FormField
-                id={`auth-hdr-name-${idx}`}
-                label={t("integrationEditor.auths.headerName")}
-                value={auth.deliveryHeaderName}
-                onChange={(v) => updateAuth(idx, { deliveryHeaderName: v })}
-                placeholder="Authorization"
-              />
-              <FormField
-                id={`auth-hdr-prefix-${idx}`}
-                label={t("integrationEditor.auths.headerPrefix")}
-                value={auth.deliveryHeaderPrefix}
-                onChange={(v) => updateAuth(idx, { deliveryHeaderPrefix: v })}
-                placeholder="Bearer "
-              />
-              <FormField
-                id={`auth-hdr-value-${idx}`}
-                label={t("integrationEditor.auths.headerValue")}
-                value={auth.deliveryHeaderValue}
-                onChange={(v) => updateAuth(idx, { deliveryHeaderValue: v })}
-                placeholder="{$credential.api_key}"
-                description={t("integrationEditor.auths.headerValueDesc")}
-              />
-            </div>
+            <DeliveryFields idx={idx} auth={auth} onChange={(patch) => updateAuth(idx, patch)} />
           )}
 
           {auth.type === "oauth2" ? (
@@ -205,6 +176,69 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
         </div>
       ))}
     </section>
+  );
+}
+
+function DeliveryFields({
+  idx,
+  auth,
+  onChange,
+}: {
+  idx: number;
+  auth: AuthState;
+  onChange: (patch: Partial<AuthState>) => void;
+}) {
+  const { t } = useTranslation(["agents"]);
+  const inQuery = auth.deliveryPlacement === "query";
+  // A stored placement the type refuses stays listed, so that it is seen and can be changed.
+  const placements = new Set([...AUTH_TYPE_HTTP_PLACEMENTS[auth.type], auth.deliveryPlacement]);
+  const placementLabels: Record<string, string> = {
+    header: t("integrationEditor.auths.placement.header"),
+    query: t("integrationEditor.auths.placement.query"),
+  };
+
+  return (
+    <div className="border-border flex flex-col gap-2 rounded border border-dashed p-2">
+      <Label className="mb-0 text-xs uppercase">{t("integrationEditor.auths.delivery")}</Label>
+      {placements.size > 1 && (
+        <FormField
+          id={`auth-delivery-placement-${idx}`}
+          label={t("integrationEditor.auths.placement")}
+          value={auth.deliveryPlacement}
+          onChange={(v) => {
+            const placement = HTTP_DELIVERY_PLACEMENTS.find((candidate) => candidate === v);
+            if (placement) onChange(placeDelivery(auth, placement));
+          }}
+          enumValues={[...placements]}
+          enumLabel={(v) => placementLabels[v] ?? v}
+          description={t("integrationEditor.auths.placementDesc")}
+        />
+      )}
+      <FormField
+        id={`auth-delivery-name-${idx}`}
+        label={t(
+          inQuery ? "integrationEditor.auths.queryName" : "integrationEditor.auths.headerName",
+        )}
+        value={auth.deliveryName}
+        onChange={(v) => onChange({ deliveryName: v })}
+        placeholder={inQuery ? "api_key" : "Authorization"}
+      />
+      <FormField
+        id={`auth-delivery-prefix-${idx}`}
+        label={t("integrationEditor.auths.deliveryPrefix")}
+        value={auth.deliveryPrefix}
+        onChange={(v) => onChange({ deliveryPrefix: v })}
+        placeholder={inQuery ? undefined : "Bearer "}
+      />
+      <FormField
+        id={`auth-delivery-value-${idx}`}
+        label={t("integrationEditor.auths.deliveryValue")}
+        value={auth.deliveryValue}
+        onChange={(v) => onChange({ deliveryValue: v })}
+        placeholder="{$credential.api_key}"
+        description={t("integrationEditor.auths.deliveryValueDesc")}
+      />
+    </div>
   );
 }
 

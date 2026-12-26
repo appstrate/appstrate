@@ -4,11 +4,13 @@ import { describe, it, expect } from "bun:test";
 import { findUnboundedInjectedCredentials } from "@appstrate/core/integration";
 import { defaultIntegrationManifest } from "../../agent-editor/utils";
 import {
+  changeAuthType,
   getAuths,
   getSource,
   getToolsPolicy,
   emptyAuth,
   isRemoteSourceUrl,
+  placeDelivery,
   setAuths,
   setSource,
   setToolsPolicy,
@@ -308,7 +310,7 @@ describe("integration-editor auths", () => {
       },
     };
     const auths = getAuths(imported);
-    auths[0]!.deliveryHeaderName = "X-Api-Key";
+    auths[0]!.deliveryName = "X-Api-Key";
     const out = setAuths(imported, auths);
     const a = (out.auths as any).primary;
     expect(a.delivery.http.name).toBe("X-Api-Key");
@@ -380,6 +382,80 @@ describe("integration-editor auths", () => {
     const a = (setAuths(imported, auths).auths as any).cert;
     expect(a.type).toBe("mtls");
     expect(a.delivery).toEqual({ files: { "client.pem": { value: "{$credential.cert}" } } });
+  });
+});
+
+describe("integration-editor delivery placement", () => {
+  const keyed = (http: Record<string, unknown>, type = "api_key") => ({
+    auths: {
+      primary: {
+        type,
+        credentials: {
+          schema: {
+            type: "object",
+            properties: { api_key: { type: "string" } },
+            required: ["api_key"],
+          },
+        },
+        authorized_uris: ["https://x.test/**"],
+        delivery: { http },
+      },
+    },
+  });
+  const query = {
+    in: "query",
+    name: "key",
+    prefix: "v1.",
+    value: "{$credential.api_key}",
+    encoding: "base64",
+    allow_server_override: true,
+  };
+  const httpOf = (manifest: Record<string, unknown>) =>
+    (manifest.auths as any).primary.delivery?.http;
+
+  for (const placement of ["query", "header", "cookie"]) {
+    it(`writes back a manifest delivering in "${placement}" byte for byte`, () => {
+      const manifest = keyed({ ...query, in: placement });
+      expect(JSON.stringify(setAuths(manifest, getAuths(manifest)))).toBe(JSON.stringify(manifest));
+    });
+  }
+
+  it("keeps the query parameter from api_key to custom", () => {
+    const manifest = keyed(query);
+    const next = setAuths(manifest, [changeAuthType(getAuths(manifest)[0]!, "custom")]);
+    expect(httpOf(next)).toEqual(query);
+  });
+
+  for (const type of ["oauth2", "basic"] as const) {
+    it(`returns to the header on a switch to ${type}, which allows no query parameter`, () => {
+      const manifest = keyed(query);
+      const next = setAuths(manifest, [changeAuthType(getAuths(manifest)[0]!, type)]);
+      expect(httpOf(next)).toEqual({ ...query, in: "header" });
+    });
+  }
+
+  it("drops delivery.http on a switch to mtls", () => {
+    const manifest = keyed(query);
+    const next = setAuths(manifest, [changeAuthType(getAuths(manifest)[0]!, "mtls")]);
+    expect(httpOf(next)).toBeUndefined();
+  });
+
+  it("swaps the starting name and prefix with the placement, and back", () => {
+    const start = emptyAuth("primary");
+    const inQuery = placeDelivery(start, "query");
+    expect(httpOf(setAuths({}, [inQuery]))).toEqual({
+      in: "query",
+      name: "api_key",
+      value: "{$credential.api_key}",
+    });
+    expect(placeDelivery(inQuery, "header")).toEqual(start);
+  });
+
+  it("keeps a name and a prefix the author wrote when the placement changes", () => {
+    const auth = getAuths(keyed({ ...query, in: "header", name: "X-Key" }))[0]!;
+    expect(placeDelivery(auth, "query")).toEqual({ ...auth, deliveryPlacement: "query" });
+    const named = { ...auth, deliveryName: "api_key", deliveryPrefix: "" };
+    expect(placeDelivery(named, "header")).toEqual(named);
   });
 });
 

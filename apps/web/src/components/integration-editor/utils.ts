@@ -7,7 +7,12 @@
  * return NEW objects so dirty detection (JSON.stringify) stays correct.
  */
 
-import { API_META_KEY, acquiresByConnectLogin } from "@appstrate/core/integration";
+import {
+  API_META_KEY,
+  AUTH_TYPE_HTTP_PLACEMENTS,
+  HTTP_DELIVERY_PLACEMENTS,
+  acquiresByConnectLogin,
+} from "@appstrate/core/integration";
 import { parseUrlTemplate } from "@appstrate/afps-shared/connection-variables";
 
 type Rec = Record<string, unknown>;
@@ -145,9 +150,12 @@ export interface AuthState {
   type: AuthType;
   authorizedUris: string[];
   allowAllUris: boolean;
-  deliveryHeaderName: string;
-  deliveryHeaderPrefix: string;
-  deliveryHeaderValue: string;
+  /** `delivery.http.in` as stored, one the platform refuses included: only the user changes it. */
+  deliveryPlacement: string;
+  /** The header's name, or the query parameter's. */
+  deliveryName: string;
+  deliveryPrefix: string;
+  deliveryValue: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
   requiredScopes: string[];
@@ -180,9 +188,10 @@ function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
     type,
     authorizedUris: asStringArray(raw.authorized_uris),
     allowAllUris: raw.allow_all_uris === true,
-    deliveryHeaderName: typeof http.name === "string" ? http.name : "",
-    deliveryHeaderPrefix: typeof http.prefix === "string" ? http.prefix : "",
-    deliveryHeaderValue: typeof http.value === "string" ? http.value : "",
+    deliveryPlacement: typeof http.in === "string" ? http.in : "header",
+    deliveryName: typeof http.name === "string" ? http.name : "",
+    deliveryPrefix: typeof http.prefix === "string" ? http.prefix : "",
+    deliveryValue: typeof http.value === "string" ? http.value : "",
     authorizationEndpoint:
       typeof raw.authorization_endpoint === "string" ? raw.authorization_endpoint : "",
     tokenEndpoint: typeof raw.token_endpoint === "string" ? raw.token_endpoint : "",
@@ -249,11 +258,11 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 
   // Preserve sibling delivery.env / delivery.files.
   const delivery = asRec(base.delivery);
-  if (a.deliveryHeaderName.trim()) {
-    const http: Rec = { ...asRec(delivery.http), in: "header", name: a.deliveryHeaderName };
-    if (a.deliveryHeaderPrefix) http.prefix = a.deliveryHeaderPrefix;
+  if (a.deliveryName.trim()) {
+    const http: Rec = { ...asRec(delivery.http), in: a.deliveryPlacement, name: a.deliveryName };
+    if (a.deliveryPrefix) http.prefix = a.deliveryPrefix;
     else delete http.prefix;
-    if (a.deliveryHeaderValue) http.value = a.deliveryHeaderValue;
+    if (a.deliveryValue) http.value = a.deliveryValue;
     else delete http.value;
     out.delivery = { ...delivery, http };
   } else {
@@ -327,15 +336,42 @@ export function setAuths(manifest: Rec, list: AuthState[]): Rec {
   return setApiMeta({ ...manifest, auths }, list);
 }
 
+type HttpDeliveryPlacement = (typeof HTTP_DELIVERY_PLACEMENTS)[number];
+
+/** The name and prefix a placement starts from. */
+const DELIVERY_START: Record<
+  HttpDeliveryPlacement,
+  Pick<AuthState, "deliveryName" | "deliveryPrefix">
+> = {
+  header: { deliveryName: "Authorization", deliveryPrefix: "Bearer " },
+  query: { deliveryName: "api_key", deliveryPrefix: "" },
+};
+
+/** `a` delivered in `placement`; a name and prefix left as they started follow it. */
+export function placeDelivery(a: AuthState, placement: HttpDeliveryPlacement): AuthState {
+  const start = Object.entries(DELIVERY_START).find(([from]) => from === a.deliveryPlacement)?.[1];
+  const untouched =
+    start?.deliveryName === a.deliveryName && start.deliveryPrefix === a.deliveryPrefix;
+  return { ...a, deliveryPlacement: placement, ...(untouched ? DELIVERY_START[placement] : {}) };
+}
+
+/** `a` as a `type` auth, back to the header when that type does not allow its placement. */
+export function changeAuthType(a: AuthState, type: AuthType): AuthState {
+  const allowed = AUTH_TYPE_HTTP_PLACEMENTS[type].some((p) => p === a.deliveryPlacement);
+  const next = { ...(allowed ? a : placeDelivery(a, "header")), type };
+  // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
+  return type === "mtls" ? { ...next, deliveryName: "" } : next;
+}
+
 export function emptyAuth(key: string): AuthState {
   return {
     key,
     type: "api_key",
     authorizedUris: [],
     allowAllUris: false,
-    deliveryHeaderName: "Authorization",
-    deliveryHeaderPrefix: "Bearer ",
-    deliveryHeaderValue: "{$credential.api_key}",
+    deliveryPlacement: "header",
+    ...DELIVERY_START.header,
+    deliveryValue: "{$credential.api_key}",
     authorizationEndpoint: "",
     tokenEndpoint: "",
     requiredScopes: [],
