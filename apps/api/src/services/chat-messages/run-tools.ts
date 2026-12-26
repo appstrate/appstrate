@@ -409,6 +409,7 @@ function runToolExtension(
       parameters: unsafeSchema<Record<string, unknown>>(tool.parameters),
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
         const signal = execSignal ?? ctx.signal;
+        await organization.requireInFlight(turnBudget.runId);
         const planned = await plan((params as Payload | null) ?? {}, signal);
         if ("refusal" in planned) return refused(planned.refusal);
         const { space, eligible } = planned.at;

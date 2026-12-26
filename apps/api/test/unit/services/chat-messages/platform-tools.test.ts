@@ -22,10 +22,11 @@ import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
+import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { platformToolsOf } from "./pi-turn.ts";
-import { requestOf } from "./turn-fixture.ts";
+import { MESSAGE, requestOf } from "./turn-fixture.ts";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -115,22 +116,29 @@ function seamFetch(forwarded: string[] = []) {
 /** One turn's tool layer over `transport`. */
 const buildTurn = (
   transport: ReturnType<typeof seamFetch>,
-  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel">,
-) =>
-  platformToolsOf({
-    ...extra,
+  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel" | "surfaceKey"> & {
+    requireInFlight?: TurnSpaces["requireInFlight"];
+  },
+) => {
+  const { requireInFlight, ...options } = extra ?? {};
+  return platformToolsOf({
+    ...options,
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
-    organization: inertTurnSpaces([
-      {
-        id: "spc_1",
-        name: "One",
-        role: "owner",
-        permissions: ["mcp:read", "mcp:invoke", "agents:run", "agents:write", "runs:read"],
-      },
-    ]),
+    organization: {
+      ...inertTurnSpaces([
+        {
+          id: "spc_1",
+          name: "One",
+          role: "owner",
+          permissions: ["mcp:read", "mcp:invoke", "agents:run", "agents:write", "runs:read"],
+        },
+      ]),
+      ...(requireInFlight ? { requireInFlight } : {}),
+    },
     fetch: transport.fetch,
   });
+};
 
 describe("buildPlatformMcpTools fetch seam", () => {
   it("routes the start_run launch AND poll through the injected fetch", async () => {
@@ -286,6 +294,37 @@ describe("buildPlatformMcpTools fetch seam", () => {
       await expect(call).rejects.toThrow();
       while (transport.cancelled.length === 0) await new Promise((r) => setTimeout(r, 1));
       expect(transport.cancelled).toEqual(["held"]);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("sends nothing for a message whose run is over, not even the connection of a cached surface", async () => {
+    const surfaceKey = `over:${crypto.randomUUID()}`;
+    await (await buildTurn(seamFetch(["invoke_operation"]), { surfaceKey })).close();
+    const transport = seamFetch(["invoke_operation"]);
+    const asked: string[] = [];
+    const built = await buildTurn(transport, {
+      surfaceKey,
+      requireInFlight: async (runId) => {
+        asked.push(runId);
+        throw new Error("the run is over");
+      },
+    });
+
+    try {
+      for (const [name, args] of [
+        ["invoke_operation", { operation_id: "listAgents" }],
+        [
+          "start_run",
+          { kind: "agent", scope: "@acme", name: "demo", answer_to: "you", space_id: "spc_1" },
+        ],
+        ["continue_run", { agent: "demo", answer_to: "you" }],
+      ] as const) {
+        await expect(built.tool(name).execute("call_1", args)).rejects.toThrow("the run is over");
+      }
+      expect(asked).toEqual([MESSAGE, MESSAGE, MESSAGE]);
+      expect(transport.seen).toEqual([]);
     } finally {
       await built.close();
     }

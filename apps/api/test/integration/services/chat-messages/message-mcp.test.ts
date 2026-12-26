@@ -12,7 +12,8 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { packageDistTags } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { packageDistTags, runs, spaces } from "@appstrate/db/schema";
 import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import * as storage from "@appstrate/db/storage";
@@ -24,6 +25,7 @@ import { getTestApp } from "../../../helpers/app.ts";
 import { db, truncateAll } from "../../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../../helpers/auth.ts";
 import {
+  seedAgent,
   seedPackage,
   seedPackageVersion,
   seedRun,
@@ -34,12 +36,15 @@ import {
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../../src/lib/permissions.ts";
-import { platformMcpUrl } from "../../../../src/services/chat-messages/platform-connection.ts";
+import { authorNow } from "../../../../src/services/chat-messages/author.ts";
+import { platformMcpAccess } from "../../../../src/services/chat-messages/platform-connection.ts";
+import { reachOf, turnSpacesOf } from "../../../../src/services/chat-messages/reach.ts";
 import {
   limitedConversationPermissions,
   turnPermissions,
 } from "@appstrate/shared-types/chat/turn-permissions";
 import { messageHeaders } from "../../../helpers/message-headers.ts";
+import { platformToolsOf } from "../../../unit/services/chat-messages/pi-turn.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -87,7 +92,7 @@ async function post(
   method: string,
   params: Record<string, unknown>,
 ): Promise<{ status: number; envelope: JsonRpcEnvelope }> {
-  const { pathname, search } = new URL(platformMcpUrl(owner.orgId));
+  const { pathname, search } = new URL(platformMcpAccess(owner.orgId, "").url);
   // A client of its own does not say that it draws the chat's cards.
   const res = await app.request(`${pathname}${headers.Cookie ? "" : search}`, {
     method: "POST",
@@ -364,5 +369,59 @@ describe("a message on the organization's MCP endpoint", () => {
       JSON.stringify((await rpc(bearer(user, ceiling, spaceIds), "tools/list", {})).result?.tools);
     const tools = await listed(caller);
     for (const spaceId of [...messageSpaces(), lecture.id]) expect(tools).not.toContain(spaceId);
+  });
+});
+
+describe("the platform tools of a message", () => {
+  it("are refused once its run is over, though its credential still stands", async () => {
+    const author = (await authorNow(owner.orgId, owner.user.id, undefined))!;
+    const reach = reachOf(author, {
+      spaceId: null,
+      restricted: false,
+      selection: { skillDiscovery: true, pinnedSkills: [] },
+    });
+    const { id: agentId } = await seedAgent({ orgId: owner.orgId, createdBy: owner.user.id });
+    const [scope, name] = agentId.split("/");
+    const run = await seedRun({
+      packageId: agentId,
+      orgId: owner.orgId,
+      spaceId: owner.defaultSpaceId,
+      userId: owner.user.id,
+      status: "running",
+    });
+    const { Authorization } = messageHeaders(owner, owner.orgId, {
+      permissions: reach.permissions,
+      run: { id: run.id, injectedSkills: { skills: {} } },
+    });
+    const built = await platformToolsOf({
+      ...platformMcpAccess(owner.orgId, Authorization!),
+      organization: turnSpacesOf(
+        { orgId: owner.orgId, sessionId: "chs_1", userId: owner.user.id, originSpaceId: null },
+        reach,
+      ),
+      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, runId: run.id },
+    });
+    const createSpace = (space: string) =>
+      built.tool("invoke_operation").execute("call_1", {
+        operation_id: "createSpace",
+        body: { name: space },
+      });
+    const spaceNames = async () =>
+      (await db.select().from(spaces).where(eq(spaces.orgId, owner.orgId))).map((row) => row.name);
+    try {
+      await createSpace("Before");
+      expect(await spaceNames()).toContain("Before");
+
+      await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
+      await expect(createSpace("After")).rejects.toThrow("no longer active");
+      expect(await spaceNames()).not.toContain("After");
+      const launch = built.tool("start_run").execute("call_2", {
+        ...{ kind: "agent", scope, name, wait: 0 },
+        ...{ space_id: owner.defaultSpaceId, answer_to: "you" },
+      });
+      await expect(launch).rejects.toThrow("no longer active");
+    } finally {
+      await built.close();
+    }
   });
 });

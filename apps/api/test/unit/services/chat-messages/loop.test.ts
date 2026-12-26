@@ -804,6 +804,7 @@ function runPlatform({
       }
       return [...last.values()];
     },
+    requireInFlight: async () => {},
   };
   return { fetch: platformFetch, organization, launches, details, touched };
 }

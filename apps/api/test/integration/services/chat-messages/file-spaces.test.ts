@@ -84,6 +84,7 @@ async function fileTools() {
         : undefined;
     },
     lastRuns: async () => [],
+    requireInFlight: async () => {},
   };
   const ceiling = { permissions, spaceIds: null, chatSessionId: sessionId };
   const { authorization } = openConversationBearer({
