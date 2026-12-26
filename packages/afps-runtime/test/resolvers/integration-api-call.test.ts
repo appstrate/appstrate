@@ -2188,14 +2188,22 @@ describe("LocalIntegrationResolver — a key delivered in the query", () => {
   const SENT = "key=l0cal%2Fk%2By";
 
   async function localTool(
-    opts: { authorizedUris?: string[]; allowServerOverride?: boolean; key?: string } = {},
+    opts: {
+      authorizedUris?: string[];
+      allowServerOverride?: boolean;
+      key?: string;
+      type?: string;
+      placement?: string;
+      injection?: { headerName: string };
+    } = {},
     answers: Array<Response | Error> = [],
   ) {
     const { integration } = apiKeyIntegrationManifest("@acme/api", opts);
+    if (opts.type) Object.assign(integration.auths.main, { type: opts.type });
     const { value } = integration.auths.main.delivery.http;
     Object.assign(integration.auths.main.delivery, {
       http: {
-        in: "query",
+        in: opts.placement ?? "query",
         name: "key",
         value,
         ...(opts.allowServerOverride ? { allow_server_override: true } : {}),
@@ -2206,7 +2214,12 @@ describe("LocalIntegrationResolver — a key delivered in the query", () => {
       resolveHost: async () => ["203.0.113.7"],
       creds: {
         version: 1,
-        integrations: { "@acme/api": { fields: { api_key: opts.key ?? KEY } } },
+        integrations: {
+          "@acme/api": {
+            fields: { api_key: opts.key ?? KEY },
+            ...(opts.injection ? { injection: opts.injection } : {}),
+          },
+        },
       },
       fetch: (async (url: string, init?: RequestInit) => {
         const answer = answers[sent.push({ url, headers: new Headers(init?.headers) }) - 1];
@@ -2224,6 +2237,36 @@ describe("LocalIntegrationResolver — a key delivered in the query", () => {
         tool!.execute({ method: "GET", target, ...(headers ? { headers } : {}) }, makeCtx().ctx),
     };
   }
+
+  it.each([
+    ["oauth2", "query", "RFC 9700"],
+    ["basic", "query", "RFC 7617"],
+    ["api_key", "cookie", 'name: "Cookie"'],
+    ["api_key", "path", "delivery.env"],
+    ["mtls", "header", "not accepted on an auth of type mtls"],
+  ])(
+    "refuses a bundle whose %s auth delivers in: %s, before any call",
+    async (type, placement, why) => {
+      const refusal = await localTool({ type, placement }).then(
+        () => null,
+        (e: unknown) => (e as Error).message,
+      );
+      expect(refusal).toStartWith(
+        `LocalIntegrationResolver: @acme/api, auth "main": delivery.http.in `,
+      );
+      expect(refusal).toContain(why);
+    },
+  );
+
+  it("lets the creds file's own header injection stand in for a refused placement", async () => {
+    const { call, sent } = await localTool({
+      type: "oauth2",
+      injection: { headerName: "Authorization" },
+    });
+    await call("https://api.acme.com/v1");
+    expect(sent.map((s) => s.url)).toEqual(["https://api.acme.com/v1"]);
+    expect(sent[0]!.headers.get("authorization")).toBe(KEY);
+  });
 
   it("calls an exact authorized_uris entry, the key on the wire and in no header", async () => {
     const url = "https://api.acme.com/v1/items";

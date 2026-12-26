@@ -217,8 +217,8 @@ describe("validateManifest", () => {
 
   for (const [type, placement, message] of [
     ["api_key", "cookie", /"cookie" is not accepted: a cookie is a request header.*name: "Cookie"/],
-    ["oauth2", "query", /"query" is not accepted on an oauth2 auth: .*RFC 9700/],
-    ["basic", "query", /"query" is not accepted on a basic auth: .*RFC 7617/],
+    ["oauth2", "query", /"query" is not accepted on an auth of type oauth2: .*RFC 9700/],
+    ["basic", "query", /"query" is not accepted on an auth of type basic: .*RFC 7617/],
   ] as const) {
     it(`gives the specific refusal of ${placement} on ${type}`, () => {
       const result = validateManifest({

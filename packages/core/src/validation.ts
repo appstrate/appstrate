@@ -16,6 +16,7 @@ import {
 import {
   API_META_KEY,
   integrationManifestSchema,
+  UNKNOWN_HTTP_PLACEMENT,
   type IntegrationManifest,
 } from "./integration.ts";
 import { findRetiredDependencyKeys } from "./dependencies.ts";
@@ -342,11 +343,7 @@ function unknownPlacementMessage({ code, path }: z.core.$ZodIssue): string | nul
   if (code !== "invalid_value" || root !== "auths" || field.join(".") !== "delivery.http.in") {
     return null;
   }
-  return (
-    'must be "header" or, on an api_key or custom auth, "query". A key the API wants in the URL ' +
-    "path or in the body is declared under delivery.env, and the call places it: write " +
-    "{{field}} in the api_call target or body."
-  );
+  return UNKNOWN_HTTP_PLACEMENT;
 }
 
 /** Where a manifest configures the packages each `dependencies` table names. */

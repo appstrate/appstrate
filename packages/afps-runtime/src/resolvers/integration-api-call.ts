@@ -33,6 +33,7 @@
  * `api_call` dispatcher keyed by a providerId enum.
  */
 
+import { httpPlacementRefusal } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   describeApiAccess,
@@ -432,6 +433,14 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
       if (!entry) {
         throw new Error(
           `LocalIntegrationResolver: no credentials found for ${meta.name} in the local creds file`,
+        );
+      }
+      // Nothing validated the bundle's manifest. An `injection` replaces its delivery.
+      const refusal =
+        meta.http && !entry.injection ? httpPlacementRefusal(meta.authType, meta.http) : null;
+      if (refusal !== null) {
+        throw new Error(
+          `LocalIntegrationResolver: ${meta.name}, auth "${meta.authKey}": ${refusal}`,
         );
       }
       return resolvedApiCallTool(meta, this.buildCall(meta, entry));

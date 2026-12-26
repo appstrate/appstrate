@@ -677,19 +677,44 @@ export const AUTH_TYPE_HTTP_PLACEMENTS: Readonly<
   mtls: [],
 };
 
-/** Why `authType` may not deliver over `http` where it says, and what to write instead. */
-function httpPlacementRefusal(
-  authType: Exclude<AuthMethod["type"], "mtls">,
-  http: NonNullable<AuthMethod["delivery"]["http"]>,
+/** What a `delivery.http.in` that is no {@link HTTP_DELIVERY_PLACEMENTS} should be instead. */
+export const UNKNOWN_HTTP_PLACEMENT =
+  'must be "header" or, on an api_key or custom auth, "query". A key the API wants in the URL ' +
+  "path or in the body is declared under delivery.env, and the call places it: write " +
+  "{{field}} in the api_call target or body.";
+
+/**
+ * Why `authType` may not deliver over `http` where it says, and what to write instead. Takes an
+ * unvalidated manifest's block too: a runner of a local bundle reads one.
+ */
+export function httpPlacementRefusal(
+  authType: string,
+  http: { in?: string; name?: string; prefix?: string },
 ): string | null {
-  if (http.in === "cookie") {
+  const placement = http.in ?? "header";
+  if (placement === "cookie") {
     const prefix = JSON.stringify(`${http.name}=${http.prefix ?? ""}`);
     return `delivery.http.in "cookie" is not accepted: a cookie is a request header. Write in: "header", name: "Cookie", prefix: ${prefix}.`;
   }
-  if (AUTH_TYPE_HTTP_PLACEMENTS[authType].includes(http.in)) return null;
-  return authType === "oauth2"
-    ? `delivery.http.in "${http.in}" is not accepted on an oauth2 auth: an access token must not travel in a URL (RFC 9700 §4.3.2). Write in: "header", name: "Authorization", prefix: "Bearer ".`
-    : `delivery.http.in "${http.in}" is not accepted on a ${authType} auth: HTTP Basic is a header scheme (RFC 7617). Write in: "header", name: "Authorization", prefix: "Basic ", encoding: "base64". A key the API reads from a query parameter is an api_key or custom auth.`;
+  if (!HTTP_DELIVERY_PLACEMENTS.some((known) => known === placement)) {
+    return `delivery.http.in ${UNKNOWN_HTTP_PLACEMENT}`;
+  }
+  const accepted: readonly string[] = Object.prototype.hasOwnProperty.call(
+    AUTH_TYPE_HTTP_PLACEMENTS,
+    authType,
+  )
+    ? AUTH_TYPE_HTTP_PLACEMENTS[authType as AuthMethod["type"]]
+    : ["header"];
+  if (accepted.includes(placement)) return null;
+  const refused = `delivery.http.in "${placement}" is not accepted on an auth of type ${authType}`;
+  switch (authType) {
+    case "oauth2":
+      return `${refused}: an access token must not travel in a URL (RFC 9700 §4.3.2). Write in: "header", name: "Authorization", prefix: "Bearer ".`;
+    case "basic":
+      return `${refused}: HTTP Basic is a header scheme (RFC 7617). Write in: "header", name: "Authorization", prefix: "Basic ", encoding: "base64". A key the API reads from a query parameter is an api_key or custom auth.`;
+    default:
+      return `${refused}.`;
+  }
 }
 
 export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefine((m, ctx) => {
