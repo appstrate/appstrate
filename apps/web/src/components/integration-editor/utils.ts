@@ -353,10 +353,11 @@ export function placeDelivery(a: AuthState, placement: HttpDeliveryPlacement): A
   return { ...a, deliveryPlacement: placement, ...(untouched ? DELIVERY_START[placement] : {}) };
 }
 
-/** `a` as a `type` auth, back to the header when that type does not allow its placement. */
+/** `a` as a `type` auth; a placement that type does not allow restarts from the header. */
 export function changeAuthType(a: AuthState, type: AuthType): AuthState {
   const allowed = AUTH_TYPE_HTTP_PLACEMENTS[type].some((p) => p === a.deliveryPlacement);
-  const next = { ...(allowed ? a : placeDelivery(a, "header")), type };
+  const start = { deliveryPlacement: "header", ...DELIVERY_START.header };
+  const next = { ...a, ...(allowed ? {} : start), type };
   // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
   return type === "mtls" ? { ...next, deliveryName: "" } : next;
 }

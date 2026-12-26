@@ -430,7 +430,12 @@ describe("integration-editor delivery placement", () => {
     it(`returns to the header on a switch to ${type}, which allows no query parameter`, () => {
       const manifest = keyed(query);
       const next = setAuths(manifest, [changeAuthType(getAuths(manifest)[0]!, type)]);
-      expect(httpOf(next)).toEqual({ ...query, in: "header" });
+      expect(httpOf(next)).toEqual({
+        ...query,
+        in: "header",
+        name: "Authorization",
+        prefix: "Bearer ",
+      });
     });
   }
 
