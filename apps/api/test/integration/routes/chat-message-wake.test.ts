@@ -83,6 +83,9 @@ const isWoken = (request: ModelRequest) =>
 
 const later = () => new Date(Date.now() + 1_000);
 
+/** How long an end may stay owed once its conversation is idle: its message is opened at once. */
+const SETTLE_MS = 2_000;
+
 describe("the messages the platform opens", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
@@ -149,16 +152,31 @@ describe("the messages the platform opens", () => {
   const ended = async (overrides: Partial<Parameters<typeof seedRun>[0]> = {}): Promise<string> =>
     (await launched({ status: "success", completedAt: new Date(), ...overrides })).id;
 
-  /** The end of every message of the conversation, those the last one opened included. */
+  /** Whether the conversation is owed the end of a run: a message's end tells it, or posts its notice. */
+  const owes = async (sessionId: string) =>
+    (await db.$count(
+      runs,
+      and(
+        eq(runs.originChatSessionId, sessionId),
+        eq(runs.chatEndOwed, true),
+        inArray(runs.status, [...terminalRunStatusValues]),
+      ),
+    )) > 0;
+
+  /**
+   * The end of every message of the conversation, those the last one opened included. Ends that stay
+   * owed, their message refused for now, are given {@link SETTLE_MS} to be told.
+   */
   async function settled(sessionId = id) {
-    let head: string | null = null;
     for (;;) {
-      const current = (await chat.row(sessionId))!.headRunId!;
-      await runEnded(current);
-      if (current === head) return;
-      head = current;
-      // What a message's end opens is opened right after it.
-      await Bun.sleep(150);
+      const head = (await chat.row(sessionId))!.headRunId!;
+      await runEnded(head);
+      const deadline = Date.now() + SETTLE_MS;
+      const moved = async () => (await chat.row(sessionId))!.headRunId !== head;
+      while (Date.now() < deadline && !(await moved()) && (await owes(sessionId))) {
+        await Bun.sleep(20);
+      }
+      if (!(await moved())) return;
     }
   }
   /** Wakes the conversation as the end of a run does, and waits for whatever it started. */
@@ -597,15 +615,17 @@ describe("the messages the platform opens", () => {
     await ended();
     expect(await wake()).toBeUndefined();
     expect(requests).toHaveLength(1);
+    // From here on, told by the wake or by the end of the message before, whichever comes first.
     const last = await ended();
-    expect(await wake()).toMatchObject({ reason: "too_many" });
+    await wake();
     expect(requests).toHaveLength(1);
     expect(notices(await chat.transcript(id))).toMatchObject([{ runId: last, reason: "too_many" }]);
 
     await chat.say(id, "continue");
-    await ended();
-    expect(await wake()).toBeUndefined();
+    const told = await ended();
+    await wake();
     expect(requests).toHaveLength(3);
+    expect(toldByMessages(await chat.transcript(id))).toContain(told);
   });
 
   describe("leave a notice that says why, when nothing can answer", () => {

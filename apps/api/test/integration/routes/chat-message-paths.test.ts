@@ -706,11 +706,14 @@ describe("a conversation that goes back", () => {
           })
         ).id;
       }
-      await launchedBy(previousRunId);
-      expect(await wakeConversation(conversation())).toMatchObject({ reason: "too_many" });
+      // Told by the wake or by the end of the message before, whichever comes first.
+      const run = await launchedBy(previousRunId);
+      await wakeConversation(conversation());
+      expect(await headOf()).toBe(previousRunId);
+      expect(noticesIn(await chat.transcript(id))).toEqual([run]);
       const a2 = await edit(a, "un bis");
       await launchedBy(a2);
-      expect(await wakeConversation(conversation())).toBeUndefined();
+      await wakeConversation(conversation());
       expect((await runEnded(await headOf())).previousRunId).toBe(a2);
     });
   });
