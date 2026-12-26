@@ -343,7 +343,7 @@ export function useConversationRuntime({
                 ...(turn.replaces ? { replaces_turn_id: turn.replaces } : {}),
               },
               headTurnId: headTurnId(),
-              model: choiceForTurn(),
+              model: choiceForTurn(creating),
               inlineRunsUseChatModel: getInlineRunModelEnabled(),
               contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
               skills: takeForTurn(),
@@ -594,7 +594,7 @@ export function useConversationRuntime({
           id,
           created: isPersisted
             ? null
-            : { ...scope, model: { ...NO_MODEL_CHOICE, ...choiceForTurn() } },
+            : { ...scope, model: { ...NO_MODEL_CHOICE, ...choiceForTurn(true) } },
           now: new Date().toISOString(),
         }),
       );

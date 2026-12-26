@@ -30,8 +30,11 @@ export interface ConversationModel {
   selected: SelectedModel;
   pick: (modelId: string) => void;
   setGeneration: (generation: ModelGenerationSettings) => void;
-  /** What the message being sent says of the model: empty leaves the conversation as it is. */
-  choiceForTurn: () => ModelChoiceChange;
+  /**
+   * What the message being sent says of the model: empty leaves the conversation as it is. One that
+   * creates the conversation says it all, even once its row is listed ahead of the server.
+   */
+  choiceForTurn: (creating: boolean) => ModelChoiceChange;
 }
 
 export function useConversationModel({
@@ -116,17 +119,23 @@ export function useConversationModel({
     [change],
   );
 
-  const getTurn = useLatest(
-    // A change still on its way is carried by the message too, which may arrive first.
-    stored ? merged(pending) : (localChange ?? {}),
-  );
+  // A change still on its way is carried by the message too, which may arrive first.
+  const getTurn = useLatest({ kept: localChange ?? {}, sending: merged(pending), listed });
   const getChosen = useLatest({ chosen: conversation.model_id, shown: selected.id });
-  const choiceForTurn = useCallback((): ModelChoiceChange => {
-    const { chosen, shown } = getChosen();
-    // The chosen model is served no more: the message goes to the one the picker names instead.
-    const replaced = chosen !== null && shown !== null && chosen !== shown;
-    return { ...getTurn(), ...(replaced ? { model_id: shown } : {}) };
-  }, [getTurn, getChosen]);
+  const choiceForTurn = useCallback(
+    (creating: boolean): ModelChoiceChange => {
+      const { kept, sending, listed } = getTurn();
+      const { chosen, shown } = getChosen();
+      // The chosen model is served no more: the message goes to the one the picker names instead.
+      const replaced = chosen !== null && shown !== null && chosen !== shown;
+      return {
+        ...(creating || !listed ? kept : {}),
+        ...sending,
+        ...(replaced ? { model_id: shown } : {}),
+      };
+    },
+    [getTurn, getChosen],
+  );
 
   return useMemo(
     () => ({ selected, pick, setGeneration, choiceForTurn }),

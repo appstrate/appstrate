@@ -133,7 +133,7 @@
   "assistant.memoryContent": "Souvenir",
   "assistant.memoryAuthor": "Écrit par",
   "assistant.memoryUpdated": "Modifié",
-  "assistant.memoryByYou": "Vous",
+  "assistant.memoryByYou": "Vous, ou une source supprimée",
   "assistant.memoryByConversation": "Une conversation",
   "assistant.memoryBySchedule": "Une planification",
   "assistant.memoryByRun": "Un run",

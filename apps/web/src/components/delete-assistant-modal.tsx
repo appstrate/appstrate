@@ -24,7 +24,7 @@ export function DeleteAssistantModal({
       description={t("assistant.deleteConfirm")}
       confirmLabel={t("common:btn.delete")}
       isPending={deletion.isPending}
-      onConfirm={() => assistant && deletion.mutate(assistant)}
+      onConfirm={() => assistant && deletion.mutate(assistant, { onSuccess: onClose })}
     />
   );
 }

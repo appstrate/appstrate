@@ -161,6 +161,23 @@ describe("My assistant, opened", () => {
     expect(text()).toContain("Veille");
   });
 
+  it("is in the library its pages read once created", async () => {
+    assistant = null;
+    let created = () => {};
+    const creating = new Promise<void>((resolve) => (created = resolve));
+    spyOn(client, "POST").mockImplementation((async () => {
+      await creating;
+      assistant = assistantOf();
+      return { data: assistant, response: new Response() };
+    }) as never);
+    const { queryClient, settle } = await open();
+    const library = ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }];
+    queryClient.setQueryData(library, { packages: { agent: [] } });
+    created();
+    await settle();
+    expect(queryClient.getQueryState(library)!.isInvalidated).toBe(true);
+  });
+
   it("creates nothing for who has one", async () => {
     await open();
     expect(writes).toEqual([]);
@@ -364,7 +381,7 @@ describe("its memory", () => {
       memoryOf(3),
     ];
     const { text, elements } = await open([...OWNER, "runs:read"]);
-    for (const said of ["Une conversation", "Une planification", "Vous"]) {
+    for (const said of ["Une conversation", "Une planification", "Vous, ou une source supprimée"]) {
       expect(text()).toContain(said);
     }
     const links = elements().map((node) => node.attributes.get("href") ?? "");

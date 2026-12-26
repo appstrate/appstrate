@@ -69,7 +69,7 @@ async function mount(
     render,
     current: () => result.current,
     shown: () => result.current.selected.id,
-    turn: () => result.current.choiceForTurn(),
+    turn: (creating = false) => result.current.choiceForTurn(creating),
     pick: (id: string) => act(async () => result.current.pick(id)),
     patches: () =>
       request.calls.map(({ path, init }) => ({ path, body: JSON.parse(String(init?.body)) })),
@@ -132,6 +132,14 @@ describe("a conversation not created yet", () => {
     expect(page.shown()).toBe("mine");
     expect(page.turn()).toEqual({ model_id: "mine" });
     expect(page.patches()).toEqual([]);
+  });
+
+  it("says the pick with the message that creates it, a row shown ahead of the server or not", async () => {
+    const page = await mount(undefined);
+    await page.pick("mine");
+    await page.render({ stored: row("mine") });
+    expect(page.turn(true)).toEqual({ model_id: "mine" });
+    expect(page.turn()).toEqual({});
   });
 
   it("gives its pick to no other conversation", async () => {

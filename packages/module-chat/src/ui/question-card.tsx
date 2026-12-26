@@ -113,15 +113,15 @@ function Card({
   // The answer being changed.
   const [changing, setChanging] = React.useState<string | null>(null);
 
-  // What this tab sent, from the form or by saying an answer again, to tell one given in another tab.
+  // What this card sent, from the form or by saying an answer again, to tell one given elsewhere: in
+  // another tab, or by a plain message.
   const sending = phase === "sending" ? outcome : undefined;
   const [seen, setSeen] = React.useState({ phase, answeredBy, sent: sending, elsewhere: false });
   if (seen.phase !== phase || seen.answeredBy !== answeredBy) {
     const elsewhere =
-      phase === "answered" &&
-      answeredBy !== undefined &&
       (seen.phase === "open" || seen.phase === "sending" || changing !== null) &&
-      JSON.stringify(seen.sent) !== JSON.stringify(outcome);
+      (phase === "closed" ||
+        (phase === "answered" && JSON.stringify(seen.sent) !== JSON.stringify(outcome)));
     setSeen({ phase, answeredBy, sent: sending ?? seen.sent, elsewhere });
     // Another answer took the place of the one being changed.
     if (answeredBy !== undefined && answeredBy !== changing) setChanging(null);
@@ -136,8 +136,8 @@ function Card({
   const filling = canWrite && (phase === "open" || (phase === "answered" && changing !== null));
   const waiting = canWrite && phase === "waiting";
 
-  // Another tab's answer took the form away: what was typed in it goes to the composer, which takes
-  // the focus with it; without a word, the focus stays on the card.
+  // What was said elsewhere took the form away: what was typed in it goes to the composer, which
+  // takes the focus with it; without a word, the focus stays on the card.
   const getWords = useLatest(wordsOf(drafts));
   const { elsewhere } = seen;
   React.useEffect(() => {

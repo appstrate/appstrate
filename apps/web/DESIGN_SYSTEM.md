@@ -1479,7 +1479,7 @@ last row), « Répondre » and « Passer ». A card taller than the thread shows
 with one choice to make is answered by the click on it; from the keyboard a choice is only taken,
 since the arrows go through all of them. The composer stays usable, its placeholder says it answers
 the card. Answered, the card reads as questions and answers, with « Changer la réponse »; answered in
-another tab, what was being typed goes to the composer. The run that opens on the answer shows the
+another tab or by a plain message, what was being typed in it goes to the composer. The run that opens on the answer shows the
 same answers in its journal (`AnswerLines`), never the text its model reads.
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several

@@ -15,6 +15,7 @@ import { client, type components, type paths } from "../api/client";
 import { ApiError, nullOn404 } from "../api/errors";
 import {
   agentsKeys,
+  invalidateLibraries,
   invalidatePackageFiles,
   invalidatePaths,
   packageKeys,
@@ -93,7 +94,11 @@ export function useOpenAssistant() {
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async () => withEtag(await client.POST(ASSISTANT, pathOf(orgId))),
-    onSuccess: (assistant) => storeAssistant(qc, orgId, assistant),
+    onSuccess: (assistant) => {
+      storeAssistant(qc, orgId, assistant);
+      // Its agent's pages recognize it by its library row.
+      void invalidateLibraries(qc);
+    },
   });
 }
 

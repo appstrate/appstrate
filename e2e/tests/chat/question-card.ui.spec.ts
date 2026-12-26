@@ -308,6 +308,22 @@ for (const typed of ["un dossier par mois", ""]) {
   });
 }
 
+test("a message sent from another tab keeps what was typed on the card, in the composer", async ({
+  authedPage: page,
+  openChat,
+}) => {
+  const chat = await openChat(asking(FOLDER));
+  const words = page
+    .getByTestId("question-card")
+    .getByRole("textbox", { name: "Votre propre réponse" });
+  await words.fill("un dossier par mois");
+  chat.sentElsewhere({ message: { parts: [{ type: "text", text: "Range" }] } });
+  await expect(page.getByText("Range", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message Appstrate…", exact: true })).toHaveText(
+    "un dossier par mois",
+  );
+});
+
 test("a field of the thread that takes the focus moves nothing sideways", async ({
   authedPage: page,
   openChat,
