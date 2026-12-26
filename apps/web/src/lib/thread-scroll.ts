@@ -8,14 +8,20 @@ const AT_END_SLACK = 40;
 /** What a reader scrolls with: the wheel, a finger, a key, the bar. */
 const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
-/** Where the reader stands: at the end, or with an element at a height of what they see. */
-type Stand = "end" | { find: () => Element | null; at: number | "center" };
+/**
+ * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
+ * drawn they do not move, or are at the end (`or`).
+ */
+type Stand = "end" | { find: () => Element | null; at: number | "center"; or?: "end" };
 
 /** What of the thread a run holds: its own part, or the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
 export const threadQuestionId = (runId: string) => `question-${runId}`;
 
 const byId = (id: string) => () => document.getElementById(id);
+
+/** What a run opens on: its end, the head of its part, the card of the question it waits on, or its first line. */
+export type ThreadStart = "end" | "head" | "question" | "top";
 
 /**
  * Scrolls a thread, and nothing else does: it keeps the reader where they stand while what is above
@@ -24,7 +30,7 @@ const byId = (id: string) => () => document.getElementById(id);
 export function createThreadScroll() {
   let scroller: HTMLElement | null = null;
   let stand: Stand = "end";
-  let opened: { runId: string; entryId: string | null } | null = null;
+  let opened: { runId: string; entryId: string | null; start: ThreadStart } | null = null;
   /** A version was asked for: the run it opens takes the place already held. */
   let asked: { step: VersionStep; in: () => Element | null } | null = null;
   /** The last scroll offset written or seen. */
@@ -48,20 +54,30 @@ export function createThreadScroll() {
     touched = false;
   };
 
+  const standOf = (start: ThreadStart, runId: string): Stand => {
+    switch (start) {
+      case "end":
+        return "end";
+      case "head":
+        return { find: byId(threadPartId(runId)), at: 0 };
+      case "question":
+        return { find: byId(threadQuestionId(runId)), at: 0, or: "end" };
+      case "top":
+        return { find: () => scroller?.firstElementChild ?? null, at: 0 };
+    }
+  };
+
   const settle = () => {
     if (!scroller) return;
-    if (stand === "end") scroller.scrollTop = scroller.scrollHeight;
-    else {
-      const el = stand.find();
-      if (el?.isConnected) {
-        const at =
-          stand.at === "center"
-            ? Math.max(0, (scroller.clientHeight - el.getBoundingClientRect().height) / 2)
-            : stand.at;
-        const by = top(el) - at;
-        if (Math.abs(by) >= 1) scroller.scrollTop += by;
-      }
-    }
+    const el = stand === "end" ? null : stand.find();
+    if (stand !== "end" && el?.isConnected) {
+      const at =
+        stand.at === "center"
+          ? Math.max(0, (scroller.clientHeight - el.getBoundingClientRect().height) / 2)
+          : stand.at;
+      const by = top(el) - at;
+      if (Math.abs(by) >= 1) scroller.scrollTop += by;
+    } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
     reach = scroller.scrollHeight - scroller.clientHeight;
   };
@@ -86,12 +102,10 @@ export function createThreadScroll() {
   const onGesture = () => {
     touched = true;
   };
-  /** What the reader unfolds stays under their pointer. */
+  /** What the reader unfolds stays under their pointer, and away from the end the line they press. */
   const onClick = (event: Event) => {
-    const fold = (event.target as Element).closest("[aria-expanded]");
-    if (fold && !(stand === "end" && fold.getAttribute("aria-expanded") === "true")) {
-      holdElement(fold);
-    }
+    const el = (event.target as Element).closest("[aria-expanded], [data-entry-id]");
+    if (el && (stand !== "end" || el.getAttribute("aria-expanded") === "false")) holdElement(el);
   };
 
   return {
@@ -109,27 +123,33 @@ export function createThreadScroll() {
         element.removeEventListener("click", onClick);
         for (const name of GESTURES) element.removeEventListener(name, onGesture);
         scroller = null;
+        opened = null;
       };
     },
     /**
-     * Stands on the entry a link names (`entryId`), else, when the run opened is another, at the end
-     * (`atEnd`) or on the head of its part.
+     * Stands on the entry a link names (`entryId`), else at the `start` of the run opened, when it is
+     * another. A run followed to its end is followed to the question it stops on.
      */
-    open(runId: string, entryId: string | null, atEnd: boolean) {
+    open(runId: string, entryId: string | null, start: ThreadStart) {
       const before = opened;
-      opened = { runId, entryId };
+      opened = { runId, entryId, start };
       const another = before?.runId !== runId;
+      const version = another && asked?.in() ? asked : null;
+      const stops = start === "question" && before?.start !== "question" && stand === "end";
       if (entryId !== null) {
         if (another || before?.entryId !== entryId) {
-          const line = `#${CSS.escape(threadPartId(runId))} [data-entry-id][aria-current]`;
-          place({ find: () => document.querySelector(line), at: "center" });
+          const line = `[data-entry-id~="${CSS.escape(entryId)}"]`;
+          place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
         }
-      } else if (another && !asked) {
-        place(atEnd ? "end" : { find: byId(threadPartId(runId)), at: 0 });
-      }
+      } else if (another ? !version : stops) place(standOf(start, runId));
       settle();
-      if (asked) focusVersionStep(asked.in(), asked.step);
-      asked = null;
+      if (version) focusVersionStep(version.in(), version.step);
+      if (another) asked = null;
+    },
+    /** To the question run `runId` waits on, wherever the reader stands. */
+    toQuestion(runId: string) {
+      place(standOf("question", runId));
+      settle();
     },
     /** Before a version takes the place of another: `to` will stand where `from` is, the focus on `step`. */
     hold(from: string, to: string, step: VersionStep) {
@@ -152,3 +172,5 @@ export function createThreadScroll() {
     isFollowing: () => stand === "end",
   };
 }
+
+export type ThreadScroll = ReturnType<typeof createThreadScroll>;

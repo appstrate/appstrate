@@ -28,7 +28,9 @@ export function useGivenAnswerFacts(
   answers: boolean,
 ): Pick<ExternalToolFacts, "questions" | "note"> {
   const { t } = useTranslation("agents");
-  const asking = useRun((answers && run.previous_response_id) || undefined, run.spaceId);
+  const asking = useRun((answers && run.previous_response_id) || undefined, {
+    inSpace: run.spaceId,
+  });
   return { questions: asking.data?.question?.asked?.questions, note: answeredBy(run, t) };
 }
 
@@ -48,7 +50,7 @@ export function useAnswerOf(
   const { t } = useTranslation("agents");
   const runId = next?.id ?? run.answered_by_run_id;
   const { spaceId } = run;
-  const answering = useRun(runId ?? undefined, spaceId).data;
+  const answering = useRun(runId ?? undefined, { inSpace: spaceId }).data;
   const drawn = useRunTranscriptIn(next);
   const opening = $api.useQuery(
     "get",
@@ -67,10 +69,13 @@ export function useAnswerOf(
     () => entries && openingAnswer(transcriptItems(entries, [], { running: false })),
     [entries],
   );
-  const by = answering && answeredBy(answering, t);
+  // By a run its reader is not told of: only the chat answers the assistant.
+  const untold = run.answered && !runId && !sent;
   return {
     outcome: outcome ?? sent,
-    by,
+    by: untold
+      ? t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable")
+      : answering && answeredBy(answering, t),
     loading: next ? drawn.status === "loading" : opening.isLoading,
   };
 }

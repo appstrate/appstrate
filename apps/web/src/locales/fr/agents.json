@@ -601,6 +601,7 @@
   "run.answer.byAgent": "Par l’agent {{name}}",
   "run.answer.byParent": "Par l’agent qui a lancé ce run",
   "run.answer.inChat": "Dans une conversation avec l’assistant",
+  "run.answer.unreadable": "Dans un run que vous ne pouvez pas lire",
   "run.message.label": "Message à {{agent}}",
   "run.message.send": "Envoyer",
   "run.message.wait": "L’agent travaille : vous pourrez envoyer à la fin de ce run.",

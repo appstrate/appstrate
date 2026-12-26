@@ -1,35 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  useEffectEvent,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { ArrowDown, ArrowDownRight } from "lucide-react";
-import { cn } from "@appstrate/ui/cn";
-import { Button } from "@appstrate/ui/components/button";
+import { ArrowDownRight } from "lucide-react";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { Exchange, MessageRun } from "../../hooks/use-run-conversation";
 import { useRunThreadLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
-import { usePrefetchRun } from "../../hooks/use-runs";
 import { conversationThread, newestOfBranch } from "../../lib/conversation-thread";
 import { shownRunNumber } from "../../lib/run-title";
-import type { createThreadScroll } from "../../lib/thread-scroll";
-import { ThreadColumn, ThreadSkeleton } from "../loading-skeletons";
+import type { ThreadScroll } from "../../lib/thread-scroll";
+import { ThreadSkeleton } from "../loading-skeletons";
 import { RunLine } from "../run-line";
 import { RunsReadError } from "../runs-read-error";
 import { ThreadPart, type ChooseVersion, type CurrentPart } from "./thread-part";
-
-type ThreadScroll = ReturnType<typeof createThreadScroll>;
+import { ThreadScroller } from "./thread-scroller";
 
 /**
  * The exchange `run` is in, up to it: the runs it continues, then it, then the way to those that
@@ -59,29 +48,25 @@ export function RunThread({
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
   const threadLink = useRunThreadLink();
-  const prefetch = usePrefetchRun();
   const words = useTranscriptWords("runs");
   const host = useNestedRunHost(run.spaceId, undefined);
 
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const following = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
   const goes = !isTerminalRunStatus(run.status);
-  const open = useEffectEvent(() =>
-    scroll.open(run.id, anchorEntryId, goes || (run.status === "input_required" && !run.answered)),
-  );
-  useLayoutEffect(() => (element ? scroll.attach(element) : undefined), [element, scroll]);
+  const waits = run.status === "input_required" && !run.answered;
+  const { answering } = current;
   useLayoutEffect(() => {
-    if (element) open();
-  }, [element, run.id, anchorEntryId]);
+    if (answering) scroll.toQuestion(run.id);
+  }, [answering, scroll, run.id]);
 
   const { runs, loading, failure } = exchange;
-  const turns = conversationThread(runs, run.id);
-  const choose: ChooseVersion = async (to, step, held) => {
+  // What it continues is missing from a list that was read, never for want of one.
+  const turns = exchange.known
+    ? conversationThread(runs, run.id)
+    : [{ message: run, gap: null, choices: [run] }];
+  const choose: ChooseVersion = (to, step, held) => {
     const version = newestOfBranch(runs, to);
     const href = version && threadLink(version);
     if (!href) return;
-    // Its page opens drawn, in place of this one.
-    await prefetch(version.id);
     scroll.hold(held.from, held.at, step);
     void navigate(href, { replace: true });
   };
@@ -108,7 +93,6 @@ export function RunThread({
                   ? undefined
                   : runs.filter((each) => each.previous_response_id === id)
               }
-              scroller={element}
               onChoose={choose}
             />
           );
@@ -136,37 +120,17 @@ export function RunThread({
   }
 
   return (
-    <>
-      {/* What it draws comes and goes as it scrolls: a live region would announce it as new. */}
-      <div
-        ref={setElement}
-        role="log"
-        aria-live="off"
-        aria-label={t("log.listLabel")}
-        className={cn(
-          "absolute inset-0 [scrollbar-gutter:stable_both-edges] overflow-y-auto [overflow-anchor:none]",
-          hidden && "invisible",
-        )}
-      >
-        <ThreadColumn>
-          <TranscriptTextContext value={words}>
-            <NestedRunHostContext value={host}>
-              <TranscriptScrollContext value={{ element }}>{content}</TranscriptScrollContext>
-            </NestedRunHostContext>
-          </TranscriptTextContext>
-        </ThreadColumn>
-      </div>
-      {goes && !following && !hidden && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="absolute right-3 bottom-3 shadow-md"
-          onClick={() => scroll.follow(true)}
-        >
-          <ArrowDown />
-          {t("log.jumpToLatest")}
-        </Button>
-      )}
-    </>
+    <ThreadScroller
+      runId={run.id}
+      scroll={scroll}
+      anchorEntryId={anchorEntryId}
+      start={waits ? "question" : goes ? "end" : "head"}
+      grows={goes}
+      hidden={hidden}
+    >
+      <TranscriptTextContext value={words}>
+        <NestedRunHostContext value={host}>{content}</NestedRunHostContext>
+      </TranscriptTextContext>
+    </ThreadScroller>
   );
 }

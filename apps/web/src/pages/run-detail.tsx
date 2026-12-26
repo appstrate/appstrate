@@ -7,19 +7,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
-import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
-import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
 import { openingAnswer } from "../hooks/use-given-answer";
-import { useReplyToRun } from "../hooks/use-reply-to-run";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
-import { usePermissions } from "../hooks/use-permissions";
-import { RunModal } from "../components/run-modal";
-import { RunLaunchRecovery } from "../components/run-launch-recovery";
+import { useJournalNarrowing } from "../hooks/use-journal-narrowing";
+import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
 import { HeaderActionButton } from "../components/header-action-button";
 import { PackageIcon } from "../components/package-icon";
@@ -31,15 +27,13 @@ import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@apps
 import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
-import { replayLaunch } from "../lib/run-launch";
-import { turnReplayRefusal } from "../lib/run-turns";
 import { conversationKey } from "../lib/run-conversation";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
-import { agentsKeys, runKeys } from "../lib/query-keys";
+import { agentsKeys, runConversationKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
-import { RunHeaderActions } from "../components/run-detail/run-header-actions";
+import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
 import { NO_THREAD_DRAFTS, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
@@ -49,6 +43,7 @@ import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import {
   createTranscriptHolder,
   TranscriptHolderContext,
+  type TranscriptReading,
 } from "@appstrate/ui/transcript/use-transcript";
 import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
@@ -87,14 +82,29 @@ export function RunDetailPage() {
   );
 }
 
+/** Another run of the exchange on screen takes its place once it is read. */
 function RunRead({ runId }: { runId: string }) {
   const query = useRun(runId);
-  const { data: run, error, isPlaceholderData } = query;
-  if (isQueryInFlight(query)) return <RunDetailSkeleton />;
+  const { data, error, isPlaceholderData } = query;
+  const orgId = useCurrentOrgId();
+  const qc = useQueryClient();
+  const [last, setLast] = useState<EnrichedRun | null>(null);
+  if (data && !isPlaceholderData && data !== last) setLast(data);
+  const inFlight = isQueryInFlight(query);
+  const held =
+    last &&
+    (inFlight || isPlaceholderData) &&
+    qc
+      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, conversationKey(last)))
+      ?.some(({ id }) => id === runId)
+      ? last
+      : null;
+  if (inFlight && !held) return <RunDetailSkeleton />;
+  const run = held ?? data;
   if (error || !run) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
     <ExchangeScope key={conversationKey(run)}>
-      <RunDetailBody run={run} partial={isPlaceholderData} />
+      <RunDetailBody run={run} partial={!held && isPlaceholderData} />
     </ExchangeScope>
   );
 }
@@ -113,6 +123,18 @@ function ExchangeScope({ children }: { children: ReactNode }) {
   );
 }
 
+/** Keyed by its run: what one published says nothing of the next. */
+function RefreshPublishedFiles({
+  run,
+  transcript,
+}: {
+  run: EnrichedRun;
+  transcript: TranscriptReading;
+}) {
+  useRefreshOnPublishedFiles(transcript, run.id, run.spaceId);
+  return null;
+}
+
 /** `partial`: a list's row stands in for the run until it is read. */
 function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean }) {
   const { t } = useTranslation(["agents", "common"]);
@@ -129,15 +151,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   const stateNumber = (location.state as { runNumber?: number } | null)?.runNumber;
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const { can, ready: permissionsReady } = usePermissions();
-  const canReadAgent = can("agents:read");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  // A run PROVES the agent was active here once; it does not prove it still is.
-  // Deactivating is an ordinary, reversible gesture now, so "Relancer" answers
-  // to the same gate as the detail page's Run button and the card's launcher —
-  // said before the click rather than collected as a 404 after it. The verdict
-  // rides this very response (`AgentDetail.active`), resolved for the space the
-  // page is read from; the Re-run control renders only once it has landed.
   const { data: agent } = usePackageDetail("agent", isInlinePath ? undefined : packageId);
   const [tab, setTab] = useTabWithHash(RUN_DETAIL_TABS, "overview");
   const runNumber = run.runNumber ?? stateNumber;
@@ -159,19 +173,15 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
 
   const transcript = useRunTranscriptIn(run);
   const transcriptLoading = transcript.status === "loading";
-  useRefreshOnPublishedFiles(transcript, runId, spaceId);
 
   const qc = useQueryClient();
 
   useReadShownRun(run);
 
-  // A re-run runs where the run ran: its own space (the page's read space under all).
-  const launcher = useRunLauncher(packageId);
-  const cancelRun = useCancelRun();
-  const reply = useReplyToRun();
-  // Both hold for the run they were asked for.
-  const [rerunRequested, setRerunRequested] = useState<string | null>(null);
+  const narrowing = useJournalNarrowing(`${runId} ${tab}`, journalFilter);
+  // The run whose question the reader came to answer, until they look for something else.
   const [answering, setAnswering] = useState<string | null>(null);
+  if (narrowing.narrowed && answering) setAnswering(null);
   const handsOver = handsOverCalls(run);
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
@@ -256,16 +266,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     ),
   });
 
-  // Only the caller that executes the run's external tools can send them, or their results, again.
-  const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
-  // The server replays an input for who may read it, or launched the run.
-  const inputUnreadable = !canReadAgent && run.userId !== viewerId;
-  const rerunRefusal = agent
-    ? (agentLaunchRefusal(agent) ??
-      clientToolsRefusal ??
-      (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
-    : null;
-
   const enrichedRun = inTree.run;
   const knownAgent = qc
     .getQueryData<AgentListItem[]>(agentsKeys.list(orgId, spaceId))
@@ -276,11 +276,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   const identity = isInlinePath ? undefined : (agent ?? knownAgent);
   const date = run.started_at ? formatDateField(run.started_at) : "";
   const isInline = enrichedRun.package_ephemeral;
-  // A message is sent again from its conversation.
-  const conversationId = run.message_session_id;
-  const canRerun =
-    !isRunning && !isInline && !conversationId && !!agent && permissionsReady && can("agents:run");
-  const rerunOpen = rerunRequested === runId && canRerun && !rerunRefusal;
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
 
   // Where this run sits in the header trail: under its agent's runs, or under
@@ -318,18 +313,12 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  // On the Journal, the card of a question that waits says what its reader may do.
   const pending = partial ? null : pendingQuestion(run, viewerId);
-  const reads = tab === "journal" && pending !== null;
-  const onReply =
-    pending === "answer"
-      ? () => {
-          setAnswering(runId);
-          openTab(RUN_THREAD_HASH);
-        }
-      : run.can_reply
-        ? () => reply.mutate(runId)
-        : undefined;
+  const openQuestion = () => {
+    setAnswering(runId);
+    narrowing.reset();
+    if (tab !== "journal" || journalFilter) openTab(RUN_THREAD_HASH);
+  };
   const tabs: DetailTab<RunDetailTab>[] = [
     { value: "overview", label: t("run.tabOverview"), icon: LayoutGrid },
     { value: "journal", label: t("run.tabJournal"), icon: ScrollText },
@@ -376,51 +365,24 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
           </>
         }
         actions={
-          <RunHeaderActions
-            onReply={reads ? undefined : onReply}
-            replyPending={reply.isPending}
-            canRerun={canRerun}
-            rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
-            // Hidden for remote-origin runs: the process runs on the caller's
-            // host and the platform cannot signal it.
-            canCancel={isRunning && enrichedRun.runOrigin !== "remote" && can("runs:cancel")}
-            rerunPending={launcher.isPending}
-            cancelPending={cancelRun.isPending}
-            onRerun={() => {
-              if (canReadAgent) setRerunRequested(runId);
-              // The API conceals resolved input from runners: replay that
-              // snapshot server-side, keeping its parameters.
-              else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
-            }}
-            onCancel={() => cancelRun.mutate({ id: runId, spaceId: run.spaceId })}
+          <RunActions
+            key={runId}
+            run={run}
+            packageId={packageId}
+            agent={agent}
+            asks={tab === "journal" && !narrowing.narrowed && pending !== null}
+            onAnswer={pending === "answer" ? openQuestion : undefined}
           />
         }
       />
 
-      {agent && canReadAgent && (
-        <RunModal
-          open={rerunOpen}
-          onClose={() => setRerunRequested(null)}
-          agent={agent}
-          onSubmit={(input) =>
-            launcher.launch(replayLaunch(run, agent.home_writable, input), spaceId)
-          }
-          isPending={launcher.isPending}
-          initialInput={(run.input as Record<string, unknown>) ?? undefined}
-        />
-      )}
-
-      <RunLaunchRecovery
-        launcher={launcher}
-        packageId={packageId}
-        integrationEntries={agent?.dependencies.integrations}
-      />
-
+      <RefreshPublishedFiles key={runId} run={run} transcript={transcript} />
       <RunMessageNotice runId={run.id} />
 
       <div className="overflow-visible" data-run-detail-surface>
         <DetailTabPanel value="overview">
           <RunSnapshotInspector
+            key={runId}
             run={enrichedRun}
             turns={turnRows}
             journalCounts={journalCounts}
@@ -445,7 +407,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             transcript={transcript}
             agentName={agent?.display_name || knownAgentName || packageId}
             answering={answering === runId}
-            initialFilter={journalFilter}
+            narrowing={narrowing}
             headerActions={
               run.status === "success" && hasDurableResults ? (
                 <HeaderActionButton onClick={() => setTab("results")}>
@@ -459,6 +421,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
 
         <DetailTabPanel value="results" framed>
           <RunResultsView
+            key={runId}
             run={enrichedRun}
             packageId={packageId}
             output={finalOutput}

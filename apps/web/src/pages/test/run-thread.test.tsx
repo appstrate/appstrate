@@ -24,6 +24,8 @@ const { runKeys } = await import("../../lib/query-keys.ts");
 const { makeConversation } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
+const { RunLaunchRecovery } = await import("../../components/run-launch-recovery.tsx");
+const { RunModal } = await import("../../components/run-modal.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -188,6 +190,7 @@ describe("an exchange with branches", () => {
   it("shows the run alone and says so when the others cannot be read", async () => {
     const page = await view([message(1, null), message(2, 1)], { exchange: "failed" });
     expect(page.said()).toMatch(/n’ont pas pu être chargés.*Réessayer.*Réponse 2/);
+    expect(page.said()).not.toMatch(/ne pouvez pas lire|supprimé/);
     expect(page.questions()).toEqual(["Question 2"]);
   });
 });
@@ -341,6 +344,27 @@ describe("the read state", () => {
   });
 });
 
+describe("what is read again as a run ends", () => {
+  it("is the page's own run, never those above it, which ended", async () => {
+    const messages = [message(1, null), message(2, 1), message(3, 2, { status: "running" })];
+    const page = await view(messages);
+    page.reads.length = 0;
+    await page.moves(() => Object.assign(messages[2]!, { status: "success" }));
+    expect(page.reads.filter((read) => read.startsWith("run "))).toEqual(["run run_3"]);
+  });
+
+  it("is the one that waits, until it is answered", async () => {
+    const waits = asking({ question: question({ can_answer: true }) }, 1, null);
+    const messages = [waits, message(2, 1)];
+    const page = await view(messages);
+    for (const again of [1, 0]) {
+      page.reads.length = 0;
+      await page.moves(() => Object.assign(waits, settled));
+      expect(page.reads.filter((read) => read === "run run_1")).toHaveLength(again);
+    }
+  });
+});
+
 describe("where a thread opens", () => {
   it("is its own space in « Tous les espaces », a run it continues unreadable or not", async () => {
     const page = await view([message(2, 1, { previous_run: null })], { space: "all" });
@@ -353,6 +377,8 @@ describe("where a thread opens", () => {
     const page = await view([message(1, null, chat), message(2, 1, chat)]);
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
+    // Nothing is said of the one it continues, nor of itself but what its page's head says.
+    expect(page.said()).toBe("Message de l’agentRéponse 2");
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
@@ -433,6 +459,27 @@ describe("a question", () => {
     expect(page.said()).toMatch(/Run supprimé.*PDF.*Par Alice.*Réponse 2/);
   });
 
+  it("does not take for its answer the one another question was given, after a gap", async () => {
+    const deleted = { previous_response_id: null, previous_run: null, input: null };
+    const page = await view(
+      [asking({ ...settled, answered_by_run_id: null }), message(3, 2, deleted)],
+      {
+        transcripts: { run_1: ASKS, run_3: ANSWERS },
+      },
+    );
+    expect(page.said()).toMatch(/Quel format \?PDFWord.*Run supprimé.*PDFPar Alice.*Réponse 2/);
+  });
+
+  it("answered by a run its reader is not told of, says so in place of the answer", async () => {
+    const unknown = { ...settled, answered_by_run_id: null };
+    const transcripts = { run_1: ASKS };
+    const elsewhere = await view([asking(unknown)], { transcripts });
+    expect(elsewhere.said()).toMatch(/Quel format \?.*Dans un run que vous ne pouvez pas lire$/);
+    // Only the chat answers the assistant.
+    const assistant = await view([asking({ ...unknown, of_assistant: true })], { transcripts });
+    expect(assistant.said()).toMatch(/Quel format \?.*Dans une conversation avec l’assistant$/);
+  });
+
   it("gives who is expected the form, and tells anyone else who that is", async () => {
     const transcripts = { run_1: ASKS };
     const expected = await view([asking({ question: question({ can_answer: true }) })], {
@@ -459,6 +506,26 @@ describe("a question", () => {
     expect(page.address()).toBe("PUSH run_1#journal");
     expect(page.said()).toContain("Quel format ?");
     expect(page.names().filter((name) => name === "Répondre")).toHaveLength(1);
+  });
+
+  it("is reached by « Répondre » from a search too, which is cleared", async () => {
+    const page = await view([asking({ question: question({ can_answer: true }) })], {
+      transcripts: { run_1: ASKS },
+      rest: "?journalFilter=errors#journal",
+    });
+    const replies = () => page.names().filter((name) => name === "Répondre");
+    const narrowed = () =>
+      page.elements().some((at) => at.attributes.get("data-testid") === "matching-lines");
+    // The head's, over the one of the card out of sight.
+    expect(replies()).toHaveLength(2);
+    await page.press("Répondre");
+    await page.settle();
+    expect([narrowed(), replies().length]).toEqual([false, 1]);
+    await page.type("format");
+    expect([narrowed(), replies().length]).toEqual([true, 2]);
+    await page.press("Répondre");
+    await page.settle();
+    expect([narrowed(), replies().length]).toEqual([false, 1]);
   });
 
   it("keeps what is being written with its version, and says it unsent once settled elsewhere", async () => {
@@ -518,6 +585,141 @@ describe("a question", () => {
       false,
     );
     expect(page.said()).toContain("Je choisis.");
+  });
+});
+
+describe("going to another run of the exchange by its link", () => {
+  const free = { asked: { call_id: "c1", questions: [{ question: "Quel nom ?" }] } };
+  const runs = () => [
+    message(1, null),
+    asking({ question: question({ ...free, can_answer: true }) }, 2, 1),
+    message(3, 1),
+  ];
+  const drafts = (page: Awaited<ReturnType<typeof view>>) =>
+    page
+      .elements()
+      .filter(({ tagName }) => tagName === "TEXTAREA")
+      .map((area) => (propsOf(area) as unknown as { value: string }).value);
+
+  it.each(["spc_a", "all"] as const)(
+    "keeps the page (%s): its parts, what was read, what is being written",
+    async (space) => {
+      const page = await view(runs(), { at: "run_2", space, near: [] });
+      const opening = page.waits();
+      await page.type(
+        "factures.pdf",
+        page.elements().find((at) => at.tagName === "TEXTAREA"),
+      );
+      const [first] = page.parts();
+
+      await page.follow("Run #1");
+      expect(page.parts()[0] === first).toBe(true);
+      await page.settle();
+      expect(page.address()).toBe("PUSH run_1#journal");
+      expect(page.parts()).toHaveLength(1);
+
+      await page.follow("Suite dans le run #3");
+      expect(page.parts()[0] === first).toBe(true);
+      await page.settle();
+      expect(page.address()).toBe("PUSH run_3#journal");
+      expect(page.said()).toMatch(/Réponse 1.*Réponse 3/);
+      expect(page.parts()[0] === first).toBe(true);
+
+      await page.press("Branche précédente");
+      await page.settle();
+      expect(drafts(page)).toEqual(["factures.pdf"]);
+      expect(page.waits()).toBe(opening);
+      expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
+      expect(page.reads.filter((read) => read === "exchange")).toHaveLength(1);
+    },
+  );
+
+  it("ends on the page's own refusal when it cannot be read", async () => {
+    const page = await view(runs(), { at: "run_1", refused: ["run_3"] });
+    await page.follow("Suite dans le run #3");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_3#journal");
+    expect(page.parts()).toEqual([]);
+    expect(page.text()).toContain("Élément introuvable ou inaccessible.");
+  });
+});
+
+describe("what the page holds of the run shown", () => {
+  const permissions = ["runs:read", "agents:read", "agents:run"];
+
+  it("leaves with it: a message refused is not said under another branch", async () => {
+    const page = await view([message(1, null), message(2, 1), message(3, 1)], {
+      permissions,
+      post: () => {
+        throw new ApiError("rate_limited", "no", 429);
+      },
+    });
+    const box = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA");
+    await page.type("Et là ?", box());
+    await submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
+    await page.settle();
+    expect(page.text()).toContain("Trop de requêtes");
+    await page.press("Branche précédente");
+    await page.settle();
+    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.text()).not.toContain("Trop de requêtes");
+    expect((propsOf(box()!) as unknown as { value: string }).value).toBe("Et là ?");
+  });
+
+  it("leaves with it: the connections a re-run asked for, and how its results were shown", async () => {
+    const output = { result: { output: { total_ttc: 42 } } };
+    const task = { ...TASK, ...output };
+    const page = await view([message(1, null, task), message(2, 1, task)], {
+      permissions,
+      post: () => {
+        throw new ApiError("missing_integration_connection", "no", 409);
+      },
+    });
+    const refused = () =>
+      page.propsOf(RunLaunchRecovery).some(({ launcher }) => launcher.refusal !== null);
+    const results = (id: string) => agentPage(id).replace("#journal", "#results");
+    await page.go(results("run_2"));
+    await page.settle();
+    await page.press("Voir le JSON");
+    await page.press("Relancer");
+    await page.settle();
+    expect(page.propsOf(RunModal).map(({ open }) => open)).toEqual([true]);
+    await act(async () => page.propsOf(RunModal)[0]!.onSubmit({}));
+    await page.settle();
+    expect(refused()).toBe(true);
+    await page.go(results("run_1"));
+    await page.settle();
+    expect(page.names()).toContain("Voir le JSON");
+    expect(refused()).toBe(false);
+    expect(page.propsOf(RunModal).map(({ open }) => open)).toEqual([false]);
+  });
+
+  it("is told of each file the next run publishes, however many the one before had", async () => {
+    const published = (id: string) => ({
+      id,
+      turn_id: "t",
+      kind: "step",
+      type: "file_published",
+      level: "info",
+      data: { name: `${id}.md` },
+    });
+    const files = { file_counts: { input: 0, output: 2 } };
+    const next = message(2, 1, { status: "running" });
+    const page = await view([message(1, null, files), next], {
+      at: "run_1",
+      transcripts: { run_1: [published("1"), published("2")], run_2: [said("Je cherche")] },
+      stream: () =>
+        new Response(`event: entry\ndata: ${JSON.stringify(published("9"))}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    });
+    // As a launch leaves it.
+    page.queryClient.setQueryData(runKeys.detail("org_1", "spc_a", "run_2"), next);
+    await page.follow("Suite dans le run #2");
+    await page.settle();
+    expect(page.said()).toContain("9.md");
+    // Read again for the file.
+    expect(page.reads.filter((read) => read === "run run_2")).toHaveLength(1);
   });
 });
 

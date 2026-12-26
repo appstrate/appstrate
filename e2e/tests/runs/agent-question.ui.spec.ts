@@ -72,6 +72,8 @@ test("from the notification to the answer, then to the next run and the next mes
     const send = page.getByRole("button", { name: "Envoyer", exact: true });
     await expect(send).toBeDisabled();
     await box.fill("Et maintenant ?");
+    // A message waits for the run to end, which is after its last words.
+    await expect(send).toBeEnabled();
     // A launch that is refused keeps what was written, and says why.
     const launch = `**/api/agents/${agent}/run?*`;
     await page.route(launch, (route) =>
@@ -103,6 +105,47 @@ test("from the notification to the answer, then to the next run and the next mes
       .click();
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
+  });
+});
+
+test("who comes to answer sees the start of a card taller than the view, from a search too", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  const at = addressesOf(org);
+  /** How far the card's top is from the top of what scrolls it, and how much taller it is. */
+  const card = () =>
+    form(page).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const view = el.closest("[role=log]")!.getBoundingClientRect();
+      return { offset: Math.round(box.top - view.top), over: Math.round(box.height - view.height) };
+    });
+  await withAskingModel(apiClient, [FOLDER, NAME], async () => {
+    const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
+    const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
+
+    // It fits: whole on screen, whatever is above it.
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await page.goto(at.studio(journal(agent, asking)));
+    await expect(form(page)).toBeInViewport({ ratio: 1 });
+
+    await page.setViewportSize({ width: 375, height: 600 });
+    await page.reload();
+    await expect.poll(async () => (await card()).offset).toBe(0);
+    expect((await card()).over).toBeGreaterThan(0);
+
+    // The reader left it, then looked for something else: the head leads back to it.
+    await form(page).getByRole("textbox").last().scrollIntoViewIfNeeded();
+    const search = page.getByPlaceholder("Rechercher dans le journal…");
+    await search.fill("factures");
+    await expect(page.getByTestId("matching-lines")).toContainText("Range mes factures");
+    await expect(form(page)).not.toBeVisible();
+    await answer(page).click();
+    await expect(search).toHaveValue("");
+    await expect(form(page)).toBeFocused();
+    await expect.poll(async () => (await card()).offset).toBe(0);
   });
 });
 

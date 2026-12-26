@@ -48,13 +48,13 @@ export function runConversationQuery(orgId: string | null, conversationId: strin
 
 /** The runs of the exchange a run is in, as its Journal draws them. */
 export interface Exchange {
-  /** Those of the whole exchange the reader may read, newest first; the run alone until they are. */
+  /** Those of the whole exchange the reader may read, newest first; the run alone while they are not. */
   runs: readonly MessageRun[];
   /** Those the run continues are still to come. */
   loading: boolean;
   /** Why they could not be read. */
   failure: { error: unknown; retry: () => void } | null;
-  /** The runs that continue it are known. */
+  /** They were read: what the run continues and what continues it are known. */
   known: boolean;
 }
 
@@ -64,12 +64,15 @@ export interface Exchange {
  */
 export function useExchange(run: EnrichedRun): Exchange {
   const orgId = useCurrentOrgId();
+  const alone = run.message_session_id !== null;
   const continues = run.conversation_id !== null;
   const mayGoOn = isTerminalRunStatus(run.status) && run.runOrigin !== "remote";
-  const { data, error, refetch } = useQuery({
+  const read = useQuery({
     ...runConversationQuery(orgId, conversationKey(run)),
-    enabled: !!orgId && run.message_session_id === null && (continues || mayGoOn),
+    enabled: !!orgId && !alone && (continues || mayGoOn),
   });
+  const { error, refetch } = read;
+  const data = alone ? undefined : read.data;
   // Just launched, it may not be among them yet.
   const listed = !!data?.some(({ id }) => id === run.id);
   const runs = listed
@@ -77,7 +80,7 @@ export function useExchange(run: EnrichedRun): Exchange {
     : [run, ...(data ?? [])];
   return {
     runs,
-    loading: continues && run.message_session_id === null && !data && !error,
+    loading: continues && !alone && !data && !error,
     failure: !data && error ? { error, retry: () => void refetch() } : null,
     known: !!data,
   };

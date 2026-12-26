@@ -19,6 +19,7 @@ import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
 import { isSpaceId, RUN_THREAD_HASH, runRest, type SpaceId } from "../lib/addresses";
 import { isTalkedTo } from "../lib/exchange-message";
+import { conversationKey } from "../lib/run-conversation";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -344,7 +345,10 @@ function useOpenNextRun() {
     qc.setQueryData(runKeys.detail(orgId, launched.spaceId, launched.id), launched);
     const href = threadHref(launched);
     if (href && window.location.pathname === sentFrom) navigate(href, { replace: true });
-    return refreshRuns(qc);
+    // The lists follow the run as it goes (`useGlobalRunSync`).
+    return qc.invalidateQueries({
+      queryKey: runConversationKeys.of(orgId, conversationKey(launched)),
+    });
   };
 }
 
@@ -391,6 +395,8 @@ const SETTLED_CODES: ReadonlySet<string> = new Set([
 ]);
 
 export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useSettleQuestion({
@@ -408,7 +414,10 @@ export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
       if (run.packageId) {
         toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
       }
-      return open(launched, sentFrom);
+      return Promise.all([
+        open(launched, sentFrom),
+        qc.invalidateQueries({ queryKey: runKeys.detail(orgId, run.spaceId, run.id) }),
+      ]);
     },
   });
   const launcher = useLauncher<QuestionReply>(
@@ -446,9 +455,12 @@ export function useSendMessage(
     onSent();
     await open(launched, sentFrom);
   }, retryLaunch);
+  // The page holds it from one run to the next: what it was refused is said under the run it was for.
+  const here = runAgent.variables?.launch.previous_response_id === run.id;
   return {
     ...launcher,
-    error: runAgent.error,
+    refusal: here ? launcher.refusal : null,
+    error: here ? runAgent.error : null,
     send: (message: string) =>
       launcher.launch(
         { input: { [field]: message }, previous_response_id: run.id, version: run.version_ref },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigationType, useSearchParams } from "react-router";
 import { Check, Copy, Download, PanelRightOpen, SearchX } from "lucide-react";
@@ -24,16 +24,17 @@ import {
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
-import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { useActionCalls } from "../../hooks/use-integration-usage";
+import type { JournalNarrowing } from "../../hooks/use-journal-narrowing";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { useExchange } from "../../hooks/use-run-conversation";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
+import { useFollowing } from "../../hooks/use-following";
 import { triggerBlobDownload } from "../../lib/blob-download";
 import { isOwnExchange } from "../../lib/exchange-message";
 import {
@@ -44,16 +45,17 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-journal";
-import { createThreadScroll } from "../../lib/thread-scroll";
+import { createThreadScroll, type ThreadScroll } from "../../lib/thread-scroll";
 import { authStore } from "../../stores/auth-store";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
-import { ThreadAnswerSkeleton, ThreadColumn } from "../loading-skeletons";
+import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
 import { MessageBox } from "../run-thread/message-box";
 import { RunThread } from "../run-thread/run-thread";
+import { ThreadScroller } from "../run-thread/thread-scroller";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
@@ -73,7 +75,7 @@ export function RunExecutionView({
   agentName,
   answering = false,
   headerActions,
-  initialFilter,
+  narrowing,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
@@ -81,7 +83,7 @@ export function RunExecutionView({
   /** The reader came to answer the run's question. */
   answering?: boolean;
   headerActions?: ReactNode;
-  initialFilter?: TranscriptFilter | undefined;
+  narrowing: JournalNarrowing;
 }) {
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
@@ -93,26 +95,18 @@ export function RunExecutionView({
   const navigation = useNavigationType();
   // The entry whose detail the list itself opened: no reason to move the list.
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<string[]>([]);
+  const { query, setQuery, filters, setFilters, narrowed, reset } = narrowing;
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
 
-  // They act on one run, as its address narrows it.
-  const address = `${run.id} ${initialFilter ?? ""}`;
-  const [narrowedFor, setNarrowedFor] = useState<string | null>(null);
-  if (narrowedFor !== address) {
-    setNarrowedFor(address);
-    setQuery("");
-    setFilters(initialFilter ? [initialFilter] : []);
-  }
-
   const exchange = useExchange(run);
   // Oldest first, as they are read.
   const next = exchange.runs.filter((each) => each.previous_response_id === run.id).reverse();
-  const [scroll] = useState(createThreadScroll);
-  const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
+  const [threadScroll] = useState(createThreadScroll);
+  const [linesScroll] = useState(createThreadScroll);
+  const scroll = narrowed ? linesScroll : threadScroll;
+  const followed = useFollowing(scroll);
   const field = run.message_field;
   // Until those that continue it are known, its own row says whether there are any.
   const goneOn = exchange.known ? next.length > 0 : (run.conversation?.total ?? 1) > 1;
@@ -132,7 +126,6 @@ export function RunExecutionView({
       }),
     [items, filters, normalizedQuery, i18n.language, text],
   );
-  const narrowed = filters.length > 0 || normalizedQuery.length > 0;
 
   const selected: PublicTranscriptEntry | null = entryParam.value
     ? (transcript.entries.find((entry) => entry.id === entryParam.value) ?? null)
@@ -148,10 +141,6 @@ export function RunExecutionView({
       onChange: setFilters,
     },
   ];
-  const reset = () => {
-    setQuery("");
-    setFilters([]);
-  };
   const exportJson = () => {
     const { filename, json } = transcriptExport(run.id, transcript.entries);
     triggerBlobDownload(json, filename);
@@ -173,6 +162,8 @@ export function RunExecutionView({
     ) : null;
   };
   const whole = transcriptIsWhole(transcript.status);
+  const focusEntryId = entryParam.value;
+  const anchorEntryId = journalAnchor({ entry: focusEntryId, navigation, openedFromList });
 
   return (
     <div className="min-w-0">
@@ -218,9 +209,9 @@ export function RunExecutionView({
             run={run}
             exchange={exchange}
             next={next}
-            current={{ focusEntryId: entryParam.value, itemActions, answering }}
-            anchorEntryId={journalAnchor({ entry: entryParam.value, navigation, openedFromList })}
-            scroll={scroll}
+            current={{ focusEntryId, itemActions, answering }}
+            anchorEntryId={anchorEntryId}
+            scroll={threadScroll}
             hidden={narrowed}
           />
           {narrowed && (
@@ -229,7 +220,11 @@ export function RunExecutionView({
               transcript={transcript}
               items={shown}
               running={running}
+              focusEntryId={focusEntryId}
               itemActions={itemActions}
+              anchorEntryId={anchorEntryId}
+              scroll={linesScroll}
+              start={running && threadScroll.isFollowing() ? "end" : "top"}
               onReset={reset}
             />
           )}
@@ -273,25 +268,41 @@ export function RunExecutionView({
   );
 }
 
+const askedOpen = (items: readonly TranscriptItem[]) =>
+  Object.fromEntries(
+    items.flatMap((item) =>
+      item.kind === "message" && item.role === "user" ? [[item.id, true]] : [],
+    ),
+  );
+
 /** The run's lines a search or a filter keeps, each on its own. */
 function MatchingLines({
   run,
   transcript,
   items,
   running,
+  focusEntryId,
   itemActions,
+  anchorEntryId,
+  scroll,
+  start,
   onReset,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
   items: readonly TranscriptItem[];
   running: boolean;
+  focusEntryId: string | null;
   itemActions: (item: TranscriptItem) => ReactNode;
+  anchorEntryId: string | null;
+  scroll: ThreadScroll;
+  start: "end" | "top";
   onReset: () => void;
 }) {
   const { t } = useTranslation(["agents", "common"]);
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // What the run was asked is among what is searched: its words are in view.
+  const opened = useMemo(() => ({ ...askedOpen(items), ...open }), [items, open]);
   const blocks = useMemo(() => transcriptBlocks(items, { fold: false }), [items]);
   // Never said to go on: the next run's half of an external call is told in the thread.
   const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
@@ -303,9 +314,10 @@ function MatchingLines({
     body = (
       <TranscriptBlocks
         blocks={blocks}
-        open={open}
+        open={opened}
         onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
         running={running}
+        focusEntryId={focusEntryId}
         itemActions={itemActions}
         externalTool={(item) =>
           item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item)
@@ -324,23 +336,24 @@ function MatchingLines({
   }
   return (
     <RunTranscriptScope run={run} entries={transcript.entries}>
-      <div
-        ref={setElement}
+      <ThreadScroller
+        runId={run.id}
+        scroll={scroll}
+        anchorEntryId={anchorEntryId}
+        start={start}
+        grows={running && items.length > 0}
         data-testid="matching-lines"
-        className="absolute inset-0 overflow-y-auto"
       >
-        <ThreadColumn>
-          {status === "error" && (
-            <TranscriptReadError
-              error={error}
-              onRetry={retry}
-              retrying={retrying}
-              partial={transcript.entries.length > 0}
-            />
-          )}
-          <TranscriptScrollContext value={{ element }}>{body}</TranscriptScrollContext>
-        </ThreadColumn>
-      </div>
+        {status === "error" && (
+          <TranscriptReadError
+            error={error}
+            onRetry={retry}
+            retrying={retrying}
+            partial={transcript.entries.length > 0}
+          />
+        )}
+        {body}
+      </ThreadScroller>
     </RunTranscriptScope>
   );
 }

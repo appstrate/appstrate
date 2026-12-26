@@ -2,6 +2,7 @@
 
 import { queryOptions, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { client } from "../api/client";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { useRowSpaceGrants } from "./use-permissions";
@@ -23,16 +24,18 @@ function runDetailQuery(orgId: string | null, spaceId: string | null, runId: str
   });
 }
 
-/** Reads the current space's run `runId`, for its page to open drawn; a failure is that page's to say. */
-export function usePrefetchRun() {
-  const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
-  const qc = useQueryClient();
-  return (runId: string) => qc.prefetchQuery(runDetailQuery(orgId, spaceId, runId));
-}
+/** Nothing moves a run that ended any more, but the answer to the question it waits on. */
+const isSettled = (run: EnrichedRun | undefined) =>
+  isTerminalRunStatus(run?.status) && (run?.status !== "input_required" || run.answered);
 
-/** `inSpace`: the run's own space, when the page is not in it (a conversation's run). */
-export function useRun(runId: string | undefined, inSpace?: string) {
+/**
+ * `inSpace`: the run's own space, when the page is not in it (a conversation's run). `onceSettled`:
+ * read for good once it is settled, where many are drawn and each run that ends has all re-read.
+ */
+export function useRun(
+  runId: string | undefined,
+  { inSpace, onceSettled = false }: { inSpace?: string; onceSettled?: boolean } = {},
+) {
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
   const spaceId = inSpace ?? workingSpaceId;
@@ -57,5 +60,9 @@ export function useRun(runId: string | undefined, inSpace?: string) {
       return undefined;
     },
     enabled: canRead && !!runId && !!spaceId,
+    ...(onceSettled && {
+      staleTime: ({ state }: { state: { data: EnrichedRun | undefined } }) =>
+        isSettled(state.data) ? "static" : 0,
+    }),
   });
 }

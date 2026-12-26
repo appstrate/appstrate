@@ -157,9 +157,15 @@ continue it. The page of its latest run is therefore the whole of its branch.
   asked and the transcript are read run by run, one screen ahead of the reader.
 - **A transcript is read once for as long as the reader moves along the conversation**
   (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview and the
-  Journal share it, and going to the next run, or to another branch, reads what is new alone.
+  Journal share it, and going to the next run, to another branch or to any run by its link reads what
+  is new alone. The page holds the run it shows until the other one is read (`RunRead`,
+  `apps/web/src/pages/run-detail.tsx`).
+- **The run of a part above is read once it is settled, and never again** (`onceSettled` of `useRun`):
+  the end of a run re-reads every run on screen, and those before it did not move.
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
+- **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
+  under the failure, and nothing is said of the one it continues.
 - **A message of the chat has its run alone there**, and a link to the chat, which is where its
   conversation is read.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`). The parent

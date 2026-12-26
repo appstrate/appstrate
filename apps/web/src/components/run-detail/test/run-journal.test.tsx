@@ -3,7 +3,7 @@
 /** The run Journal: the transcript under its toolbar, its kind filter, its entry link, what a part says of its tools. */
 
 import { describe, it, expect } from "bun:test";
-import type { ComponentProps, ReactElement } from "react";
+import { act, type ComponentProps, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -30,6 +30,9 @@ const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { findElement } = await import("../../../test/testid-walker.tsx");
 const { DetailSheet } = await import("../../detail-sheet.tsx");
+const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
+const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
+const { useJournalNarrowing } = await import("../../../hooks/use-journal-narrowing.ts");
 const { RunActionDetail, RunExecutionView } = await import("../run-execution-view.tsx");
 
 await i18nReady;
@@ -85,15 +88,15 @@ function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {
 }
 
 function journal(transcript: TranscriptReading, opts: { filter?: "errors" } = {}): string {
-  return render(
+  const Journal = () => (
     <RunExecutionView
       run={makeRun({ status: "failed" })}
       transcript={transcript}
       agentName="Rapport"
-      initialFilter={opts.filter}
-    />,
-    { initialEntries: ["/o/acme/s/spc_a/runs/run_1"] },
+      narrowing={useJournalNarrowing("run_1", opts.filter)}
+    />
   );
+  return render(<Journal />, { initialEntries: ["/o/acme/s/spc_a/runs/run_1"] });
 }
 
 /** The Journal of `run`, mounted over its transcript. */
@@ -167,6 +170,52 @@ describe("RunExecutionView", () => {
     });
     expect(page.said()).toContain("Le suivi en direct de ce journal a été refusé");
     expect(page.said()).not.toContain("transcript stream refused");
+  });
+});
+
+describe("the lines a search or a filter keeps", () => {
+  const NARROWED = "?journalFilter=errors";
+  const lines = (page: Awaited<ReturnType<typeof opened>>) =>
+    page.elements().find((at) => at.attributes.get("data-testid") === "matching-lines");
+
+  it("marks the one the address names", async () => {
+    const page = await opened(entries, {}, `${NARROWED}&entry=4#journal`);
+    const marked = page
+      .elements()
+      .filter((at) => at.attributes.has("aria-current") && at.attributes.has("data-entry-id"));
+    // In the thread under them too.
+    expect(marked.map((at) => lines(page)!.contains(at))).toEqual([false, true]);
+  });
+
+  it("is followed as the thread is, with the same way back to its end", async () => {
+    const page = await opened(entries, { status: "running" }, `${NARROWED}#journal`);
+    // « Défilement automatique », in the menu of the actions.
+    const auto = () =>
+      findElement<ComponentProps<typeof DropdownMenuCheckboxItem>>(
+        page.propsOf(PageActionsMenu)[0]!.children,
+        (el) => el.type === DropdownMenuCheckboxItem,
+      )!.props;
+    const back = () => page.names().includes("Aller au plus récent");
+    expect([auto().checked, back()]).toEqual([true, false]);
+    const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
+    const scroller = Object.assign(lines(page)!, { getBoundingClientRect });
+    const elementFromPoint = () =>
+      Object.assign(scroller.firstElementChild ?? scroller.firstChild!, { getBoundingClientRect });
+    Object.assign(document, { elementFromPoint });
+    await act(async () => auto().onCheckedChange!(false, null as never));
+    expect([auto().checked, back()]).toEqual([false, true]);
+    await page.press("Aller au plus récent");
+    expect([auto().checked, back()]).toEqual([true, false]);
+    await act(async () => auto().onCheckedChange!(false, null as never));
+    // Nothing to go to.
+    await page.type("introuvable");
+    expect(page.names()).not.toContain("Aller au plus récent");
+  });
+
+  it("show the words searched in what the run was asked", async () => {
+    const page = await opened(entries);
+    await page.type("Résume");
+    expect(lines(page)!.textContent).toContain("Résume la boîte");
   });
 });
 
@@ -319,6 +368,7 @@ describe("the open line", () => {
         run: makeRun({ status: "success" }),
         transcript: reading({ entries: [...entries, ...actions], lastId: "7" }),
         agentName: "Rapport",
+        narrowing: useJournalNarrowing("run_1", undefined),
       });
       sheet = findElement<ComponentProps<typeof DetailSheet>>(
         tree,

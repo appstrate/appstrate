@@ -936,17 +936,20 @@ picks a model uses this component.
     `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once answered the
     same card holds the answer and who gave it, and the next part says nothing of it; when the run that
     asked is not on the page, the next part opens on the answer. Settled elsewhere, it says what was
-    being written was not sent, and shows it. On the other tabs « Répondre » in the header leads to it.
+    being written was not sent, and shows it. Where the card is out of sight (another tab, a search)
+    « Répondre » in the header leads to it.
   - A gap is a rule across the column with its words in the middle, above the part that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble, or
     in the head of the card for an answer. It replaces the address, so Back leaves the page; the version
     chosen stands where the other was, the focus on the switch.
-  - The thread stands at the entry its address names, else at its end when its run goes on or waits for
-    an answer, else at the head of its run; the reader's own scroll takes over (`createThreadScroll`,
-    the one controller of its scroll). Until a part comes near the screen its run's line is drawn over a
+  - The thread stands at the entry its address names, else on the card of the question its run waits
+    on (its title at the top when it is taller than the view), else at its end when its run goes on,
+    else at the head of its run; the reader's own scroll takes over (`createThreadScroll`, the one
+    controller of its scroll). Until a part comes near the screen its run's line is drawn over a
     skeleton.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
-    the thread, which stays under them.
+    the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,
+    alike.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
     with an exchange of theirs. The page then moves to the new run: what is drawn stays.
   - A table or a code block wider than the column scrolls in its own box.

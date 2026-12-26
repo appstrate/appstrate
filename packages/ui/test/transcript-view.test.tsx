@@ -133,6 +133,10 @@ describe("TranscriptBlocks", () => {
     expect(html.split('aria-current="true"')).toHaveLength(2);
   });
 
+  it("names every entry a line stands for: a call, and its response", () => {
+    expect(render({ focusEntryId: "3" })).toContain('data-entry-id="2 3"');
+  });
+
   it("draws a reply to an agent under what was asked, or says it was passed", () => {
     const view = (reply: { skipped: true } | { answers: { choices: string[] }[] }) => {
       const part = { type: "agent_answer" as const, runId: "run_1", agent: "Bilan" };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -75,10 +75,9 @@ export function RunQuestion({
   const card = useRef<HTMLElement>(null);
   const waits = pending !== null;
   const waited = useRef(waits);
-  const takeFocus = useEffectEvent(() => {
+  useEffect(() => {
     if (takesFocus) card.current?.focus({ preventScroll: true });
-  });
-  useEffect(() => takeFocus(), []);
+  }, [takesFocus]);
   useEffect(() => {
     if (waited.current && !waits && document.activeElement === document.body) {
       card.current?.focus({ preventScroll: true });
@@ -136,16 +135,14 @@ function GivenReply({
   sent: QuestionReply | undefined;
 }) {
   const { outcome, by, loading } = useAnswerOf(run, next, sent);
-  if (!outcome) {
-    return loading ? (
-      <SkeletonLine className="w-2/3" />
-    ) : (
-      <QuestionAnswers questions={questions} outcome={undefined} />
-    );
-  }
+  if (!outcome && loading) return <SkeletonLine className="w-2/3" />;
   return (
     <>
-      <GivenAnswer questions={questions} outcome={outcome} />
+      {outcome ? (
+        <GivenAnswer questions={questions} outcome={outcome} />
+      ) : (
+        <QuestionAnswers questions={questions} outcome={undefined} />
+      )}
       {by && <p className="text-muted-foreground text-xs">{by}</p>}
     </>
   );

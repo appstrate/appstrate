@@ -99,7 +99,7 @@ A run read by its id says all this in `question`: what was `asked`, whom the run
 
 **Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter, which the web app calls **To do**.
 
-**In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question. When someone answers first, the page says that what you were writing was not sent, and shows it with the answer that was kept.
+**In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs, and from a search or a filter; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question. When someone answers first, the page says that what you were writing was not sent, and shows it with the answer that was kept.
 
 ## Continue an inline run
 
@@ -172,7 +172,7 @@ In the web app, a conversation is [one line of the runs list](/features/runs#the
 - **what the agent did**, folded, then its answer, its structured output and the files it published. A run that failed says why there;
 - **what the agent asked**, with [the answer](#answer-a-run-that-asked) and who gave it.
 
-The Journal opens on its own run, at the end when that run is in progress or waits for an answer. Under it, a link leads to each run that continues it. A run that belongs to no conversation shows what its agent did alone.
+The Journal opens on its own run: on its question when it waits for an answer, at the end when it is in progress. Under it, a link leads to each run that continues it. A run that belongs to no conversation shows what its agent did alone.
 
 **Go on with it.** Under the last run of an exchange you hold with a saved agent, a box sends the next message, at the version that run executed, and the page moves to the new run. It is there when the agent has a text message field and needs no other input, and waits while a run is in progress.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, type ReactNode } from "react";
+import { useContext, useRef, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
@@ -13,6 +13,7 @@ import { MessageText } from "@appstrate/ui/transcript/message-block";
 import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
+import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
 import type { VersionStep } from "@appstrate/ui/transcript/version-step";
@@ -79,7 +80,6 @@ export function ThreadPart({
   alone,
   current,
   following,
-  scroller,
   onChoose,
 }: {
   turn: Turn;
@@ -91,14 +91,14 @@ export function ThreadPart({
   current: CurrentPart | undefined;
   /** The runs that continue it, shown or not; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
-  scroller: HTMLElement | null;
   onChoose: ChooseVersion;
 }) {
   const { t } = useTranslation("agents");
   const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
+  const scroller = useContext(TranscriptScrollContext)?.element ?? null;
   const near = useNearScreen(ref, scroller, !!current);
-  const query = useRun(near ? row.id : undefined);
+  const query = useRun(near ? row.id : undefined, { onceSettled: !current });
   // A list's row may stand in for the run, without what was asked.
   const read = query.isPlaceholderData ? undefined : query.data;
   const run = read ?? row;
@@ -157,13 +157,14 @@ export function ThreadPart({
       />
     );
 
+  const answered = answers(below, turn) ? below : undefined;
   const question = (call?: ToolCallItem) => (
     <RunQuestion
       run={row}
       read={read}
       questions={read?.question?.asked?.questions ?? askedQuestions(call?.arguments)}
-      next={below?.message}
-      versions={below && answers(below, turn) && versions(below, () => threadQuestionId(row.id))}
+      next={answered?.message}
+      versions={answered && versions(answered, () => threadQuestionId(row.id))}
       takesFocus={!!current?.answering}
     />
   );
@@ -205,7 +206,7 @@ export function ThreadPart({
         {!onCard && versions(turn, threadPartId)}
       </UserTurn>
       <AgentTurn>
-        {!alone && <PartRunLine run={run} linked={!current} />}
+        {!alone && <PartRunLine run={row} linked={!current} />}
         <AgentTurnBody>
           {!near ? (
             <ThreadAnswerSkeleton />

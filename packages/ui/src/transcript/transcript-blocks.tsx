@@ -22,6 +22,7 @@ import {
   activityRunning,
   blockInHand,
   isAgentLog,
+  itemEntries,
   itemHoldsEntry,
   openBlocks,
   type ActivityBlock,
@@ -93,7 +94,7 @@ export function blockRenderer(
 
   const line = (item: TranscriptItem, body: React.ReactNode, actions = itemActions?.(item)) => (
     <div
-      data-entry-id={item.entryId ?? undefined}
+      data-entry-id={itemEntries(item).join(" ") || undefined}
       aria-current={(!!focusEntryId && itemHoldsEntry(item, focusEntryId)) || undefined}
       className="group/line aria-[current]:bg-accent/60 flex min-w-0 items-start gap-2 rounded-md"
     >

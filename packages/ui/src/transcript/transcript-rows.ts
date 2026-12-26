@@ -554,10 +554,14 @@ export function blockInHand(blocks: readonly TranscriptBlock[]): {
   return held ?? { block: blocks[blocks.length - 1], call: undefined };
 }
 
-/** The item stands for entry `entryId`: its own, or a call's response. */
-export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
-  return item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId);
+/** The entries the item stands for: its own, and a call's response. */
+export function itemEntries(item: TranscriptItem): string[] {
+  const response = item.kind === "tool" ? item.responseEntryId : null;
+  return [item.entryId, response].filter((id) => id !== null);
 }
+
+export const itemHoldsEntry = (item: TranscriptItem, entryId: string): boolean =>
+  itemEntries(item).includes(entryId);
 
 /** The index of the block holding entry `entryId`, or -1. */
 export function blockIndexOfEntry(blocks: readonly TranscriptBlock[], entryId: string): number {

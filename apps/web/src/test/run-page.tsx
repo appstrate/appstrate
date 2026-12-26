@@ -15,7 +15,8 @@ import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
-import { mountNode } from "./mount-node.tsx";
+import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
+import { mountNode, nameOf } from "./mount-node.tsx";
 import { continuing, makeRun } from "./run-fixture.ts";
 import { testSpace } from "./space-context.ts";
 
@@ -70,6 +71,8 @@ interface Shown {
   files?: unknown[];
   /** The runs of the exchange cannot be read. */
   exchange?: "failed";
+  /** The runs that cannot be read by themselves. */
+  refused?: readonly string[];
   /** The type of the message its agent takes. */
   message?: "number";
   /** The parts near the screen as the page opens; all of them by default. */
@@ -176,6 +179,7 @@ export function runPage(container: () => HTMLElement) {
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
+          if (shown.refused?.includes(id)) throw new ApiError("forbidden", "no", 403);
           const found = messages.find((run) => run.id === id);
           if (!found) throw new ApiError("not_found", "gone", 404);
           return structuredClone(found);
@@ -207,6 +211,9 @@ export function runPage(container: () => HTMLElement) {
             },
             manifest: {},
           };
+        }
+        if (path === "/api/agents/{scope}/{name}/model") {
+          return { in_force: { value: { modelId: null } } };
         }
         if (path === "/api/library") return { object: "library", spaces: [], packages: {} };
         return list([]);
@@ -296,6 +303,12 @@ export function runPage(container: () => HTMLElement) {
       comeNear,
       address: () => address,
       go: (to: string) => act(async () => void go(to)),
+      /** Follows the first link that says `words`. */
+      follow: (words: string) =>
+        act(async () => {
+          const link = elements().find((at) => at.tagName === "A" && nameOf(at).includes(words))!;
+          propsOf(link).onClick({ button: 0, defaultPrevented: false, preventDefault() {} });
+        }),
       /** Changes what the API answers, and says it did as a run's event does. */
       moves: async (change: () => void) => {
         change();

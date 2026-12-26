@@ -14,6 +14,7 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
+const { useJournalNarrowing } = await import("../../../hooks/use-journal-narrowing.ts");
 const { RunExecutionView } = await import("../run-execution-view.tsx");
 const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
 const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
@@ -111,8 +112,8 @@ describe("a child's line in the Journal", () => {
     queryClient: QueryClient,
     entries: PublicTranscriptEntry[] = cancelled,
     over: Partial<EnrichedRun> = { sub_runs: makeSubRuns() },
-  ) =>
-    inAtelier(
+  ) => {
+    const Journal = () => (
       <RunExecutionView
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
@@ -126,12 +127,13 @@ describe("a child's line in the Journal", () => {
         }
         agentName="reporter"
         // What the thread draws is read as it comes on screen; these lines are drawn at once.
-        initialFilter="tools"
-      />,
-      queryClient,
-    )
+        narrowing={useJournalNarrowing("run_p", "tools")}
+      />
+    );
+    return inAtelier(<Journal />, queryClient)
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ");
+  };
   const treeKey = runTreeQuery("org_1", "run_p").queryKey;
   const reads = (queryClient: QueryClient) => ({
     tree: isEnabled(queryClient.getQueryCache().find({ queryKey: treeKey })!),
