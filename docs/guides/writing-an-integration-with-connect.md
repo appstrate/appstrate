@@ -211,7 +211,8 @@ An `mtls` auth takes no `delivery.http` at all.
 With `in: "query"`:
 
 - The parameter is written on the request as it leaves, after every URL check: `authorized_uris`
-  is matched without it, so an exact entry (`https://api.example.com/v1/items`) works. The rules
+  is matched against the URL as the caller wrote it, so an exact entry
+  (`https://api.example.com/v1/items`) works when the caller leaves the parameter out. The rules
   that bind a header credential bind it too: bounded hosts, no plain `http://`, the refresh and
   reconnection on a `401`, and no credential on a hop to an origin the allowlist does not name.
 - A parameter the caller wrote under the same name (decoded, case-sensitive) is replaced, unless

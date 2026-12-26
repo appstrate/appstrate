@@ -31,18 +31,24 @@ consumer's publish rather than the first user's `npm install`.
   `upstreamProxyAddress(proxy)` gives its `host:port`, IPv6 bracketed.
 - `TEXT_SHAPED_MEDIA_TYPES` (`mime`) gains `application/x-sql`, the type a `.sql` name maps to: such
   a file or response body is read as text (#2748).
-- **`HttpDeliveryPlacement`** (`./delivery-http`): `"header" | "query"`, where `delivery.http` puts a
-  credential. (#2867)
-- **`guardedFetchChain`** (`./guarded-fetch`) takes a credential to send as a query parameter. It is
-  written on a hop's request only while credentials are forwarded; the URL the callbacks and
-  `finalUrl` give does not hold it. (#2867)
+- **A credential in the query** (`./delivery-http`): `HttpDeliveryPlacement` (`"header" | "query"`) and
+  `httpDeliveryTarget` say where `delivery.http` puts a credential. `QueryCredential` is one to send as
+  a parameter, `{ name, value }`: `withQueryParameter` writes the pair on a URL,
+  `withoutQueryCredential` removes it, `maskQueryCredential` replaces its value by `REDACTED` in a text
+  that repeats it, and `queryParameterNames` lists a URL's decoded names. `assertEncodableParameter`
+  throws `UnencodableParameterError` on a pair percent-encoding cannot write; that error and
+  `InvalidHeaderValueError` extend `UnsendableValueError`. (#2867)
+- **`queryCredential`**, an option of `guardedFetchChain` and `guardedFetch` (`./guarded-fetch`): a
+  `QueryCredential` written on each hop's request for as long as the credential headers are kept. The
+  URLs the callbacks receive, and `finalUrl`, do not hold it. (#2867)
 
 ### Changed
 
 - **BREAKING: `HttpDeliveryConfig`** (`./delivery-http`) names a placement and a name:
   `{ in?, name?, prefix?, valueFrom?, allowServerOverride? }`. `headerName` is `name` and
   `headerPrefix` is `prefix`, in what `projectHttpDeliveryConfig` returns and in
-  `AUTH_TYPE_HTTP_DEFAULTS` too; `in` is `"header"` or `"query"`. (#2867)
+  `AUTH_TYPE_HTTP_DEFAULTS` too; `in`, here and in `AfpsHttpDelivery`, is `"header"` or `"query"`.
+  (#2867)
 
 ## [0.14.1] — 2026-11-24
 
