@@ -74,8 +74,8 @@ function unfinished({ status }: ConversationTurn) {
 
 /**
  * Whether `model` wrote a message of `turns`, for its reasoning goes back to the model that wrote
- * it alone, under the connection it was served by: a provider refuses another account's. An alias
- * hides what serves it, so it is given none.
+ * it alone, under the connection the run is pinned to: a provider refuses another account's. An
+ * alias hides what serves it, so it is given none.
  */
 export function writtenBy(
   model: Pick<ResolvedModel, "aliased" | "aliasId" | "modelId" | "credentialId">,

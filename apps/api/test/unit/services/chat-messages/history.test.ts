@@ -146,6 +146,25 @@ describe("buildConversationHistory", () => {
       expect(modelOf(history)).not.toBe("preset-1");
     });
 
+    it("gives back the reasoning of a message cut before its turn was closed", () => {
+      const [asked, answer] = written("gpt-5");
+      const reasoned = {
+        ...answer,
+        parts: [
+          { type: "reasoning", content: "pensée", signature: "sig" },
+          { type: "text", content: "Salut" },
+        ],
+      } as TranscriptEntry;
+      const { history } = buildConversationHistory([asked!, reasoned], PROXY, after("preset-1"));
+      expect(modelOf(history)).toBe("preset-1");
+      expect(history[1]).toMatchObject({
+        content: [
+          { type: "thinking", thinking: "pensée", thinkingSignature: "sig" },
+          { type: "text", text: "Salut" },
+        ],
+      });
+    });
+
     it("reads a message of a turn no run names as another model's", () => {
       const { history } = buildConversationHistory(
         [

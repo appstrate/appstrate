@@ -18,7 +18,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 - **A tool call's arguments go back to the model in the key order it wrote them**, in the running turn as in the replayed ones, in a conversation as in a run. A provider's prompt cache matches the exact prefix, and some providers also cache what the model wrote: any other order would pay again for the call, and for everything after it. That is why `transcript_entries.entry` is `json`: `jsonb` reorders an object's keys.
 - **A turn starts from the previous turn's last request, byte for byte.** The rebuild (`buildTranscriptHistory`, `packages/runner-pi/src/transcript/history.ts`) gives each message back as the model received or wrote it, so the provider reads the shared part from its prompt cache. What an entry stores is therefore what the model was given: the text of a file read, a note added to a result, the order of parallel calls, the effort of each answer.
 - **What the replay changes is bounded on purpose.**
-  - Reasoning goes back only to the model that wrote it, on the same connection, and never to a model alias (`writtenBy`, `apps/api/src/services/run-launcher/run-history.ts`).
+  - Reasoning goes back only to the model that wrote it, in a run pinned to the same connection, and never to a model alias (`writtenBy`, `apps/api/src/services/run-launcher/run-history.ts`).
   - An image or a PDF a tool read is not stored: a pointer naming it stands in its place afterwards.
   - Attached images and PDFs go again within a window of their own ([FILES.md](FILES.md#what-a-loop-sends-its-model)).
   - Past their budgets, attached images and the instructions of old agent launches are left out and named.

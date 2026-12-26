@@ -333,6 +333,21 @@ describe("a conversation and its author's assistant", () => {
       expect((await chat.say(id, "cinq")).modelId).toBe(other);
     });
 
+    it("is sent the nearest level it takes, its message keeping the level asked", async () => {
+      // An alias offers every reader the same levels, whatever its backing takes.
+      await db
+        .update(orgModels)
+        .set({ aliased: true, reasoning: true })
+        .where(eq(orgModels.id, other));
+      const { requests } = script(() => "Oui.");
+      const generation = { reasoning_level: "minimal" };
+      expect(await chat.say(chat.newId(), "un", { modelId: other, generation })).toMatchObject({
+        modelId: other,
+        generationConfig: generation,
+      });
+      expect(requests).toMatchObject([{ reasoning_effort: "low" }]);
+    });
+
     it("is changed between two messages, or while one is answered", async () => {
       const { entered, open } = script.held("Oui.");
       const id = chat.newId();

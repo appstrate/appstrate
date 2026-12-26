@@ -185,10 +185,10 @@ formats.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
-- **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
-  (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
-  alias hides what serves it, so it is given no reasoning back. A chat message follows the same rule
-  (`writtenBy`, `run-launcher/run-history.ts`).
+- **Reasoning goes back to its author alone**: the same model (`runs.model_id`), in a run pinned to
+  the same connection (`runs.model_credential_id`). Any other model reads the text, the calls and
+  their results. A model alias hides what serves it, so it is given no reasoning back. A chat message
+  follows the same rule (`writtenBy`, `run-launcher/run-history.ts`).
 - **A turn that did not finish keeps what it finished.** A cancelled message keeps its text; its
   open reasoning and its calls, which never ran, are left out. A message the output limit cut is kept
   whole but for the reasoning it ends on, which a provider refuses with nothing after it, and with the
